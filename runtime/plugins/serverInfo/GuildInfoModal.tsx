@@ -134,7 +134,7 @@ function Owner({ owner }: { owner: any; }) {
                 style={{ width: 20, height: 20, borderRadius: "50%" }}
                 onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
             />
-            <span style={{ background: "rgba(88, 101, 242, 0.3)", color: "#c9cdfb", borderRadius: 3, padding: "0 2px" }}>
+            <span style={{ background: "var(--mention-background, rgba(88, 101, 242, 0.3))", color: "var(--mention-foreground, #c9cdfb)", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
             </span>
         </div>
@@ -143,7 +143,7 @@ function Owner({ owner }: { owner: any; }) {
 
 function ServerInfoTab({ guild }: { guild: any; }) {
     const ownerId = field(guild, "ownerId", "owner_id");
-    const [owner] = useAwaiter(() => UserUtils.getUser(ownerId), {
+    const [owner, , loading] = useAwaiter(() => UserUtils.getUser(ownerId), {
         deps: [ownerId],
         fallbackValue: null
     });
@@ -157,7 +157,7 @@ function ServerInfoTab({ guild }: { guild: any; }) {
         .filter((c: any) => !c.isThread?.() && (showHidden || PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c))).length;
 
     const Fields = {
-        "Server Owner": owner ? <Owner owner={owner} /> : "Loading...",
+        "Server Owner": owner ? <Owner owner={owner} /> : loading ? "Loading..." : "Couldn't load",
         "Created At": renderTimestamp(SnowflakeUtils.extractTimestamp(guild.id)),
         "Joined At": joinedAt ? renderTimestamp(new Date(joinedAt).getTime()) : "-", // Not available in lurked guild
         "Vanity Link": vanity ? <span style={{ color: "var(--text-link)" }}>{`discord.gg/${vanity}`}</span> : "-",

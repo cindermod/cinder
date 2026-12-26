@@ -410,3 +410,6 @@ bool message_header_install() {
     message_author_name_install();
     return st == MH_OK;
 }
+// What of it went in (js/cinder.js's features "text.authorName" and "message.authorColor").
+bool message_author_names_on() { return g_name_orig != nullptr; }
+bool message_author_colors_on() { return g_name_orig && g_color_on; }

@@ -4,6 +4,7 @@
 #include <mutex>
 #include "core/fetch.h"
 #include "core/log.h"
+#include "core/thread_name.h"
 
 namespace {
 
@@ -120,6 +121,7 @@ struct Job {
 };
 
 DWORD WINAPI worker(void* p) {
+    cinder_thread_name("cinder-fetch");
     Job* j = (Job*)p;
     j->done(run(j->method, j->url, j->headers, j->body, j->follow));
     delete j;

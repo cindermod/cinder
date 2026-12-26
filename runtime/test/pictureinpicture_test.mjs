@@ -21,7 +21,7 @@ const { default: Plugin, statusText } = await bundle("plugins/pictureInPicture/i
 check("Vencord's name, tags and author; the description says what it is here",
     [Plugin.name, Plugin.tags, Plugin.authors.map(a => a.name), Plugin.description],
     ["PictureInPicture", ["Media", "Utility"], ["Lumap"],
-        "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Windows only."]);
+        "Keeps videos and voice messages playing in Discord's own floating player when you switch channels or scroll away (Vencord's adds a pop-out button instead). Not on macOS yet."]);
 check("no settings but the status (no \"loop\": the player is Phoenix's)", Object.keys(Plugin.settings.def), ["status"]);
 
 // The status line: asked of the native side each time it is drawn.

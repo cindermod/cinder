@@ -73,6 +73,8 @@ DESCRIPTIONS = {
     "settings_category_header": "the settings category headings",
     "settings_page_dispatch": "the settings page loader",
     "settings_page_dispatch_closure": "the settings page loader",
+    "settings_page_has_view": "the settings pages' views",
+    "settings_page_subnav": "the entries under a settings page",
     "settings_category_table": "the settings category table",
     "settings_page_dispatch_table": "the settings page loader table",
     "settings_page_dispatch_base": "the settings page loader start",
@@ -93,6 +95,11 @@ DESCRIPTIONS = {
     "ui_div_into_any": "the box-to-widget converter",
     "ui_select_into_any": "the dropdown-to-widget converter",
     "ui_deferred_into_any": "the delayed-widget converter",
+    "look_avatar_new": "the avatar widget",
+    "look_avatar_into_any": "the avatar-to-widget converter",
+    "look_pictures": "the moving-picture helper",
+    "look_name_new": "the display name widget",
+    "look_name_into_any": "the name-to-widget converter",
     "ui_switch_new": "the on/off switch widget",
     "ui_switch_label": "the on/off switch label",
     "ui_switch_description": "the on/off switch description",
@@ -149,6 +156,8 @@ DESCRIPTIONS = {
     "ui_site_chatbar_send": "the chat bar's send button",
     "kv_store_set": "where the open channel is recorded",
     "a11y_node_set": "what a screen reader is told",
+    "rail_render": "the server list",
+    "rail_remeasure": "the server list's row heights",
     "ui_site_settings_footer": "the settings footer",
     "footer_copy_text": "the footer's copied version text",
     "footer_version_child_call": "the footer version line, part 1",
@@ -312,6 +321,7 @@ DESCRIPTIONS = {
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
+    "rust_panic_cleanup": "Discord's own error clean-up",
     # Checks only
     "client_mods_false": "a request setting",
 }
@@ -361,7 +371,7 @@ def patching(name, file=None):
 
 # The parts of Discord a headline names, first match wins (prefixes of the symbol id).
 GROUPS = [
-    ("startup", ("crash_reports_", "client_mods", "loading_tip_")),
+    ("startup", ("crash_reports_", "client_mods", "loading_tip_", "rust_panic_")),
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
@@ -379,8 +389,8 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "global_banner_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
-    ("profiles", ("profile_", "user_profile_", "role_")),
+    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_", "rail_")),
+    ("profiles", ("profile_", "user_profile_", "role_", "look_")),
     ("voice", ("ringtone_", "voice_", "rtc_", "volume_", "spotify_", "sound_")),
     ("status", ("idle_",)),
 ]

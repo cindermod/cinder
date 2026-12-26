@@ -6,7 +6,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_in
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types, unittest
+import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest
 from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,7 +117,7 @@ def test_install_shows_the_full_command_outside_path():
 
 
 def test_release_install_carries_the_scanner_and_no_venv():
-    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
+    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with a Python that stays,
     the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""
     with temp_home() as h:
         old_venv(h.root)
@@ -125,9 +125,9 @@ def test_release_install_carries_the_scanner_and_no_venv():
         app = linux.app_dir(h.root)
         assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
         conf = linux.load_conf(h.root)
-        assert conf["python"] == sys.executable
+        assert conf["python"] == linux.linux_start.lasting_python()
         assert not os.path.exists(os.path.join(h.root, "venv"))
-        assert [sys.executable, conf["cli"], "--scan-only"] in h.calls
+        assert [conf["python"], conf["cli"], "--scan-only"] in h.calls
 
 
 def old_venv(root, packages=("numpy", "capstone", "pefile")):
@@ -238,7 +238,7 @@ def test_the_check_before_a_start_gets_the_data_folder():
         write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
         ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
         conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
-                "launcher": os.path.join(h.home, "bin", "cinder")}
+                "launcher": os.path.join(h.home, "bin", "cinder"), "desktop_id": "none"}
         subprocess.run(["sh", linux.write_launcher(conf, data)], capture_output=True, timeout=30)
         assert open(out).read() == f"{data} --check-update --gui\n"
 
@@ -263,7 +263,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}
         r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         said = r.stdout + r.stderr
-        assert r.returncode == 1 and "Cinder needs: python3 python3-venv tar. Install it with: sudo apt install python3 python3-venv tar" in said, said
+        assert r.returncode == 1 and "Cinder needs: python3 brotli tar. Install it with: sudo apt install python3 brotli tar" in said, said
         assert os.listdir(h.root) in ([], ["install.log"]), os.listdir(h.root)
         # Files that only python3 could tell from another program's: it says so, not that they are somebody else's.
         settings = write(os.path.join(h.root, "settings.json"), json.dumps({"plugins": {"Cinder": {"welcomeSeen": True}}}))
@@ -273,7 +273,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             said = r.stdout + r.stderr
             assert r.returncode == 1 and "holds other files" not in said and "cannot be read" not in said and os.path.isfile(settings), said
-            assert ("Cinder needs: python3 python3-venv tar" if marked else "needs python3 to see whether") in said, (marked, said)
+            assert ("Cinder needs: python3 brotli tar" if marked else "needs python3 to see whether") in said, (marked, said)
             assert "sudo apt install python3" in said, (marked, said)
         for n in ("curl", "awk", "find", "gzip"):
             os.rename(os.path.join(tools, n), os.path.join(h.home, n))
@@ -378,6 +378,17 @@ def test_undo_keeps_what_it_could_not_undo():
         os.mkdir(blocked)
         assert linux.uninstall(h.root, purge=False, force=True) == 0
         assert os.listdir(h.root) == [] and "the user's own" in open(os.path.join(blocked, "discord")).read()
+
+
+def test_what_a_power_cut_left_beside_the_launcher_goes_with_it():
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        launcher = linux.launcher_path(linux.load_conf(h.root))
+        folder = os.path.dirname(launcher)
+        for n in (".cinder.ab_d3fgh.cinder-new", ".cinder.mine.cinder-new"):
+            write(os.path.join(folder, n), "")
+        assert linux.uninstall(h.root, purge=False, force=True) == 0
+        assert os.listdir(folder) == [".cinder.mine.cinder-new"]
 
 
 def test_temp_home_is_home_on_windows_too():
@@ -721,7 +732,8 @@ def test_an_undo_list_cut_short_goes():
         with temp_home() as h:
             write(os.path.join(h.root, "linux.json"), record(h.root))
             write(os.path.join(h.root, "installer-undo.new"), "remove\t/x")
-            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), contextlib.suppress(KeyboardInterrupt):
+            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), patch.object(linux.os, "remove", side_effect=KeyboardInterrupt), \
+                    contextlib.suppress(KeyboardInterrupt):   # (killed: it doesn't clean up either)
                 linux.put_file(os.path.join(h.root, "installer-undo"), "remove\t/x\tcinder-install\n")
             write(os.path.join(h.root, ".installer-undo.mine.cinder-new"), "mine")
             assert len(os.listdir(h.root)) == 4, os.listdir(h.root)
@@ -770,15 +782,16 @@ def test_only_cinders_own_unfinished_backups_are_deleted():
                 write(os.path.join(h.root, "settings.json"), "{}")
                 backup = os.path.join(h.root, "backup")
                 cinders = [os.path.join(backup, *n.split("/")) for n in
-                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part")]
+                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part",
+                            "bin/cinder.0a1b2c3d.part", "applications/my.id.desktop.0a1b2c3d.part")]
                 theirs = [os.path.join(backup, *n.split("/")) for n in
-                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "applications/notes.part",
+                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "bin/cinder.mine.part", "applications/notes.part",
                            "applications/other.id.desktop.part", "cinder.part")]
                 if linked:   # Cinder's names, but the folder is elsewhere
                     away = [write(os.path.join(h.home, "elsewhere", n), "mine") for n in ("cinder.part", "discord.part")]
                     os.makedirs(backup)
                     os.symlink(os.path.dirname(away[0]), os.path.join(backup, "bin"))
-                    cinders, theirs = cinders[2:], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
+                    cinders, theirs = [p for p in cinders if os.sep + "bin" + os.sep not in p], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
                 for p in cinders + theirs:
                     write(p, "mine")
                 assert quiet_uninstall(h, purge)[0] is None
@@ -1332,10 +1345,11 @@ def test_a_cinder_installed_with_sudo_can_be_removed():
     with temp_home() as h:
         for n in ("libcinder.so", "VERSION"):
             write(os.path.join(h.root, "app", n), "")
-        with mock.patch.object(linux.os, "geteuid", lambda: 0), mock.patch.object(linux.os, "stat", roots(h.home)), \
-                mock.patch.dict(os.environ, {"SUDO_USER": "alice"}):
-            linux.refuse_sudo(install=False)
-            assert "without sudo" in refused(linux.refuse_sudo, True)
+        for by in ("SUDO_USER", "DOAS_USER", "PKEXEC_UID"):
+            with mock.patch.object(linux.os, "geteuid", lambda: 0), mock.patch.object(linux.os, "stat", roots(h.home)), \
+                    mock.patch.dict(os.environ, {by: "1000"}):
+                linux.refuse_sudo(install=False)
+                assert "without sudo" in refused(linux.refuse_sudo, True), by
         with mock.patch.object(linux.os, "stat", roots(h.root)):
             assert f"sudo chown -R -- {os.getuid()}:{os.getgid()} {h.root}" in (linux.folder_problem(h.root) or "")
         shared = os.path.join(h.home, "shared")
@@ -1353,8 +1367,9 @@ def test_a_cinder_installed_with_sudo_can_be_removed():
         write(os.path.join(shims, "stat"), "#!/bin/sh\ncase $2 in %u) echo 0 ;; *) echo 0:700 ;; esac\n", 0o755)
         path = shims + os.pathsep + os.environ["PATH"]
         for args, stops in ((("--uninstall", "--dry-run", "--yes"), False), (("--yes",), True), (("--update", "--yes"), True)):
-            rc, said = installer(h, *args, PATH=path, SHIM_ID="0", SUDO_USER="alice")
-            assert ("without sudo" in said) == stops and (rc == 0) != stops, (args, said)
+            for by in ("SUDO_USER", "DOAS_USER", "PKEXEC_UID"):
+                rc, said = installer(h, *args, PATH=path, SHIM_ID="0", **{by: "1000"})
+                assert ("without sudo" in said) == stops and (rc == 0) != stops, (by, args, said)
         rc, said = installer(h, "--uninstall", "--yes", PATH=path)
         assert rc == 1 and f"sudo chown -R -- 1000:1000 '{h.root}'" in said, said
         rc, said = installer(h, "--uninstall", "--yes", PATH=path, CINDER_DATA_DIR=shared)
@@ -1414,7 +1429,7 @@ def test_sudo_is_refused_before_anything_is_written():
         write(os.path.join(h.home, ".local", "bin", "discord"), "# cinder-install\n")
         os.makedirs(os.path.join(h.home, "no release"))
         before = everything(h.home)
-        for more in ({"SUDO_USER": "alice"}, {"DOAS_USER": "alice"}, {}):          # ({}: a root shell with the user's HOME)
+        for more in ({"SUDO_USER": "alice"}, {"DOAS_USER": "alice"}, {"PKEXEC_UID": "1000"}, {}):          # ({}: a root shell with the user's HOME)
             for args in (("--yes",), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
                 rc, said = installer(h, *args, PATH=shims + os.pathsep + os.environ["PATH"], **more)
                 assert rc == 1 and "without sudo" in said and everything(h.home) == before, (more, args, said)
@@ -1705,12 +1720,12 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         bin = write(os.path.join(h.home, "discord"), '#!/bin/sh\necho "Discord $*"\n', 0o755)
         cli = write(os.path.join(h.home, "cli"), '#!/bin/sh\necho "cli $*"\n', 0o755)
         conf = {"python": "/bin/sh", "cli": cli, "phoenix": bin, "runtime": "/missing",
-                "launcher": os.path.join(h.home, "bin", "cinder")}
+                "launcher": os.path.join(h.home, "<b> & c", "cinder")}
         script = linux.write_launcher(conf, root)
         env = dict(os.environ, PATH=h.home + os.pathsep + os.environ["PATH"])
         out = subprocess.run(["sh", script, "link"], capture_output=True, text=True, env=env)
         assert out.returncode == 0 and "Discord link" in out.stdout
-        assert "private" in out.stdout and f"Run {linux.cinder_command(conf)} --status" in out.stdout and "chmod 700 -- " in out.stderr
+        assert "private" in out.stdout and "&lt;b&gt; &amp; c/cinder' --status" in out.stdout and "chmod 700 -- " in out.stderr
         status = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert status.returncode == 1 and not status.stdout and status.stderr == out.stderr
         assert shlex.split(status.stderr.splitlines()[1]) == ["chmod", "700", "--", root]
@@ -1812,6 +1827,23 @@ def installer(h, *args, **env):
            "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
     r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
+
+
+def test_a_script_that_cinder_becomes_can_get_a_sigpipe():
+    """Python ignores that signal. A script it becomes would too, and "tr ... | head" in install.sh said "Broken pipe"."""
+    if not sys.platform.startswith("linux"):
+        return
+    shows = "#!/bin/sh\necho \"$*\"; grep SigIgn /proc/self/status\n"
+    for source, option, given in ((False, "--update", "--update"), (False, "--uninstall", "--uninstall"), (True, "--update", "")):
+        with temp_home() as h:
+            checkout = os.path.join(h.home, "checkout")
+            write(os.path.join(*((checkout, "install-linux.sh") if source else (h.root, "install.sh"))), shows)
+            write(os.path.join(h.home, "bin", "git"), "#!/bin/sh\n", 0o755)
+            linux.save_conf(h.root, json.loads(record(h.root, **({"source": checkout} if source else {}))))
+            r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), option], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                               env={"HOME": h.home, "CINDER_DATA_DIR": h.root, "PATH": os.path.join(h.home, "bin") + ":/usr/bin:/bin"})
+            said = re.fullmatch(r"(.*)\nSigIgn:\s*([0-9a-f]+)\n", r.stdout)
+            assert r.returncode == 0 and said and said[1] == given and not int(said[2], 16) & 1 << signal.SIGPIPE - 1, r
 
 
 def test_the_installer_leaves_a_refused_data_folder_untouched():

@@ -15,6 +15,7 @@ A "Release-As: X.Y.Z" footer sets the version outright (e.g. for 1.0.0).
     python tools/version.py            0.3.1
     python tools/version.py --full     0.3.1+1a2b3c4 (with -dirty for uncommitted changes)
     python tools/version.py --explain  each step and what it bumped
+    python tools/version.py --release  the number too, but exit code 1 when a release can't have it (after git fetch --tags)
 
 A tree without git history (a `git archive` copy) can't work it out: set CINDER_VERSION to the
 version (and CINDER_BUILD_HASH to the commit) before building there.
@@ -101,6 +102,26 @@ def compute(head="HEAD"):
     return "%d.%d.%d" % version
 
 
+def released():
+    """The numbers that are out: the v* tags this checkout knows, the highest last."""
+    tags = [re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t) for t in _git("tag", "--list", "v*").split()]
+    return sorted(tuple(int(x) for x in t.groups()) for t in tags if t)
+
+
+def release_problem():
+    """Why the number of this commit can't go out, "" when it can. An installed Cinder takes only a higher one."""
+    try:
+        out, now = released(), tuple(int(x) for x in version().split("."))
+    except (OSError, subprocess.CalledProcessError) as e:
+        return f"could not ask git which numbers are out ({e})"
+    if not out:
+        return "no v* tag is here, so nobody can tell which numbers are out: run git fetch --tags first"
+    if now > out[-1]:
+        return ""
+    return ("%d.%d.%d is out already" % out[-1] + ", and this would be %d.%d.%d" % now
+            + ". Build nothing from here: set a higher number first (docs/maintaining.md, \"Setting the version\")")
+
+
 def build_hash():
     h = os.environ.get("CINDER_BUILD_HASH", "").strip()
     if h:
@@ -141,6 +162,11 @@ def main(argv):
             print(f"{'%d.%d.%d' % v}  {sha[:7]}  {why:<7} {title}")
         return 0
     print(full() if "--full" in argv else version())
+    if "--release" in argv:
+        why = release_problem()
+        if why:
+            print(why, file=sys.stderr)
+            return 1
     return 0
 
 

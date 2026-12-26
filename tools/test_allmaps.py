@@ -572,6 +572,19 @@ def test_a_package_that_ends_in_the_middle(tmp_path):
         am.mapplatforms._Unbrotli(open(tmp_path / "x.distro", "rb"), am.mapplatforms._Limit(100000)).read(100000)
 
 
+def test_without_cinder_scan_an_old_linux_map_is_not_called_good(tmp_path, monkeypatch):
+    """The old Python finders made it and never looked for some symbols, so Cinder passes it over."""
+    w = World(tmp_path, monkeypatch, {LINUX: "2.0.9", ("ptb", "linux", "x64"): "2.0.10"}, scan=lambda t: {"found": a_map(t, missing=(
+        am.mapapply.not_looked_for(a_map(t)) if t["channel"] == "stable" else ()))})
+    only = ("--channels", "stable,ptb", "--platforms", "linux", "--arches", "x64")
+    assert w.run(*only)[0] == 0
+    linux = am.mapplatforms.PLATFORMS["linux"]
+    why = f"{am.mapplatforms.NO_SCANNER} (no cinder-scan here)"
+    monkeypatch.setattr(type(linux), "available", lambda self: (False, why))
+    code, r = w.run(*only)
+    assert [(t["result"], t["why"]) for t in r["targets"]] == [("current", ""), ("setup", why)] and code == 1
+
+
 ONLY_MAC = ("--channels", "stable", "--platforms", "osx", "--arches", "arm64")
 
 

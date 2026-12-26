@@ -228,10 +228,12 @@ def test_a_name_from_mktemp_is_known_too():
         assert re.findall(r'mktemp "\$rt/([^"]+)"', f.read()) == ["say.XXXXXX"]
     with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
         sh = f.read()
-    assert re.findall(r'mktemp "\$\(dirname "\$1"\)/([^"]+)', sh) == [".log.XXXXXX", ".$(basename "]
+    assert re.findall(r'mktemp "\$\(dirname "\$1"\)/([^"]+)', sh) == [".log.XXXXXX", ".$(basename ", ".$(basename "]
     beside = re.findall(r'write_file "\$state_dir/([^"]+)"', sh)
     assert beside == ["update-request.json"]
-    ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in beside)]
+    whole = re.findall(r'put_whole "([^"]+)"', sh)
+    assert whole == ["$conf", "$state_dir/install.sh"]
+    ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in (*beside, "install.conf", "install.sh"))]
     theirs = [".log.my notes", ".log.aB3xYz.txt", "runtime/say.hello"]
     with t.temp_home() as h:
         users_files(h)
@@ -252,7 +254,9 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
     ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "update.json.ab_d3fgh.tmp", "update-request.json.tmp",
             "update-request.json.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking", "symbols-cache.json.new",
             "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9",
-            "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9")
+            "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9", ".symbols-cache.json.ab_d3fgh.cinder-new",
+            ".phoenix-hash.json.ab_d3fgh.cinder-new", ".launcher-state.json.ab_d3fgh.cinder-new", ".install.conf.ab_d3fgh.cinder-new",
+            ".install.sh.ab_d3fgh.cinder-new", ".linux.json.prev.ab_d3fgh.cinder-new", ".install.conf.aB3xY9", ".install.sh.aB3xY9")
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
             "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",
@@ -261,7 +265,7 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
             "cinder-settings-before-import-1700000000.json.tmp", "cinder-settings-before-import-1700000000.json.tmp.aB3xY9", "cinder-settings-before-import-1700000000-12.json.tmp.aB3xY9")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.bak", "update.json.old copy.tmp",
               "update-request.json.mine.taking", f"update-request.json.170000000.{hexes}.taking", "symbols-cache.json.old",
-              ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
+              ".symbols-cache.json.mine.cinder-new", ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
               ".update-request.json.my-own", "user-plugins.json.bak", "user-plugins.json.mine", "settings.json.bak", "settings.json.tmp.mine", "linux.json.mine.tmp", "settings.json.mine", "settings.json.damaged-mine",
               "settings.json.damaged-1700000000-0", "settings.json.damaged-1700000000123-100", "settings.json.last-good.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
               "datastore.json.bad-17000000001", "msglog.jsonl.mine", "msglog.jsonl.old.mine", "notification-log.json.mine", "cindercore.log.user", "cindercore.log.10", "vpcore.log.mine", "vpcore.log.10",

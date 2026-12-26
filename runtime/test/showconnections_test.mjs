@@ -50,7 +50,7 @@ check("links: Discord's getPlatformUserUrl", opened, [
 check("no link: the name is copied", copied, ["amz", "Hero#1234"]);
 
 // ---- an account switch
-const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const settle = async () => { for (let i = 0; i < 20; i++) { await new Promise(r => setImmediate(r)); now += 50; C.tick(); } };   // (people are looked up half a second apart)
 const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: `u${id}` }, guilds: [] } }));
 const ROUTE = "GET /users/:id/profile", PROFILE = "/users/8/profile?with_mutual_guilds=true";
 const phoenixAsks = () => C.http(`req:${ROUTE}`, PROFILE, 0, "");
@@ -58,7 +58,7 @@ const phoenixGets = name => C.http(`res:${ROUTE}`, PROFILE, 200, JSON.stringify(
 const shown = () => JSON.parse(C.messageMenu("ShowConnections", JSON.stringify({ id: "5", channel_id: "c", content: "x", author: { id: "8" } })))
     .add.filter(i => i.id.startsWith("vc-sc-") && i.id !== "vc-sc-connections").map(i => i.label.replace(/^Connections: /, ""));
 const LOAD = ["Connections"];   // the item that loads them: nothing is known
-const load = () => { shown(); C.menuAction("ShowConnections", "vc-sc-load"); return rest.at(-1); };
+const load = async () => { shown(); C.menuAction("ShowConnections", "vc-sc-load"); await settle(); return rest.findLast(r => /users\/\d/.test(r.url)); };
 const answer = (r, status = 200) => globalThis.__cinderRestDone(r.id, status, JSON.stringify({ user: { id: "8" }, connected_accounts: [{ type: "github", id: "1", name: "own" }] }), status === 200 ? "" : "failed");
 
 login("1");
@@ -92,17 +92,18 @@ phoenixGets("one");
 check("a request that never got an answer holds nothing up after 2 minutes", shown(), ["GitHub: one"]);
 login("2");
 
-let own = load();
+let own = await load();
 login("1");
 answer(own);
 await settle();
 check("the plugin's own request, answered after the switch: not kept, nothing said", [shown(), notes], [LOAD, []]);
-own = load();
+own = await load();
 login("2");
 answer(own, 500);
 await settle();
 check("... nor that it failed", notes, []);
-own = load();
+now += 60_000;   // after no answer Cinder waits a little
+own = await load();
 answer(own);
 await settle();
 check("without a switch: kept and shown", [shown(), notes], [["GitHub: own"], ["GitHub: own"]]);
@@ -118,7 +119,8 @@ check("a profile that comes while another account signs in isn't kept", shown(),
 phoenixGets("two");
 check("nor one whose request wasn't seen", shown(), LOAD);
 const before = rest.length;
-load();
+await load();
+now += 11_000;
 await settle();
 check("the plugin asks for none then, and says so", [rest.length - before, notes], [0, ["Could not load this user's profile"]]);
 phoenixAsks();
@@ -145,7 +147,8 @@ login("2");
 held = true;
 notes.length = 0;
 const sent = rest.length;
-load();
+await load();
+now += 11_000;
 await settle();
 check("two accounts connected: the plugin asks for nothing, and says so", [rest.length - sent, notes], [0, ["Could not load this user's profile"]]);
 phoenixAsks();

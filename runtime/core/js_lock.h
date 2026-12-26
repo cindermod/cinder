@@ -21,6 +21,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/js_budget.h"
+
+// How many guarded blocks (core/seh.h) the calling thread is in, where that is known: Linux (core/js.cpp sets it).
+inline std::atomic<int (*)()> js_guard_depth{nullptr};
 
 class JsLock {
 public:
@@ -49,6 +53,20 @@ public:
         unlock();   // the last one: depth_ is another thread's from here on
         return true;
     }
+    // The same for one guarded block, by its depth (js_guard_depth): only when the lock was taken inside it, and only as
+    // often as it was. A block that ended early while its caller holds the lock (a read in a native function that JS
+    // called) changes nothing.
+    bool abandon_inside(int depth) {
+        if (owner_.load(std::memory_order_relaxed) != std::this_thread::get_id()) return false;
+        int keep = depth_ < kLevels ? depth_ : kLevels;
+        while (keep > 0 && guards_[keep - 1] >= depth) keep--;
+        if (keep == depth_ || keep == kLevels) return false;
+        dead_.store(true, std::memory_order_seq_cst);
+        for (int n = depth_ - keep; n > 0; n--) unlock();
+        return true;
+    }
+    // JS is dead for good, said by the thread that holds the lock (see JsInside).
+    void kill() { dead_.store(true, std::memory_order_seq_cst); }
     // JS must not run again (read under the lock).
     bool dead() const { return dead_.load(std::memory_order_seq_cst); }
 
@@ -103,6 +121,10 @@ public:
 
 private:
     void taken() {   // by this thread, which holds mu_
+        if (depth_ < kLevels) {
+            auto guard = js_guard_depth.load(std::memory_order_relaxed);
+            guards_[depth_] = guard ? guard() : 0;
+        }
         if (depth_++ == 0) owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
     }
 
@@ -110,11 +132,28 @@ private:
     std::atomic<std::thread::id> owner_{};   // only ever compared with the asking thread's own id
     std::atomic<bool> dead_{false};
     int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
+    static constexpr int kLevels = 16;
+    int guards_[kLevels] = {};   // how many guarded blocks the owner was in each time it took mu_ (the same)
     std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};
     std::mutex yield_mu_;
     std::condition_variable yield_cv_;
 };
+
+// Around a call into QuickJS: fn's result. QuickJS is C and knows no exceptions: one that comes out of a native function
+// skips QuickJS's own frames, which leaves the engine half way through a call. A guarded block further up may stop it
+// (core/seh.h), and the lock is let go on the way, so JS is marked dead here, before anybody else can enter it.
+template <class Fn>
+auto js_inside(JsLock& lock, Fn&& fn) {
+    struct Inside {
+        JsLock& lock;
+        bool back = false;
+        ~Inside() { if (!back) lock.kill(); }
+    } in{lock};
+    auto r = fn();
+    in.back = true;
+    return r;
+}
 
 // One job of the JS thread: seq numbers the jobs in the order they were queued. gateway: a gateway
 // event handed to the stores and the plugins (core/js.cpp cinder_js_gateway_event); those run in the
@@ -272,9 +311,10 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
 // session: it waits for the plugins' startup first (JsStartup), and for the lock, all within
-// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run (a
-// frame that goes on unchanged shows a blocked message, or a change that stays wrong until
-// reconnect); a type that is only watched (the stores' typing interceptors) waits briefly.
+// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run, on
+// Linux as long as a request's handler may hold the lock on a busy computer (js_budget.h): a frame that
+// goes on unchanged shows a blocked message, or a change that stays wrong until reconnect. A type
+// that is only watched (the stores' typing interceptors) waits briefly.
 //
 // How long READY waits for the plugins to start (js_lock_after_startup), from when it came. Discord's
 // gateway asks for a heartbeat about every 41 s (HELLO's heartbeat_interval) and closes the
@@ -300,10 +340,29 @@ constexpr uint32_t kReadyLateLockMs = 3500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
+constexpr uint32_t kJsRequestBudgetMs = 150;        // a request's handlers (js.cpp cinder_js_http)
+#ifdef __linux__
+constexpr uint32_t kGatewayRewriteWaitMs = js_task_longest_ms(kJsRequestBudgetMs);
+#else
+constexpr uint32_t kGatewayRewriteWaitMs = kGatewayRewriteBudgetMs;
+#endif
 // (READY: js_lock_after_startup, within kReadyStartupWaitMs)
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
-    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteWaitMs : kGatewayWatchWaitMs;
 }
+// The wait of frames that a plugin may change, in both directions: they come one after the other on the task that sends
+// Discord's heartbeats. No request holds the lock for all of kGatewayRewriteWaitMs, so after one wait in vain it is a long
+// job that does, for seconds perhaps, and each frame until its end would wait as long for nothing. So they wait
+// kGatewayRewriteBudgetMs then, until one gets the lock again.
+struct JsFrameWait {
+    std::atomic<bool> in_vain{false};
+    uint32_t ms() const { return in_vain.load(std::memory_order_relaxed) ? kGatewayRewriteBudgetMs : kGatewayRewriteWaitMs; }
+    bool lock_for(JsLock& lock, uint32_t* waited_us = nullptr) {
+        const bool got = lock.lock_for(ms(), waited_us);
+        in_vain.store(!got, std::memory_order_relaxed);
+        return got;
+    }
+};
 
 // The plugins' startup (core/js.cpp): held from when they are loaded (cinder_js_init, before any
 // gateway hook is in on Windows, Linux and macOS) until every plugin that is on has started

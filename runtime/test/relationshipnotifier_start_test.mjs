@@ -8,14 +8,15 @@ const user = (id, username) => ({ id, username });
 const ann = user("11", "ann"), bob = user("12", "bob"), cem = user("13", "cem"), dan = user("14", "dan");
 
 // Discord starts: account 1 had ann, bob and cem as friends and a request of ann's, account 2 had dan.
-async function session() {
+async function session(names) {
     let data = JSON.stringify({ VencordStore: {
-        "relationship-notifier-friends-1": { friends: ["11", "12", "13"], requests: ["11"] },
+        "relationship-notifier-friends-1": { friends: ["11", "12", "13"], requests: ["11"], ...(names && { names }) },
         "relationship-notifier-friends-2": { friends: ["14"], requests: [] },
     } });
     const said = [], asked = [];
+    let now = 1000;
     const C = bootCinder({
-        now: () => 1000, pluginEnabled: () => true, appFocused: () => false,
+        now: () => now, pluginEnabled: () => true, appFocused: () => false,
         settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : undefined,
         dataLoad: () => data, dataSave: d => { data = d; },
         rest: (id, method, url) => { asked.push([id, url]); return true; },
@@ -32,7 +33,13 @@ async function session() {
         },
         asked: () => asked.map(a => a[1]),
         answer: async () => { for (const [id] of asked.splice(0)) globalThis.__cinderRestDone(id, "200", JSON.stringify(ann), ""); await flush(); },
+        refuse: async () => {
+            for (const [id] of asked.splice(0)) globalThis.__cinderRestDone(id, "403", JSON.stringify({ code: 40001, message: "Unauthorized" }), "HTTP 403");
+            await flush();
+        },
         said: () => said.splice(0),
+        // what is on disk, once DataStore has written it (250 ms after a change)
+        kept: async () => { now += 1000; C.tick?.(); await flush(); return JSON.parse(data).VencordStore["relationship-notifier-friends-1"]; },
     };
 }
 
@@ -42,6 +49,24 @@ check("somebody the stores don't know: looked up", [s.asked(), s.said()], [["/us
 await s.answer();
 check("told, and the others after that one as well", s.said(),
     ["You are no longer friends with ann.", "You are no longer friends with cem.", "Friend request from ann has been revoked."]);
+
+// Discord refuses the look-up (and then nobody is looked up for a while): told anyway, as the new lists are saved already.
+// With the name saved at the last look, else the id.
+s = await session({ 11: "ann" });
+await s.signIn("1", [bob]);
+await s.refuse();
+check("refused: told with the saved name", s.said(),
+    ["You are no longer friends with ann.", "You are no longer friends with cem.", "Friend request from ann has been revoked."]);
+check("... and nothing asked again", s.asked(), []);
+check("only on this PC, next to the lists: whoever is still in them, and nobody who left", await s.kept(), { friends: ["12"], requests: [], names: { 12: "bob" } });
+s = await session();
+await s.signIn("1", [bob]);
+await s.refuse();
+check("refused, and no name saved: the id", s.said(),
+    ["You are no longer friends with 11.", "You are no longer friends with cem.", "Friend request from 11 has been revoked."]);
+s.flux("RELATIONSHIP_REMOVE", { id: "12", type: 1 });
+await flush();
+check("removed while Discord is open, during the pause: told", s.said(), ["bob removed you as a friend."]);
 
 s = await session();
 await s.signIn("1", [bob]);

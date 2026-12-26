@@ -29,3 +29,15 @@ bool modal_cancel_waiting_opens(std::deque<Request>& q, size_t& requeued, const 
     }
     return cancelled;
 }
+
+// Whether a modal of key is open, or waits to be: a modal of the same key that has just gone is then
+// not reported closed, as its report would take away what the newer one shows. The newer one reports
+// for both. modals: id -> {key}.
+template <class Modals, class Request>
+bool modal_key_in_use(const Modals& modals, const std::deque<Request>& q, const std::string& key) {
+    for (const auto& [id, m] : modals)
+        if (m.key == key) return true;
+    for (const Request& r : q)
+        if (r.open && !r.fn && r.key == key) return true;
+    return false;
+}

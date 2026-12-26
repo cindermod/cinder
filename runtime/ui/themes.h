@@ -24,11 +24,20 @@ bool themes_ready();
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
 
+// The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
+// themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to
+// one since the last look, and if they are others now, calls the listeners. Costs a load when nothing happened.
+// themes_colour: any thread; one of them by the CSS variable's name without "--" (Discord's old and web-only names stand
+// for the nearest one), as 0xRRGGBBAA. False: no such name, or the theme isn't known (yet).
+void themes_look(void* app);
+bool themes_colour(const std::string& name, uint32_t* rgba);
+void themes_on_colours(void (*fn)());
+
 // A role's header in the member list was painted in this colour. Finds which of the theme's colours that can be, tells
 // core/header_color.h their value with every change of theme, and returns their names for the log.
 std::string themes_header_color(uint32_t rgba);
 
-// Re-reads the theme files and the enabled list (no colours change until themes_apply).
+// Re-reads the theme files and the enabled list on a thread of its own, and then applies them.
 void themes_reload();
 // Writes the current overrides into every known colour table and repaints. UI thread only, outside
 // a frame (a click or switch callback), with Phoenix's App*.

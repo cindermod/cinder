@@ -20,13 +20,13 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 87 · 🧩 9 · ⚠️ 51 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
 
 202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
 ## Plugins
 
-One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
+One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise; [docs/linux-plugins.md](docs/linux-plugins.md) has what each can do on Linux. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
 
 A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only plugins impossible. Cinder has drawn into Phoenix's UI for many such plugins since (CallTimer, ReplyTimestamp, SpotifyControls), so some of these may be worth a second look.
 
@@ -231,7 +231,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | WebRichPresence (arRPC) | 🚫 | Client plugin for arRPC to enable RPC on Discord Web (experimental) | Web only |
 | WebScreenShare | 🚫 | Adds a screenshare options menu. Allows for changing resolution, framerate, encoding hints, and system audio settings. | Browser only |
 | WebScreenShareFixes | 🚫 | Removes 2500kbps bitrate cap on chromium and vesktop clients, enables stereo stream audio with a higher bitrate, raises the start bitrate of streams, uses hardware H264 encoding, fixes CPU usage growing endlessly while screensharing and prevents local audio playback during thumbnail generation. | Web only |
-| WhoReacted | ✅ | Renders the avatars of users who reacted to a message | Ported |
+| WhoReacted | ⚠️ | Renders the avatars of users who reacted to a message | "Who Reacted" in the message menu opens a window: a group per reaction with avatars and names, friends first (Phoenix has no slot next to a reaction). At most 100 people per reaction, as Vencord loads. Not checked live yet |
 | XSOverlay | ✅ | Forwards discord notifications to XSOverlay, for easy viewing in VR | WebSocket or UDP from native code; Discord's should-notify rebuilt from the stores (mutes, levels, mentions); not checked live yet |
 | YoutubeAdblock | 🚫 | Blocks ads in YouTube embeds | Merged into BetterYouTubeEmbeds; Electron webview |
 
@@ -241,7 +241,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 |---|:-:|---|
 | Windows (x64) | ✅ | Main platform: plugin statuses above are for Windows unless the note says otherwise |
 | macOS (arm64) | ⚠️ | Installer, gateway, REST, settings pages, chat bar buttons, decorations, message menu, toasts and notices work. Stubbed for now (`runtime/platform/mac/unported_mac.cpp`): themes, modals, reading or writing the message box draft, MessageClickActions' click position, menus opened by plugins, images inside text |
-| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events and rewrites, events a plugin makes up show at once (checked against a pretend Discord), REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
+| Linux (x86-64) | ⚠️ | Early. Works: the runtime, JS plugins, incoming gateway events (from the first one on) and rewrites, events a plugin makes up show at once (checked against a pretend Discord), REST and outgoing gateway hooks (RestAPI, HTTP and gateway-send rewrites, #43), the open channel from the chat pane, plugin chat-bar buttons (#43), the Cinder settings pages, themes, text icons (#45), plugin items in the right-click menus (#192; all eight clicked on 2.0.101989), toasts (#248), hover on plugin buttons (#262), double-clicks on a message (edit, reply) and elements under a message (#271), Backspace+click to delete (#405), copying and web links through Phoenix's own functions, notifications and file dialogs through the desktop's (not checked live yet). Not yet: plugin keybinds, message decorations and other rendering hooks, composer hooks (slash commands) |
 | Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits, and a runtime that builds for ARM64 ([docs/building.md](docs/building.md)). Not yet: its hooks into Discord, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
@@ -256,7 +256,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Official Discord left untouched | ✅ | Cinder patches a copy (Windows, macOS) or uses `LD_PRELOAD` (Linux) |
 | Windows installer | ✅ | `CinderInstaller.exe`: per user, no admin, Install / Repair / Update / Uninstall, keeps settings unless asked |
 | Windows launcher | ✅ | Rebuilds the patched copy when stale; offers stock Phoenix if patching fails |
-| Windows update watcher | ✅ | Started at sign-in (`--watch`), patches each Discord update as it installs |
+| Windows update watcher | ✅ | Runs while Discord is open (`--watch`), patches each Discord update as it installs |
 | macOS installer | ✅ | `CinderInstaller.dmg` (not notarized); "Open Cinder when Discord opens" takes over Dock, links and login item ([docs/mac-install.md](docs/mac-install.md)) |
 | macOS: stock and Cinder at once | ➖ | Should work (separate data folders), not tested yet |
 | Linux install | ✅ | `install-linux.sh` plus the `cinder` launcher (`--status`, `--doctor`, `--links`, `--rescan`, `--update`, `--uninstall`) |
@@ -270,7 +270,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Cinder pages in Discord's settings | ✅ | "Cinder" row in User Settings (or Ctrl+Shift+F10): Cinder, Plugins, Themes |
 | Plugin settings | ✅ | Per-plugin settings modals from `definePluginSettings` |
 | Backup and Restore | ✅ | Export to a file; import a Cinder or a Vencord settings backup, which shows its changes first |
-| Settings footer | ✅ | "Cinder X.Y.Z (commit)" under Discord's build line, like Vencord's row |
+| Settings footer | ✅ | "Cinder X.Y.Z (commit)" and "Phoenix X.Y.Z" under Discord's build line, like Vencord's row |
 | Themes page on macOS | ⌛ | Needs another settings page source on macOS (only Cinder and Plugins are borrowed) |
 | Cloud settings sync | ➖ | Vencord's SettingsSync; nothing in Cinder yet |
 
@@ -332,10 +332,10 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Commit title checks | ✅ | `tools/commit-title.mjs`, a `commit-msg` hook, and review of PR titles |
 | Following Discord updates | ✅ | Each start (or the Windows watcher) repatches a new Phoenix build; Linux rescans it |
 | Updating Cinder on Windows | ✅ | Checks every 6 hours and asks before it installs; can also do it by itself or stay off. Goes back to the last version if the new one can't patch Discord |
-| Updating Cinder on Linux | ✅ | `cinder --update`; tells you about a new release when you open Discord. An install from a git checkout pulls and reinstalls |
+| Updating Cinder on Linux | ✅ | By itself: downloads a new release in the background and puts it in the next time Discord starts, and renews the Discord it downloaded the same way. `cinder --updates notify` makes it ask first. Also the Updater page and `cinder --update`. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
-| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. Windows only so far |
-| Public release | ➖ | None yet, so there is nothing to update to. Until then, build from source ([docs/development.md](docs/development.md)) |
+| Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
+| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
 

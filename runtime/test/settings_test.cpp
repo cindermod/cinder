@@ -7,6 +7,9 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #endif
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -77,12 +80,43 @@ template <class F> static bool soon(F done, int ms = 5000) {
     for (; ms > 0 && !done(); ms -= 10) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     return done();
 }
+// Another program may have a file open for a moment (a virus scanner), and then Windows doesn't delete it.
+static void remove_file(const std::filesystem::path& p) {
+    std::error_code ec;
+    std::string why;
+    int tries = 0;
+    for (; std::filesystem::remove(p, ec), ec && tries < 100; tries++) {
+        why = ec.message();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (tries) printf("%s: %s after %d more tries: %s\n", p.filename().string().c_str(), ec ? "not deleted" : "deleted", tries, why.c_str());
+    CHECK(!ec);
+}
 // Windows lets only some accounts make symbolic links.
 static bool link_to(const std::filesystem::path& target, const std::filesystem::path& link) {
     std::error_code ec;
     std::filesystem::create_symlink(target, link, ec);
     if (ec) printf("SKIP symbolic links: %s\n", ec.message().c_str());
     return !ec;
+}
+// Every file that settings.cpp writes goes through fsync, so on Linux what a thread writes is counted there.
+static thread_local int g_syncs = 0;
+#ifdef __linux__
+static std::atomic<int> g_sync_ms{0};      // a slow disk
+extern "C" int fsync(int fd) {
+    static const auto real = (int (*)(int))dlsym(RTLD_NEXT, "fsync");
+    g_syncs++;
+    std::this_thread::sleep_for(std::chrono::milliseconds(g_sync_ms));
+    return real(fd);
+}
+#endif
+// A start writes nothing itself: it can be Phoenix's main thread, before its main(). What it left to the writer thread is
+// done when this returns.
+static void start(const std::filesystem::path& path) {
+    const int before = g_syncs;
+    cinder_settings_init(path);
+    CHECK(g_syncs == before);
+    cinder_settings_flush();
 }
 static int copies(const std::filesystem::path& dir) {
     int n = 0;
@@ -99,7 +133,9 @@ static double ms_since(std::chrono::steady_clock::time_point t) {
 static void recovery(const std::filesystem::path& path, const std::string& which) {
     namespace fs = std::filesystem;
     const std::string truncated = "{\r\n  \"plugins\": {\"Test\": {\"name\": \"unfinished";
-    const std::string damaged = which == "again" ? R"({"plugins":null})" : truncated;
+    // ("deep": correct JSON, but reading it would use up a thread's stack)
+    const std::string damaged = which == "again" ? R"({"plugins":null})" : which != "deep" ? truncated :
+        R"({"plugins":{"Test":{"name":)" + std::string(200000, '[') + std::string(200000, ']') + "}}}";
     std::ofstream(path, std::ios::binary) << damaged;
     const auto dir = path.parent_path();
     if (which == "blocked") {
@@ -109,7 +145,7 @@ static void recovery(const std::filesystem::path& path, const std::string& which
             return;
         }
     }
-    cinder_settings_init(path);
+    start(path);
     CHECK(cinder_setting("Test", "name") == "image");
     const auto warning = cinder_settings_warning();
     CHECK(!warning.empty());
@@ -147,12 +183,16 @@ static void recovery(const std::filesystem::path& path, const std::string& which
     }
     CHECK(found);
     if (which == "again") CHECK(previous);
+    if (which == "deep") {      // half a character, from a plugin or an old file: written, not thrown at
+        CHECK(cinder_setting_set_string("Test", "name", "a\xF0\x9F b") && cinder_settings_flush());
+        CHECK(file_json(path)["plugins"]["Test"]["name"] == "a\xEF\xBF\xBD b");
+    }
 }
 
 static void backups(const std::filesystem::path& path) {
     using nlohmann::json;
     namespace fs = std::filesystem;
-    cinder_settings_init(path);
+    start(path);
     CHECK(cinder_settings_warning().empty());
     CHECK(cinder_setting_set_string("Test", "name", "saved"));
     CHECK(cinder_setting_set("Other", "items", json::array({1, "two", false})));
@@ -169,10 +209,10 @@ static void backups(const std::filesystem::path& path) {
     const auto alias = path.parent_path() / "alias.json";
     fs::create_hard_link(path, alias);
     CHECK(!cinder_settings_export_to(alias));
-    fs::remove(alias);
+    remove_file(alias);
     if (link_to(path.filename(), alias)) {
         CHECK(!cinder_settings_export_to(alias));
-        fs::remove(alias);
+        remove_file(alias);
     }
     CHECK(file_json(path) == backup["settings"]);
     CHECK(cinder_setting_set_string("Test", "name", "later"));
@@ -218,14 +258,14 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     const std::string original = R"({"plugins":{"Test":{"name":"custom"}},"future":42})";
     if (which == "collision") {
         std::ofstream(path) << original;
-        cinder_settings_init(path);
+        start(path);
         auto tmp = path.parent_path() / "settings.json.tmp";
         fs::create_directory(tmp);
         CHECK(cinder_setting_set_string("Test", "name", "editing"));
         CHECK(!cinder_settings_flush());
         const std::string outside = R"({"plugins":{"Test":true,"Other":{"n":9}}})";
         std::ofstream(path) << outside;
-        fs::remove(tmp);
+        remove_file(tmp);
         CHECK(!cinder_settings_flush());
         CHECK(!cinder_settings_warning().empty());
         CHECK(cinder_setting("Other", "n") == 9);
@@ -240,14 +280,14 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     if (which == "stays") {
         // Broken while a change waits for the disk. An editor's own half would be complete soon; this one never is.
         std::ofstream(path) << original;
-        cinder_settings_init(path);
+        start(path);
         auto tmp = path.parent_path() / "settings.json.tmp";
         fs::create_directory(tmp);
         CHECK(cinder_setting_set_string("Test", "name", "editing"));
         CHECK(!cinder_settings_flush());
         const std::string cut = R"({"plugins":{"Test":)";
         std::ofstream(path) << cut;
-        fs::remove(tmp);
+        remove_file(tmp);
         CHECK(!cinder_settings_flush());
         CHECK(file_bytes(path) == cut && copies(path.parent_path()) == 0);
         cinder_setting_set_bool("Later", "on", true);           // kept, like every change while saving is paused
@@ -264,7 +304,7 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
         if (which == "missing") input.erase("plugins");
         else input["plugins"]["New"] = true;
         std::ofstream(path) << input;
-        cinder_settings_init(path);
+        start(path);
         CHECK(cinder_settings_warning().empty());
         if (which == "mixed") {
             CHECK(cinder_setting("Test", "name") == "custom");
@@ -285,7 +325,7 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     std::ofstream(target) << original;
     if (which == "hardlink") fs::create_hard_link(target, path);
     else if (!link_to(target.filename(), path)) return;
-    cinder_settings_init(path);
+    start(path);
     CHECK(cinder_setting("Test", "name") == "custom");
     CHECK(cinder_settings_warning().find("only reads") != std::string::npos);
     CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
@@ -297,25 +337,59 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     CHECK(file_bytes(target) == original);
     if (which == "linked") {
         CHECK(fs::is_symlink(path));
-        fs::remove(path);
+        remove_file(path);
         CHECK(link_to("missing.json", path));
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
         CHECK(!cinder_settings_flush());
         CHECK(fs::is_symlink(path));
         CHECK(!fs::exists(path));
         std::ofstream(path.parent_path() / "missing.json") << R"({"plugins":{"Test":{"name":"next"}}})";
-        cinder_settings_init(path);
+        start(path);
         CHECK(cinder_setting("Test", "name") == "next");
     }
-    fs::remove(path);
+    remove_file(path);
     std::ofstream(path) << original;
-    cinder_settings_init(path);
+    start(path);
     CHECK(cinder_settings_warning().empty());
     CHECK(cinder_settings_flush());
     CHECK(cinder_setting("Cinder", "welcomeSeen").is_null());
     CHECK(file_bytes(path) == original);
     CHECK(file_bytes(target) == original);
 }
+
+#ifdef __linux__
+// A first start, and one with a damaged file, on a slow disk: neither waits for it. "at exit": Discord ends at once, and
+// settings_test.sh looks at what is left.
+static void starts(const std::filesystem::path& path, const std::string& mode) {
+    const std::string broken = R"({"plugins":{"Test":)";
+    const bool damaged = mode.starts_with("damaged");
+    if (damaged) std::ofstream(path) << broken;
+    g_sync_ms = 1000;
+    const auto t0 = std::chrono::steady_clock::now();
+    cinder_settings_init(path);
+    CHECK(cinder_setting("Test", "name") == "image" && cinder_settings_generation() > 0);
+    if (mode.ends_with("at exit")) return;
+    if (mode == "damaged changed") CHECK(cinder_setting_set_bool("Cinder", "welcomeSeen", true));   // before the copy is there
+    CHECK(ms_since(t0) < 800 && g_syncs == 0);
+    if (!damaged) {
+        CHECK(soon([&] { return std::filesystem::exists(path); }));
+        CHECK(file_json(path) == cinder_default_settings() && cinder_settings_warning().empty());
+        // Those are the settings now: if somebody breaks the file later, they stay.
+        g_sync_ms = 0;
+        CHECK(cinder_settings_flush());
+        std::ofstream(path) << broken;
+        CHECK(soon([] { return cinder_settings_warning().starts_with("Keeping your current settings."); }));
+    } else if (mode == "damaged") {
+        CHECK(soon([] { return !cinder_settings_warning().empty(); }) && copies(path.parent_path()) == 1);
+        CHECK(file_bytes(path) == broken);          // it stays as it is while nothing is changed
+    } else {
+        CHECK(soon([&] { return file_json(path).is_object(); }) && copies(path.parent_path()) == 1);
+        const auto now = file_json(path);
+        CHECK(now["plugins"]["Cinder"]["welcomeSeen"] == true && now["plugins"]["Test"]["name"] == "image" && now.contains("_cinderRecoveryId"));
+    }
+    CHECK(g_syncs == 0);
+}
+#endif
 
 // These modes run in separate processes, sharing only this fixture directory.
 static void snapshot(const std::filesystem::path& path, const std::string& mode) {
@@ -334,7 +408,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         limit.rlim_cur = 8;
         std::signal(SIGXFSZ, SIG_IGN);
         if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
-        cinder_settings_init(path);
+        start(path);
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
         CHECK(!cinder_settings_flush());
         CHECK(cinder_settings_warning().find("free space") != std::string::npos);
@@ -350,7 +424,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         auto tmp = good;
         tmp += ".tmp";
         if (!link_to(other.filename(), tmp)) return;
-        cinder_settings_init(path);
+        start(path);
         CHECK(soon([] { return logged("last good backup") == 1; }));
         CHECK(fs::is_symlink(tmp));
         CHECK(file_bytes(other) == "unrelated");
@@ -368,7 +442,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         auto left = good;       // Discord was closed while an earlier start wrote it
         left += ".tmp";
         std::ofstream(left) << "{";
-        cinder_settings_init(path);
+        start(path);
         CHECK(cinder_settings_warning().empty());
         CHECK(soon([&] { return fs::exists(good) && !fs::exists(left); }));
         auto backup = file_json(good);
@@ -385,7 +459,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         std::ofstream(other) << "unrelated";
         std::ofstream(path) << saved;
         if (!link_to(other.filename(), good)) return;
-        cinder_settings_init(path);
+        start(path);
         CHECK(soon([] { return logged("last good backup") == 1; }));
         CHECK(fs::is_symlink(good));
         CHECK(file_bytes(other) == "unrelated");
@@ -401,7 +475,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         for (const auto& copy : found) fs::remove(copy, ec);
         CHECK(file_json(good)["settings"] == saved);
         const auto before = fs::last_write_time(good, ec);
-        cinder_settings_init(path);
+        start(path);
         CHECK(cinder_settings_warning().empty());
         // (by its time: on Windows the file can't be replaced while this test has it open to read it)
         CHECK(soon([&] { const auto now = fs::last_write_time(good, ec); return !ec && now != before; }));
@@ -425,7 +499,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         }
 #endif
         std::ofstream(path) << broken;
-        cinder_settings_init(path);
+        start(path);
         const auto warning = cinder_settings_warning();
         for (const char* name : theirs) CHECK(warning.find(std::string("damaged-") + name + ".") == std::string::npos);
         CHECK(copies(path.parent_path()) == named);
@@ -434,7 +508,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         return;
     }
     if (mode == "named again") {    // and the next start still knows the one it made
-        cinder_settings_init(path);
+        start(path);
         CHECK(cinder_settings_warning().find("settings.json.damaged-") != std::string::npos);
         CHECK(cinder_setting_bool("Cinder", "welcomeSeen", false));
         CHECK(copies(path.parent_path()) == named);
@@ -443,7 +517,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
     if (mode == "gone" || mode == "gone again") {   // settings.json was deleted: the backup outlives this start and the next
         if (mode == "gone") CHECK(fs::remove(path));
         const auto backup = file_bytes(good);
-        cinder_settings_init(path);
+        start(path);
         const auto warning = cinder_settings_warning();
         CHECK(warning.find("settings.json was gone") != std::string::npos);
         CHECK(warning.find("settings.json.damaged-") != std::string::npos && warning.find("Import") != std::string::npos);
@@ -496,13 +570,13 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         if (setrlimit(RLIMIT_FSIZE, &limit) != 0) { CHECK(false); return; }
 #endif
         { std::ofstream small(file.parent_path() / "small"); CHECK((bool)(small << "fits" << std::flush)); }
-        cinder_settings_init(file);
+        start(file);
         for (int look = 0; look < 3; ++look) {
             CHECK(cinder_settings_warning().find("settings.json is gone") != std::string::npos);
             CHECK(cinder_setting("Test", "name") == "image");
             CHECK(!fs::exists(file) && copies(file.parent_path()) == 0 && file_bytes(last) == backup);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
-            cinder_settings_generation();
+            cinder_settings_generation();       // (the file is looked at once a second, on the writer's thread)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         }
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
         CHECK(!fs::exists(file) && file_bytes(last) == backup);
@@ -532,13 +606,13 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
         std::ifstream probe(good);
         if (probe.is_open()) { let_go(); printf("SKIP root reads every file\n"); return; }
 #endif
-        cinder_settings_init(path);
+        start(path);
         for (int look = 0; look < 3; ++look) {
             CHECK(cinder_settings_warning().find("can't be read right now") != std::string::npos);
             CHECK(cinder_setting("Test", "name") == "image");
             CHECK(!fs::exists(path) && copies(path.parent_path()) == 0);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1100));       // (the file is looked at once a second)
-            cinder_settings_generation();
+            cinder_settings_generation();       // (the file is looked at once a second, on the writer's thread)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1100));
         }
         CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true) && !cinder_settings_flush());
         CHECK(!fs::exists(path));
@@ -567,13 +641,13 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
     }
     if (mode == "unsaved") {        // starts that save nothing: one copy is enough
         std::ofstream(path) << broken;
-        cinder_settings_init(path);
+        start(path);
         CHECK(copies(path.parent_path()) == 1 && !cinder_settings_warning().empty());
         CHECK(file_bytes(path) == broken);
         return;
     }
     if (mode == "broken") std::ofstream(path) << broken;
-    cinder_settings_init(path);
+    start(path);
     if (mode == "restored") {
         CHECK(cinder_settings_warning().empty());
         CHECK(cinder_setting("Test", "name") == "personal");
@@ -607,7 +681,7 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
     fs::create_directory(tmp);
     CHECK(!cinder_settings_import(backup));
     CHECK(cinder_settings_warning() == warning);
-    fs::remove(tmp);
+    remove_file(tmp);
     CHECK(cinder_settings_import(backup));
     CHECK(cinder_settings_warning().empty());
     CHECK(file_json(path) == saved);
@@ -662,7 +736,7 @@ static void odd(const std::filesystem::path& path) {
         cinder_setting_set(plugin, key, v);
         CHECK(cinder_setting_raw(plugin, key) == v);
     };
-    cinder_settings_init(path);
+    start(path);
 
     // before the plugins are known: as it is saved, and the reader's own default for "enabled"
     save("Late", "o", "text");
@@ -741,13 +815,16 @@ static void odd(const std::filesystem::path& path) {
     CHECK(file_json(path)["plugins"]["Switch"]["on"] == "false");   // the file keeps what it had
 }
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     namespace fs = std::filesystem;
     if (argc == 3) {
         const std::string steps[] = {"restart", "backups", "mixed", "missing", "linked", "hardlink", "collision", "stays", "snapshot", "broken",
-                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "odd",
+                                     "notice", "restored", "unsafe", "guard", "unsaved", "gone", "gone again", "no room", "no room again", "held", "held flush", "held import", "dismissed", "named", "named again", "truncated", "again", "deep", "odd",
 #ifndef _WIN32
                                      "short", "blocked",   // (a full disk and a read-only folder can't be made up on Windows)
+#endif
+#ifdef __linux__
+                                     "first", "first at exit", "damaged", "damaged changed", "damaged at exit",
 #endif
         };
         if (std::find(std::begin(steps), std::end(steps), argv[2]) == std::end(steps)) {
@@ -760,7 +837,7 @@ int main(int argc, char** argv) {
         }
         const fs::path dir = argv[1], path = dir / "settings.json";
         if (std::string(argv[2]) == "restart") {
-            cinder_settings_init(path);
+            start(path);
             CHECK(cinder_setting("Test", "name") == "saved");
             CHECK(cinder_setting("Other", "items") == nlohmann::json::array({1, "two", false}));
             CHECK(cinder_setting("Extra", "enabled").is_null());
@@ -775,7 +852,10 @@ int main(int argc, char** argv) {
                  mode == "guard" || mode == "short" || mode == "unsaved" || mode == "dismissed" ||
                  mode == "gone" || mode == "gone again" || mode == "no room" || mode == "no room again" || mode == "held" || mode == "held flush" || mode == "held import" ||
                  mode == "named" || mode == "named again") snapshot(path, mode);
-        else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "blocked") recovery(path, mode);
+        else if (std::string mode = argv[2]; mode == "truncated" || mode == "again" || mode == "deep" || mode == "blocked") recovery(path, mode);
+#ifdef __linux__
+        else if (std::string mode = argv[2]; mode.starts_with("first") || mode.starts_with("damaged")) starts(path, mode);
+#endif
         else { fprintf(stderr, "%s is in the list of steps, but has no test\n", argv[2]); return 2; }
         printf("%s: %d checks, %d failed\n", argv[2], g_checks, g_failed);
         return g_failed ? 1 : 0;
@@ -783,8 +863,8 @@ int main(int argc, char** argv) {
     const fs::path dir = own_folder(argc > 1 ? argv[1] : nullptr);
     const fs::path path = dir / "settings.json";
 
-    // first run: the defaults are written
-    cinder_settings_init(path);
+    // first run: the defaults are written, by the writer thread
+    start(path);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "image");
 
     // set: the cache changes at once, the file after a flush
@@ -814,7 +894,7 @@ int main(int argc, char** argv) {
     printf("100 sets: %.2f ms in all, slowest %.3f ms; flush after them %.1f ms\n", total, worst, flush);
     CHECK(worst < 5.0);
 
-    // an outside edit of the file is kept by the next set (which re-reads the file first)
+    // an outside edit of the file is kept by the next set (whose write reads the file first)
     std::this_thread::sleep_for(std::chrono::milliseconds(20));   // a later mtime
     {
         nlohmann::json j = file_json(path);
@@ -822,8 +902,8 @@ int main(int argc, char** argv) {
         std::ofstream(path) << j.dump(2);
     }
     CHECK(cinder_setting_set_bool("Test", "enabled", false));
-    CHECK(cinder_setting("Other", "x") == 1);
     CHECK(cinder_settings_flush());
+    CHECK(cinder_setting("Other", "x") == 1);
     CHECK(file_json(path)["plugins"]["Other"]["x"] == 1);
     CHECK(file_json(path)["plugins"]["Test"]["enabled"] == false);
 
@@ -835,6 +915,8 @@ int main(int argc, char** argv) {
         std::ofstream(path) << j.dump(2);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    // (that read only asks: the settings' own thread looks at the file)
+    for (int i = 0; i < 500 && cinder_setting("Other", "x") != 3; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(cinder_setting("Other", "x") == 3);
 
     // threads: setters and readers at once; the file ends with every setter's last value
@@ -856,8 +938,8 @@ int main(int argc, char** argv) {
     CHECK(j["plugins"]["Test"]["name"] == typed);
 
     // a failed write is reported (by the next set and by flush), and the value stays in the cache
-    fs::remove(path);
-    fs::remove(dir);   // only an empty fixture directory
+    remove_file(path);
+    remove_file(dir);   // only an empty fixture directory
     CHECK(cinder_setting_set_string("Test", "name", "lost"));   // the last write was fine
     CHECK(!cinder_settings_flush());
     CHECK(!cinder_setting_set_string("Test", "name", "lost2"));
@@ -896,12 +978,12 @@ int main(int argc, char** argv) {
         std::ofstream(path) << j.dump(2);
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // the cache re-checks the file once a second
-    CHECK(cinder_setting("Outside", "y") == 2);            // the outside edit is read in ...
+    CHECK(soon([] { return cinder_setting("Outside", "y") == 2; }));   // the outside edit is read in ...
     CHECK(cinder_setting("Test", "name") == "pending");    // ... under the change not written yet
     while (ms_since(failing) < 6500) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
 #ifdef _WIN32
-    fs::remove(dir / "settings.json.tmp");
+    remove_file(dir / "settings.json.tmp");
 #else
     fs::permissions(dir, fs::perms::owner_all);
 #endif
@@ -931,4 +1013,16 @@ int main(int argc, char** argv) {
     CHECK(!ec);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
+}
+
+// Says what ended it: an exception that nobody catches ends the program on Windows without a word, and what was printed
+// before it but not written yet is lost.
+int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    try {
+        return run(argc, argv);
+    } catch (const std::exception& e) {
+        printf("FAIL %s: ended by an exception after %d checks, %d failed: %s\n", argc > 2 ? argv[2] : "settings_test", g_checks, g_failed, e.what());
+    }
+    return 1;
 }

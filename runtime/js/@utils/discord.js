@@ -33,7 +33,7 @@ export const insertTextIntoChatInputBox = text => {
     if (globalThis.__native.appendDraftText?.(String(text))) return;
     copyThenToast(text, "Copied to clipboard (paste it into the message box)");
 };
-export const fetchUserProfile = async () => undefined;
+export { fetchUserProfile } from "cinder/userLook";
 // Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no,
 // but not once onConfirm runs: what it does can't be called back, so the answer is how it ends.
 // Where Cinder can't open a window (macOS for now) the answer is no as well: what a plugin asks
@@ -70,7 +70,7 @@ export function openImageModal(item) {
     const k = Math.min(1, 800 / w0, 560 / h0);
     const width = Math.max(1, Math.round(w0 * k)), height = Math.max(1, Math.round(h0 * k));
     const h = globalThis.__cinder.h;
-    return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6 } },
+    return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6, maxHeight: undefined, overflowY: undefined } },
         h("img", { src: url, alt: "", style: { width, height, borderRadius: 4 } }),
         h("span", { style: { color: "#ffffff", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
     ));

@@ -17,10 +17,10 @@ import re
 import sys
 
 # The first line of a start.
-START = {"win": "start: Cinder ", "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
-# Lines that a start of any build on Windows has once. Builds that write no "start: Cinder " can't be checked: they don't
+START = {"win": "start: Cinder ", "linux": "start: Cinder ", "osx": "cinder: crash reports "}
+# Lines that a start of any build has once. Builds that write no "start: Cinder " can't be checked: they don't
 # always say which hooks of a group didn't go in.
-ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: ")}
+ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: "), "linux": ("vpcore loaded: ",)}
 BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in these groups, each with a line that says which didn't go in
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "gateway", "emojimenu", "voicerows" and "wake" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "wake" and "parts" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -57,9 +57,9 @@ LINES = {
         "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
-        "gateway": (hooks("gateway_on_message", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b"),
-                    ("hook gateway_utf8: not in symbol map", "GOT slot does not hold from_utf8", "injection off", "outgoing rewrites off",
-                     "no instant delivery", "instant delivery off")),
+        "gateway": (hooks("gateway_utf8", "gateway_on_message", "gateway_ws_next", "ws_buffer_frame_a", "ws_buffer_frame_b")
+                    + ("hooks: Discord's session is hooked before ",),
+                    ("READY MISSED", "READY PARTIAL", "outgoing rewrites off", "injection off", "no instant delivery", "instant delivery off")),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),
@@ -70,6 +70,8 @@ LINES = {
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "requests": REQUESTS,
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
+        # what core/features.h says of every part, also of those that no line above is about
+        "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -88,7 +90,8 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
-         "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle"}
+         "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle",
+         "parts": "Everything else that plugins use"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {

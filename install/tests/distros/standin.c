@@ -17,7 +17,7 @@ static int in_file(const char *path, const char *text) {
 
 int main(int argc, char **argv) {
     char path[1024], loaded[64];
-    const char *home = getenv("HOME");
+    const char *home = getenv("HOME"), *data = getenv("CINDER_DATA_DIR");   /* (the launcher sets the second) */
     int with = in_file("/proc/self/maps", "/libcinder.so"), started = 0;
     if (!home) return 2;
     snprintf(loaded, sizeof loaded, "loaded: pid=%ld ", (long)getpid());
@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
         /* (the log has another name in older releases) */
         static const char *names[] = {"cindercore.log", "vpcore.log"};
         for (int n = 0; n < 2; n++) {
-            snprintf(path, sizeof path, "%s/.local/share/cinder/%s", home, names[n]);
+            snprintf(path, sizeof path, "%s/%s", data ? data : "", names[n]);
             started |= in_file(path, loaded);
         }
         usleep(100000);

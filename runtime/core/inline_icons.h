@@ -11,8 +11,10 @@ bool inline_icons_available();
 std::string inline_icon_marker(const std::string& path, const std::string& svg, uint32_t rgba, float size);
 // The same with the text of the Tooltip around the icon (Windows: shown while the icon is hovered,
 // ui/tooltip.cpp); "" is inline_icon_marker. Not on macOS (platform/mac/decor_mac.cpp).
+// theme: the CSS variable the colour comes from, without "--" ("": none). Then the icon has the theme's colour and follows
+// it, in texts that are drawn already too; rgba is for when the theme has none of that name or can't be read.
 std::string inline_icon_marker_tip(const std::string& path, const std::string& svg, uint32_t rgba, float size,
-                                   const std::string& tip);
+                                   const std::string& tip, const std::string& theme = std::string());
 // The marker text for an image (Vencord's <img>): fetched from `url` (Discord CDN over HTTPS, no redirects), drawn
 // w x h px from the marker's top-left with rounded corners. "" if images can't be drawn.
 // in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the
@@ -20,11 +22,15 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text = false);
 // Whether that image is there to be drawn: false while it loads, and when it can't be loaded.
 bool inline_image_ready(const std::string& url, float w, float h, float radius);
+// The same, and nothing can be seen through it when it is drawn round.
+bool inline_image_solid(const std::string& url, float w, float h, float radius);
 // Text as a screen reader should say it: no icon and image markers, an icon's tooltip in the icon's place. Never longer
 // than before. True when something changed.
 bool inline_icons_spoken(std::string& text);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
+// Whether pictures (avatars, previews) are drawn; without them their place stays blank.
+bool inline_pictures_on();
 #ifdef __linux__
 // Whether the paint_line hook recolours text (render_line_runs), message bodies included.
 bool inline_line_colours();

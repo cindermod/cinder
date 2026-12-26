@@ -37,6 +37,10 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     return n == "text-default" ? 0xd3d4daff : n == "text-muted" ? 0x7f828eff : n == "text-link" ? 0x2ba2f0ff : fallback;
 }
 std::string themes_header_color(uint32_t) { return {}; }
+static uint32_t g_theme_red = 0;            // --status-danger of the theme on screen, 0: it can't be read
+static void (*g_theme_changed)() = nullptr;
+bool themes_colour(const std::string& name, uint32_t* rgba) { *rgba = g_theme_red; return g_theme_red && name == "status-danger"; }
+void themes_on_colours(void (*fn)()) { g_theme_changed = fn; }
 void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }   // no allocator: no typing text is split here
@@ -104,6 +108,18 @@ int main() {
         check(!draw(t, plain), "nor with the red overlay: its row is red instead");
         check(draw(marked("hello", Edited), plain) != nullptr, "an old version is dimmed all the same");
         g_overlay = false;
+    }
+    {   // the red is the theme's
+        std::string t = marked("hello", Deleted);
+        g_theme_red = 0xff0000ff;
+        g_theme_changed();
+        const uint8_t* r = draw(t, plain);
+        const float* c = r ? color(r, 0) : nullptr;
+        check(c && c[0] == 0 && c[1] == 1 && c[2] == 0.5f && c[3] == 1, "a theme's own red, from the next line on");
+        g_theme_red = 0;   // can't be read any more: it stays
+        g_theme_changed();
+        check((r = draw(t, plain)) && color(r, 0)[1] == 1, "and it stays when the theme can't be read");
+        g_red = Red{};
     }
     {   // an old version in the text: dimmed once, however often it is painted
         std::string t = marked("hello", Edited);

@@ -35,7 +35,7 @@ export interface RelationshipRemove {
     type: "RELATIONSHIP_REMOVE";
     relationship: {
         id: string;
-        nickname: string;
+        nickname?: string;
         type: number;
     };
 }

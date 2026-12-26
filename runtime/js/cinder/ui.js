@@ -37,8 +37,18 @@ function box(v) {
     return [t, r, b, l];
 }
 
+// Every element of every slot comes through here again once a second, so what doesn't depend on it is made once.
+const SIDES = [["padding", "p"], ["margin", "m"]].map(([all, short]) => ({ all, short, sides: ["Top", "Right", "Bottom", "Left"].map(side => all + side) }));
+const MARGIN_CLASS = /\bvc-margin-(top|right|bottom|left)-(\d+)\b/g;
+const JUSTIFY = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
+const ALIGN = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
+
 function styleOf(type, p) {
-    const s = p.style ?? {};
+    const s = p.style;
+    if (!s && !p.className) return BOLD.has(type) ? { weight: 700 } : {};
+    return readStyle(type, p, s ?? {});
+}
+function readStyle(type, p, s) {
     const st = {};
     const color = C.parseColor?.(s.color);
     if (color) st.color = color;
@@ -48,17 +58,17 @@ function styleOf(type, p) {
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
     if (weight) st.weight = weight;
-    for (const [k, short] of [["padding", "p"], ["margin", "m"]]) {
-        const b = box(s[k]) ?? [0, 0, 0, 0];
-        let any = s[k] != null;
-        for (const [i, side] of ["Top", "Right", "Bottom", "Left"].entries()) {
-            const v = px(s[k + side]);
-            if (v !== undefined) { b[i] = v; any = true; }
+    for (let e = 0; e < 2; e++) {
+        const { all, short, sides } = SIDES[e];
+        let b = s[all] == null ? undefined : box(s[all]) ?? [0, 0, 0, 0];
+        for (let i = 0; i < 4; i++) {
+            const v = s[sides[i]] == null ? undefined : px(s[sides[i]]);
+            if (v !== undefined) (b ??= [0, 0, 0, 0])[i] = v;
         }
-        if (any) st[short] = b;
+        if (b) st[short] = b;
     }
     // Vencord's Margins classes (@components/margins)
-    for (const m of String(p.className ?? "").matchAll(/\bvc-margin-(top|right|bottom|left)-(\d+)\b/g)) {
+    if (p.className) for (const m of String(p.className).matchAll(MARGIN_CLASS)) {
         st.m ??= [0, 0, 0, 0];
         st.m[["top", "right", "bottom", "left"].indexOf(m[1])] = +m[2];
     }
@@ -67,6 +77,7 @@ function styleOf(type, p) {
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    else if (s.maxHeight === "100vh") st.fit = 1;   // a window: no higher than Discord's leaves room for
     // position: absolute|relative with top/right/bottom/left in px (others stay auto)
     if (s.position === "absolute" || s.position === "relative") {
         st.pos = s.position === "absolute" ? 1 : 0;
@@ -77,10 +88,8 @@ function styleOf(type, p) {
     if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
     else if (ov === "hidden" || ov === "clip") st.clip = 1;
     if (s.textAlign === "center") st.center = 1;
-    const J = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
-    const A = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
-    if (J[s.justifyContent] !== undefined) st.justify = J[s.justifyContent];
-    if (A[s.alignItems] !== undefined) st.align = A[s.alignItems];
+    if (JUSTIFY[s.justifyContent] !== undefined) st.justify = JUSTIFY[s.justifyContent];
+    if (ALIGN[s.alignItems] !== undefined) st.align = ALIGN[s.alignItems];
     const r = px(s.borderRadius);
     if (r) st.radius = r;
     const gap = px(s.gap);
@@ -150,10 +159,11 @@ function watchLeave() {
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
 // scrolling boxes. Phoenix keeps ids of up to 23 bytes inline.
-function scrollId() {
+const scrollId = () => shortId("cs", scrollSeq++);
+function shortId(kind, seq) {
     let h = 0x811c9dc5;
     for (let i = 0; i < inputPrefix.length; i++) h = Math.imul(h ^ inputPrefix.charCodeAt(i), 0x01000193);
-    return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
+    return kind + (h >>> 0).toString(36) + "-" + seq;
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
@@ -164,6 +174,7 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
 // the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks) {
+    if (!p.onClick && !p.onContextMenu && !p.onMouseEnter && !p.onMouseLeave) return null;
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
@@ -228,6 +239,7 @@ function convert(node, out, clicks) {
     }
     const type = String(node.type ?? "");
     if (type === "img") { convertImg(p, out, clicks); return; }
+    if (type === "cinder-look") { convertLook(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
@@ -242,6 +254,7 @@ function convert(node, out, clicks) {
     let kids = [];
     convert(p.children, kids, clicks);
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
+    if (st.fit) giveWay(kids);
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
     if (hd?.bg) st.bg = hd.bg;
@@ -267,9 +280,33 @@ function convert(node, out, clicks) {
     const textBlock = !INLINE.has(type) && (!s.display || s.display === "block") && kids.length === 1 && kids[0][PLAIN] &&
         st.w === undefined && st.h === undefined && st.align === undefined && st.justify === undefined && !st.center &&
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
+    // Inline children as wide as the box (inline-block, width 100%: ServerListIndicators' two counts) each take a line.
+    const ownLines = kids.length > 1 && kids.some(k => k.st?.fullWidth);
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
-        : inlineKids && !textBlock ? "row" : "col";
+        : inlineKids && !textBlock && !ownLines ? "row" : "col";
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, ...spoken(type, p, hd?.ptr), c: kids, inline: INLINE.has(type) ? 1 : undefined });
+}
+
+// What gives way in a plugin's window that Discord's window is too low for (ModalRoot): its scrolling boxes (ModalContent),
+// and each column around one (a <form> with ModalContent and ModalFooter). Phoenix lets a scrolling box shrink down to
+// nothing and others only to what is in them, so such a column scrolls too: it shrinks, the box in it gets less room, and
+// what still doesn't fit can be scrolled to. Rows stay as they are (they centre what is in them, so its top could not be
+// reached): then the window itself scrolls. Returns whether there is a scrolling box in kids.
+const LEAST = 36;   // px such a box keeps: a line of text in ModalContent
+function giveWay(kids) {
+    let found = false;
+    for (const k of kids) {
+        if (k.t !== "div" || k.st.pos === 1) continue;
+        if (!k.st.scroll) {
+            if (k.dir !== "col" || !giveWay(k.c)) continue;
+            k.st.scroll = 1;
+            k.st.sid = scrollId();
+            delete k.st.clip;
+        }
+        if (k.c.length) k.st.minh = Math.min(LEAST, k.st.h ?? LEAST, k.st.maxh ?? LEAST);
+        found = true;
+    }
+    return found;
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
@@ -288,7 +325,9 @@ function iconNode(node) {
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
-// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
+// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32. The picture is always painted in its
+// full size, so its box keeps that size too ("fixed"): Phoenix would shrink a box that only holds tiny text when a list or a
+// window has too little room, and what comes after it would lie on the picture.
 function convertImg(p, out, clicks) {
     const s = p.style ?? {};
     const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
@@ -299,12 +338,38 @@ function convertImg(p, out, clicks) {
     const src = typeof p.src === "string" ? p.src : "";
     const draws = C.host?.full();   // then the host gets the address instead of a marker
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
-    const st = { ...styleOf("img", p), w, h };
+    const st = { ...styleOf("img", p), w, h, fixed: 1 };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
     out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, ...spoken("img", p, hd?.ptr), c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
+}
+
+// <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
+// (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
+// Discord keeps which frame a moving picture is at under the id. So an id stands for exactly what is shown (a number that
+// is never used again, not a hash that two can share): somebody else in the same place, another avatar or another size
+// is another id, and each keeps its motion when a list grows or is sorted.
+const looks = new Map();   // slot and look -> its number; the ones used last
+const LOOKS_MOST = 4096;
+let lookNext = Date.now(), lookTimes = new Map();   // from the clock: not the numbers of before Cinder's code was loaded again
+function lookId(look) {
+    const key = inputPrefix + "\n" + JSON.stringify(look), number = looks.get(key) ?? (lookNext++).toString(36);
+    looks.delete(key);
+    looks.set(key, number);
+    if (looks.size > LOOKS_MOST) looks.delete(looks.keys().next().value);
+    const times = lookTimes.get(number) ?? 0;   // the same person twice
+    lookTimes.set(number, times + 1);
+    return `cl${number}-${times.toString(36)}`;
+}
+const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
+function convertLook(p, out, clicks) {
+    const st = styleOf("div", p), c = [];
+    convert(p.children, c, clicks);
+    if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
+    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
+    out.push({ ...look, t: "look", id: lookId(look), dir: "col", st, c });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
@@ -313,6 +378,7 @@ export function describe(tree, clicks = [], prefix = "") {
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
+    lookTimes = new Map();
     hoverSeq = 0;
     clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
@@ -375,6 +441,8 @@ export function removeSlotRenderer(slot, fn) {
     schedule();
 }
 
+// A plugin's window, and its components among its settings (Cinder shows those in a window).
+const IN_A_WINDOW = /^(modal|setting):/;
 const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 
 function renderSlot(name, s) {
@@ -387,6 +455,9 @@ function renderSlot(name, s) {
         }
         return describe(trees, clicks, prefix);
     });
+    // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
+    const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
+    if (text) d.st.color ??= text;
     const json = d ? JSON.stringify(d) : "";
     const now = new Set(clicks);
     for (const id of s.clicks) if (!now.has(id)) forgetClick(id);

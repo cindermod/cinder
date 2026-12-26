@@ -18,6 +18,7 @@ pub const GROUPS: &[(&str, &str)] = &[
     ("Navigation menus", "Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)"),
     ("Clipboard", "Clipboard: copying text the way Phoenix's own Copy items do (platform/linux/clipboard.cpp)"),
     ("Links", "Links: opening them the way Phoenix does (platform/linux/open.cpp)"),
+    ("Stopped panics", "Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)"),
 ];
 
 /// Each Linux symbol (cinder_symbols.declared("l")) in declaration order: (name, its group in
@@ -54,6 +55,8 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("settings_page_visible", 5, true),
     ("settings_category_header", 5, true),
     ("settings_page_dispatch", 5, true),
+    ("settings_page_has_view", 5, false),
+    ("settings_page_subnav", 5, false),
     ("ui_div", 6, false),
     ("ui_flex", 6, false),
     ("ui_flex_col", 6, false),
@@ -65,6 +68,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("ui_child_any", 6, false),
     ("ui_child_button", 6, false),
     ("ui_child_text_input", 6, false),
+    ("ui_child_switch", 6, false),
     ("ui_div_into_any", 6, false),
     ("ui_select_into_any", 6, false),
     ("ui_switch_new", 6, false),
@@ -112,6 +116,8 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("ui_site_settings_footer", 9, false),
     ("kv_store_set", 9, false),
     ("a11y_node_set", 9, false),
+    ("rail_render", 9, false),
+    ("rail_remeasure", 9, false),
     ("footer_copy_text", 9, false),
     ("footer_version_child_call", 9, false),
     ("footer_version_child", 9, false),
@@ -155,4 +161,5 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("clipboard_write", 13, false),
     ("clipboard_item_new", 13, false),
     ("open_url", 14, false),
+    ("rust_panic_cleanup", 15, false),
 ];

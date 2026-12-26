@@ -21,6 +21,8 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
 bool msglog_overlay() { return false; }
 void* grey_images_painting_all() { return nullptr; }   // no deleted message is drawn here
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
+bool themes_colour(const std::string&, uint32_t*) { return false; }
+void themes_on_colours(void (*)()) {}
 bool shiki_active() { return false; }
 bool shiki_code_color(const float*, float*) { return false; }
 static int g_themes_told = 0;
@@ -42,6 +44,8 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 #else   // instead of platform/linux/win32.cpp, which doesn't build on macOS: no text here faults
 CinderFaultGuard::CinderFaultGuard() : prev(nullptr) {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 void Sleep(DWORD) {}
 HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
 #endif

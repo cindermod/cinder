@@ -351,6 +351,7 @@ void draw(HDC dc, int W, int H) {
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
         if (p.unchecked) says += std::string(p.unchecked) + "\n";
         std::wstring name = widen(plugin_notes::short_name(p.name)), desc = widen(says + p.description), meta = L"by ";
+        if (!p.off && p.note) desc += L"\n" + widen(p.note);
         for (const char* t : p.security) desc += L"\n" + widen(t);
         if (cinder_setting_bool("Cinder", "privacyNotes", true))
             for (const char* t : p.privacy) desc += L"\n" + widen(t);

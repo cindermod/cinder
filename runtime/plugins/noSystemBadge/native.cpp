@@ -28,6 +28,7 @@
 // unread is state 1 only outside a call) and keep the flags, not the state: the update path loads a
 // new image only when the flags differ from the kept ones. So nothing keyed by the state sees the
 // 1 -> 0 change, and turning the plugin on or off shows at Phoenix's next change of those flags.
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/log.h"
 
@@ -155,6 +156,7 @@ void hook_tray() {
 
 void install() {
     hook_tray();
+    cinder_feature_says(true);   // the taskbar needs nothing of Discord's, and its hook may come later
     if (cinder_plugin_enabled(kPlugin, false)) run_taskbar(false, kHookWaitMs);   // else when turned on
 }
 
@@ -176,5 +178,5 @@ static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 
 #else
 // Linux and macOS: nothing yet (no taskbar overlay; the tray loader is a Windows symbol).
-static NativePatch reg{"NoSystemBadge", [] { vp_log("NoSystemBadge: Windows only for now, off on this platform"); }, true};
+static NativePatch reg{"NoSystemBadge", [] { cinder_feature_none(); vp_log("NoSystemBadge: Windows only for now, off on this platform"); }, true};
 #endif

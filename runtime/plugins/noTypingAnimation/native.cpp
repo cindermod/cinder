@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include "MinHook.h"
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/prehook.h"
 #include "core/settings.h"
@@ -65,6 +66,7 @@ void start() {
 #ifndef _WIN32
     // The patcher finds the dots on Windows only (typing_dots_* are "w" symbols), and Linux has no
     // pre-hook stub yet (platform/linux/os.cpp).
+    cinder_feature_none();
     vp_log("NoTypingAnimation: Windows only for now, off on this platform");
     return;
 #endif

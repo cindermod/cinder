@@ -622,6 +622,8 @@ def build(name, src_app, out, runtime, phash):
         # Ad-hoc signature, no --options runtime and no entitlements: the official restricted
         # entitlements (team id, keychain groups) cannot be kept without Discord's certificate,
         # and without the hardened runtime dyld honours DYLD_INSERT_LIBRARIES.
+        # macOS knows the copy by the hash of all this ("Always Allow" in the keychain's window, privacy permissions). So for the
+        # same Discord every Cinder must sign the same bytes in the same way: what changes with Cinder goes beside the app.
         r = run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app])
         if r.returncode != 0:
             return False, f"codesign failed: {(r.stderr or r.stdout).strip()[:300]}"

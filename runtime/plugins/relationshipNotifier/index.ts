@@ -28,6 +28,7 @@ export default definePlugin({
     description: "Notifies you when a friend, group chat, or server removes you.",
     tags: ["Friends", "Notifications"],
     authors: [Devs.nick],
+    uses: ["notice"],   // else a system notification
     privacy: [
         { text: "Keeps a list of your friends, servers and groups on this computer." },
     ],
@@ -47,8 +48,8 @@ export default definePlugin({
         GUILD_DELETE: onGuildDelete,
         CHANNEL_CREATE: syncGroups,
         CHANNEL_DELETE: onChannelDelete,
-        RELATIONSHIP_ADD: syncFriends,
-        RELATIONSHIP_UPDATE: syncFriends,
+        RELATIONSHIP_ADD: () => syncFriends(),
+        RELATIONSHIP_UPDATE: () => syncFriends(),
         RELATIONSHIP_REMOVE(e) {
             onRelationshipRemove(e);
             syncFriends();

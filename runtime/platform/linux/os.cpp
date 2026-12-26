@@ -2,6 +2,7 @@
 // Settings window), plus the desktop helpers in os.h.
 #include <windows.h>
 #include "platform/linux/os.h"
+#include "core/features.h"
 #include "core/fetch.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -11,9 +12,11 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <strings.h>
 #include <atomic>
 #include <chrono>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -185,6 +188,9 @@ bool cinder_key_pressed_within(int, unsigned) { return false; }
 // Plugin keybinds (core/links.cpp on Windows): not ported, so plugins get no onKeyDown here.
 void cinder_key_want(int, int, bool) {}
 void cinder_set_key_listener(void (*)(int, int, bool)) {}
+// js/cinder.js's features "keys" and "links.hook" (core/features.h): what is not ported above.
+bool cinder_keys_on() { cinder_feature_none(); return false; }
+bool cinder_link_hook_on() { cinder_feature_none(); return false; }
 
 // ---------------------------------------------------------------- settings window (the crash log: crash_trace.cpp)
 void settings_ui_start() {}
@@ -280,7 +286,15 @@ FetchResult run(const std::string& method, const std::string& url,
     CURL* h = c.easy_init();
     if (!h) { r.error = "curl_easy_init failed"; return r; }
     curl_slist* hs = nullptr;
-    for (auto& [k, v] : headers) hs = c.slist_append(hs, (k + ": " + v).c_str());
+    bool typed = false;
+    for (auto& [k, v] : headers) {
+        hs = c.slist_append(hs, (k + ": " + v).c_str());
+        typed |= strcasecmp(k.c_str(), "content-type") == 0;
+    }
+    // A POST or PUT without a body says so ("Content-Length: 0"), as in a browser: some servers refuse one that says
+    // nothing (411). libcurl would then call the nothing a form, so that header is left out unless the caller gave it.
+    const bool empty_body = body.empty() && (method == "POST" || method == "PUT");
+    if (empty_body && !typed) hs = c.slist_append(hs, "Content-Type:");
     int refused = 0;   // an option the request must not go out without
     auto must = [&](int option, auto value) { if (c.easy_setopt(h, option, value) != 0 && !refused) refused = option; };
     must(CURLOPT_URL, url.c_str());
@@ -300,7 +314,7 @@ FetchResult run(const std::string& method, const std::string& url,
     must(CURLOPT_MAXREDIRS, 10L);   // (WinHTTP's limit; before libcurl 8.3 there is none)
     if (method == "HEAD") must(CURLOPT_NOBODY, 1L);
     else if (method != "GET") must(CURLOPT_CUSTOMREQUEST, method.c_str());
-    if (!body.empty()) {
+    if (!body.empty() || empty_body) {
         must(CURLOPT_POSTFIELDS, body.data());
         must(CURLOPT_POSTFIELDSIZE_LARGE, (long long)body.size());
     }
@@ -369,7 +383,12 @@ void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 // link would start Discord without Cinder. While Cinder runs, that file is put back to the Cinder
 // launcher (CINDER_LAUNCHER, set by the launcher script) whenever it changes. Nothing happens
 // when Discord was started without the launcher.
+// A second program that wants the file for itself (another Cinder, say) would answer each write with one of its own:
+// after kRewrites in kRewritesIn it gets to keep it, until Discord starts again.
 namespace {
+constexpr int kRewrites = 5;
+constexpr std::chrono::seconds kRewritesIn{60};
+
 std::string apps_dir() {
     const char* x = getenv("XDG_DATA_HOME");
     if (x && *x) return std::string(x) + "/applications";
@@ -382,13 +401,17 @@ std::string g_desktop_id = "com.discord.libdiscord";
 // The icon of Cinder's entries (CINDER_DESKTOP_ICON: Cinder's own where the system has none of Discord's).
 std::string g_desktop_icon;
 
-// Quoted only where it has to be: xdg-open 1.2.1 finds no program with quotes (linux_desktop.py exec_path).
+// Quoted only where it has to be: xdg-open 1.2.1 finds no program with quotes (linux_desktop.py exec_path). A letter outside
+// ASCII needs none.
 std::string exec_path(const std::string& path) {
-    const bool plain = path.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+:@-") == std::string::npos;
+    std::string ascii = path;
+    std::erase_if(ascii, [](char c) { return ((unsigned char)c & 0x80) != 0; });
+    const bool plain = ascii.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._+:@-") == std::string::npos;
     return plain ? path : "\"" + path + "\"";
 }
 
-void restore_url_handler(const std::string& dir, const std::string& launcher) {
+// Whether it wrote the file.
+bool restore_url_handler(const std::string& dir, const std::string& launcher) {
     std::string path = dir + "/" + g_desktop_id + ".url-handler.desktop";
     std::string want =
         "[Desktop Entry]\nType=Application\nName=Discord URL Handler\nNoDisplay=true\n"
@@ -401,16 +424,21 @@ void restore_url_handler(const std::string& dir, const std::string& launcher) {
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) have.append(buf, n);
         fclose(f);
     }
-    if (have == want) return;
+    if (have == want) return false;
     std::string tmp = path + ".cinder";
     FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return;
-    fwrite(want.data(), 1, want.size(), f);
-    fclose(f);
-    if (rename(tmp.c_str(), path.c_str()) != 0) { unlink(tmp.c_str()); return; }
+    if (!f) return false;
+    bool whole = fwrite(want.data(), 1, want.size(), f) == want.size();
+    whole = fclose(f) == 0 && whole;   // (a full disk may only say so here)
+    if (!whole || rename(tmp.c_str(), path.c_str()) != 0) {
+        vp_log("links: could not write the discord:// handler (%s)", strerror(errno));
+        unlink(tmp.c_str());
+        return false;
+    }
     vp_log("links: discord:// handler pointed back at %s", launcher.c_str());
     const char* a[] = {"update-desktop-database", dir.c_str(), nullptr};
     os_spawn(a);
+    return true;
 }
 }  // namespace
 
@@ -426,7 +454,9 @@ void links_install() {
     std::string launcher = l, dir = apps_dir();
     if (dir.empty()) return;
     std::thread([launcher, dir] {
-        restore_url_handler(dir, launcher);
+        std::chrono::steady_clock::time_point wrote[kRewrites];
+        int writes = restore_url_handler(dir, launcher);
+        if (writes) wrote[0] = std::chrono::steady_clock::now();
         int fd = inotify_init1(IN_CLOEXEC);
         if (fd < 0 || inotify_add_watch(fd, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO) < 0) return;
         alignas(inotify_event) char buf[4096];
@@ -437,7 +467,16 @@ void links_install() {
                 auto* ev = (inotify_event*)p;
                 if (ev->len && g_desktop_id + ".url-handler.desktop" == ev->name) {
                     usleep(200 * 1000);   // let a writer finish its rename/update-desktop-database
-                    restore_url_handler(dir, launcher);
+                    if (restore_url_handler(dir, launcher)) {
+                        const auto now = std::chrono::steady_clock::now();
+                        auto& oldest = wrote[writes++ % kRewrites];
+                        if (writes > kRewrites && now - oldest < kRewritesIn) {
+                            vp_log("links: another program keeps changing the discord:// handler, it is left as it is until the next start");
+                            close(fd);
+                            return;
+                        }
+                        oldest = now;
+                    }
                 }
                 p += sizeof(inotify_event) + ev->len;
             }

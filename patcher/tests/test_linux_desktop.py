@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import types
 
 import pytest
@@ -215,9 +216,10 @@ def test_a_path_is_quoted_only_where_it_has_to_be():
     """What the lists of plain characters here and in platform/linux/os.cpp hold is the same."""
     assert ld.exec_path("/home/you/.local/bin/cinder") == "/home/you/.local/bin/cinder"
     assert ld.exec_path("/home/you too/cinder") == '"/home/you too/cinder"'
+    assert ld.exec_path("/home/you/\u00f6\u65e5/cinder") == "/home/you/\u00f6\u65e5/cinder"   # (as url_handler_test.cpp)
     with open(os.path.join(REPO, "runtime", "platform", "linux", "os.cpp"), encoding="utf-8") as f:
         plain = re.search(r'find_first_not_of\("([^"]+)"\)', f.read())
-    assert plain and set(plain[1]) == {chr(c) for c in range(1, 256) if ld.exec_path(chr(c)) == chr(c)}
+    assert plain and set(plain[1]) == {chr(c) for c in range(1, 128) if ld.exec_path(chr(c)) == chr(c)}
 
 
 def test_next_to_another_discord_the_links_stay(h):
@@ -227,6 +229,57 @@ def test_next_to_another_discord_the_links_stay(h):
     assert "CINDER_DESKTOP_ID='' " in launcher(h)
     assert linux.relink(h.root, secs=0) == 0 and apps(h) == []
     assert ld.default_handler() == OTHER
+
+
+def opened_at_login(h):
+    """Discord without Cinder has made its entry for the login. Its text, and what is in it now."""
+    path = os.path.join(h.home, ".config", "autostart", f"{DISCORD}.desktop")
+    text = f"[Desktop Entry]\nType=Application\nExec={linux.load_conf(h.root)['phoenix']} --start-minimized\nName=Discord\n"
+    t.write(path, text)
+
+    def now():
+        with open(path) as f:
+            return f.read()
+    return text, now
+
+
+def test_an_uninstall_soon_after_a_start_without_cinder(h):
+    """--relink runs for two minutes after such a start. What it puts back after the uninstall would stay for good."""
+    install(h, DISCORD)
+    os.remove(os.path.join(linux.apps_dir(), f"{DISCORD}.url-handler.desktop"))
+    login, now = opened_at_login(h)
+    naps = []
+
+    def sleep(s):
+        naps.append(s)
+        if len(naps) == 1:
+            assert f"{DISCORD}.url-handler.desktop" in apps(h) and "X-Cinder-Exec=" in now()
+            uninstall(h)
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert linux.relink(h.root, secs=10, sleep=sleep, clock=lambda: float(sum(naps))) == 0
+    assert apps(h) == [] and now() == login and len(naps) == 1
+
+
+def test_relink_waits_for_an_uninstall_that_is_at_it(h, monkeypatch):
+    """The uninstall has deleted the entries, and the launcher and linux.json are still there."""
+    install(h, DISCORD)
+    login, now = opened_at_login(h)
+    real, seen = linux.remove_desktop, []
+    helper = threading.Thread(target=linux.relink, args=(h.root,), kwargs={"secs": 0}, daemon=True)
+
+    def remove_desktop(*a, **k):
+        left = real(*a, **k)
+        helper.start()
+        helper.join(1)
+        seen.append((helper.is_alive(), apps(h), os.path.isfile(os.path.join(h.root, "linux.json")), "data=" in launcher(h)))
+        return left
+    monkeypatch.setattr(linux, "remove_desktop", remove_desktop)
+    monkeypatch.setattr(sys, "argv", ["linux.py", "--uninstall", "--force"])
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert linux.main() == 0
+    helper.join(20)
+    assert seen == [(True, [], True, True)] and not helper.is_alive()
+    assert apps(h) == [] and now() == login
 
 
 def test_links_for_an_install_next_to_another_discord(h):
@@ -418,7 +471,7 @@ def test_links_off_in_discords_place(h, capsys):
     assert apps(h) == [f"{DISCORD}.desktop"] and "MimeType=" not in entry(f"{DISCORD}.desktop")
     # the runtime then leaves Discord's own handler alone. The rest of the menu entry's work goes on (Discord's start at login).
     assert f"CINDER_DESKTOP_ID={DISCORD} " in launcher(h) and " CINDER_LINKS=off " in launcher(h)
-    assert "[ off = on ] && ( { said=$(note); " in launcher(h) and linux.relink(h.root, secs=0) == 0
+    assert linux.relink(h.root, secs=0) == 0 and apps(h) == [f"{DISCORD}.desktop"]   # (that one only looks at the start at login)
     install(h, DISCORD)
     assert apps(h) == [f"{DISCORD}.desktop"]
     assert links(h, True, capsys)[0] == 0 and len(apps(h)) == 2 and " CINDER_LINKS=on " in launcher(h)
@@ -552,11 +605,41 @@ def test_the_doctor_says_how_to_change_it(h, capsys):
 
 
 def test_a_command_never_starts_discord(h):
-    """Both lists of the launcher have every command that --help names (--safe and --retry do start it)."""
+    """Both lists of the launcher have every command that --help names (--safe, --stock and --retry do start it)."""
     install(h, "none")
-    commands = set(re.findall(r"^  cinder (--[a-z-]+)", linux.__doc__ or "", re.M)) - {"--safe", "--retry"}
+    commands = {"--rescan", *re.findall(r"^  cinder (--[a-z-]+)", linux.HELP, re.M)} - {"--safe", "--stock", "--retry"}
     lists = [set(m.split("|")) for m in re.findall(r"^ +(--status\|\S+)\)", launcher(h), re.M)]
-    assert "--links" in commands and len(lists) == 2 and all(commands <= had and "--safe" not in had for had in lists), (commands, lists)
+    assert "--links" in commands and len(lists) == 2 and all(commands <= had and not {"--safe", "--stock"} & had for had in lists), (commands, lists)
+
+
+def test_help_is_for_people_who_installed_cinder(h):
+    install(h, "none")
+    r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--help"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and not r.stderr and r.stdout.startswith("usage: cinder [COMMAND]\n"), r
+    users, developers = r.stdout.split("For developers:\n")
+    lines = re.findall(r"^  (cinder\b.*?)  +(\S.*)$", users, re.M)
+    assert [command for command, _ in lines] == [
+        "cinder", "cinder --status", "cinder --version", "cinder --doctor", "cinder --doctor --share", "cinder --safe", "cinder --stock", "cinder --retry",
+        "cinder --phoenix FOLDER", "cinder --update", "cinder --update-now", "cinder --updates MODE", "cinder --links on",
+        "cinder --uninstall", "cinder --uninstall --purge"]
+    assert ("cinder --update", "install the newest Cinder (in a source checkout: pull and rebuild)") in lines
+    assert all(len(line) <= 100 for line in users.splitlines()) and "LD_PRELOAD" not in r.stdout
+    # the options that nobody types are named nowhere, and every other one once
+    options = set(re.findall(r'(?:add_argument|for option in) ?\(?"(--[a-z-]+)"', open(os.path.join(linux.HERE, "linux.py")).read()))
+    for option in ("--install", "--dev", "--runtime", "--desktop-id", "--bindir", "--force", "--scan-only", "--rescan"):
+        assert option in options and len(re.findall(rf"^  {option}\b(?!-)", developers, re.M)) == 1, option
+        assert not re.search(rf"{option}\b(?!-)", users), option
+    for option in ("--exited", "--running", "--relink", "--apply-staged", "--handed-over"):
+        assert option in options and option not in r.stdout, option
+
+
+def test_cinder_says_its_version(h):
+    install(h, "none", version="0.9.0+1234567")
+    for record in (None, "{damaged"):   # (then app/VERSION has it)
+        if record:
+            t.write(os.path.join(h.root, "linux.json"), record)
+        r = subprocess.run([os.path.join(h.home, ".local/bin/cinder"), "--version"], capture_output=True, text=True, timeout=60)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "Cinder 0.9.0+1234567\n", ""), r
 
 
 def test_the_launcher_passes_it_on(h):

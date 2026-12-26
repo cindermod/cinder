@@ -96,6 +96,20 @@ def test_found():
                                "app_refresh_windows": REFRESH, "theme_builtin": BUILTIN, "id": 0xc24}
 
 
+def test_a_rebuild_that_copies_the_theme_elsewhere():
+    # canary 2.0.102220: the theme goes to a function that copies it, and that one reads the handle
+    reads = ["mov r11, qword ptr [rdx + 0x10]", "mov r10, qword ptr [rdx + 0x18]", "ret"]
+
+    def funcs(given="mov rdx, rax", copy=reads):
+        out = build()
+        out[REBUILD] = 0x24c, ["push rsi", "mov rsi, rcx", f"call {CURRENT:#x}", "lea rcx, [rbp - 0x60]", given, f"call {OTHER:#x}", "ret"]
+        out[OTHER] = 0x100, copy
+        return out
+    assert themes(funcs())["theme_rebuild_derived"] == REBUILD
+    refused("live colour table's handle", funcs(given="mov rdx, rsi"))
+    refused("live colour table's handle", funcs(copy=reads[1:]))
+
+
 def test_a_themedef_with_more_colours():
     # 2.0.102086: 12 colours more, and everything behind the table 0x30 bytes on
     funcs = changed(BUILTIN, "0xc28", "0xc58")
@@ -103,6 +117,16 @@ def test_a_themedef_with_more_colours():
         funcs[f] = 0x91e, setter(ident=0xc54)
     assert themes(funcs, colours=764)["id"] == 0xc54
     refused("the id at 0xc24", changed(BUILTIN, "0xc28", "0xc58"), colours=764)      # the id inside the table
+
+
+def test_smaller_setters():
+    # canary 2.0.102220: 0x7e0 bytes. One of any size that isn't like the others still counts
+    funcs = build()
+    for f in SETTERS:
+        funcs[f] = 0x7e0, setter()
+    assert themes(funcs)["theme_current"] == CURRENT
+    funcs[SETTERS[0]] = 0x400, ["ret"]
+    refused("themes:", funcs)
 
 
 def test_the_setters_have_to_agree():

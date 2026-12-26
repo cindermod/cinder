@@ -4,7 +4,7 @@
 //
 // READY is megabytes (12 MB for an account in 99 servers): one JSON.parse of it holds the JS lock for
 // over 100 ms, and the stores and the plugins' READY handlers longer still. A gateway rewrite waiting
-// for the lock meanwhile gives up after 100 ms and Phoenix gets the frame unchanged. So the JS thread
+// for the lock meanwhile gives up (js_lock.h: after 100 ms, on Linux 450) and Phoenix gets the frame unchanged. So the JS thread
 // hands such an event over in slices of about kFluxSliceBytes each, every one a call into JS of its
 // own (a JsScope), and between two of them a thread waiting for the lock goes first:
 //   __cinder.fluxBegin(type)
