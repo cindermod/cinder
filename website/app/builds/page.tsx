@@ -13,7 +13,7 @@ export default function Builds() {
           <SiteText field="">Discord builds</SiteText>
         </h1>
         <p className="lead">
-          Match your device and Discord channel to Cinder’s latest checks.
+          Find your device and Discord channel to see Cinder’s latest checks.
           {!release.released && ' Installers are still in testing.'}
         </p>
         <Coverage />
@@ -25,7 +25,7 @@ export default function Builds() {
           </p>
         </section>
         <section className="phones">
-          <h2>Computers without Cinder</h2>
+          <h2>Unsupported computers</h2>
           <p>
             Windows on ARM is in development. Intel Macs and Linux on ARM have no Cinder build. Discord in the browser
             can’t run Cinder.

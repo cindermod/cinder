@@ -84,6 +84,7 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
   const wrong = [];
   const seen = new Map(); // "module name" -> page
   const search = [];
+  const api = []; // [names, from, address, html] of everything described, for the MCP server (../mcp/build.mjs)
   const pages = {};
 
   function note(flags) {
@@ -156,7 +157,7 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
         const calls = spans(text);
         const isEntry = (module || group) && text.startsWith('`');
         const own = isEntry ? describe(calls, flags) : [text];
-        entry = { id: id(isEntry ? refOf(own[0]) : module && !text.includes('`') ? `${module} ${text}` : text), own, calls: isEntry ? calls : undefined, text, flags, parts: [] };
+        entry = { id: id(isEntry ? refOf(own[0]) : module && !text.includes('`') ? `${module} ${text}` : text), own, from: module ?? group, calls: isEntry ? calls : undefined, text, flags, parts: [] };
         section.parts.push(entry);
         if (isEntry && calls.length === own.length && module) {
           entry.shape = own.map((name) => shape(module, name));
@@ -181,7 +182,9 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
           for (const name of own) search.push([name, module ?? group, `${addressOf(page)}#${ref}`, flags.inner ? 'For Cinder itself.' : md.plain(md.sentences(match[3])[0])]);
           if (md.sentences(match[3]).length > 3) wrong.push(`${file}.md: more than 3 sentences: ${item.slice(0, 80)}`);
           const has = calls.length === 1 && module && !flags.short && shape(module, own[0]).has;
-          return `<li id="${ref}">${calls.map((call) => `<code>${md.inline(call.replaceAll('`', ''))}</code>`).join(', ')}${note(flags)}: ${md.inline(match[3])}${has?.length ? members(has) : ''}</li>`;
+          const html = `${calls.map((call) => `<code>${md.inline(call.replaceAll('`', ''))}</code>`).join(', ')}${note(flags)}: ${md.inline(match[3])}${has?.length ? members(has) : ''}`;
+          api.push([own, module ?? group, `${addressOf(page)}#${ref}`, `<p>${html}</p>`]);
+          return `<li id="${ref}">${html}</li>`;
         });
         section.parts.push(`<ul class="names">${items.join('')}</ul>`);
       } else {
@@ -197,7 +200,9 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
       if (!one.calls) return `<section class="part" id="${one.id}"><h3>${md.inline(one.text)}${tags}${anchor}</h3>${one.parts.join('')}${one.after ?? ''}</section>`;
       const call = one.calls.some((text, i) => text !== one.own[i]) ? `<pre class="call" tabindex="0"><code>${md.code(one.calls.join('\n'))}</code></pre>` : '';
       const has = one.shape?.length === 1 && one.shape[0]?.has?.length ? members(one.shape[0].has) : '';
-      return `<section class="part" id="${one.id}"><h3>${one.own.map((name) => `<code>${md.inline(name)}</code>`).join(', ')}${tags}${anchor}</h3>${call}${one.parts.join('')}${has}${one.after ?? ''}</section>`;
+      const html = `<section class="part" id="${one.id}"><h3>${one.own.map((name) => `<code>${md.inline(name)}</code>`).join(', ')}${tags}${anchor}</h3>${call}${one.parts.join('')}${has}${one.after ?? ''}</section>`;
+      api.push([one.own, one.from, `${addressOf(page)}#${one.id}`, html]);
+      return html;
     };
     pages[page] = {
       title: title.text,
@@ -239,6 +244,7 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
 
   return {
     pages,
+    api,
     search: search.map(([name, from, address, text]) => [name, from, address, typeof text === 'string' ? text : md.plain(text.first ? md.sentences(text.first)[0] : '')]),
   };
 }
@@ -258,12 +264,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const exports = { ...allExports(modules), 'cinder/version': ['gitHash', 'version'] };
   const { version } = JSON.parse(readFileSync(path.join(here, '../components/release.json'), 'utf8'));
   const enums = await import(pathToFileURL(path.join(modules, `${ENUMS}.js`)).href);
-  const { pages, search } = build({
+  const { pages, search, api } = build({
     sources, exports, version, core: read('runtime/js/cinder.js'), guide: read(GUIDE),
     shape: (module, name) => (module === ENUMS ? { has: valuesOf(enums[name]) } : shapeOf(module, name, modules)),
   });
   const count = Object.values(exports).flat().length;
   writeFileSync(path.join(process.argv[2], 'docs.json'), JSON.stringify(pages) + '\n');
   writeFileSync(path.join(process.argv[2], 'docs-search.json'), JSON.stringify(search) + '\n');
+  writeFileSync(path.join(process.argv[2], 'docs-api.json'), JSON.stringify(api) + '\n');
   console.log(`${Object.keys(exports).length} modules with ${count} exports on ${PAGES.length} pages of /docs`);
 }

@@ -6,7 +6,7 @@ React to what happens in Discord, look up servers and people, ask Discord or a w
 
 - **Something happened, and I want to know:** the field [flux](/docs-fields#flux).
 - **I want to change or drop it before Discord sees it:** the field [gateway](/docs-fields#gateway).
-- **I want to change a request of Discord:** [httpRequest](/docs-fields#httprequest) and its relatives.
+- **I want to change one of Discord's requests:** [httpRequest](/docs-fields#httprequest) and the fields after it.
 - **I want to look up a server, channel, person or message:** the [stores](/docs-imports#webpack-common-stores).
 - **I want to ask Discord for something:** [RestAPI](#ask-discord).
 - **I want to ask another website:** [fetch](#ask-a-website).
@@ -20,7 +20,7 @@ Discord's own documentation has the [list of events](https://discord.com/develop
 
 ### Listen only sometimes
 
-The field `flux` listens while the plugin is on. To start and stop in between, use `FluxDispatcher`:
+The field `flux` listens while the plugin is on. To start and stop listening in between, use `FluxDispatcher`:
 
 ```ts
 import { FluxDispatcher } from "@webpack/common";
@@ -32,8 +32,8 @@ FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessage);
 
 ### Things that may surprise you
 
-- Your own message comes twice as `MESSAGE_CREATE`: first with `optimistic: true`, before Discord has it, then the real one.
-- An event only comes when Discord's server sends it. Things that only happen on your screen have no event.
+- Your own message arrives twice as `MESSAGE_CREATE`: first with `optimistic: true`, before Discord has it, then as the real one.
+- An event only arrives when Discord's server sends it. Things that only happen on your screen don't have an event.
 - A handler in `gateway` can't wait. If you need to load something first, use `flux`.
 
 ## Ask Discord
@@ -51,7 +51,7 @@ const { body } = await RestAPI.get({
 
 ### When a request fails
 
-It throws an error with `status` and `body`. The status is 0 when there was no answer.
+It throws an error with `status` and `body`. The status is 0 if there was no answer.
 
 ```ts
 try {
@@ -61,15 +61,15 @@ try {
 }
 ```
 
-While two accounts are signed in at once, only `get` works. Anything else throws with `twoAccounts: true`, and Cinder tells the user.
+While two accounts are signed in at once, only `get` works. Anything else throws an error with `twoAccounts: true`, and Cinder tells the user.
 
 ### Be careful with requests
 
-Only send one because the user just did something. Requests in a loop, or ones that nobody asked for, can cost somebody their account.
+Only send one because the user just did something. Requests in a loop, or ones that nobody asked for, can cost someone their account.
 
 ## Ask a website
 
-`fetch` works as in a browser. It isn't bound to one site, and it doesn't send any cookies.
+`fetch` works like it does in a browser, but it isn't limited to one site and doesn't send any cookies.
 
 ```ts
 const answer = await fetch("https://example.com/data.json");
@@ -81,11 +81,11 @@ If your plugin sends something to a website, say so in [privacy](/docs-fields#pr
 
 ## Timers {guide: Timers belong to their plugin}
 
-`setTimeout` and `setInterval` work as everywhere. They belong to your plugin: when it is switched off, Cinder clears the ones that are still running. A plugin that is off can't start new ones.
+`setTimeout` and `setInterval` work as usual. They belong to your plugin, so Cinder clears the ones that are still running when it's turned off. A plugin that is off can't start new ones.
 
 ## `@api/DataStore`
 
-Saves data for your plugin in `datastore.json`. Everything is `async`. Lists, objects, dates, Maps, Sets and BigInts come back as they were.
+Saves data for your plugin in `datastore.json`. Everything is `async`. Lists, objects, dates, Maps, Sets and BigInts are restored as they were.
 
 ```ts
 import * as DataStore from "@api/DataStore";
@@ -94,11 +94,11 @@ await DataStore.set("MyPlugin_seen", ["one", "two"]);
 const seen = await DataStore.get("MyPlugin_seen") ?? [];
 ```
 
-All plugins share one store. Start your keys with the name of your plugin, or make your own store.
+All plugins share one store. Start your keys with the name of your plugin, or create your own store.
 
 ### Functions
 
-- `get(key, store)`: what is saved under a key, or `undefined`.
+- `get(key, store)`: the value saved under a key, or `undefined`.
 - `set(key, value, store)`: saves a value.
 - `update(key, updater, store)`: changes a value. `updater` gets the old one and returns the new one.
 - `del(key, store)`: deletes a key.
@@ -108,8 +108,8 @@ All plugins share one store. Start your keys with the name of your plugin, or ma
 - `keys(store)`: all keys.
 - `values(store)`: all values.
 - `entries(store)`: all keys with their values.
-- `clear(store)`: deletes everything in the store. Without a store of your own, that is the data of every plugin.
-- `createStore(dbName, storeName)`: makes a store of your own, for the last argument of the others.
+- `clear(store)`: deletes everything in the store. If you don't use your own store, that's the data of every plugin.
+- `createStore(dbName, storeName)`: creates your own store, which you pass to the other functions as the last argument.
 
 ## `@api/Upload`
 
@@ -124,16 +124,16 @@ if (file) await sendFiles(channelId, [file], "Look at this");
 
 ### Functions
 
-- `openFile`: lets the user choose a file. You get `null` when they close the window.
+- `openFile`: lets the user choose a file. You get `null` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
 - `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages.
-- `uploadFiles(channelId, files)`: only uploads them, and gives you what a message needs to have them.
+- `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.
 - `fetchMessage(channelId, messageId)`: loads one message from Discord.
-- `contentTypeOf(name)`: the kind of a file by its ending, for example `image/png`.
+- `contentTypeOf(name)`: the file type based on the file extension, for example `image/png`.
 
 ## `@api/Gateway`
 
-The fields `gateway` and `gatewaySend` as functions, for when you only sometimes need them.
+The `gateway` and `gatewaySend` fields as functions, for when you only need them some of the time.
 
 ### Functions
 
@@ -159,4 +159,4 @@ remove();
 ## `@api/PluginManager`
 
 - `plugins`: the other plugins, for example `plugins.MessageLogger`.
-- `isPluginEnabled(name)`: says if a plugin is on.
+- `isPluginEnabled(name)`: tells you whether a plugin is on.
