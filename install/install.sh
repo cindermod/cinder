@@ -346,7 +346,7 @@ die() {
    fi
    printf '%s%s %s%s\n' "${c_bad:-}" "${g_bad:-x}" "$*" "${c_reset:-}" >&2
    die_log=
-   if [ -n "${log:-}" ] && [ -s "$log" ]; then
+   if [ -n "${log:-}" ] && [ -s "$log" ] && [ -z "${disk_full:-}" ]; then   # (with a full disk it may not get there)
       if [ -n "${dry_run:-}" ]; then die_log=${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}
       elif keeps_log; then die_log=$state_dir/install.log; fi
       [ -z "$die_log" ] || printf '  log: %s\n' "$die_log" >&2
@@ -513,7 +513,7 @@ step_line() {
       wait) printf '  %s%s %s%s' "$c_dim" "$g_wait" "$sl_t" "$c_reset" ;;
       run) printf '  %s%s%s %s%s%s' "$c_ember" "${2:-$g_arrow}" "$c_reset" "$c_bold" "$sl_t" "$c_reset" ;;
       ok) printf '  %s%s%s %s %s%s%s' "$c_ok" "$g_ok" "$c_reset" "$sl_t" "$c_dim" "$sl_tm" "$c_reset" ;;
-      skip) printf '  %s%s %s%s %s' "$c_dim" "$g_skip" "$sl_t" "$sl_tm" "$c_reset" ;;
+      skip) printf '  %s%s %s %s%s' "$c_dim" "$g_skip" "$sl_t" "$sl_tm" "$c_reset" ;;
       fail) printf '  %s%s %s%s %s%s%s' "$c_bad" "$g_bad" "$sl_t" "$c_reset" "$c_dim" "$sl_tm" "$c_reset" ;;
    esac
 }
@@ -590,7 +590,7 @@ elapsed() { e=$(($(now10) - $1)); printf '%d.%ds' $((e / 10)) $((e % 10)); }
 # run_step N FUNCTION [ARGS]: runs a step with a spinner. Output goes to the log (and to the
 # terminal with --verbose). Returns the function's status; on failure the run stops.
 run_step() {
-   rs_n=$1
+   rs_n=$1 rs_log=$(wc -l <"$log")
    shift
    eval "st_state_$rs_n=run"
    win_step "$rs_n"
@@ -632,6 +632,7 @@ run_step() {
       status_line ''
       end_plan
       printf '\n'
+      if disk_full=$(full_disk "$rs_log" "$state_dir"); then die "$(eval "printf %s \"\$st_title_$rs_n\"") failed: $disk_full"; fi
       tail -n 15 "$log" | sed 's/^/    /' >&2
       [ ! -s "$work/step.why" ] || die "$(cat "$work/step.why")"
       die "$(eval "printf %s \"\$st_title_$rs_n\"") failed"
@@ -641,6 +642,29 @@ run_step() {
 
 # A step that failed (its message is already in the log).
 fail_step() { return 1; }
+
+# room DIR: how many KB are free there (or where it would be made); 1 when that can't be found out.
+room() {
+   ro_d=$1
+   while [ ! -d "$ro_d" ]; do ro_d=$(dirname "$ro_d"); done
+   df -Pk "$ro_d" 2>/dev/null | awk 'NR == 2 { print $4 }' | grep -x '[0-9][0-9]*'
+}
+
+# full_disk [LINES [DIR]]: the sentence for a step that failed on a full disk; 1 when that wasn't it. LINES: how long the log
+# was before the step. DIR: a folder it wrote to, beside the temporary one. Programs say it in the user's language, as Python can.
+full_disk() {
+   [ "$os" = linux ] || return 1
+   fd_do="Free some space, then run this again."
+   for fd_d in "$(dirname "$work")" ${2:+"$2"}; do
+      fd_kb=$(room "$fd_d") && [ "$fd_kb" -lt 1024 ] && { printf 'the disk with %s is full. %s' "$(tilde "$fd_d")" "$fd_do"; return 0; }
+   done
+   [ -n "${1:-}" ] || return 1
+   fd_own=$(python3 -c 'import locale, os; locale.setlocale(locale.LC_ALL, ""); print(os.strerror(28))' 2>/dev/null)
+   tail -n "+$(($1 + 1))" "$log" | grep -qF "No space left on device
+[Errno 28]
+(os error 28)${fd_own:+
+$fd_own}" && printf 'the disk is full. %s' "$fd_do"
+}
 
 skip_step() { eval "st_state_$1=skip st_time_$1=\"\${2:+(\$2)}\""; redraw "$1"; }
 
@@ -1705,7 +1729,9 @@ NET_HINT="Check your internet connection, then run this again."
 net_why() {
    nw_code=${1:-}
    if [ -n "${net_by:-}" ]; then printf ' (within %s s; Discord starts without this check)' "$CHECK_NET_SECS"
+   elif disk_full=$(full_disk); then printf ': %s' "$disk_full"
    elif [ "$nw_code" = 22 ] || [ "$nw_code" = 8 ]; then printf '. The server did not send it. Run this again later.'
+   elif [ "$nw_code" = 23 ] || [ "$nw_code" = 3 ]; then printf ': it could not be written to the disk. Is there room for it?'
    else printf '. %s' "$NET_HINT"; fi
 }
 
@@ -1778,7 +1804,8 @@ download() {
       redraw "$d_n"
       return 0
    fi
-   if [ -n "$d_on" ] && [ "$rc" = 2 ]; then
+   if disk_full=$(full_disk "$d_log" "$(dirname "$d_dest")"); then d_why=": $disk_full"
+   elif [ -n "$d_on" ] && [ "$rc" = 2 ]; then
       d_why=": it stopped $FETCH_TRIES times in a row. $NET_HINT"
       got=$(size_of "$d_dest")
       if [ -n "$d_part" ] && [ "$got" != 0 ] && mv -f "$d_dest" "$d_part" 2>/dev/null; then
@@ -1790,7 +1817,7 @@ download() {
    redraw "$d_n"
    end_plan
    printf '\n'
-   tail -n "+$((d_log + 1))" "$log" | grep -E '^(curl: \(|size: |sha256: |refusing )' | tail -n 1 | sed 's/^/    /' >&2
+   [ -n "$disk_full" ] || tail -n "+$((d_log + 1))" "$log" | grep -E '^(curl: \(|size: |sha256: |refusing )' | tail -n 1 | sed 's/^/    /' >&2
    die "$(eval "printf %s \"\$st_title_$d_n\"") failed$d_why"
 }
 
@@ -2445,15 +2472,21 @@ phoenix_leftovers() {
 PHOENIX_UNPACKED=3
 
 # phoenix_room: the filesystem the picked Phoenix goes to has room for the package and the app
-# unpacked from it, both there until the package is deleted. Linux; a dry run only warns. Not checked
-# when the size or the free space is unknown.
+# unpacked from it, both there until the package is deleted. Linux; a dry run only warns, and leaves the package out when its
+# temporary folder has no room for it (dry_skip). Not checked when the size or the free space is unknown.
 phoenix_room() {
    [ "$os" = linux ] || return 0
    case ${pick_size:-} in '' | 0 | *[!0-9]*) vlog "Phoenix package size unknown: free space not checked"; return 0 ;; esac
+   if [ -n "$dry_run" ] && pr_free=$(room "$work"); then
+      pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED)))
+      if [ "$pr_free" -lt "$pr_need" ] && needs_brotli_venv; then pr_need=$((pick_size / 1024)); fi   # (it stays packed)
+      if [ "$pr_free" -lt "$pr_need" ]; then
+         dry_skip=1
+         warn "this dry run leaves out Discord's app: it needs about $(human $((pr_need * 1024))) in $(tilde "$(dirname "$work")"), $(human $((pr_free * 1024))) is free"
+      fi
+   fi
    pr_d=$(dirname "$(phoenix_home)")
-   while [ ! -d "$pr_d" ]; do pr_d=$(dirname "$pr_d"); done
-   pr_free=$(df -Pk "$pr_d" 2>/dev/null | awk 'NR == 2 { print $4 }')
-   case $pr_free in '' | *[!0-9]*) vlog "free space in $pr_d unknown: not checked"; return 0 ;; esac
+   pr_free=$(room "$pr_d") || { vlog "free space in $pr_d unknown: not checked"; return 0; }
    pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED) - $(size_of "$(phoenix_part "$(phoenix_home)" "$pick_sha")") / 1024))   # (a part of it that waits is there already)
    vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
    [ "$pr_free" -ge "$pr_need" ] && return 0
@@ -2466,6 +2499,12 @@ phoenix_room() {
 # it next to its folder (phoenix_package); the package goes once unpacked, and on a failure or a stop
 # (cleanup), but not what came before the connection was gone for good (phoenix_part). Dry run and macOS: the temp folder.
 get_phoenix() {
+   if [ -n "${dry_skip:-}" ]; then
+      skip_step "$1" "no room for it"
+      quit_discord "${s_quit:-}"
+      skip_step "$2"
+      return 0
+   fi
    gp_pkg=$work/phoenix.distro gp_on='' gp_part=''
    [ "$os" != linux ] || gp_on=on
    if [ "$os" = linux ] && [ -z "$dry_run" ]; then
@@ -2948,7 +2987,7 @@ do_install() {
    fi
 
    # ---- questions first, then the work runs without stopping
-   want_phoenix=
+   want_phoenix='' dry_skip=''
    # (one that was chosen just now is used as it is, unless it is about to end: the next update looks for a newer one)
    if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && { [ -z "$phx_adopted" ] || renews; } && maybe_newer; }; then
       choose_phoenix
@@ -3347,7 +3386,7 @@ plain_plan() {
 dry_downloads() {
    [ -n "$dry_run" ] || return 0
    dd_what=${1:+"Cinder ($(human "$1"))"}
-   if [ -n "$want_phoenix" ]; then
+   if [ -n "$want_phoenix" ] && [ -z "${dry_skip:-}" ]; then
       dd_size="size unknown"
       case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
       dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"

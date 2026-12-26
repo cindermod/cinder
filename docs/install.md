@@ -692,8 +692,11 @@ Before the download, `install.sh` checks the free space on that folder's filesys
 nearest folder that exists). It needs room for the package plus the app, about 4 times the package
 (the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
 anything and says how much is needed and free ("Free some space, or pick another folder with
-`--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
+`--dir`"). A dry run says the same as a warning and goes on. It unpacks in its temp folder, so on Linux it looks there too, and leaves
+Discord's package out when that has no room. The check is skipped when the size is
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
+A step or a download that fails on a full disk says so in one sentence on Linux (`full_disk`), instead of the end of the log.
+
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting

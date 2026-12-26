@@ -115,7 +115,7 @@ has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu."
 has linux-no-phoenix "Log in once in Discord's new app"
-has linux-no-phoenix "need about 6.0 KB on your disk for it"
+has linux-no-phoenix "need about 6.0 MB on your disk for it"
 has linux-no-phoenix "Some plugins don't work on Linux yet: see ~/.local/bin/cinder --status"
 lacks macos-no-phoenix "on your disk"
 lacks macos-no-phoenix "Some plugins don't work on Linux yet"
@@ -728,6 +728,9 @@ dfpath=$(cd "$out/dfbin" && pwd):$PATH
 with_env PATH="$dfpath" run linux-no-room linux x86_64 home-linux-empty 0 --yes
 has linux-no-room "not enough free space for Discord's app in ~/.local/opt/cinder-phoenix: it needs about 8.0 MB, 1.0 MB is free"
 has linux-no-room "(a real run would stop here)"
+# (stands for the temporary folder too, where the dry run would unpack it)
+has linux-no-room "this dry run leaves out Discord's app: it needs about 8.0 MB in "
+lacks linux-no-room "and Discord's app ("
 nr_out=$(PATH=$dfpath sh -c '. "$1"; os=linux dry_run= verbose= log=/dev/null home=/nonexistent dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
    pick_size=300000000 c_bad= c_reset= g_bad=x; phoenix_room; echo went on' sh "$out/install-lib.sh" "$out" 2>&1)
 case $nr_out in
