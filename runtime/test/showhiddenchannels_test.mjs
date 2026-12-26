@@ -317,6 +317,23 @@ select("200");
 await settle();
 check("same selection: not again", modal(), undefined);
 
+// Another server and back: Discord selects the server's last channel again.
+const opens = async id => { uiSlots.clear(); select(id); await settle(); const m = modal(); if (m) C.modalClosed(m.slice(6)); uiSlots.clear(); return m; };
+gw("GUILD_CREATE", { ...guild(), id: "4", channels: [{ id: "4100", type: 0, name: "elsewhere", permission_overwrites: [] }, { id: "4200", type: 0, name: "closed", permission_overwrites: [{ ...hide, id: "4" }] }], roles: [{ id: "4", permissions: VIEW }] });
+await opens("4100");
+check("another server and back to the hidden channel: not again", await opens("200"), undefined);
+check("a hidden channel of that other server: its lock screen", await opens("4200"), "modal:shc-lock-4200");
+check("...and back: not again", await opens("200"), undefined);
+await opens(null);
+check("private messages and back: not again", await opens("200"), undefined);
+await opens("100");
+check("another channel of the server, then the hidden one: again", await opens("200"), "modal:shc-lock-200");
+await opens("100");
+await opens("4100");
+await opens("100");
+check("the hidden one opened anew after a visit elsewhere: again", await opens("200"), "modal:shc-lock-200");
+gw("GUILD_DELETE", { id: "4" });
+
 select("100");
 await settle();
 select("300");
