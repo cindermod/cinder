@@ -348,6 +348,16 @@ try {
     Test-EachStep 'somebody else''s shortcuts called Cinder' { Start-Pc 'Replace'; foreach ($d in 'programs', 'desktop') { New-Shortcut "$top\$d\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null } } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
 
+    Start-Pc 'fresh'
+    Remove-DiscordIcons
+    $onlyLink = Join-Path $script:ProgramsDir 'Startup\Chat.lnk'
+    New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '' $top 'Discord' $null
+    Check 'only a sign-in shortcut before install' (Install '2.0.0' 'works' 0) 'done'
+    Check 'also gives a clickable Start menu icon' (Opens) 'programs\Discord.lnk programs\Startup\Chat.lnk'
+    Give-Back
+    Check 'restores the renamed shortcut' (Read-Shortcut $onlyLink).target "$script:DiscordDir\Discord.exe"
+    Check 'removes only the extra menu icon' (Test-Path -LiteralPath $menu) 'False'
+
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'
     Test-EachStep 'no Discord shortcut, again' { Start-Pc 'fresh'; Remove-DiscordIcons; $null = Install '1.0.0' 'works' 0 } { param($nth) Install '2.0.0' 'works' $nth }

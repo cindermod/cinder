@@ -2689,7 +2689,10 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
     $own = [bool]($Was -and $Was.links)
-    if (-not $n -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
+    # A sign-in shortcut alone leaves no icon to click after closing Discord.
+    $startupDir = Join-Path $script:ProgramsDir 'Startup'
+    $manual = @($found | Where-Object { [IO.Path]::GetDirectoryName($_.path) -ine $startupDir })
+    if (-not $manual.Count -and -not @(Taken-Shortcuts | Where-Object { (Read-Shortcut $_).target -ieq $exe }).Count) {   # (one that opens app.prev opens nothing soon)
         $l = New-DiscordPlace
         if ($Was -and $Was.taken -notcontains $l) { $l = $null }
         if ($l) {
