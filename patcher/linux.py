@@ -112,6 +112,8 @@ Commands:
 
 Quit Discord completely before --safe and --stock. Anything else after cinder, such as a
 discord:// link, goes to Discord."""
+# A signal to the launcher goes on to Discord when that still runs this many seconds later (it closes in about one).
+QUIT_SECS = 3
 # Crash at start (docs/updater.md "Crash loop"): the launcher runs Discord as its child and reports
 # how it ended (--exited). Gone within CRASH_SECS by a crash counts one crash for the stamp (this
 # Phoenix and this runtime); linux_crash.py says what CRASH_LIMIT in a row lead to. In the end Discord
@@ -1723,14 +1725,23 @@ case "$lib" in *" "* | *:*)
    fi ;;
 esac
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
-# (docs/updater.md "Crash loop"); signals to this script go on to it, and its exit status comes back.
+# (docs/updater.md "Crash loop"); signals to this script reach it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
 t0=$(date +%s)
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$lib${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_DESKTOP_ICON={desktop_icon} CINDER_LINKS={links} CINDER_SAFE_MODE="$safe" \\
    "$bin" "$@" &
 pid=$!
-trap 'kill -s TERM $pid 2>/dev/null' TERM
-trap 'kill -s HUP $pid 2>/dev/null' HUP
+# At a logout, or when the terminal closes, Discord gets the signal itself too. It takes a second one as "stop at once" and
+# drops a text that was typed last. So it gets this script's only when it still runs {quit_secs} s later.
+passed=
+pass_on() {{
+   [ -z "$passed" ] || return 0
+   passed=1
+   ( n={quit_secs}; while [ $n -gt 0 ]; do sleep 1; kill -0 $pid 2>/dev/null || exit 0; n=$((n - 1)); done
+     kill -s $1 $pid ) </dev/null >/dev/null 2>&1 &
+}}
+trap 'pass_on TERM' TERM
+trap 'pass_on HUP' HUP
 trap 'kill -s TERM $pid 2>/dev/null' INT
 # While Discord runs: once it has lasted {crash_secs} s, that is reported right then (a logout or a power cut can end this
 # script without a word): it ends the crash count and what is on trial. And the checks above, when they are due.
@@ -2002,7 +2013,7 @@ def write_launcher(conf, root):
                            official=q(linux_official.root_of(conf["phoenix"])), package=q(linux_official.program(conf["phoenix"])),
                            next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, found=EXIT_FOUND, desktop_id=q(desktop_id(conf)),
                            desktop_icon=q(entry_icon(conf)), links=links_kept(conf),
-                           crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
+                           crash_secs=CRASH_SECS, quit_secs=QUIT_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
                            relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
