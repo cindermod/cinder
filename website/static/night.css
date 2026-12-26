@@ -512,6 +512,15 @@ ul.points { list-style:disc }
 .milestones li { position:relative; border-left:2px solid #44406a; padding:0 0 24px 24px; color:var(--sub) }
 .milestones li:last-child { padding-bottom:0; border-color:transparent }
 .milestones li::before { content:""; position:absolute; left:-6px; top:7px; width:10px; height:10px; background:var(--peach); box-shadow:0 0 14px #f8794d55 }
+.milestones .between { padding:0; border:0 }
+.milestones .between::before { content:none }
+.milestones summary { width:auto; padding:0 0 24px 24px; border-left:2px dashed #44406a; list-style:none; font-weight:650 }
+.milestones summary::-webkit-details-marker { display:none }
+.milestones summary:hover { text-decoration:underline }
+.milestones details[open] summary { border-left-style:solid }
+.milestones details[open] .more, .milestones details:not([open]) .fewer { display:none }
+.milestones .between ol { list-style:none; margin:0; padding:0 }
+.milestones .between li:last-child { padding-bottom:24px; border-color:#44406a }
 .milestones time { display:block; color:var(--text); font-weight:680; margin-bottom:5px }
 .authors { margin-top:26px; columns:4 190px; column-gap:26px }
 .authors details { break-inside:avoid; border-top:1px solid var(--line) }

@@ -41,7 +41,7 @@ export default function Changelog() {
       <h1>
         <SiteText field="">Changelog</SiteText>
       </h1>
-      <p className="lead">What’s new in each version of Cinder, and what comes next.</p>
+      <p className="lead">See what’s new in each version of Cinder and what’s coming next.</p>
       <Planned built={planned} />
       {released.map(({ version, date, day, parts }, i) => (
         <section className="version" id={version} key={version}>
@@ -69,7 +69,7 @@ export default function Changelog() {
         </section>
       ))}
       <p>
-        How Cinder got here: <a href="/project#beginnings">the milestones</a>.
+        To find out how Cinder got here, see <a href="/project#beginnings">Cinder’s milestones</a>.
       </p>
     </div>
   );
