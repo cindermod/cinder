@@ -31,7 +31,7 @@ From Cinder 1.0.2, **Add Plugin** in Cinder's settings also puts a file or zip t
 
 The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. Cinder shows you everything in it first. It looks for an update only when you click **Check for an Update** on the plugin's page.
 
-Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin under Cinder Settings, Plugins.
+Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
