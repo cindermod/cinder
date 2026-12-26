@@ -1,6 +1,8 @@
 // core/dev_files.h: what development mode writes for the editor of a plugin's author, and what it leaves alone.
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
+#include "core/user_remove.h"
+#include "core/user_add.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
@@ -86,6 +88,52 @@ int main() {
         save(dir / "elsewhere" / "index.tsx", "x");
         fs::create_directory_symlink(dir / "elsewhere", plugins / "linked", ec);
         if (!ec) check("... and so is a plugin's folder that is one", write_all(cinder, files, config, save, false) && !fs::exists(dir / "elsewhere" / "tsconfig.json"));
+    }
+
+    // "Remove" on a plugin's page: out of the plugins folder, and nothing is lost.
+    {
+        using user_remove::move_away;
+        const fs::path me = dir / "Remove", from = me / "userplugins", to = me / "userplugins-removed";
+        fs::create_directories(from / "foo" / "ui", ec);
+        save(from / "foo" / "index.tsx", "1"); save(from / "foo" / "ui" / "a.ts", "a"); save(from / "one.js", "one"); save(from / "stays.js", "s"); save(me / "settings.json", "{}");
+        check("a folder moves with all that is in it", move_away(me, "foo") && !fs::exists(from / "foo") && at(to / "foo" / "ui" / "a.ts") == "a");
+        fs::create_directory(from / "foo", ec);
+        save(from / "foo" / "index.tsx", "2");
+        check("the next one of that name gets a number", move_away(me, "foo") && at(to / "foo" / "index.tsx") == "1" && at(to / "foo (2)" / "index.tsx") == "2");
+        check("a file", move_away(me, "one.js") && at(to / "one.js") == "one");
+        save(from / "one.js", "again");
+        check("... whose number is before its ending", move_away(me, "one.js") && at(to / "one.js") == "one" && at(to / "one (2).js") == "again");
+        bool none = true;
+        for (const char* odd : {"", ".", "..", "../settings.json", "..\\settings.json", "foo/index.tsx", "C:x", "missing.js"}) none = none && !move_away(me, odd);
+        check("nothing but what is directly in the folder", none && at(me / "settings.json") == "{}" && at(from / "stays.js") == "s");
+        check("no folder of Cinder's: nothing", !move_away(fs::path(), "stays.js"));
+        fs::create_directory(dir / "linked", ec);
+        save(dir / "linked" / "index.js", "l");
+        fs::create_directory_symlink(dir / "linked", from / "link", ec);
+        if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
+    }
+
+    // "Add Plugin": into the folder, and nothing that was there is lost.
+    {
+        const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
+        auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
+        auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
+        const user_add::Added first = add("one.tsx", "1");
+        check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);
+        const user_add::Added same = add("one.tsx", "1");
+        check("the same again: says that it is there", same.ok && !same.replaced && same.text.find("already") != std::string::npos && files(away) == 0);
+        const user_add::Added next = add("one.tsx", "2");
+        check("another version: the one before is kept", next.ok && next.replaced && at(in / "one.tsx") == "2" && at(away / "one.tsx") == "1" && files(away) == 1);
+        full = true;
+        const user_add::Added none = add("one.tsx", "3");
+        full = false;
+        check("a full disk changes nothing", !none.ok && none.text.find("disk") != std::string::npos && at(in / "one.tsx") == "2" && files(away) == 1);
+        bool refused = true;
+        for (const char* odd : {"", "a", "a.exe", "a.dll", ".js", "index.tsx", "../a.js", "b\\a.js", "C:a.js", "a\x01.js", "a?.js"}) refused = refused && !add(odd, "x").ok && !add(odd, "x").text.empty();
+        check("what is no plugin is refused, with a reason", refused && files(in) == 1 && !add("empty.js", "").ok);
+        check("a zip that Cinder can't use", !add("bad.zip", "no zip").ok && add("bad.zip", "no zip").text.find("can't use this zip") != std::string::npos && files(in) == 1);
+        fs::create_directory(in / "dir.js", ec);
+        check("a folder in its place stays", !add("dir.js", "x").ok && fs::is_directory(in / "dir.js"));
     }
 
     fs::remove_all(dir, ec);   // the folder made above

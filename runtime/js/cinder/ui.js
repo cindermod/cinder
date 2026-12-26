@@ -468,6 +468,12 @@ function renderSlot(name, s) {
     }
 }
 
+C.removed?.add(name => {
+    for (const [slot, s] of [...slots]) for (const fn of [...s.renderers]) if (C.isOf(fn, name)) removeSlotRenderer(slot, fn);
+    for (const fn of [...providers.keys()]) if (C.isOf(fn, name)) removeSlotProvider(fn);
+    for (const [element, set] of [...elementMenus]) for (const fn of [...set]) if (C.isOf(fn, name)) removeElementContextMenu(element, fn);
+});
+
 // Slots named at render time (one per message, ...): fn() -> Map<slot, () => tree>. A slot it no
 // longer names is cleared.
 // changes(type, d): whether this event of Discord's can change what the provider shows. Without it every event
