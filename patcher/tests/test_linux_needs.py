@@ -215,7 +215,16 @@ def test_the_deb_brings_what_discord_needs():
             assert set(ln.packages("apt", feature)) <= {d.split()[0] for d in depends}, feature
     control = make_deb.control("1.0.0", 1)
     assert f"Depends: {make_deb.DEPENDS}, {make_deb.DISCORD_DEPENDS}\n" in control
-    assert f"Recommends: {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert f"Recommends: {make_deb.CINDER_RECOMMENDS}, {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert make_deb.CINDER_RECOMMENDS == linux.PKGS["apt"]["notify"]      # (notify-send: without it nobody sees why Cinder is off)
+
+
+def test_the_deb_names_its_license():
+    sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
+    import make_deb
+    path, mode, text = make_deb.files("1.0.0")[-1]
+    assert (path, mode) == ("usr/share/doc/cinder-setup/copyright", 0o644)
+    assert b"\nLicense: GPL-3.0-or-later\n" in text
 
 
 # ------------------------------------------------------------------ what Discord can't run without

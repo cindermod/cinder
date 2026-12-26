@@ -21,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "core/js_budget.h"
 
 // How many guarded blocks (core/seh.h) the calling thread is in, where that is known: Linux (core/js.cpp sets it).
 inline std::atomic<int (*)()> js_guard_depth{nullptr};
@@ -310,9 +311,10 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
 // session: it waits for the plugins' startup first (JsStartup), and for the lock, all within
-// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run (a
-// frame that goes on unchanged shows a blocked message, or a change that stays wrong until
-// reconnect); a type that is only watched (the stores' typing interceptors) waits briefly.
+// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run, on
+// Linux as long as a request's handler may hold the lock on a busy computer (js_budget.h): a frame that
+// goes on unchanged shows a blocked message, or a change that stays wrong until reconnect. A type
+// that is only watched (the stores' typing interceptors) waits briefly.
 //
 // How long READY waits for the plugins to start (js_lock_after_startup), from when it came. Discord's
 // gateway asks for a heartbeat about every 41 s (HELLO's heartbeat_interval) and closes the
@@ -338,10 +340,29 @@ constexpr uint32_t kReadyLateLockMs = 3500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
+constexpr uint32_t kJsRequestBudgetMs = 150;        // a request's handlers (js.cpp cinder_js_http)
+#ifdef __linux__
+constexpr uint32_t kGatewayRewriteWaitMs = js_task_longest_ms(kJsRequestBudgetMs);
+#else
+constexpr uint32_t kGatewayRewriteWaitMs = kGatewayRewriteBudgetMs;
+#endif
 // (READY: js_lock_after_startup, within kReadyStartupWaitMs)
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
-    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteWaitMs : kGatewayWatchWaitMs;
 }
+// The wait of frames that a plugin may change, in both directions: they come one after the other on the task that sends
+// Discord's heartbeats. No request holds the lock for all of kGatewayRewriteWaitMs, so after one wait in vain it is a long
+// job that does, for seconds perhaps, and each frame until its end would wait as long for nothing. So they wait
+// kGatewayRewriteBudgetMs then, until one gets the lock again.
+struct JsFrameWait {
+    std::atomic<bool> in_vain{false};
+    uint32_t ms() const { return in_vain.load(std::memory_order_relaxed) ? kGatewayRewriteBudgetMs : kGatewayRewriteWaitMs; }
+    bool lock_for(JsLock& lock, uint32_t* waited_us = nullptr) {
+        const bool got = lock.lock_for(ms(), waited_us);
+        in_vain.store(!got, std::memory_order_relaxed);
+        return got;
+    }
+};
 
 // The plugins' startup (core/js.cpp): held from when they are loaded (cinder_js_init, before any
 // gateway hook is in on Windows, Linux and macOS) until every plugin that is on has started

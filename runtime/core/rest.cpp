@@ -33,6 +33,7 @@
 #include "core/http_url.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/thread_name.h"
 #include "core/log.h"
 #include "core/log_clean.h"
 #ifdef __linux__
@@ -379,6 +380,7 @@ bool run(Job& j) {
 }
 
 DWORD WINAPI worker(LPVOID) {
+    cinder_thread_name("cinder-rest");
     // Wait for the runtime handle (captured on Phoenix's first REST poll), then enter it for good.
     while (!g_client.load()) Sleep(200);
     uint8_t guard[24] = {};

@@ -999,6 +999,7 @@ setup_case() {   # NAME WANT (INSTALLER or LAUNCHER) SETUP...: HOME with SETUP d
    else printf 'FAIL  %-26s %s (want %s)\n' "setup-$n" "$got" "$w"; fail=$((fail + 1)); fi
 }
 setup_case half-install INSTALLER                       # launcher written, scan failed: no install.conf
+setup_case half-discord INSTALLER "install.conf=phoenix_owned=/x"   # ... or it only names the Discord that was downloaded
 setup_case finished LAUNCHER "install.conf=version=0.9.0"
 setup_case checkout LAUNCHER 'linux.json={"source": "/src/cinder"}'
 setup_case script-linux-json INSTALLER 'linux.json={"phoenix": "/x"}'
@@ -1051,6 +1052,14 @@ lacks linux-noexec "nix-ld"
 with_env CINDER_TEST_SYSTEM="$sys" run linux-riscv linux riscv64 home-linux-empty 1 --yes
 has linux-riscv "only runs on 64-bit Intel and AMD computers"
 lacks linux-riscv "Set up Discord"
+# The menu entry of the package cinder-setup is the package's: an uninstall says how to remove it, also when Cinder is gone already.
+with_env CINDER_TEST_SYSTEM="$sys" run linux-uninstall-script linux x86_64 home-linux-installed 0 --uninstall --yes
+lacks linux-uninstall-script "cinder-setup"
+mkdir -p "$sys/usr/bin"; : >"$sys/usr/bin/cinder-setup"
+for up in installed empty; do
+   with_env CINDER_TEST_SYSTEM="$sys" run linux-uninstall-pkg-$up linux x86_64 home-linux-$up 0 --uninstall --yes
+   has linux-uninstall-pkg-$up "belongs to the package cinder-setup. To remove that too: sudo apt remove cinder-setup"
+done
 
 has linux-map "would use $fix/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
 own_home_end || fail=$((fail + 1))

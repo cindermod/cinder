@@ -168,7 +168,7 @@ The installer with `--yes` stops there and shows the command to run.
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
-If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
+If something doesn't work, run `cinder --status` and `cinder --doctor`. `cinder --version` prints which Cinder you have. The installer's log is
 `~/.local/share/cinder/install.log`.
 
 ### Plugins that don't work yet
@@ -288,7 +288,10 @@ The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinde
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
 (`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`) and what Discord's app can't start
 or draw without (glibc 2.35, the libraries it is linked with, Vulkan with a driver), so the installer never has to ask for
-sudo, and apt itself says when a system is too old. The libraries of single features are Recommends. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+sudo, and apt itself says when a system is too old. The libraries of single features are Recommends, and so is `libnotify-bin`:
+Cinder uses it for the notifications that say why Discord started without it. Cinder works without them, so with
+`--no-install-recommends` you can leave them out. The license is in `/usr/share/doc/cinder-setup/copyright`. It has no maintainer scripts: nothing runs as
+root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
@@ -306,10 +309,10 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
   - Any error shows a window with the message and the log's path.
   - One installer at a time: a second click while it runs only says "Cinder is already being
     installed" (a `flock` on `$XDG_RUNTIME_DIR/cinder-setup.lock`).
-- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
+- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder. After an install that stopped halfway a click runs the installer again.
 - In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
-  the entry goes back to installing it.
+  the entry goes back to installing it. The uninstall ends with a line that says so, with the command for the package.
 
 `cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
 `<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
@@ -353,8 +356,10 @@ is gone) look in this order. 1 to 5 are used as they are, 6 only after a yes:
    `--dir` before that;
 5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, then
    `~/.local/opt/cinder-phoenix`). It is Cinder's own copy when `phoenix_owned` names it and the script's `.cinder-phoenix` file
-   is in it. The script writes that record as soon as the app is there, so a run that stops later doesn't lead to a question. Else it
-   counts as found by the search;
+   is in it. The script writes that record right after the app is in its folder. When a first install stops later (an error, Ctrl+C), its
+   message says how to finish it or remove what is there: the next run goes on with that copy without a question, and `--uninstall`
+   offers to remove it. Such an `install.conf` has no `version=` line, and nothing takes it for an installed Cinder. Without the record the
+   folder counts as found by the search;
 6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
    on a tie the one whose real path sorts first bytewise. A folder whose real path has a control character (a line
@@ -653,6 +658,13 @@ On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 half done:
 - The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
+- When the connection breaks, the download goes on where it stopped (`fetch_on`): up to 5 times in a row without getting
+  further, after 3, 6, 12 and 24 seconds. A connection on which nothing comes for a minute counts as broken. The screen says so. A server that can't
+  go on in the middle, and a file that isn't the right one once its parts are together, mean the whole package again. Size and SHA-256 are
+  checked as before.
+- When that didn't help, the first part stays for the next run, in `.<name>.cinder-part-<start of the SHA-256>` next to the folder. The message says so. It is safe to
+  keep, because only the SHA-256 of the whole package decides. The next finished install deletes it, and so does an uninstall. A run that you stop
+  (Ctrl-C) leaves nothing, and a dry run keeps nothing.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
@@ -665,7 +677,7 @@ half done:
   `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but
   doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
-- The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
+- The package is deleted once unpacked. Both are deleted when a step fails (but for the part above) or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete. The same goes for
   `.cinder-brotli.<6 characters>` beside them, the folder with Python's `brotli` module.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
@@ -695,7 +707,7 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it.
+it cannot be undone. `--keep-phoenix` always keeps it. When it stays, the last line says where it is.
 
 On Linux only what is in that list, and still the same, is deleted. A file that you put there or changed stays in the
 folder after an uninstall. After an update it is in `<name>.kept` next to the app (`.kept-2` and so on when there is one

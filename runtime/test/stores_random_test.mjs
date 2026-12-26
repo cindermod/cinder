@@ -19,7 +19,7 @@ const S = await bundle("cinder/stores");
 C.memberListDecorators.set("test", { render: () => "x" });   // something shows presences
 
 const ids = (kind, n) => Array.from({ length: n }, (_, i) => kind + i);
-const GUILDS = ids("g", 6), CHANNELS = ids("c", 40), USERS = ids("u", 12), DMS = ids("d", 8);
+const GUILDS = ids("g", 6), CHANNELS = ids("c", 40), USERS = ids("u", 12), BOT = "bot", DMS = ids("d", 8);
 // (an emoji or sticker belongs to one server for good, as Discord's do)
 const itemsOf = (kind, g) => ids(`${kind}${g}_`, 6).map(id => ({ id, name: `n${rnd(5)}` }));
 const item = kind => `${kind}${pick(GUILDS)}_${rnd(6)}`;
@@ -43,7 +43,7 @@ let account = "me";
 const EVENTS_OF = {
     READY() {
         if (chance(30)) account = account === "me" ? "alt" : "me";
-        return { user: { id: account, username: account }, session_id: pick(["s1", "s2"]), guilds: some(GUILDS, 6).map(guild), private_channels: some(DMS, 6).map(id => ({ ...dm(), id })) };
+        return { user: { id: account, username: account }, users: [{ id: BOT, username: BOT, bot: true }], session_id: pick(["s1", "s2"]), guilds: some(GUILDS, 6).map(guild), private_channels: some(DMS, 6).map(id => ({ ...dm(), id })) };
     },
     INITIAL_GUILD: () => guild(pick(GUILDS)), GUILD_CREATE: () => guild(pick(GUILDS)), GUILD_UPDATE: () => guild(pick(GUILDS)),
     GUILD_DELETE: () => ({ id: pick(GUILDS), ...(chance(40) ? { unavailable: true } : {}) }),
@@ -53,11 +53,13 @@ const EVENTS_OF = {
     CHANNEL_DELETE: () => ({ id: pick(chance(30) ? DMS : CHANNELS) }), THREAD_CREATE: () => channel({ guild_id: pick(GUILDS), type: 11 }),
     THREAD_UPDATE: () => channel({ guild_id: pick(GUILDS), type: 11 }), THREAD_DELETE: () => ({ id: pick(CHANNELS) }),
     THREAD_LIST_SYNC: () => ({ guild_id: pick(GUILDS), threads: some(CHANNELS, 3).map(id => channel({ id, type: 11 })) }),
-    VOICE_STATE_UPDATE: () => chance(15) ? voice({ guild_id: null, channel_id: chance(70) ? pick(DMS) : null }) : voice({ guild_id: pick(GUILDS), user_id: chance(20) ? account : pick(USERS) }),
+    VOICE_STATE_UPDATE: () => chance(15) ? voice({ guild_id: null, channel_id: chance(70) ? pick(DMS) : null }) : voice({ guild_id: pick(GUILDS), user_id: pick([...USERS, account, account, BOT]) }),
     PASSIVE_UPDATE_V2: () => ({ guild_id: pick(GUILDS), updated_channels: some(CHANNELS, 3).map(id => ({ id, last_message_id: "1" })),
         updated_voice_states: some(USERS, 3).map(u => voice({ user_id: u, channel_id: pick(CHANNELS) })), removed_voice_states: some(USERS, 2) }),
     PRESENCE_UPDATE: () => ({ guild_id: pick(GUILDS), ...presence() }),
-    READY_SUPPLEMENTAL: () => ({ merged_presences: { friends: some(USERS, 3).map(presence), guilds: [some(USERS, 3).map(presence)] } }),
+    // (each person is in one of its lists, the bot can be in all of them)
+    READY_SUPPLEMENTAL: () => ({ guilds: some(GUILDS, 6).map((id, i) => ({ id, ...(chance(80) ? { voice_states: [...USERS.filter((_, n) => n % 6 === i && chance(50)), ...(chance(50) ? [BOT] : [])]
+        .map(u => voice({ user_id: u, channel_id: pick(CHANNELS) })) } : {}) })), merged_presences: { friends: some(USERS, 3).map(presence), guilds: [some(USERS, 3).map(presence)] } }),
     GUILD_MEMBER_LIST_UPDATE: () => ({ guild_id: pick(GUILDS), ops: [{ op: "SYNC", items: some(USERS, 3).map(u => ({ member: { user: { id: u, username: u }, roles: [], presence: presence() } })) }] }),
 };
 const OFTEN = ["VOICE_STATE_UPDATE", "PRESENCE_UPDATE", "CHANNEL_UPDATE", "GUILD_UPDATE", "CHANNEL_DELETE", "GUILD_EMOJIS_UPDATE"];
@@ -86,13 +88,14 @@ function* answers() {
         if (S.StickersStore) yield [`sticker ${s}`, T && [T.guild_id, T.name], found("stickers", s)];
     }
     const voices = Object.entries(S.VoiceStateStore.getAllVoiceStates()).flatMap(([g, m]) => Object.entries(m).map(([u, v]) => [u, v, g]));
-    for (const u of [...USERS, account]) {
-        const there = voices.filter(v => v[0] === u).map(v => [v[1].guildId, v[1].channelId]), v = S.VoiceStateStore.getVoiceStateForUser(u);
-        yield [`${u} in voice`, v ? [[v.guildId, v.channelId]] : [], there];
-        yield [`${u}'s stream`, S.ApplicationStreamingStore.getAnyStreamForUser(u)?.channelId, voices.find(x => x[0] === u && x[1].selfStream)?.[1].channelId];
+    for (const u of [...USERS, account, BOT]) {
+        const there = voices.filter(v => v[0] === u).map(v => v[1]), v = S.VoiceStateStore.getVoiceStateForUser(u);
+        yield [`${u} in voice`, u === BOT ? (v ? there.includes(v) : !there.length) : there.length <= 1 && v === there[0], true];
+        yield [`${u}'s stream`, S.ApplicationStreamingStore.getAnyStreamForUser(u)?.channelId, v?.selfStream ? v.channelId : undefined];
     }
-    const c = pick(CHANNELS), quick = S.VoiceStateStore.getVoiceStatesForChannel(c);
-    yield [`who is in ${c}`, sorted(Object.keys(quick)), sorted(voices.filter(v => v[1].channelId === c).map(v => v[0]))];
+    // (a channel that is known has only its server's people)
+    const c = pick(CHANNELS), quick = S.VoiceStateStore.getVoiceStatesForChannel(c), its = S.ChannelStore.getChannel(c)?.guild_id;
+    yield [`who is in ${c}`, sorted(Object.keys(quick)), sorted(new Set(voices.filter(v => v[1].channelId === c && (!its || v[2] === its)).map(v => v[0])))];
 }
 const shown = () => JSON.stringify(USERS.map(u => [S.PresenceStore.getStatus(u), S.PresenceStore.getClientStatus(u), S.PresenceStore.getActivities(u)]));
 
