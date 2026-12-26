@@ -127,6 +127,36 @@ test('.json becomes .css and comes back', { skip }, async () => {
   assert.equal(await field(), mine);
 });
 
+test('a colour field and the text belong together', { skip }, async () => {
+  const pick = (label, colour) => browser.run(`{
+    const one = [...document.querySelectorAll('.lab-fields label')].find((one) => one.innerText.trim() === '${label}').querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(one, '${colour}');
+    one.dispatchEvent(new Event('input', { bubbles: true }));
+  }`);
+  const shown = (label) => browser.run(`[...document.querySelectorAll('.lab-fields label')].find((one) => one.innerText.trim() === '${label}').querySelector('input').value`);
+  await type(theme({ 'chat-background': '#102030' }));
+  await browser.until(`document.querySelector('#lab-notes').innerText.includes('sets 1 colour.')`);
+  assert.equal(await shown('Chat'), '#102030');
+  await pick('Chat', '#405060');
+  await browser.until(`getComputedStyle(document.querySelector('.pd .pd-main')).backgroundColor === 'rgb(64, 80, 96)'`);
+  assert.equal(await field(), theme({ 'chat-background': '#405060' }));
+  await pick('Links', '#abcdef');
+  await browser.until(`document.querySelector('#lab-field').value.includes('"text-link": "#abcdef"')`);
+  assert.equal(await look('.pd-link', 'color'), 'rgb(171, 205, 239)');
+});
+
+test('a click on the picture says which name it is', { skip }, async () => {
+  for (const [part, name] of [['.pd-mention', 'mention-foreground'], ['.lab-button', 'background-brand'], ['.pd-servers hr', 'app-frame-background']]) {
+    await browser.run(`document.querySelector('.pd ${part}').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    await browser.until(`document.querySelector('.lab-picked code')?.innerText === '${name}'`);
+  }
+  // Every part names something that the table on the page has.
+  const known = data.groups.flatMap(({ names }) => names.map(({ name }) => name));
+  const parts = await browser.run(`[...document.querySelectorAll('.pd [data-token]')].map((one) => one.dataset.token)`);
+  assert.ok(parts.length > 15);
+  assert.deepEqual(parts.filter((name) => !known.includes(name)), []);
+});
+
 test('it fits on a phone', { skip }, async () => {
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   await browser.until(`innerWidth === 390`);

@@ -58,11 +58,16 @@
 .docs .modules { columns:2 230px; list-style:none; padding:0 }
 .docs .modules li { margin:0; break-inside:avoid }
 .docs .modules a { display:block; padding:7px 0; text-decoration:none }
+.docs table { width:100%; border-spacing:0; font-size:.94rem; text-align:left }
+.docs :is(th,td) { padding:9px 18px 9px 0; border-bottom:1px solid #23274a; vertical-align:top }
+.docs th { color:#aeb0d6; font-size:.86rem; font-weight:560 }
+.docs td:first-child { white-space:nowrap }
 /* The preview on /docs-themes comes later. Its place is kept, so that the text below doesn't jump. */
-@media(scripting:enabled) { #theme-lab { min-height:1080px } }
+@media(scripting:enabled) { #theme-lab { min-height:1325px } }
 @media(hover:none) { .docs .anchor { opacity:1 } }
 @media(max-width:940px) {
   .docs { display:block; max-width:760px }
+  .docs td:first-child { white-space:normal }
   .docs-side { position:static; max-height:none; margin-bottom:26px }
   .docs-side form button {
     display:block; min-height:46px; padding:8px 16px; font:600 .95rem system-ui; color:var(--peach);
@@ -72,4 +77,11 @@
   .docs-menu { display:none }
   .docs-menu.open { display:block }
   .docs-menu a { min-height:44px }
+}
+@media(max-width:560px) {
+  #theme-lab { min-height:1555px }
+  .docs :is(table,tbody,tr,td) { display:block }
+  .docs thead { display:none }
+  .docs tr { padding:9px 0; border-bottom:1px solid #23274a }
+  .docs td { padding:1px 0; border:0 }
 }

@@ -14,7 +14,9 @@ A theme is only read, never run. Cinder takes the colours out of it and nothing 
 
 ## Try it here
 
-Start with an example, change a colour and watch. This is our practice Discord, not the real one. The real one can look different in places.
+Start with an example, change a colour and watch. You can use the colour fields or write in the text.
+
+This is our practice Discord, not the real one. The real one can look different in places.
 
 [lab]
 

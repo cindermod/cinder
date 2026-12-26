@@ -2,6 +2,7 @@
 import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import data from '../generated/themes.json';
 import { Face, Icon } from './PracticeParts';
+import { withColour } from './themeEdit.mjs';
 import { BASES, convert, jsonTrouble, readTheme, toHex } from './themeFile.mjs';
 import './practice.css';
 import './themeLab.css';
@@ -11,6 +12,20 @@ const LIST = groups.flatMap(({ names }) => names);
 const LABELS = { dark: 'Dark', light: 'Light', midnight: 'Midnight', darker: 'Darker' };
 const LIMIT = 4 * 1024 * 1024; // what Cinder reads at most
 const FIRST = examples.find(({ file }) => file === 'night-harbour.json');
+const WHAT = Object.fromEntries(LIST.map(({ name, what }) => [name, what]));
+// The colours that most themes change, for people who don't want to write.
+const FIELDS = [
+  ['brand', 'Buttons'],
+  ['app-frame-background', 'Servers'],
+  ['background-base-lowest', 'Channels'],
+  ['chat-background', 'Chat'],
+  ['channeltextarea-background', 'Where you write'],
+  ['text-default', 'Text'],
+  ['text-strong', 'Names'],
+  ['text-muted', 'Quiet text'],
+  ['text-link', 'Links'],
+  ['mention-foreground', 'Mentions'],
+];
 const kindOf = (file) => file.split('.').at(-1);
 const baseOf = (theme, base) => (theme.over[BASES.indexOf(base)].size ? base : (BASES.find((one, i) => theme.over[i].size) ?? base));
 const read = (text, kind) => (text.length > LIMIT ? null : readTheme(text, kind, data));
@@ -44,77 +59,79 @@ function notesOf(theme, text, kind) {
   return notes;
 }
 
-function Message({ who, at, children, className = '' }) {
+function Message({ who, at, children, className = '', token }) {
   return (
-    <li className={`pd-message ${className}`}>
+    <li className={`pd-message ${className}`} data-token={token}>
       <Face who={who} />
       <div>
         <p className="pd-head">
-          <b>{who}</b>
-          <time>{at}</time>
+          <b data-token="text-strong">{who}</b>
+          <time data-token="text-muted">{at}</time>
         </p>
-        <p className="pd-text">{children}</p>
+        <p className="pd-text">
+          <span data-token="text-default">{children}</span>
+        </p>
       </div>
     </li>
   );
 }
 
 // A picture of the practice Discord from the course, with something in it for each of the main colours.
-function Picture({ style, base }) {
+function Picture({ style, base, onPick }) {
   return (
-    <div className="pd" style={style} role="img" aria-label={`Practice Discord in the colours of your theme, ${LABELS[base]}`}>
+    <div className="pd" style={style} onClick={(event) => onPick(event.target.closest('[data-token]')?.dataset.token)} role="img" aria-label={`Practice Discord in the colours of your theme, ${LABELS[base]}`}>
       <p className="pd-title">Practice Discord</p>
       <div className="pd-inside">
-        <div className="pd-servers">
-          <span className="on">CK</span>
+        <div className="pd-servers" data-token="app-frame-background">
+          <span className="on" data-token="background-brand">CK</span>
           <hr />
           <span>B</span>
           <span>M</span>
         </div>
-        <div className="pd-side">
-          <h3>Cinder Kitchen</h3>
+        <div className="pd-side" data-token="background-base-lowest">
+          <h3 data-token="text-strong">Cinder Kitchen</h3>
           <nav>
             <h4>Channels</h4>
             {['general', 'recipes', 'pictures'].map((name, i) => (
-              <span key={name} className={`pd-entry ${['on', 'over'][i] ?? ''}`}>
+              <span key={name} className={`pd-entry ${['on', 'over'][i] ?? ''}`} data-token={['interactive-background-selected', 'interactive-background-hover'][i] ?? 'interactive-text-default'}>
                 <Icon name="hash" /> {name}
               </span>
             ))}
           </nav>
         </div>
-        <div className="pd-account">
+        <div className="pd-account" data-token="background-surface-high">
           <Face who="You" size={32} here />
           <p>
             <b>You</b>
             <small>Online</small>
           </p>
         </div>
-        <div className="pd-main">
-          <header>
+        <div className="pd-main" data-token="chat-background">
+          <header data-token="background-base-lower">
             <Icon name="hash" size={24} />
             <h3>general</h3>
           </header>
           <div className="pd-log">
             <ol>
               <Message who="Ada" at="18:02">
-                The soup is ready! The recipe is at <span className="pd-link">example.com/soup</span>
+                The soup is ready! The recipe is at <span className="pd-link" data-token="text-link">example.com/soup</span>
               </Message>
-              <Message who="Robin" at="18:04" className="to-me">
-                <span className="pd-mention">@You</span> are you coming too?
+              <Message who="Robin" at="18:04" className="to-me" token="message-mentioned-background-default">
+                <span className="pd-mention" data-token="mention-foreground">@You</span> are you coming too?
               </Message>
-              <Message who="You" at="18:05" className="over">
+              <Message who="You" at="18:05" className="over" token="message-background-hover">
                 On my way.
-                <span className="lab-sign">🍲 2</span>
+                <span className="lab-sign" data-token="background-brand">🍲 2</span>
               </Message>
             </ol>
-            <div className="lab-menu">
+            <div className="lab-menu" data-token="background-surface-higher">
               <span className="over">Reply</span>
               <span>Copy Text</span>
             </div>
           </div>
           <div className="lab-foot">
-            <p className="lab-box">Message #general</p>
-            <span className="lab-button">Send</span>
+            <p className="lab-box" data-token="channeltextarea-background">Message #general</p>
+            <span className="lab-button" data-token="background-brand">Send</span>
           </div>
         </div>
       </div>
@@ -129,6 +146,7 @@ export default function ThemeLab() {
   const [asked, setAsked] = useState(null); // the example that would replace the reader's own text
   const [before, setBefore] = useState(null); // what the last example or change of file replaced: { kind, text }
   const [said, setSaid] = useState('');
+  const [picked, setPicked] = useState(null); // the name of the part that was clicked in the picture
   const good = useRef(null);
   const field = useRef(null);
 
@@ -138,6 +156,7 @@ export default function ThemeLab() {
   if (works || !good.current) good.current = theme;
   const shown = good.current;
   const notes = useMemo(() => notesOf(theme, late, kind), [theme, late, kind]);
+  const style = colours(shown, base);
   const count = shown.over[BASES.indexOf(base)].size;
   const own = !examples.some((one) => one.text === text);
   const fileName = `${(works && theme.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)) || 'my-theme'}.${kind}`;
@@ -159,6 +178,12 @@ export default function ThemeLab() {
     const { text: made, whole } = convert(theme, to, data);
     put({ kind: to, text: made }, whole ? `The same theme as a .${to} file.` : `This is your theme as a .${to} file, but not all of it could come along. Please check it.`);
     setBefore({ kind, text, made });
+  }
+  function colour(name, hex) {
+    const next = withColour(text, kind, BASES.indexOf(base), name, parseInt(`${hex.slice(1)}ff`, 16), data);
+    if (next === null) return setSaid(`Please change ${name} in the text. This field can’t find its place there.`);
+    setText(next);
+    setSaid('');
   }
   // The file is made here in the browser. Nothing is fetched or sent.
   function download() {
@@ -196,7 +221,7 @@ export default function ThemeLab() {
           </button>
         </div>
       )}
-      <Picture style={colours(shown, base)} base={base} />
+      <Picture style={style} base={base} onPick={setPicked} />
       <div className="lab-under">
         <div className="lab-row small" role="group" aria-label="Discord’s own theme under yours">
           {BASES.map((one) => (
@@ -206,6 +231,29 @@ export default function ThemeLab() {
           ))}
         </div>
         <p>{count ? 'Close to Discord, but not the same. Midnight and Darker start with our dark colours here.' : `Your theme has no colours for ${LABELS[base]}.`}</p>
+      </div>
+      <p className="lab-picked" role="status">
+        {picked ? (
+          <>
+            <code>{picked}</code> {WHAT[picked].replaceAll('`', '')}
+          </>
+        ) : (
+          'Click a part of the picture to see which name colours it.'
+        )}
+      </p>
+      <div className="lab-fields" role="group" aria-label={`Colours for ${LABELS[base]}`}>
+        {FIELDS.map(([name, label]) => (
+          <label key={name} data-picked={name === picked || (name === 'brand' && picked === 'background-brand')}>
+            <input
+              type="color"
+              value={style[name === 'brand' ? '--background-brand' : `--${name}`].slice(0, 7)}
+              disabled={!works}
+              onChange={(event) => colour(name, event.target.value)}
+              onFocus={() => setPicked(name === 'brand' ? 'background-brand' : name)}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
       </div>
       <div className="lab-text">
         <div className="lab-head">

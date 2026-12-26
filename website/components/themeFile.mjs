@@ -13,7 +13,7 @@ const pack = (r, g, b, a) => ((byte(r) << 24) | (byte(g) << 16) | (byte(b) << 8)
 // The number a text starts with, as C reads it: "1.5deg" is 1.5, and "abc" is 0.
 const start = (text) => Number(/^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/i.exec(text)?.[1] ?? 0);
 const number = (text, whole) => (text.endsWith('%') ? (start(text) / 100) * whole : start(text));
-const isBrand = (name) => ['brand-experiment', 'brand-500', 'brand'].includes(name);
+export const isBrand = (name) => ['brand-experiment', 'brand-500', 'brand'].includes(name);
 
 export const toHex = (rgba) => `#${rgba.toString(16).padStart(8, '0')}`;
 
@@ -86,7 +86,7 @@ function collect(names) {
 
 const DEPTH = 500;
 // The text without its comments, which may stand wherever a space may. Null: one has no end.
-function withoutComments(text) {
+export function withoutComments(text) {
   let clean = '';
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '"') {
@@ -152,8 +152,10 @@ function readJson(text, names) {
 // ---- CSS
 
 const bytes = (text) => new TextEncoder().encode(text).length;
+// The same text with spaces for its comments, so that every place in it stays where it is.
+export const blankCss = (text) => text.replace(/\/\*[^]*?(?:\*\/|$)/g, (one) => one.replace(/[^\n]/g, ' '));
 const withoutCssComments = (text) => text.replace(/\/\*[^]*?(?:\*\/|$)/g, '');
-function basesOf(selector) {
+export function basesOf(selector) {
   const has = (part) => selector.includes(part);
   const bases = [
     ...(has('.theme-light') ? [1] : []),
@@ -257,8 +259,8 @@ export function convert(theme, kind, names) {
       }
     }
   const list = BASES.filter((base) => parts.has(base)).map((base) => [base, [...parts.get(base)]]);
-  // What ends a text or a comment of CSS can't be in the fields.
-  const fields = ['name', 'author', 'description'].filter((field) => theme[field]).map((field) => [field, theme[field].replace(/\s+|\*\//g, ' ').trim()]);
+  // In CSS the fields stand in a comment, so they can't have its end in them.
+  const fields = ['name', 'author', 'description'].filter((field) => theme[field]).map((field) => [field, kind === 'css' ? theme[field].replace(/\s+|\*\//g, ' ').trim() : theme[field]]);
   let text;
   if (kind === 'css') {
     const head = fields.length ? `/**\n${fields.map(([field, value]) => ` * @${field} ${value}\n`).join('')} */\n` : '';

@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { withColour } from '../components/themeEdit.mjs';
 import { BASES, convert, jsonTrouble, parseColour, readTheme, toHex } from '../components/themeFile.mjs';
 import { blocks } from '../docs/markdown.mjs';
 import { fromCode, themeData } from '../docs/themes.mjs';
@@ -83,6 +84,44 @@ test('one kind of file can become the other', () => {
   for (const { file, text } of data.examples) assert.ok(convert(readTheme(text, file.split('.').at(-1), names), 'css', names).whole, file);
   const odd = readTheme('{"name": "a */ :root { --text-default: red } \\n@author B", "colors": {"text-default": "#111"}}', 'json', names);
   assert.equal(readTheme(convert(odd, 'css', names).text, 'css', names).colours, 1);
+});
+
+test('a colour field changes one value and leaves the rest', () => {
+  const white = 0xfefdfcff;
+  const put = (text, kind, name, base = 0) => withColour(text, kind, base, name, white, names);
+  const json = '{\n  // mine\n  "colors": {\n    "brand": "#111", /* a */\n    "text-normal": "#222"\n  }\n}\n';
+  assert.equal(put(json, 'json', 'brand'), json.replace('#111', '#fefdfc'));
+  assert.equal(put(json, 'json', 'text-default'), json.replace('#222', '#fefdfc')); // by its older name
+  assert.equal(put(json, 'json', 'text-link'), json.replace('{\n    "brand"', '{\n    "text-link": "#fefdfc",\n    "brand"'));
+  assert.match(put(json, 'json', 'text-link', 1), /"base": "dark"[^]*"base": "light"[^]*"text-link": "#fefdfc"/);
+  assert.equal(put('{"colors":{}}', 'json', 'brand'), '{"colors":{"brand": "#fefdfc"}}');
+  assert.equal(put('{"themes": []}', 'json', 'brand'), '{"themes": [\n    {\n      "base": "dark",\n      "colors": {\n        "brand": "#fefdfc"\n      }\n    }\n  ]}');
+  const css = '/* --text-link: #000; */\n:root { --mine: #111; --brand-500: var(--mine) }\n.theme-dark {\n  --text-link: #222 /* b */;\n}\n';
+  assert.equal(put(css, 'css', 'text-link'), css.replace('#222', '#fefdfc'));
+  assert.equal(put(css, 'css', 'brand'), css.replace('var(--mine)', '#fefdfc'));
+  assert.equal(put(css, 'css', 'text-muted'), css.replace('b */;\n', 'b */;\n  --text-muted: #fefdfc;\n'));
+  assert.equal(put(css, 'css', 'text-link', 1), `${css}\n.theme-light {\n  --text-link: #fefdfc;\n}\n`);
+  assert.equal(put('', 'css', 'brand'), '.theme-dark {\n  --brand-experiment: #fefdfc;\n}\n');
+  // Whatever somebody wrote: either the colour is in, with nothing else lost, or the field says no.
+  let done = 0;
+  for (const { file, kind, text: own, what } of list.cases) {
+    const text = file ? read(file) : own;
+    const before = readTheme(text, kind, names);
+    if (before.notes.includes('not valid JSON')) continue;
+    for (const base of [0, 1, 2])
+      for (const name of ['brand', 'chat-background', 'text-default', 'text-link', 'mention-foreground']) {
+        const next = put(text, kind, name, base);
+        if (next === null) continue;
+        done++;
+        const after = readTheme(next, kind, names);
+        // A name in CSS goes on to the end of its line, so there may be colours in it.
+        const fields = (theme) => [theme.name, theme.author].map((one) => one.replace(/#\w+/g, '#'));
+        assert.deepEqual(fields(after), fields(before), what);
+        if (name !== 'brand') assert.equal(after.over[base].get(name), white, `${what}: ${name} in ${BASES[base]}\n${next}`);
+        for (const token of before.over[base].keys()) assert.ok(after.over[base].has(token), `${what}: ${token} is lost\n${next}`);
+      }
+  }
+  assert.ok(done > 1000, `only ${done}`);
 });
 
 test('mistakes in JSON are named with their line', () => {
