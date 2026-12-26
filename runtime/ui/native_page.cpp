@@ -83,6 +83,7 @@ extern char** environ;
 #include "core/platform.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
+#include "core/js.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
 
@@ -266,7 +267,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -358,6 +359,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_PRIVACY_NOTES) {
         cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_DEV_MODE) {
+        cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -1004,8 +1010,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         const bool folder = opt_of(a) != 3;
         if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
-        plat::start_thread(256 << 10, [dir, folder] {
+        const bool types = opt_of(a) == 1 && cinder_dev_mode();
+        plat::start_thread(256 << 10, [dir, folder, types] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
+            if (types) cinder_dev_files(false);
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
@@ -1022,6 +1030,16 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #elif defined(__APPLE__)
     if (kind_of(a) == K_OPEN) { mac_open_dir(opt_of(a)); return; }   // platform/mac/backup_mac.mm
 #endif
+    if (kind_of(a) == K_NEW_PLUGIN) {
+        plat::start_thread(256 << 10, [] {
+            const std::string name = cinder_new_plugin();
+            if (name.empty()) return tell_user("Couldn't make a new plugin. Check if your disk is full.");
+            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it the next time you open Discord.";
+            if (toast_available()) toast_show(text, 1);
+            else cinder_notify("Cinder", text, nullptr);
+        });
+        return;
+    }
     if (kind_of(a) == K_EXPAND) {
         bool open, was_modal;
         {
@@ -2080,6 +2098,9 @@ void build_core_settings(DivBuf& root) {
     rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
+    rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
+                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it.",
+                    action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
     add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
@@ -2474,6 +2495,7 @@ void build_cinder(DivBuf& root) {
         if (relaunch_possible()) qa.push_back({"cinder-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)});
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
+        if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
         add_div(root, sec);

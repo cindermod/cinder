@@ -4472,7 +4472,7 @@ data_note() {
       return
    fi
    if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
-   for dn in settings.json datastore.json userplugins themes; do
+   for dn in settings.json datastore.json userplugins userplugins-removed themes; do
       if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
    done
    echo "Settings, plugins, themes and logs were deleted."

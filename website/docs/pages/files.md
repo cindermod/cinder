@@ -34,11 +34,39 @@ Restart Discord. Cinder asks if you want to allow the file, and your answer take
 - Its types aren't checked. Your editor does that.
 - `patches` for Discord's web app do nothing in Discord's new app. The plugin's page says so.
 - It can't contain C++. See [native C++](/docs-native).
-- It can't have the same name as a built-in plugin.
+- It can only have the name of a built-in plugin to [replace it](#replace-a-built-in-plugin).
 - `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user can turn it on.
 - It can only import files that it names in quotes, such as `"./helper"`.
 
 Cinder asks again whenever your file, or one it imports, has changed.
+
+### Replace a built-in plugin {since: 1.0.2}
+
+Give your plugin the same name and a higher `version`. A built-in plugin without a version counts as 1.0.0.
+
+```tsx
+export default definePlugin({
+    name: "MessageLogger",
+    version: "1.1.0",
+    // ...
+});
+```
+
+- `name` and `version` must stand there as plain text.
+- Cinder's question names the plugin that yours replaces. Both use the same settings.
+- When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.
+- Settings, Updater and NoTrack can't be replaced.
+- If the built-in plugin has a part in C++, that part stays Cinder's.
+
+### Development mode {since: 1.0.2}
+
+Turn it on under Cinder Settings. It's for people who make plugins:
+
+- **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
+- **New Plugin** makes a folder with a first plugin in it.
+- When a plugin can't start, its page shows the lines around the error.
+
+A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
 ## A built-in plugin
 

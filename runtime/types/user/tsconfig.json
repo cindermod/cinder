@@ -1,0 +1,28 @@
+{
+    // For your editor only: Cinder doesn't read this file. It is for the plugins that are a single file in this folder.
+    "compilerOptions": {
+        "noEmit": true,
+        "target": "ES2023",
+        "lib": ["ES2023"],
+        "types": [],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "allowJs": true,
+        "strict": false,
+        "skipLibCheck": true,
+        "jsx": "react",
+        "jsxFactory": "__cinder.h",
+        "jsxFragmentFactory": "__cinder.Fragment",
+        "paths": {
+            "cinder/*": ["../plugin-types/cinder/*"],
+            "@api/*": ["../plugin-types/@api/*"],
+            "@components/*": ["../plugin-types/@components/*"],
+            "@utils/*": ["../plugin-types/@utils/*"],
+            "@vencord/discord-types": ["../plugin-types/@vencord/discord-types"],
+            "@vencord/discord-types/enums": ["../plugin-types/@vencord/discord-types/enums"],
+            "@webpack": ["../plugin-types/@webpack"],
+            "@webpack/*": ["../plugin-types/@webpack/*"]
+        }
+    },
+    "include": ["*.ts", "*.tsx", "*.js", "*.jsx", "../plugin-types/**/*.d.ts"]
+}

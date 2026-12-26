@@ -19,7 +19,7 @@ IMAGE=${CINDER_BUILD_IMAGE:-ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050
 if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
   [ -f out/gen/js_bundle.cpp ] || { echo "CINDER_SKIP_JS=1 but out/gen/js_bundle.cpp is missing" >&2; exit 1; }
 else
-  [ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+  [ -d tools/node_modules/esbuild ] && [ -d tools/node_modules/sucrase ] || (cd tools && npm install --silent)
   node tools/build_plugins.mjs
   python3 tools/embed_js.py
 fi

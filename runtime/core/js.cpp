@@ -78,6 +78,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_plugins.h"
 #include <fstream>
 #include "core/user_zips.h"
+#include "core/dev_files.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
@@ -1630,7 +1631,7 @@ userplugins::Host user_plugin_host() {
     h.run = [](const userplugins::Plugin& p, json& about, std::string& problem) {
         if (!take_user_files(p, problem)) return false;
         JsScope one(3000);
-        call_cinder("beginUser", {});
+        call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace)});
         bool ok = eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
         about = json::parse(json_from_js(call_cinder("endUser", {})), nullptr, false);
         return ok;
@@ -1657,6 +1658,7 @@ userplugins::Host user_plugin_host() {
     h.changed = [] { call_cinder("userPluginsChanged", {}); };
     h.write_note = [](const std::string& s) { return !g_dev_dir.empty() || write_running(s); };
     h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     return h;
@@ -1789,14 +1791,23 @@ void describe_own_plugins() {
     JS_FreeValue(g_ctx, cinder);
     JS_FreeValue(g_ctx, global);
     g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
-    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
+    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) {
+        const std::string name = json_str(p, "name", "");
+        g_user_plugins.own.insert(name);
+        g_user_plugins.own_versions[name] = json_str(p, "version", "");
+        if (json_bool(p, "required")) g_user_plugins.fixed.insert(name);
+    }
     else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
 }
 
 // The lines for the card and the page of one of the user's: why it can't start, or what of it does nothing here.
 std::map<std::string, std::string> g_user_notes;
+std::string user_note_text(const std::string& name) {
+    const bool dev = cinder_dev_mode();   // (an error with the lines around it)
+    return plugin_notes::short_text(g_user_plugins.page_note(name), dev ? 4000 : 400, dev ? 40 : 0);
+}
 std::pair<const char*, const char*> user_plugin_note(const std::string& name) {
-    const std::string note = plugin_notes::short_text(g_user_plugins.page_note(name), 400, 0);
+    const std::string note = user_note_text(name);
     g_user_notes[name] = note;
     if (note.empty()) return {nullptr, nullptr};
     return {note.find(" can't start: ") != std::string::npos ? "Can't start" :
@@ -1912,7 +1923,7 @@ void register_plugins() {
 // Called without the JS lock held: a thread waiting for it goes first, between two plugins.
 void sync_plugins() {
     for (const JsPlugin& p : g_js_plugins) {
-        const bool users = !g_user_plugins.own.count(p.name);
+        const bool users = !g_user_plugins.is_own(p.name);
         for (bool done = false; !done;) {
             g_mu.yield();
             if (users) translate_ahead(p.name);
@@ -1922,7 +1933,7 @@ void sync_plugins() {
             g_user_plugins.sync(p.name);
             g_translated.clear();
             // (its file may just have been read for the first time, or Cinder switched it off)
-            if (users && g_user_notes[p.name] != plugin_notes::short_text(g_user_plugins.page_note(p.name), 400, 0)) show_user_note(p.name);
+            if (users && g_user_notes[p.name] != user_note_text(p.name)) show_user_note(p.name);
             bool threw = false;
             const bool first = users && g_user_plugins.starting(p.name);
             call_cinder("syncOne", {p.name}, &threw);
@@ -2116,6 +2127,26 @@ bool cinder_js_wait_started(uint32_t ms) {
 }
 
 static bool js_init(const std::filesystem::path& user_dir);
+static std::mutex g_dev_files_mu;
+static const dev_files::Write kDevWrite = [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); };
+bool cinder_dev_files(bool renew) try {
+    std::vector<dev_files::File> types;
+    std::string tsconfig;
+    if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
+    for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
+        if (strncmp(e->path, "types/", 6) == 0) types.push_back({e->path + 6, std::string(e->data, e->size)});
+    std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew);
+    if (!ok) vp_log("js: not all of the files for plugin authors could be written");
+    return ok;
+} catch (const std::exception&) { return false; }   // (never what(): it has the path)
+std::string cinder_new_plugin() try {
+    std::string tsconfig, source;
+    if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig) || !source_of("user/newPlugin.tsx", source)) return "";
+    std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, kDevWrite);
+} catch (const std::exception&) { return ""; }
+
 bool cinder_js_init(const std::filesystem::path& user_dir) {
     const uint64_t t0 = plat::now_ms();
     bool ok = js_init(user_dir);
@@ -2193,6 +2224,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     // user plugins: userplugins\<name>.tsx or userplugins\<name>\index.tsx (or .ts, .jsx, .js)
     describe_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
+    plat::start_thread(256 << 10, [] { cinder_dev_files(true); });   // after an update of Cinder
     register_plugins();
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2278,7 +2310,7 @@ static void plugins_lack() {
         }
         if (!why.empty()) cinder_plugin_block(name), off++;
         else part++;
-        if (!g_user_plugins.own.count(name)) continue;
+        if (!g_user_plugins.is_own(name)) continue;
         json one = {{"name", name}, {"on", json_bool(p, "on", false)}};
         one[why.empty() ? "lacks" : "off"] = why.empty() ? note : why;
         report.push_back(std::move(one));

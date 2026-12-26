@@ -1043,6 +1043,7 @@
     const USER_PRIVACY = "Doesn't say what it does with your data.";
     const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
+    let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -1054,7 +1055,9 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
+        const instead = !!old && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
+        if (old && !reloading && !instead) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
+            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -1062,6 +1065,7 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
+            if (instead) { replaces.delete(name); fromUser.add(name); defining?.push(name); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
@@ -2893,6 +2897,7 @@
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
+                ...(typeof p.version === "string" ? { version: p.version } : {}),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2941,10 +2946,12 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        beginUser() { usersOnly = true; defining = []; },
+        // may: { name: version } of Cinder's own plugins that it replaces.
+        beginUser(may) { usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}"))); },
         endUser() {
             const names = new Set(defining ?? []);
             defining = null;
+            replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
         // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.

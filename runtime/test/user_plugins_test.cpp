@@ -172,6 +172,7 @@ int main() {
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
+        std::map<std::string, std::string> own_versions, may;   // Cinder's; what the file that ran last may replace
         std::string note;                            // user-plugins-running.json
         bool crashed = false;                        // ... which a normal quit takes away
         double clock = 100;
@@ -181,12 +182,13 @@ int main() {
         Loader l;
         void start() {
             l = Loader();
-            l.own = own;
+            l.own = own; l.own_versions = own_versions;
             if (!std::exchange(crashed, false) && !safe) note.clear();
             now = disk; notes_at_run.clear(); log.clear(); loaded = failed = 0;
             l.host.run = [this](const Plugin& p, json& about, std::string& problem) {
                 log.push_back("run " + p.key);
                 notes_at_run.push_back(note);
+                may = p.replaces;
                 if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
                 about = json::array();
@@ -233,6 +235,12 @@ int main() {
         for (const char* k : {"web.tsx", "broken.tsx", "fine.js"}) t.say(k, true);
         t.end(); t.start();
         check("one that can't start: its page says where and why", t.ran("broken.tsx") && t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        t.l.host.dev = [] { return true; };
+        check("in development mode with the lines around it, where there are any", t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        const Plugin p{"a/index.tsx", "/u/a/index.tsx", {{"/u/a/index.tsx", "one\r\ntwo\nthree\nfour\nfive"}, {"/u/a/ui/xindex.tsx", "no"}}, "", 1};
+        check("... two on each side", lines_around(p, "index.tsx, line 3: x") == "\n   1  one\n   2  two\n> 3  three\n   4  four\n   5  five" &&
+              lines_around(p, "index.tsx, line 5: x") == "\n   3  three\n   4  four\n> 5  five" && lines_around(p, "index.tsx, line 1: x").find("> 1  one") == 1);
+        check("... and none where the place isn't known", lines_around(p, "x").empty() && lines_around(p, "other.ts, line 1: x").empty() && lines_around(p, "index.tsx, line 0: x").empty() && lines_around(p, "index.tsx, line 900: x").empty());
         check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
         check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
         for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);
@@ -320,6 +328,68 @@ int main() {
             bent["plugins"]["a.js"]["cut"] = json::parse(odd);
             check("a record with an odd reason is a damaged one", parse(bent.dump()).plugins.empty());
         }
+    }
+
+    {
+        // Which one wins: the user's or Cinder's of the same name.
+        auto found = [](const char* src) { std::string s; for (const Written& w : written_plugins(src)) s += w.name + "=" + w.version + " "; return s; };
+        check("name and version as plain text", found("export default definePlugin({ name: \"A\", version: '1.2.0', start() {} })") == "A=1.2.0 ");
+        check("... in any order, with comments and quoted names", found("definePlugin ( { // name: \"No\"\n \"version\": `2`, /* name: \"No\" */ start() { return { name: \"No\" }; }, 'name' : \"B\" } )") == "B=2 ");
+        check("... not what stands inside something else", found("const x = { name: \"No\" }; definePlugin({ options: { name: \"No\", version: \"9\" }, commands: [{ name: \"No\" }], name: \"C\" })") == "C= ");
+        check("... nor what is only part of a value", found("definePlugin({ name: \"C\" + x, version: \"1\" + y }); definePlugin({ name: x ? \"D\" : \"E\" }); definePlugin({ name, version: \"3\" }); definePlugin(p)").empty());
+        check("... nor in a text or a comment", found("'definePlugin({ name: \"A\" })'; // definePlugin({ name: \"B\" })\n myDefinePlugin({ name: \"C\" })").empty());
+        check("two in one file", found("definePlugin({ name: \"A\", version: \"1\" }); definePlugin({ version: \"2\", name: \"B\" })") == "A=1 B=2 ");
+        for (const char* odd : {"definePlugin({", "definePlugin({ name: \"", "definePlugin({ name: \"A", "definePlugin", "definePlugin(", "\\", "\"", "definePlugin({ name: \"\\", "/*", "//"}) check("cut off anywhere: it ends", found(odd).empty());
+        check("compared number by number", higher("1.10.0", "1.9.9") && higher("2", "1.9.9") && higher("1.0.1", "1.0") && !higher("1.0.0", "1") && !higher("1.0.0", "1.0.0") && !higher("0.9", "1.0.0"));
+        for (const char* odd : {"", "1.", ".1", "v2", "2.0-beta", "1.2.3.4.5", "9999999999", "1..2", " 2"}) check("no version: never higher", version_of(odd).empty() && !higher(odd, "0"));
+
+        Machine t;
+        t.own = {"Ours", "Settings", "Plain"}; t.own_versions = {{"Ours", "1.2.0"}};
+        t.files = {{"/u/x.js", "definePlugin({ name: \"Ours\", version: \"1.3.0\" })"}};
+        t.defines = {{"x.js", {"Ours"}}};
+        t.disk = {{"Ours", false}};
+        t.start();
+        json q = t.l.questions();
+        check("a higher version: asked, and the question names what it replaces", t.asks("x.js") && q[0]["replaces"] == json::array({{{"name", "Ours"}, {"version", "1.3.0"}, {"ours", "1.2.0"}}}));
+        check("... until then Cinder's is used", t.l.is_own("Ours") && !t.stub("x.js").is_null() && t.l.page_note("Ours").empty());
+        t.say("x.js", true); t.end(); t.start();
+        check("allowed: it runs, is told what it may replace, and is on", t.ran("x.js") && t.may == std::map<std::string, std::string>{{"Ours", "1.3.0"}} && !t.l.is_own("Ours") && t.now["Ours"]);
+        check("... its page says it", t.l.page_note("Ours") == "This replaces Cinder's own plugin. Yours is 1.3.0, Cinder's is 1.2.0.");
+        const json ours = json::array({{{"name", "Ours"}, {"description", "Cinder's"}}, {{"name", "Plain"}}}), now = json::array({{{"name", "Ours"}, {"description", "mine"}}, {{"name", "Plain"}}});
+        auto shows = [&](const json& list) { std::string s; for (const json& p : list) s += text_of(p, "name") + (flag_of(p, "user") ? "(user) " : " "); return s; };
+        check("... and it is on the page once, as the user's", shows(t.l.page(ours, now)) == "Plain Ours(user) ");
+        t.flip("Ours", false); t.end(); t.start();
+        check("off: not loaded, and still in its place", !t.ran("x.js") && !t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Plain Ours(user) " && !t.l.page_note("Ours").empty());
+        t.flip("Ours", true);
+        check("... switched on: the user's runs", t.ran("x.js"));
+        t.end(); t.cut = {"x.js"}; t.defines["x.js"] = {}; t.start();
+        check("it can't start: Cinder's is there again, and the file has a card with the reason", t.l.is_own("Ours") && shows(t.l.page(ours, ours)) == "Ours Plain x.js(user) " && t.l.page_note("x.js").find("can't start") != std::string::npos);
+        t.cut.clear(); t.defines["x.js"] = {"Ours"}; t.end(); t.start();
+        check("... repaired: it takes over again", !t.l.is_own("Ours") && t.now["Ours"]);
+
+        t.end(); t.own_versions["Ours"] = "1.3.0"; t.start();
+        check("an update of Cinder has the same version: Cinder's is used, nobody is asked", !t.ran("x.js") && !t.asks("x.js") && t.l.is_own("Ours") && t.now["Ours"]);
+        check("... the file's card says why, and has no switch", t.stub("x.js")["off"] == "Cinder's own Ours is used: it is 1.3.0, and this one is 1.3.0.");
+        t.end(); t.own_versions["Ours"] = "1.2.0"; t.start();
+        check("... back again: still allowed", t.ran("x.js") && !t.l.is_own("Ours"));
+
+        auto off_for = [&](const char* src) { Machine o; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o.asks("x.js") || o.ran("x.js") ? std::string("asks") : text_of(o.stub("x.js"), "off"); };
+        check("no version", off_for("definePlugin({ name: \"Ours\" })").find("higher than 1.2.0, as in: version: \"1.3.0\"") != std::string::npos);
+        check("a part of Cinder", off_for("definePlugin({ name: \"Settings\", version: \"9\" })").find("no other plugin can replace") != std::string::npos);
+        check("one of Cinder's without a version has 1.0.0", off_for("definePlugin({ name: \"Plain\", version: \"1.0.0\" })").find("it is 1.0.0") != std::string::npos && off_for("definePlugin({ name: \"Plain\", version: \"1.0.1\" })") == "asks");
+
+        Machine n;   // the name isn't Cinder's yet
+        n.files = t.files; n.defines = t.defines; n.start(); n.say("x.js", true); n.end(); n.start();
+        check("a name of its own needs no version", n.ran("x.js") && n.now["Ours"]);
+        n.end(); n.own = {"Ours"}; n.start();
+        check("an update of Cinder brings a plugin of that name: asked, as nobody has allowed that", !n.ran("x.js") && n.asks("x.js") && n.l.is_own("Ours"));
+        n.say("x.js", true); n.end(); n.start();
+        check("... and allowed", n.ran("x.js") && !n.l.is_own("Ours"));
+        json bent = json::parse(n.record);
+        bent["plugins"]["x.js"]["replaces"] = json::array({5});
+        check("an odd list of replacements: a damaged entry", parse(bent.dump()).plugins.empty());
+        n.end(); n.files["/u/x.js"] = "const n = 'Ours'; definePlugin({ name: n })"; n.start(); n.say("x.js", true); n.end(); n.start();
+        check("a name that isn't written there: it may replace nothing", n.ran("x.js") && n.may.empty() && n.l.is_own("Ours"));
     }
 
     Machine m;
