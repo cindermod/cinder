@@ -102,8 +102,9 @@ def _stat_key(path):
     return [os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ino]
 
 
-def end_of(binary, st):
-    """When this Discord stops connecting (epoch), or None: not known, or never. Read once per file (st["binary"])."""
+def end_of(binary, st, look=True):
+    """When this Discord stops connecting (epoch), or None: not known, or never. Read once per file (st["binary"]).
+    look=False: only if it was read before."""
     if in_discords_install(binary):
         return None
     try:
@@ -112,6 +113,8 @@ def end_of(binary, st):
         return None
     known = st.get("binary")
     if not isinstance(known, dict) or known.get("stat") != key or not isinstance(known.get("built"), int):
+        if not look:
+            return None
         known = st["binary"] = {"stat": key, "built": build_time(binary) or 0}
     return known["built"] + LIFE if known["built"] else None
 
@@ -175,6 +178,22 @@ def marker(folder):
     if not VERSION.fullmatch(version):
         return None
     return version, channel if channel in ("ptb", "canary") else "stable"
+
+
+def downloaded(binary):
+    """The version of the Discord that Cinder downloaded, when binary is that program: the list of the download (contents) has its
+    name and size. "" when it is another one in that folder, or there is no list; None for a folder without a marker."""
+    program = os.path.realpath(binary)
+    folder = os.path.dirname(os.path.dirname(program))
+    if not os.path.lexists(os.path.join(folder, MARKER)):
+        return None
+    found = marker(folder)
+    try:
+        line = f" {os.stat(program).st_size} ./{os.path.relpath(program, folder)}\n"
+        with open(os.path.join(folder, FILES), "rb") as f:
+            return found[0] if found and os.fsencode(line) in f.read(1 << 20) else ""
+    except OSError:
+        return ""
 
 
 def own_folder(root, lx, binary):

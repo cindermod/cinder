@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 namespace {
@@ -67,8 +68,10 @@ void writer() {
 static void write_soon(State& s) {
     s.dirty = true;
     if (!s.writer) {
-        s.writer = true;
-        std::thread(writer).detach();
+        // (No thread to be had: the next one tries again. A record comes from installers and from Phoenix's threads, where
+        // nothing may be thrown.)
+        try { std::thread(writer).detach(); s.writer = true; }
+        catch (const std::system_error&) {}
     }
     s.cv.notify_one();
 }

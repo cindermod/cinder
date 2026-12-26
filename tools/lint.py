@@ -83,12 +83,15 @@ def eslint():
 
 
 def tsc():
-    folder = os.path.join(REPO, "runtime")
-    out = start(node("typescript/bin/tsc", "-p", "tsconfig.json", "--pretty", "false"), folder, (0, 1, 2))
-    found = [m for m in map(TSC.match, out.splitlines()) if m]
-    if not found and out.strip():
-        raise NotRun("tsc: " + out.strip()[:400])
-    return [(rel(m[1], folder), int(m[2]), m[3], m[4]) for m in found]
+    folder, out = os.path.join(REPO, "runtime"), {}
+    # every plugin that comes with Cinder; then the types themselves, tried out as strictly as TypeScript can
+    for project in ("tsconfig.json", "test/types/tsconfig.json"):
+        said = start(node("typescript/bin/tsc", "-p", project, "--pretty", "false"), folder, (0, 1, 2))
+        found = [m for m in map(TSC.match, said.splitlines()) if m]
+        if not found and said.strip():
+            raise NotRun(f"tsc -p {project}: " + said.strip()[:400])
+        out.update({(rel(m[1], folder), int(m[2]), m[3], m[4]): None for m in found})   # what both say counts once
+    return list(out)
 
 
 TOOLS = {"ruff": ruff, "pyright": pyright, "eslint": eslint, "tsc": tsc}

@@ -126,7 +126,7 @@ export default function Features() {
             Load a theme file and Discord’s colours follow
             {oneColour && <Shown plugins={['ClientTheme']}>, or pick one colour</Shown>}. Try it: click a colour.
           </p>
-          <a className="textlink" href="/guide#themes">
+          <a className="textlink" href="/install#themes">
             Theme files
           </a>
           {oneColour && <PluginLink name="ClientTheme" />}

@@ -188,6 +188,19 @@ def test_the_driver_is_the_one_for_the_graphics_card(system):
     assert ln.packages("pacman", "vulkan-driver") == ["nvidia-utils"]
 
 
+@pytest.mark.parametrize("who,nvidia", [('"opensuse-tumbleweed"', "libvulkan_nouveau"), ("opensuse-slowroll", "libvulkan_nouveau"),
+                                        ('"opensuse-leap"', "libvulkan_lvp"), ('"sles"', "libvulkan_lvp")])
+def test_only_tumbleweed_has_the_driver_for_nvidia(system, who, nvidia):
+    """zypper installs nothing at all when it doesn't know one of the names."""
+    system.tool("zypper", "exit 0")
+    system.file("etc/os-release", f'NAME="openSUSE"\nID={who}\nID_LIKE="suse opensuse"\n')
+    for cards, want in ((("0x10de",), nvidia), (("0x10de", "0x8086"), " ".join(p for p in (nvidia, "libvulkan_intel") if p != "libvulkan_lvp"))):
+        for i, card in enumerate(cards):
+            system.file(f"sys/class/drm/card{i}/device/vendor", card + "\n")
+        assert linux.install_hint(["vulkan-driver"]) == "sudo zypper install " + want
+        assert system.sh("is_linux_here; pkg_hint vulkan-driver; echo")[1].splitlines()[0] == "sudo zypper install " + want
+
+
 def test_the_deb_brings_what_discord_needs():
     """apt then says what is missing, or that the system is too old, before anything is installed."""
     sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))

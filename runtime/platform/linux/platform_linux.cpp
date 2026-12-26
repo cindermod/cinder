@@ -6,8 +6,10 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <mutex>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -24,14 +26,24 @@ uint64_t now_ms() {
 }
 
 // $XDG_DATA_HOME/cinder (~/.local/share/cinder); CINDER_DATA_DIR overrides it (tests, a second
-// profile).
+// profile). Empty: refused, and data_dir_problem() says why (the log would be in there).
+// Cinder's library asks while it is still being loaded: the mutex is there from the start, the text from its first use.
+// (Not a constinit std::string: the release is built with GCC 11, where that doesn't compile.)
+static constinit std::mutex g_problem_mu;
+static std::string& problem() { static std::string* s = new std::string; return *s; }
+std::string data_dir_problem() { std::lock_guard<std::mutex> lk(g_problem_mu); return problem(); }
+static fs::path refuse(const fs::path& d, const std::string& why) {
+    std::lock_guard<std::mutex> lk(g_problem_mu);
+    problem() = "Cinder can't use its data folder " + d.string() + ": " + why;
+    return {};
+}
 fs::path data_dir() {
     fs::path standard;
     if (const char* x = getenv("XDG_DATA_HOME"); x && *x) standard = fs::path(x) / "cinder";
     else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
     const char* o = getenv("CINDER_DATA_DIR");
     fs::path d = o && *o ? fs::path(o) : standard;
-    if (!safe_base(d)) return {};   // (empty, relative or a root: before anything is made)
+    if (!safe_base(d)) return refuse(d, "it has to be the full path of a folder below the root.");   // (empty, relative or a root: before anything is made)
     // Without a slash at the end: with one, the folder counts as its own parent below (made for everybody to look into),
     // and a link as what it leads to.
     std::string name = d.native();
@@ -39,20 +51,22 @@ fs::path data_dir() {
     d = name;
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
-    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
-    if (!safe_resolved(d)) return {};   // (a link may lead to a root: before anything is changed there)
+    if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return refuse(d, "it can't be made (" + (ec ? ec.message() : std::string(strerror(errno))) + ").");
+    if (!safe_resolved(d)) return refuse(d, "it is a link to a place that is not there or to the root of the disk.");   // (a link may lead to a root: before anything is changed there)
     // The user's own link (the folder moved to another disk) is followed; what it leads to has to be
     // private already, since it may be any directory. patcher/linux.py's folder_problem agrees.
     struct stat st{};
     bool linked = lstat(d.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
-    if (linked && st.st_uid != geteuid()) return {};
+    if (linked && st.st_uid != geteuid()) return refuse(d, "it is a link that belongs to another user.");
     int fd = open(d.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | (linked ? 0 : O_NOFOLLOW));
-    if (fd < 0) return {};
+    if (fd < 0) return refuse(d, std::string("it can't be opened (") + strerror(errno) + ").");
     // Only migrate the default folder. An override may point at an unrelated directory.
-    bool ok = fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
-              (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
+    const bool own = fstat(fd, &st) == 0 && st.st_uid == geteuid();
+    const bool closed = own && (!(st.st_mode & 0077) || (d == standard && !linked && fchmod(fd, 0700) == 0));
     close(fd);
-    return ok ? d : fs::path();
+    if (!own) return refuse(d, "it belongs to another user.");
+    if (!closed) return refuse(d, "other users can open it. If only Cinder uses it, allow only yourself in it (mode 700).");
+    return d;
 }
 
 bool read_file(const fs::path& path, std::string& out) {
@@ -126,8 +140,9 @@ bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::strin
     return true;
 }
 
+static bool thread_started(size_t stack, std::function<void()> fn);   // below
 void pick_file(const std::string& title, std::function<void(std::string, std::string, std::string)> done) {
-    start_thread(256 << 10, [title, done = std::move(done)] {
+    const bool started = thread_started(256 << 10, [title, done] {
         std::string name, error, bytes;
         std::string path = os_pick_file(title, error);
         if (!path.empty()) {
@@ -141,9 +156,10 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
         }
         done(std::move(name), std::move(error), std::move(bytes));
     });
+    if (!started) done("", "could not start the file dialog", "");   // (whoever asked waits for an answer)
 }
 
-void start_thread(size_t stack, std::function<void()> fn) {
+static bool thread_started(size_t stack, std::function<void()> fn) {
     auto* job = new std::function<void()>(std::move(fn));
     pthread_attr_t a;
     pthread_attr_init(&a);
@@ -161,6 +177,8 @@ void start_thread(size_t stack, std::function<void()> fn) {
         vp_log("platform: thread could not start (%d)", rc);
         delete job;
     }
+    return rc == 0;
 }
 
+void start_thread(size_t stack, std::function<void()> fn) { thread_started(stack, std::move(fn)); }
 }  // namespace plat
