@@ -140,7 +140,7 @@ int main() {
 
     // The files a plugin keeps for itself.
     {
-        const dev_files::Write put = write;
+        const dev_files::Write put = save;
         using namespace plugin_data;
         const fs::path cinder = dir / "Data", own = folder(cinder, "Pet");
         std::string got;
