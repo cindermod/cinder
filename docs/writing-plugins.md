@@ -504,9 +504,8 @@ in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
 offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
-be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables
-(`var(--text-muted)`, `var(--text-link)`, `var(--status-danger)`, ...; an unknown one uses its
-fallback, else keeps Phoenix's text colour).
+be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see
+"Colours" below.
 `<img src width height>` draws a picture of that size (`width`/`height` as props or style, px; 32 x
 32 without them; `borderRadius` in px or `"50%"` rounds it). It keeps that size in a list or modal with too little room; let the box around it scroll. The URL is fetched over plain HTTPS
 with no token, so only public images work (Discord's CDN, Spotify covers, ...); PNG, JPEG, GIF (first
@@ -530,6 +529,28 @@ state as long as the components of its name before it stay the same. Effects run
 render, their cleanups when the component is no longer drawn or its slot (a modal) goes.
 Components are also drawn again whenever a Flux event arrives (at most every 250 ms) and once a
 second, and `useStateFromStores` reads the stores at that moment.
+
+#### Colours
+
+Use Discord's colour variables for text, icons and backgrounds, as Vencord's plugins do:
+`var(--text-default)`, `var(--text-muted)`, `var(--text-link)`, `var(--status-danger)`,
+`var(--interactive-normal)`, `var(--background-secondary)`, ... They have the colours of the theme on
+screen: dark, darker, midnight, light, a Nitro colour theme, and what Cinder's themes and plugins change
+in it. When the theme changes, what is on screen follows by itself; a plugin does nothing for that.
+A colour written out (`#dbdee1`) stays the same in every theme, so on a light one it can be hard to read.
+
+- Every colour of Phoenix's own theme works under its name (`var(--background-base-lower)`,
+  `var(--control-primary-background-default)`; `__native.themeTokens()` lists them all).
+- Older names (`--text-normal`, `--header-primary`, `--background-primary`) and names that only Discord's
+  web client has (`--background-modifier-accent`, `--brand-500`, `--green-360`) stand for the nearest one
+  Phoenix has (the two lists in `ui/themes.cpp`).
+- `var(--name, fallback)`: the fallback, a colour or another variable, is for a name that nobody knows.
+  Without one, text and icons keep the colour of the text around them and a box has no background. In a
+  plugin's window and among its settings that is `var(--text-default)`.
+- Where Cinder can't read the theme (macOS for now, a Discord build where it isn't found), the usual
+  names have a dark theme's colours, the others their fallback. So give a rarer name a fallback.
+- `@components` and the parts from `@webpack/common` (`Button`, `Card`, `Select`, `Modal`, ...) are drawn
+  in the theme's colours already.
 
 `OptionType.COMPONENT` settings work: while a plugin's settings are open on Cinder's settings page,
 its `component` is drawn there (after the other settings) with Vencord's props (`setValue`,
@@ -770,7 +791,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - Icons in text: wherever a plugin's element is shown as text (message decorations, member list
   decorators), an `<svg>` element is drawn as an icon in the line, as Vencord's own icon
   components are. Its `width`/`height` give the size (capped to the line), its `fill` (or `color`)
-  the colour; leave both out (or use `currentColor`) for the text's colour. The icon is drawn in one
+  the colour, a variable too (see "Colours"); leave both out (or use `currentColor`) for the text's colour. The icon is drawn in one
   colour, like Discord's icons, so colours inside it are ignored. Phoenix's own icons work too:
   `<PhoenixIcon name="Screen" color="#23a55a" />` from `@components/PhoenixIcon` draws
   `icons/Screen.svg` from Phoenix's assets. Up to 240 distinct icon/colour/size combinations.
