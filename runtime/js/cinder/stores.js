@@ -341,6 +341,9 @@ function presenceStale(uid) {
     presenceUsers.add(uid);
 }
 
+// What a plugin shows at this user's names may be another text now.
+function nameNews(uid) { if (uid) C.rowsChanged?.([uid]); }
+
 function putPresence(p) {
     const uid = p?.user?.id ?? p?.user_id;
     if (!uid) return;
@@ -912,7 +915,7 @@ const handlers = {
         const g = guilds.get(d.guild_id);
         if (g && typeof g.member_count === "number") g.member_count++;
     },
-    GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); nameNews(d.user?.id); },   // (a nickname, a timeout)
     // A guild's active threads, sent when its channel list is opened (threads made before READY
     // that READY didn't list).
     THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
@@ -977,7 +980,7 @@ const handlers = {
     PRESENCE_UPDATE(d) { putPresence(d); if (presencesStale) presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); if (me) presenceStale(me.id); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
-    RELATIONSHIP_UPDATE: setRelationship,
+    RELATIONSHIP_UPDATE(d) { setRelationship(d); nameNews(d.id ?? d.user?.id); },
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);

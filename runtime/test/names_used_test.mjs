@@ -75,6 +75,9 @@ check("a presence of an author: drawn again", news(() => presence("2", "idle")),
 check("an idle Discord isn't woken for each of them", waits, true);
 check("of somebody else: nothing", news(() => presence("4", "idle")), [[], []]);
 check("the same answer: nothing", news(() => C.rowsChanged(["3"])), [[], ["91"]]);
+const member = (id, nick) => C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ op: 0, t: "GUILD_MEMBER_UPDATE", d: { guild_id: "10", user: user(id), nick, roles: [] } }));
+check("a member's nickname or timeout: only that person's are asked", [news(() => member("3", "Al")), news(() => member("4", "Al"))], [[[], ["91"]], [[], []]]);
+check("a friend's nickname too", news(() => C.flux("RELATIONSHIP_UPDATE", JSON.stringify({ op: 0, t: "RELATIONSHIP_UPDATE", d: { id: "2", type: 1, nickname: "Al" } }))), [[], ["90"]]);
 check("a plugin says that something changed: all are asked, nothing is drawn for the same answers", news(() => C.decorationsOld()), [[], ["90", "91"]]);
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[1], [], [1]]);
