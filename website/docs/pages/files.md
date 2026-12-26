@@ -87,9 +87,15 @@ People share this file when they ask for help. Never log names, IDs or anything 
 
 - If it isn't in the list, Cinder hasn't been allowed to run it yet, or it has an error that keeps it from loading. The log tells you the line.
 - If its card says "Can't start", its page tells you the file, the line and what is wrong. The log only has the line.
-- If its card says "Switched off by Cinder", its page tells you why: too many errors within a minute, or Discord crashed right after it started. Switch it on to try again. {since: 1.0.2}
 - If the log says that it imports a module Cinder doesn’t have, that import doesn't exist here. See [all imports](/docs-imports).
 - If it's in the list but can't be turned on, something it needs is missing in this version of Discord. Its settings page tells you what.
+
+### Cinder switched my plugin off {since: 1.0.2}
+
+Its card says "Switched off by Cinder", and its page tells you why. Switch it on to try again.
+
+- It had 5 errors or timeouts within a minute. The page shows the last one.
+- Discord crashed while it was starting, or soon after. Cinder leaves it out from then on, before any of its code runs.
 
 ### Where your data is
 
