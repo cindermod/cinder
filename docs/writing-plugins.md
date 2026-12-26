@@ -704,7 +704,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   every login. A plugin that hides something there handles both and has `protects: ["activities"]`. It returns
   the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
   as a failure. When it
-  couldn't check a presence (not started yet, failed, over 0.1 s), it goes out without any activities.
+  couldn't check a presence (not started yet, failed, over 0.1 s of work), it goes out without any activities.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
