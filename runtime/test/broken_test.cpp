@@ -127,6 +127,9 @@ int main(int argc, char** argv) {
     cinder_broken_apply(dir);
     CHECK(!cinder_plugin_enabled("PinDMs", true) && cinder_plugin_blocked("PinDMs"));
     CHECK(cinder_plugin_enabled("Fine", false) && !cinder_plugin_blocked("Fine") && cinder_plugin_enabled("Settings", true));
+    cinder_plugin_block("Another");
+    cinder_plugin_block("PinDMs");
+    CHECK(cinder_plugin_blocked("Another") && cinder_plugin_blocked("PinDMs") && !cinder_plugin_blocked("Fine"));
     CHECK(cinder_setting_bool("PinDMs", "enabled", false));   // the saved choice
     CHECK(!cinder_symbol("dm_sort_key") && !cinder_symbol_opt("dm_sort_key") && !cinder_symbol_unchecked("dm_sort_key") && cinder_symbol_head("dm_sort_key").empty());
     CHECK(cinder_symbol("ui_div") == image + 0x800);

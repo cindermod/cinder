@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <forward_list>
 #include <map>
 #include <mutex>
 #include <set>
@@ -650,25 +651,31 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
     return v.is_boolean() ? v.get<bool>() : def;
 }
 
-// Asked while Discord draws, so without a lock: a block makes a new set, and the old one is never
-// freed (a few at start-up).
-using Blocked = std::set<std::string, std::less<>>;
+// A few names at startup. Writers own the list under g_mu. Drawing threads only
+// follow immutable entries published through the head, without taking the lock.
+struct Blocked {
+    std::string name;
+    const Blocked* next;
+};
+static std::forward_list<Blocked> g_blocked_names;
 static std::atomic<const Blocked*> g_off_plugins{nullptr};
 static std::atomic<bool (*)(const std::string&)> g_kept_on{nullptr};   // cinder_plugin_block_rest
 
 void cinder_plugin_block(const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
-    const Blocked* now = g_off_plugins.load();
-    auto* next = now ? new Blocked(*now) : new Blocked;
-    next->insert(name);
-    g_off_plugins.store(next);
+    const Blocked* head = g_off_plugins.load(std::memory_order_relaxed);
+    for (auto p = head; p; p = p->next)
+        if (p->name == name) return;
+    g_blocked_names.push_front({name, head});
+    g_off_plugins.store(&g_blocked_names.front(), std::memory_order_release);
 }
 
 void cinder_plugin_block_rest(bool (*keep)(const std::string&)) { g_kept_on = keep; }
 bool cinder_plugin_blocked(const char* name) {
     if (auto keep = g_kept_on.load(std::memory_order_relaxed); keep && !keep(name)) return true;
-    const Blocked* b = g_off_plugins.load();
-    return b && b->find(std::string_view(name)) != b->end();
+    for (auto p = g_off_plugins.load(std::memory_order_acquire); p; p = p->next)
+        if (p->name == name) return true;
+    return false;
 }
 
 bool cinder_plugin_enabled(const char* name, bool def) {
