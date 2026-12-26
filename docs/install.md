@@ -156,6 +156,9 @@ The installer with `--yes` stops there and shows the command to run.
   version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
+  In the last 7 days Discord itself shows a red banner about it. That banner comes from Discord, not from Cinder: if Cinder
+  downloaded your Discord, it gets the new one by itself in that week, in the last 3 days at the latest, unless you changed
+  `cinder --updates` (see below).
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
     on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
     asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With
