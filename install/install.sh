@@ -112,7 +112,7 @@ main() {
    [ -z "$links" ] || [ "$os" = linux ] || die "--links is for Linux"
    case $action in
       install | repair | update) do_install ;;
-      uninstall) do_uninstall || exit 1 ;;
+      uninstall) do_uninstall || exit 1; package_note ;;
       check) do_check_update ;;
    esac
 }
@@ -198,6 +198,11 @@ cleanup() {
       wait "$step_pid" 2>/dev/null
       step_pid=
    fi
+   if [ "$cleanup_rc" = 130 ]; then   # (Ctrl+C. After an error die has said it)
+      cl_note=$(unfinished_note)
+      [ -z "$cl_note" ] || printf '\n\n%s\n' "$cl_note" >&2
+   fi
+   unfinished=
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
    remove_brotli_venv
@@ -351,11 +356,16 @@ die() {
       elif keeps_log; then die_log=$state_dir/install.log; fi
       [ -z "$die_log" ] || printf '  log: %s\n' "$die_log" >&2
    fi
+   die_note=$(unfinished_note)
+   unfinished=
+   [ -z "$die_note" ] || printf '  %s\n' "$die_note" >&2
    if [ -n "${win:-}" ]; then
       win_close
       [ "$*" = cancelled ] || win_dialog --error "Cinder could not be installed.
 
-$*${die_log:+
+$*${die_note:+
+
+$die_note}${die_log:+
 
 Details: $die_log}"
    fi
@@ -2283,6 +2293,13 @@ use_found() {
 
 # this_installer: the command that runs this script again as it was run, for the options that follow.
 this_installer() {
+   installer_command
+   case $action in update | repair) printf ' --%s' "$action" ;; esac
+   printf '%s' "${given:-}"
+}
+
+# installer_command: the same without what it was run with.
+installer_command() {
    ti_base=''
    [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] || ti_base="CINDER_BASE_URL=$(sh_quote "$CINDER_BASE_URL") "
    case $CINDER_BASE_URL in
@@ -2294,8 +2311,6 @@ this_installer() {
          printf ' | %ssh -s --' "$ti_base" ;;
       *) printf '%ssh install.sh' "$ti_base" ;;
    esac
-   case $action in update | repair) printf ' --%s' "$action" ;; esac
-   printf '%s' "${given:-}"
 }
 
 # free_folder DIR: a name beside DIR that nothing has yet.
@@ -2467,6 +2482,25 @@ phoenix_leftovers() {
          remove_tree "$pl_v"
       fi
    done
+}
+
+# own_phoenix_record DIR: install.conf names the app that this run just put there, which is what makes it Cinder's own. A copy
+# that is named already and still there keeps its record until save_record. With .cinder-folder an uninstall knows that the
+# file is Cinder's. Nothing takes such an install.conf for an installed Cinder: it has no version.
+own_phoenix_record() {
+   if [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ]; then return 0; fi
+   conf_set phoenix_owned "$1" && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
+}
+
+# unfinished_note: what to do after an install that stopped ($unfinished: do_install) once Discord was there, and there was no
+# Cinder before (no version= in install.conf, which save_record writes last. linux.json is there earlier).
+unfinished_note() {
+   [ -n "${unfinished:-}" ] && [ -z "${win_sub:-}" ] || return 0
+   conf_get version un_version
+   [ -z "$un_version" ] || return 0
+   conf_get phoenix_owned un_owned
+   cinders_phoenix "$un_owned" || return 0
+   echo "Discord's app is downloaded already. Run the installer again to finish, or remove what is there with: $(installer_command) --uninstall"
 }
 
 # How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).
@@ -2857,6 +2891,8 @@ install_phoenix() {
          [ -e "$old" ] && [ ! -e "$target" ] && mv "$old" "$target"
          remove_tree "$un"; fail_step; return 1
       fi
+      # (now, and not only in save_record: this run can stop at any later step, and from now on Discord is there)
+      own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
       clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
    else
@@ -3107,13 +3143,12 @@ If you choose No, they keep opening as they do now." --default-cancel --ok-label
    [ -z "$links" ] || vlog "discord:// links open in Discord with Cinder: $links"
 
    draw_plan "Installing"
+   [ "$os" != linux ] || [ -n "$dry_run$from_checkout" ] || unfinished=1
    if [ -n "$want_phoenix" ]; then
       get_phoenix "$s_pdl" "$s_pin"
       if [ "$os" = linux ]; then
          ph=$(phoenix_home)
          phx=$(linux_phoenix_binary "$ph" 2>/dev/null || echo "$ph/bin/discord-phoenix") phx_owned=$ph
-         # (now, and not only in save_record: when a later step stops this run, the next one knows this copy)
-         { [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ]; } || conf_set phoenix_owned "$phx_owned"
       else phx=$owned_default/Discord.app phx_owned=$phx; fi
       phx_version=$pick_version phx_channel=${pick_channel:-pinned}
    else quit_discord "$s_quit"; fi
@@ -3389,6 +3424,8 @@ plain_plan() {
    [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$links" = on ] && plan_line "open discord:// links"
    asks_login && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
+   [ "$os" = linux ] && [ "$(updates_mode)" = auto ] &&
+      plan_line "look for new versions of itself${want_phoenix:+ and of this app}, and put them in when Discord starts"
    return 0
 }
 # dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
@@ -4212,13 +4249,20 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   remove_line=
-   if [ "$os" = linux ]; then later="To update Cinder: $(cinder_cmd) --update" remove_line="To remove Cinder: $(cinder_cmd) --uninstall"
-   else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
+   updates_line= remove_line=
+   if [ "$os" != linux ]; then later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."
+   else
+      remove_line="To remove Cinder: $(cinder_cmd) --uninstall"
+      if [ "$(updates_mode)" = auto ]; then
+         updates_line="Cinder updates itself."
+         later="To be asked first: $(cinder_cmd) --updates notify"
+      else later="To update Cinder: $(cinder_cmd) --update"; fi
+   fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
       ${plugins_line:+"$plugins_line"} \
+      ${updates_line:+"$updates_line"} \
       "$later" ${remove_line:+"$remove_line"}
    [ -n "$win" ] && win_done
    return 0
@@ -4279,7 +4323,7 @@ do_uninstall() {
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || { [ "$os" = linux ] && launcher_of "$own_cinder" "$du_dir" 1; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
-      { [ "$os" = linux ] && [ -z "$unproven" ] && there "$state_dir/backup/bin/cinder"; } ||
+      { [ "$os" = linux ] && [ -z "$unproven" ] && { there "$state_dir/backup/bin/cinder" || cinders_phoenix "$prev_owned"; }; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
@@ -4333,6 +4377,9 @@ do_uninstall() {
          say "  The command $(tilde "$bindir/cinder") is still there. It is for the Cinder in $(tilde "$du_rest"), and that folder isn't there now. If it is on a disk that isn't connected, that Cinder works again with the disk. Otherwise delete the command yourself."
       fi
    fi
+   if [ "$os" = linux ] && [ -z "$remove_owned" ] && cinders_phoenix "$prev_owned"; then
+      say "  The Discord that Cinder downloaded is still in $(tilde "$prev_owned"). Delete that folder yourself when you don't use it any more."
+   fi
    # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed app.kept app.kept-* updates runtime ! -type d 2>/dev/null | head -n 10)
@@ -4340,6 +4387,14 @@ do_uninstall() {
       if there "$state_dir/backup/bin/cinder"; then
          say "  Your own cinder command is still in $(tilde "$state_dir/backup/bin/cinder"): something else is at $(tilde "$own_cinder") now. Move that away, then put yours back."
       fi
+   fi
+}
+
+# package_note: the menu entry that an uninstall can't remove (linux-pkg/make_deb.py).
+package_note() {
+   is_linux_here   # ($dsys: where a dry run looks for the system's files)
+   if [ "$os" = linux ] && [ -e "$dsys/usr/bin/cinder-setup" ]; then
+      say "  \"Cinder\" in your app menu belongs to the package cinder-setup. To remove that too: sudo apt remove cinder-setup"
    fi
 }
 
@@ -4514,6 +4569,16 @@ remove_installer_files() {
 
 # ===================================================================== Discord update check
 
+# updates_mode (Linux): what counts for updates, as patcher/linux_update.py mode_now has it: auto when nothing was chosen, and
+# notify for a value nobody knows or a launcher.json that can't be read.
+updates_mode() {
+   [ -e "$state_dir/launcher.json" ] || [ -L "$state_dir/launcher.json" ] || { echo auto; return 0; }
+   python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    mode = {**json.load(f)}.get("updates", "auto")
+print(mode if mode in ("auto", "off") else "notify")' "$state_dir/launcher.json" 2>/dev/null || echo notify
+}
+
 # Is the Discord build that is installed (or that Discord offers) supported by a Cinder release?
 #   supported:      update Cinder to that release if needed (and an owned Phoenix), then repatch
 #   not supported:  ask (default first): pause Cinder until a release supports it / skip this
@@ -4521,7 +4586,7 @@ remove_installer_files() {
 # The state is in install.conf (skipped, last seen build) and the paused file (see read_paused);
 # running it again is safe.
 do_check_update() {
-   [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
+   [ -f "$conf" ] && [ -n "$installed_version" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
    # A launcher waits for this check before it starts Discord, so the network gets a deadline (the
@@ -4580,7 +4645,11 @@ do_check_update() {
          mine=${installed_version%%[+-]*}
          if [ -n "$cp_cinder" ] && ! version_ge "$mine" "$cp_cinder"; then
             pause_for "$target"
-            if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
+            if [ "$os" = linux ]; then su_mode=$(updates_mode)
+            elif grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then su_mode=off
+            elif grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null; then su_mode=auto
+            else su_mode=notify; fi
+            if [ "$su_mode" = off ]; then
                say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
             else
                # The request names the release and its exact build: the updater installs only that
@@ -4589,16 +4658,19 @@ do_check_update() {
                rq_build=${release_build:-$release}
                case "$release/$rq_build" in
                   /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
-                  *) # Also with a signed release the updater is asked only after the user's yes
-                     # (as check_run_update asks), unless the user set "updates": "auto".
+                  *) # In "notify" the updater is asked only after the user's yes (as check_run_update asks),
+                     # also with a signed release.
                      su_rc=0
-                     grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
+                     [ "$su_mode" = auto ] ||
                         { ask_update "Update Cinder to $release for Discord $target?"; su_rc=$?; }
                      if [ "$su_rc" = 0 ]; then
                         rq="{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"version\": \"$release\", \"build\": \"$rq_build\"}"
                         vlog "asking the updater: $rq"
                         write_file "$state_dir/update-request.json" 644 "$rq"
                         say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+                        # (no promise about a release that the updater gave up here)
+                        [ "$su_mode" = auto ] && ! grep -Eq "\"error\": \"Cinder $release (could not be installed|was taken back)" "$state_dir/update.json" 2>/dev/null &&
+                           gui_note "Your version of Discord needs a newer Cinder. Cinder downloads it now and puts it in the next time you start Discord. Until then Discord opens without Cinder."
                      else
                         say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
                         [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."

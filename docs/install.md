@@ -138,11 +138,13 @@ The installer with `--yes` stops there and shows the command to run.
 ### Update and remove
 
 - **In Discord**, open **User Settings → Cinder Settings → Plugins → Updater**. **Check for Updates** looks for a new Cinder,
-  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again. With **Automatically update**
-  on, new versions go in by themselves when Discord starts.
-- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once.
-- In a terminal, `cinder --updates auto` is the same as **Automatically update**, and `cinder --updates notify` is the normal
-  setting: Cinder tells you and waits. `cinder --updates off` stops looking, and the Updater page then can't update either.
+  **Update now** downloads it, and **Restart** closes Discord, installs it and opens Discord again.
+- **Cinder updates itself.** It looks for a new release every 6 hours when you open or use Discord, downloads it in the background and
+  puts it in the next time Discord starts. That takes a few seconds, and a notification says so. Cinder never closes your
+  Discord for it. If a new release doesn't work, the one before comes back and Discord opens with that.
+- To be asked first, turn **Automatically update** off, or run `cinder --updates notify` in a terminal: Cinder then tells you about a new
+  release and waits. `cinder --updates auto` turns it on again. `cinder --updates off` stops looking, and the Updater page then
+  can't update either. What you chose stays, also after an update. If Cinder can't read its settings file, it asks.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
@@ -153,9 +155,10 @@ The installer with `--yes` stops there and shows the command to run.
   version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
-  - If Cinder's installer downloaded your Discord, Cinder also gets the new one. It asks first, downloads it while you go
-    on using Discord, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates auto` it
-    doesn't ask. With `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
+  - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
+    on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
+    asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With
+    `cinder --updates off` it only warns: quit Discord and run `cinder --update` yourself. Running the installer
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
@@ -166,7 +169,7 @@ The installer with `--yes` stops there and shows the command to run.
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
-If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
+If something doesn't work, run `cinder --status` and `cinder --doctor`. `cinder --version` prints which Cinder you have. The installer's log is
 `~/.local/share/cinder/install.log`.
 
 ### Plugins that don't work yet
@@ -264,7 +267,9 @@ When a compatible Cinder release becomes available, the question changes.
 
 - **Windows** asks **Install Cinder [version] now?** while paused, unless you turned on **Automatically update** yourself. **Yes** approves the release and build shown for that Discord build. **No** is the
   default and leaves Cinder paused. Run the installer to update later.
-- **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
+- **Linux** downloads that release by itself and puts it in the next time Discord starts. Until then Discord opens without
+  Cinder, and a notification says so. After `cinder --updates notify` it asks **Update Cinder to [release] for Discord [build]?** first.
+- **macOS shell installs**, and a check by hand in a terminal, may ask the same question.
   Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
   If Discord needs the newer release, it opens without Cinder until you update.
 
@@ -286,7 +291,10 @@ The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinde
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
 (`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`) and what Discord's app can't start
 or draw without (glibc 2.35, the libraries it is linked with, Vulkan with a driver), so the installer never has to ask for
-sudo, and apt itself says when a system is too old. The libraries of single features are Recommends. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+sudo, and apt itself says when a system is too old. The libraries of single features are Recommends, and so is `libnotify-bin`:
+Cinder uses it for the notifications that say why Discord started without it. Cinder works without them, so with
+`--no-install-recommends` you can leave them out. The license is in `/usr/share/doc/cinder-setup/copyright`. It has no maintainer scripts: nothing runs as
+root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
@@ -304,10 +312,10 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
   - Any error shows a window with the message and the log's path.
   - One installer at a time: a second click while it runs only says "Cinder is already being
     installed" (a `flock` on `$XDG_RUNTIME_DIR/cinder-setup.lock`).
-- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder.
+- **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder. After an install that stopped halfway a click runs the installer again.
 - In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
-  the entry goes back to installing it.
+  the entry goes back to installing it. The uninstall ends with a line that says so, with the command for the package.
 
 `cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
 `<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
@@ -351,8 +359,10 @@ is gone) look in this order. 1 to 5 are used as they are, 6 only after a yes:
    `--dir` before that;
 5. the folder the script downloads Phoenix to (`--dir`, `install.conf` `phoenix_owned`, then
    `~/.local/opt/cinder-phoenix`). It is Cinder's own copy when `phoenix_owned` names it and the script's `.cinder-phoenix` file
-   is in it. The script writes that record as soon as the app is there, so a run that stops later doesn't lead to a question. Else it
-   counts as found by the search;
+   is in it. The script writes that record right after the app is in its folder. When a first install stops later (an error, Ctrl+C), its
+   message says how to finish it or remove what is there: the next run goes on with that copy without a question, and `--uninstall`
+   offers to remove it. Such an `install.conf` has no `version=` line, and nothing takes it for an installed Cinder. Without the record the
+   folder counts as found by the search;
 6. a search of `~/Applications`, `~/.local/share`, `~/.local/opt`, `~/opt`, `~/Downloads`, `/opt`
    and `~`, two folders deep. It takes the newest binary by modification time in whole seconds, and
    on a tie the one whose real path sorts first bytewise. A folder whose real path has a control character (a line
@@ -703,7 +713,7 @@ A step or a download that fails on a full disk says so in one sentence on Linux 
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it.
+it cannot be undone. `--keep-phoenix` always keeps it. When it stays, the last line says where it is.
 
 On Linux only what is in that list, and still the same, is deleted. A file that you put there or changed stays in the
 folder after an uninstall. After an update it is in `<name>.kept` next to the app (`.kept-2` and so on when there is one
@@ -849,6 +859,8 @@ launcher: there [`linux_discord.py`](updater.md#a-new-discord) looks for new bui
   If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
   On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
   and **Not now** in a window. With no way to ask, the check leaves the installation alone.
+  When Cinder's launcher on Linux runs the check and updates are automatic, as they are by default, it doesn't ask: it leaves
+  the release to [Cinder's updater](updater.md#linux).
   Passing `--yes` without `--gui` confirms the update in advance.
   On Windows, `-Gui` asks the watcher to check. The watcher follows the
   [Windows update setting](updater.md#states). While Cinder is paused, it asks in a

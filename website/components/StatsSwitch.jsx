@@ -19,7 +19,7 @@ export default function StatsSwitch() {
   if (state === 'browser')
     return (
       <p>
-        <strong>You aren’t counted.</strong> Your browser asks sites not to track you, and we follow that.
+        <strong>You aren’t counted.</strong> Your browser asks sites not to track you, and we respect that.
       </p>
     );
   return (

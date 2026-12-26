@@ -10,6 +10,7 @@ The package holds no Cinder itself, only:
   /usr/share/cinder-setup/install.sh             this checkout's install/install.sh
   /usr/share/applications/dev.inimi.Cinder.desktop   "Cinder" in the app menu
   /usr/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg
+  /usr/share/doc/cinder-setup/copyright          its license
 
 Cinder is installed per user, as with the one-line installer: the first click on "Cinder" runs
 install.sh --window (a question, a progress window, the result), which downloads the newest release;
@@ -34,6 +35,9 @@ DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, openssh-clien
 # before anything is installed when a system is too old; and what its features use.
 DISCORD_DEPENDS = ("libc6 (>= 2.35), libstdc++6 (>= 12), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, "
                    "mesa-vulkan-drivers | vulkan-icd, libwayland-client0")
+# notify-send, with which Cinder says why Discord started without it. Recommended, not needed: Cinder works without, and apt
+# and the software apps install what is recommended.
+CINDER_RECOMMENDS = "libnotify-bin"
 DISCORD_RECOMMENDS = ("libfontconfig1, libpulse0, libnss3, libnspr4, libatk-bridge2.0-0, libcups2, libgbm1, libcairo2, libpango-1.0-0, "
                       "libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libva2, libva-drm2, libpipewire-0.3-0, libegl1, xdg-utils")
 MTIME = 0   # fixed, so the same inputs give the same .deb
@@ -46,7 +50,7 @@ def control(version, installed_kb):
             "Maintainer: Cinder <git@inimi.dev>\n"
             f"Installed-Size: {installed_kb}\n"
             f"Depends: {DEPENDS}, {DISCORD_DEPENDS}\n"
-            f"Recommends: {DISCORD_RECOMMENDS}\n"
+            f"Recommends: {CINDER_RECOMMENDS}, {DISCORD_RECOMMENDS}\n"
             "Section: net\n"
             "Priority: optional\n"
             "Description: installer for Cinder, plugins for Discord's new desktop app\n"
@@ -54,6 +58,29 @@ def control(version, installed_kb):
             " (no terminal, no root): it downloads Discord's new desktop app if needed\n"
             " and the newest Cinder release, then gets Cinder ready for that Discord.\n"
             " After that the menu entry opens Discord with Cinder.\n")
+
+
+# (Debian's form for this file, which is in every package. The license itself is in base-files, a package that is always there)
+COPYRIGHT = """Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Cinder
+Source: https://github.com/cindermod/cinder
+
+Files: *
+Copyright: the Cinder contributors
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ GNU General Public License for more details.
+ .
+ On Debian and Ubuntu the full text of the GNU General Public License
+ version 3 is in /usr/share/common-licenses/GPL-3.
+"""
 
 
 def files(version):
@@ -75,6 +102,7 @@ def files(version):
         ("usr/share/cinder-setup/install.sh", 0o644, install_sh),
         ("usr/share/applications/dev.inimi.Cinder.desktop", 0o644, desktop),
         ("usr/share/icons/hicolor/scalable/apps/dev.inimi.Cinder.svg", 0o644, read("dev.inimi.Cinder.svg")),
+        (f"usr/share/doc/{PACKAGE}/copyright", 0o644, COPYRIGHT.encode()),
     ]
 
 

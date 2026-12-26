@@ -153,6 +153,7 @@ if Phoenix changes it.
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
+| `cinder --version` | Print Cinder's version. |
 | `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. It says if Discord starts with Cinder, and if not, why. |
 | `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
@@ -160,7 +161,7 @@ if Phoenix changes it.
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
-| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
+| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking (the default), say them once and wait, or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 | `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
@@ -188,7 +189,9 @@ A release install looks for a new Cinder in the background every 6 hours. A down
 before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
-Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
+Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). `top -H` shows what
+each thread of Cinder's core costs: they are named `cinder-js` (timers, events and drawing of the plugins),
+`cinder-log`, `cinder-rest` and so on. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
 through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
@@ -215,7 +218,8 @@ which hooks went in, so a plugin works by itself once its hook does: wrap a new 
 `cinder_feature_try("<feature>", install)`. A `native.cpp` needs nothing: its hooks say it, or `cinder_feature_says`
 where it makes none at start. On Windows the same record only makes words, on the card, on the page and in
 `health.json`: there every plugin keeps its switch and starts. After porting, write the doc again:
-`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`.
+`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`, and then
+`node tools/progress-counts.mjs --write` for the numbers in the Linux release notes.
 
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 

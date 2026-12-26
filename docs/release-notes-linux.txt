@@ -2,9 +2,19 @@
 
 This is the first release for Linux, and it is early. Plugins, themes, Cinder's settings pages, buttons in the chat bar and plugin items in right-click menus work.
 
-Still off: slash commands and keyboard shortcuts of plugins, and what plugins add next to names. Some plugins do little or nothing yet. A Discord update can turn more off until Cinder catches up.
+Of the 136 plugins that come with Cinder, 63 have all they need on Linux, 27 work in part and 46 can't do anything yet. Those 46 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
 
-- Discord stops each version of its new app 14 days after it was made. If Cinder downloaded your Discord, it warns you before that and asks if it should get a new one. Discord's own package updates itself.
+What is still missing:
+- Slash commands and keyboard shortcuts of plugins.
+- Icons and text that plugins put next to names and times.
+- Pictures in Cinder's own windows, such as avatars. Their place stays empty.
+
+A Discord update can turn more off until Cinder catches up.
+
+# Good to know
+
+- Cinder updates itself: it downloads a new version in the background and puts it in the next time Discord starts. To be asked first, run this in a terminal: ~/.local/bin/cinder --updates notify
+- Discord stops each version of its new app 14 days after it was made. If Cinder downloaded your Discord, it also gets a new one before that by itself, about 340 MB each time. Discord's own package updates itself.
 - Discord opens its new app to some accounts only. Cinder doesn't change that on Linux.
 - Client mods are against Discord's Terms of Service and can put your account at risk.
 

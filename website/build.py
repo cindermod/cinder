@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import build_coverage
+import changelog
 import handbook
 import milestones
 import seo
@@ -55,6 +56,35 @@ def plugin_key(folder):
     return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
+def in_release(state):
+    """The plugin folders of the version that people can get, or None for all of them.
+
+    The site can be built from newer code. A plugin that isn't out must not be on it. While a release is being
+    prepared, its tag doesn't exist yet: then this code is what comes out.
+    """
+    if not state['released']:
+        return None
+    listed = subprocess.run(['git', '-C', REPO, 'ls-tree', '--name-only', f"v{state['version']}:runtime/plugins"],
+                            capture_output=True, text=True)
+    if listed.returncode:
+        print(f"No tag v{state['version']} here: the plugin list has everything in this code")
+        return None
+    return set(listed.stdout.split())
+
+
+def folders():
+    released = in_release(seo.release())
+    return [folder for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower())
+            if any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx'))
+            and (released is None or folder.name in released)]
+
+
+def missing():
+    """Vencord's plugins that Cinder doesn't have, with the reason in PROGRESS.md: not possible, or waiting."""
+    return [(name, NOTES.get(name, clean(description).rstrip('.') + '.'))
+            for name, mark, description, _ in table('Plugins') if mark in ('❌', '⌛')]
+
+
 def always_on():
     """The plugins that nobody can turn off."""
     return {plugin_key(file.parent) for file in SOURCE.glob('*/index.*')
@@ -64,9 +94,7 @@ def always_on():
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
-    for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
-        if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
-            continue
+    for folder in folders():
         row = rows.get(plugin_key(folder))
         if row:
             name, mark, description, note = row
@@ -157,7 +185,7 @@ def plugin_authors(records):
     authors = {}
     credited = {}
     seen = set()
-    for path in sorted(SOURCE.glob('*/index.*')):
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
         plugin = names[plugin_key(path.parent)]
@@ -194,6 +222,11 @@ def discord_ids():
     return ids
 
 
+def plugin_folders(records):
+    names = {name.lower(): name for name, _, _ in records}
+    return {names[plugin_key(folder)]: folder.name for folder in folders()}
+
+
 RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
 
 
@@ -211,9 +244,23 @@ def for_agents(output):
         return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
     text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
     (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
+    mcp = json.loads((HERE / 'mcp/tools.json').read_text(encoding='utf-8'))
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
-             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)',
+             '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)',
+             '- [Changelog: what is new in each version, and what is planned](https://cinder.inimi.dev/changelog)', '',
+             '## MCP server', '', f"{mcp['address']} lets AI tools read these docs. It is read-only and doesn't need a login.",
+             f"Before you write a plugin, call `{mcp['tools'][0]['name']}`.", '',
+             *(f"- `{tool['name']}`: {tool['short']}" for tool in mcp['tools']), '',
+             '## Write a plugin', '', 'In this order:', '',
+             f'1. [The plugin guide]({RAW}docs/writing-plugins.md)',
+             '2. [Everything a plugin can use](https://cinder.inimi.dev/docs): every field, event, menu and import',
+             f'3. [A small complete plugin]({RAW}website/examples/plugins/wave/index.ts) and [its test]({RAW}website/examples/test/wave_test.mjs)',
+             f'4. [The rules for privacy and security notes]({RAW}docs/writing-plugins.md#privacy-and-security-notes)',
+             '5. [How to test it](https://cinder.inimi.dev/docs-testing)', '',
+             '## Make a theme', '', f'- [Themes]({RAW}docs/themes.md): a theme is one file with colours, without code', '',
+             '## Documentation', '']
     for file in linked:
         title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
         lines.append(f'- [{title[1] if title else file}]({RAW}{file})')
@@ -226,7 +273,7 @@ def plugin_notes(records):
     names = {name.lower(): name for name, _, _ in records}
     pattern = r'\{\s*text:\s*("(?:[^"\\\n]|\\.)*")\s*(?:,\s*contacts:\s*\[[^\]]*\]\s*)?,?\s*\}'
     said = {}
-    for path in sorted(SOURCE.glob('*/index.*')):
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
         plugin = names[plugin_key(path.parent)]
@@ -269,10 +316,12 @@ def build():
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
     for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
-                     ('notes', plugin_notes(plugins)),
+                     ('notes', plugin_notes(plugins)), ('missing', missing()), ('folders', plugin_folders(plugins)),
+                     ('changelog', changelog.changelog(REPO, seo.release())),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
+    subprocess.run(['node', HERE / 'mcp/build.mjs', dest, OUTPUT], check=True)   # the same for AI tools: static/mcp.txt and llms-full.txt
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
 
