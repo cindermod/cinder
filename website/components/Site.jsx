@@ -1,14 +1,15 @@
 'use client';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import Announcement from './Announcement';
-import { defaults, publishedSettings } from '../admin/settings.mjs';
+import { paint } from './paint.mjs';
+import { cameWithPage, get, initial, place, refresh, subscribe } from './site-store.mjs';
+import { defaults } from '../admin/settings.mjs';
+import { include } from '../admin/parts.mjs';
 
-// `authors` says if the owner's choices about plugin authors are known: loading, ready or failed.
-const initial = { ...defaults, authors: 'loading' };
-const SiteContext = createContext(initial);
+// The pages are built without the owner's settings, so React starts with the defaults and changes right after that.
 export function useSite() {
-  return useContext(SiteContext);
+  return useSyncExternalStore(subscribe, get, () => initial);
 }
 function current(path) {
   return (
@@ -19,45 +20,41 @@ function current(path) {
   );
 }
 
+// nginx puts the settings in here. The script after them runs before the page is visible. React only keeps both.
+const settingsPlace = typeof window === 'undefined' ? include('settings', 'null') : '';
+const first = `try{(${paint})(JSON.parse(document.getElementById('${place}').textContent).settings)}catch{}`;
+
 export function Site({ children }) {
-  const [site, set] = useState(initial);
   const admin = current(usePathname()) === 'admin';
   useEffect(() => {
     if (admin) return;
-    let active = true;
-    async function refresh() {
-      if (document.hidden) return;
-      try {
-        const r = await fetch('/api/site', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-        if (!r.ok) throw Error();
-        const { settings } = await r.json();
-        // An older service doesn't know about authors. Then nobody can tell who wants to be left out.
-        const authors = settings.pluginAuthors && settings.pluginCredits ? 'ready' : 'failed';
-        if (active) set({ ...publishedSettings(settings), authors });
-      } catch {
-        // Keep the last published settings if the service is unreachable.
-        if (active) set((last) => ({ ...last, authors: last.authors === 'ready' ? 'ready' : 'failed' }));
-      }
-    }
-    refresh();
-    const timer = setInterval(refresh, 60000);
-    document.addEventListener('visibilitychange', refresh);
+    const look = () => document.hidden || refresh();
+    // Going back can show a page from the browser's own store, with the settings of that time.
+    const back = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
+    if (!cameWithPage() || back) look();
+    const timer = setInterval(look, 60000);
+    document.addEventListener('visibilitychange', look);
     return () => {
-      active = false;
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', look);
     };
   }, [admin]);
-  useEffect(() => {
-    document.documentElement.dataset.accent = site.accent;
-    document.documentElement.classList.toggle('no-scenery', !site.showScenery);
-    document.documentElement.classList.toggle('no-play', !site.showPlayground);
-  }, [site]);
   return (
-    <SiteContext.Provider value={site}>
-      {site.announcementEnabled && <Announcement site={site} />}
+    <>
+      {!admin && (
+        <>
+          <script
+            id={place}
+            type="application/json"
+            suppressHydrationWarning
+            dangerouslySetInnerHTML={{ __html: settingsPlace }}
+          />
+          <script suppressHydrationWarning dangerouslySetInnerHTML={{ __html: first }} />
+          <Announcement />
+        </>
+      )}
       {children}
-    </SiteContext.Provider>
+    </>
   );
 }
 

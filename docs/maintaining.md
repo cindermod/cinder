@@ -361,8 +361,8 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
      [a released Cinder gets a new Discord](#a-new-discord-for-a-released-cinder).)
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`, for Linux into the folder
      `linux` in there. Look at the end of that line twice: the wrong folder puts one system's list in the other's place.
-     The page and the scripts are at the root, the files under `<version>/`. Without `--delete` older version folders stay,
-     which is harmless. With it, `/dl/linux` would go too. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
+     The page and the scripts are at the root, the files under `<version>/`. Never add `--delete`. The website still links to the previous
+     installer and its checksum until the site is updated. Deleting older files could also remove `/dl/linux`. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, the same line for the other address still shows its old one, and a one-line install on a test machine goes through.
    - **With the first Linux release, renew the page at `/dl/`.** The one from Cinder 1.0.0 says "Not available yet" for Linux, until the
@@ -378,8 +378,9 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
      (If a Windows release with the new script is out before the first Linux release, that script can only say on Linux that it
      couldn't download the manifest from `/dl/linux`: nothing is there yet.)
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
-     set `version` and `installer`, or for Linux `linuxVersion`, and `systems` (only systems with a release) in
-     `website/components/release.json`, and read the install page. With the first Linux release, also take out that there is none yet:
+     for Windows, run `python website/release_day.py ../rel/dl/manifest.json`. It writes the version and the installer's address, size and
+     checksum into `website/components/release.json`. For Linux, update only `linuxVersion`. Set `systems` there too (only systems with a release), and
+     read the install page. With the first Linux release, also take out that there is none yet:
      - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
        come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
      - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
@@ -504,7 +505,8 @@ X-Milestone: Themes work on Linux.
 
 - **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
 - **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
-- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **It shows up** once it is on `main` and the website is published again. The page always has the newest
+  seven and the very first one. Older ones fold out.
 - **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Setting the version
