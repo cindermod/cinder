@@ -224,32 +224,6 @@ C.askRemove = (key, name, others) => {
     });
 };
 
-// The C++ of one of the user's plugins, before it is built (core/native_plugins.h). The yes is for exactly the files with this hash.
-export const NATIVE = "This plugin has C++ code. It can do anything on your PC, not only in Discord, and Cinder can't stop it.";
-C.askNative = (key, name, hash, list) => {
-    const files = JSON.parse(list || "[]"), shown = files.slice(0, 12).map(([file, size]) => `${file} (${size.toLocaleString("en-US")} bytes)`);
-    if (files.length > 12) shown.push(`and ${files.length - 12} more files`);
-    let replied = false;
-    const build = close => {
-        if (replied) return;
-        replied = true;
-        if (!N.userPluginNative(key, hash)) showToast(`The files of ${name} have changed. Look at them and try again.`, Toasts.Type.FAILURE);
-        close?.();
-    };
-    openModalWhenReady(props => h(ModalRoot, {},
-        h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, `Build the C++ code of ${name}?`)),
-        h(ModalContent, { style: { gap: 12 } },
-            h("span", { style: { fontWeight: 600 } }, NATIVE),
-            h("span", {}, "Only build it if you wrote it or trust who did. Cinder asks again after every change."),
-            ...shown.map(l => h("span", { style: { fontSize: 14 } }, l))),
-        h(ModalFooter, {},
-            h(Button, { variant: "secondary", onClick: () => build(props.onClose) }, "Build it"),
-            h(Button, { onClick: () => props.onClose(), style: { background: "#ffb76b", color: "#16182c" } }, "Don't build it"))), {
-        modalKey: "cinder-user-plugin-native",
-        onUnavailable: () => showNotice({ message: `${name}: ${NATIVE}`, color: NoticeColors.WARNING, buttonText: "Build it", callback: ({ dismiss }) => build(dismiss) }),
-    });
-};
-
 // "Add from a Link" (key ""), and "Check for an Update" of a plugin that came from one. The core downloads and keeps the
 // file; here is the window: the address, then everything that is in it, and only then the plugins folder.
 export const IP = "Cinder downloads this from the address you typed. That server sees your IP address.";

@@ -14,6 +14,7 @@ struct View {
     std::string text;      // for its page, "" without C++
     std::string button;    // "": none
     bool bad = false;      // something the user should do something about
+    bool asking = false;   // text is the question: a yes and a no instead of the button
     bool operator==(const View&) const = default;
 };
 
@@ -29,10 +30,10 @@ void start(const std::vector<Plugin>& all);
 void look(std::vector<Plugin> all);
 View view(const std::string& key);
 
-// What the question shows: the names and sizes of the files, and their hash, which the answer has to be about.
-struct Question { std::string hash; std::vector<std::pair<std::string, size_t>> files; };
-Question question(const std::string& key);   // hash "": nothing to ask, or the build has begun (allowed before, or an error to try again)
-bool allow(const std::string& key, const std::string& hash);   // yes: it is built. False: the files are others by now
+// A click on the button: view() is the question then, for exactly the files that are there now. Allowed already: it is built.
+void ask(const std::string& key);
+// The answer. False: nobody asked, or the files are others by now, so nothing is built.
+bool answer(const std::string& key, bool yes);
 
 struct Check { std::string name, text; bool found; };
 struct Checks { std::vector<Check> list; bool running = false, ready = false; };

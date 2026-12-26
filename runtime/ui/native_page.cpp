@@ -1058,9 +1058,9 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         else if (p && p->link) cinder_add_plugin_link(p->name);
         return;
     }
-    if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings
+    if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings, 2 and 3: the answer to the question
         if (opt_of(a) == 1) { native_plugins::check_again(); native_page_request_redraw(); }
-        else if (p && p->file) cinder_user_plugin_native(p->name);
+        else if (p && p->file) cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
         return;
     }
     if (kind_of(a) == K_REMOVE) {
@@ -2700,7 +2700,9 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
             DivBuf row;
             hrow(row, 8);
             space(box, 4);
-            add_button(row, pooled(std::string("cinder-cpp-") + p.name), p.cpp_button, action(K_CPP, i), {BV_SECONDARY, BS_SMALL});
+            // The no is where "Build" was: a double click is no yes.
+            if (p.cpp_ask) add_button(row, pooled(std::string("cinder-cpp-no-") + p.name), "Don't Build It", action(K_CPP, i, 2), {BV_SECONDARY, BS_SMALL});
+            add_button(row, pooled(std::string("cinder-cpp-") + p.name), p.cpp_button, action(K_CPP, i, p.cpp_ask ? 3 : 0), {BV_SECONDARY, BS_SMALL});
             add_div(box, row);
         }
         add_div(c, box);

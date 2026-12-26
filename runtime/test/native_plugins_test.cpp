@@ -96,23 +96,30 @@ int main(int argc, char** argv) {
         init(plugins, false, [] {});
         start(mine);
         look(mine);
-        check("both switches off: said, no button, nothing asked", says("needs Development mode") && view("Mine").button.empty() && question("Mine").hash.empty());
+        ask("Mine");
+        check("both switches off: said, no button, nothing asked", says("needs Development mode") && view("Mine").button.empty() && !answer("Mine", true));
         g_dev = true;
-        check("the second switch is off: said", says("turn on \"Native code (C++)\"") && question("Mine").hash.empty() && !allow("Mine", "x"));
+        ask("Mine");
+        check("the second switch is off: said", says("turn on \"Native code (C++)\"") && !answer("Mine", true));
         g_native = true;
-        check("both on: it can be built", says("isn't built yet") && view("Mine").button == "Build");
-        const Question q = question("Mine");
-        check("the question is about its files", !q.hash.empty() && q.files.size() == 1 && q.files[0].first == "native.cpp" && q.files[0].second == code.size());
-        check("a yes to other files: no", !allow("Mine", "0123") && !allow("Yours", q.hash));
-        check("nothing was built before the yes", view("Mine").button == "Build" && g_log.find("is built") == std::string::npos, g_log);
+        check("both on: it can be built", says("isn't built yet") && view("Mine").button == "Build" && !view("Mine").asking);
+        check("a yes that nobody asked for: nothing", !answer("Mine", true) && view("Mine").button == "Build");
+        ask("Mine");
+        const View q = view("Mine");
+        check("the question: what it can do, and its files", q.asking && q.text.find("anything on your PC") != std::string::npos && q.text.find("native.cpp (" + std::to_string(code.size()) + " bytes)") != std::string::npos, q.text);
+        check("no", !answer("Mine", false) && view("Mine").button == "Build" && !answer("Mine", true));
+        ask("Mine");
         save(file, code + "int x = nothing;\n");
         look(mine);
-        wait([&] { const std::string h = question("Mine").hash; return !h.empty() && h != q.hash; });
-        check("changed: the yes for the files before counts no more", !allow("Mine", q.hash));
-        check("yes: it is built, and the page has the error", allow("Mine", question("Mine").hash) && says("native.cpp(3)") ? view("Mine").button == "Try Again" && view("Mine").bad : says("native.cpp:3"), view("Mine").text);
+        check("changed while it asks: the question is gone, and a yes to it is none", wait([] { return !view("Mine").asking; }) && !answer("Mine", true));
+        check("nothing was built before the yes", g_log.find("is built") == std::string::npos && g_log.find("can't be built") == std::string::npos, g_log);
+        ask("Mine");
+        check("yes: it is built, and the page has the error", answer("Mine", true) && wait([] { return view("Mine").button == "Try Again"; }) && view("Mine").bad && view("Mine").text.find("nothing") != std::string::npos, view("Mine").text);
         save(file, code);
         look(mine);
-        check("another file: asked again", says("has changed") && allow("Mine", question("Mine").hash));
+        check("another file: asked again", says("has changed"));
+        ask("Mine");
+        check("... yes", view("Mine").asking && answer("Mine", true));
         check("... built: runs from the next start", says("when you restart Discord"), view("Mine").text + g_log);
         check("nothing runs before that", cinder_native_helper("MinePlugin", "two") == nullptr);
         check("the switch says what is there", checks().ready && !checks().running);
@@ -134,7 +141,7 @@ int main(int argc, char** argv) {
             check("... and no note for a crash", !fs::exists(note));
             look(mine);
             if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build", view("Mine").text);
-            if (turn == "cut") check("... with a new question", !question("Mine").hash.empty());
+            if (turn == "cut") { ask("Mine"); check("... with a new question", view("Mine").asking); }
         }
     }
     printf("%d/%d checks passed\n", all - bad, all);

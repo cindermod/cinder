@@ -83,7 +83,7 @@ struct PluginDef {
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
-    bool cpp_bad = false;
+    bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build
     int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
 };
 

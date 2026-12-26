@@ -1359,7 +1359,6 @@ JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_live(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_remove(JSContext*, JSValueConst, int, JSValueConst*);
-JSValue n_user_plugin_native(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_take(JSContext*, JSValueConst, int, JSValueConst*);
@@ -1389,7 +1388,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"userPluginNative", n_user_plugin_native, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginTake", n_user_plugin_take, 0}, {"readyMissed", n_ready_missed, 0},
+        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginTake", n_user_plugin_take, 0}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1898,11 +1897,6 @@ std::vector<native_plugins::Plugin> native_wants(bool ran) {
     }
     return all;
 }
-// userPluginNative(folder, hash): the user said yes to building its C++. False: its files are others by now.
-JSValue n_user_plugin_native(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    return JS_NewBool(ctx, argc >= 2 && native_plugins::allow(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
-}
-
 // userPluginLive(name, on): the user's answer about live reload.
 JSValue n_user_plugin_live(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const bool ok = argc >= 2 && g_user_plugins.set_live(arg_str(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0);
@@ -2024,7 +2018,7 @@ void list_plugins(bool start) {
         d.live = live;
         if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
         if (!file.empty()) d.file = keep(plugin_notes::short_name(file));
-        if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad;
+        if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         const bool user = p.value("user", true);
@@ -2425,14 +2419,13 @@ void cinder_user_plugin_remove(const std::string& name) {
         call_cinder("askRemove", {name, plugin_notes::short_name(name), others.dump(-1, ' ', false, json::error_handler_t::replace)});
     });
 }
-void cinder_user_plugin_native(const std::string& name) {
-    post([name] {
+// The question and its answer are only on Cinder's own page (ui/native_page.cpp): a plugin's JavaScript reaches everything
+// that JavaScript could say yes with, and this yes is for code that can do more than it.
+void cinder_user_plugin_native(const std::string& name, NativeClick what) {
+    post([name, what] {
         const std::string item = g_user_plugins.item_of(name);
-        const native_plugins::Question q = native_plugins::question(item);
-        if (q.hash.empty()) return;
-        json files = json::array();
-        for (const auto& [file, size] : q.files) files.push_back({plugin_notes::short_text(file, 200, 0), size});
-        call_cinder("askNative", {item, plugin_notes::short_name(name), q.hash, files.dump(-1, ' ', false, json::error_handler_t::replace)});
+        if (what == NativeClick::build) native_plugins::ask(item);
+        else native_plugins::answer(item, what == NativeClick::yes);
     });
 }
 void cinder_user_native_start() {

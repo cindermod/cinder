@@ -473,16 +473,6 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     click(q, "Remove", 2); await s.long();
     check("Remove: once, under its real name", [removed, s.toasts.at(-1)], [["A\u202eB"], "AB is removed."]);
     works = false;
-    const built = [], c = at("cinder-user-plugin-native");
-    globalThis.__native.userPluginNative = (key, hash) => { built.push([key, hash]); return hash !== "old"; };
-    s.C.askNative("My Plugin", "Mine", "abc", JSON.stringify([["native.cpp", 1200], ...Array.from({ length: 13 }, (_, i) => [`p${i}.h`, 1])])); await s.long();
-    ok("C++: asked, with what it can do and its files", ["Build the C++ code of Mine?", "anything on your PC", "native.cpp (1,200 bytes)", "and 2 more files"].every(t => text(c.tree()).includes(t)));
-    click(c, "Don't build it"); await s.long();
-    check("... no: nothing is built", [built, c.tree()], [[], null]);
-    s.C.askNative("My Plugin", "Mine", "abc", "[]"); await s.long(); click(c, "Build it", 2); await s.long();
-    check("... yes: once, and exactly these files", built, [["My Plugin", "abc"]]);
-    s.C.askNative("My Plugin", "Mine", "old", "[]"); await s.long(); click(c, "Build it"); await s.long();
-    ok("... files that changed meanwhile: said", s.toasts.at(-1).includes("have changed"));
     s.C.askRemove("X", "X", "[]"); await s.long(); click(q, "Remove"); await s.long();
     ok("a file that is in use", s.toasts.at(-1).includes("couldn't be moved"));
     s.C.askLive("X", "X"); await s.long();

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include "core/dev_files.h"
 #include "core/js_bundle.h"
 #include "core/log.h"
@@ -33,6 +34,7 @@ struct Item {
     std::vector<std::pair<std::string, size_t>> files;
     bool building = false, missed = false;   // missed: it wasn't loaded at the start and could have been
     std::string errors, failed;            // of the last build, and the hash it was of
+    std::string asking;                    // the hash that the question on its page is about
     std::string loaded, not_loaded;        // the library that runs; or why it doesn't
 };
 
@@ -196,6 +198,7 @@ void look(std::vector<Plugin> all) {
                     Item& i = g_items[key];
                     news = news || i.hash != s.hash || i.problem != s.problem;
                     any = any || s.any();
+                    if (i.hash != s.hash) i.asking = "";   // (the question was about others)
                     i.hash = s.hash, i.problem = s.problem;
                     i.files.clear();
                     for (const auto& [name, text] : s.files) i.files.push_back({name, text.size()});
@@ -238,6 +241,13 @@ View view(const std::string& key) {
     const Entry e = g_state->of(key);
     const std::string runs = i.loaded.empty() ? "" : " Until then the version from before runs.";
     if (!i.problem.empty()) return {"Its C++ code can't be built. " + i.problem, "", true};
+    if (!i.asking.empty()) {
+        std::string s = "This plugin has C++ code. It can do anything on your PC, not only in Discord, and Cinder can't stop it.\n"
+                        "Only build it if you wrote it or trust who did. Cinder asks again after every change. These are its files:";
+        for (size_t n = 0; n < i.files.size() && n < 12; n++) s += "\n" + i.files[n].first + " (" + std::to_string(i.files[n].second) + " bytes)";
+        if (i.files.size() > 12) s += "\nand " + std::to_string(i.files.size() - 12) + " more";
+        return {s, "Build It", true, true};
+    }
     if (i.failed == i.hash) return {"Its C++ code can't be built." + std::string(i.loaded.empty() ? "" : " The version from before runs.") + "\n" + i.errors, "Try Again", true};
     if (e.cut) return {"Discord crashed within a minute after its C++ code was loaded, so it isn't loaded any more. You can build it again and try once more.", "Build", true};
     if (e.allowed != i.hash) return {(e.allowed.empty() ? "It has C++ code that isn't built yet." : "Its C++ code has changed.") + runs, "Build"};
@@ -247,34 +257,38 @@ View view(const std::string& key) {
     return {"Its C++ code is built. It is loaded when you restart Discord with the plugin switched on." + std::string(i.loaded.empty() ? "" : " Until then the version from before runs."), ""};
 }
 
-Question question(const std::string& key) {
+void ask(const std::string& key) {
     bool begin = false;
-    Question q;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         const auto it = g_items.find(key);
-        if (it == g_items.end() || !g_state || !on() || it->second.building || it->second.hash.empty()) return q;
+        if (it == g_items.end() || !g_state || !on() || it->second.building || it->second.hash.empty()) return;
         const Entry e = g_state->of(key);
         begin = e.allowed == it->second.hash && !e.cut;
         if (begin) it->second.not_loaded = "";
-        else q.hash = it->second.hash, q.files = it->second.files;
+        else it->second.asking = it->second.hash;
     }
     if (begin) build(key);
-    return q;
+    else changed();
 }
 
-bool allow(const std::string& key, const std::string& hash) {
+bool answer(const std::string& key, bool yes) {
+    bool ok = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         const auto it = g_items.find(key);
-        if (it == g_items.end() || !g_state || !on() || hash.empty() || it->second.hash != hash) return false;
-        Entry e = g_state->of(key);   // (its old library stays until the new one is there)
-        e.allowed = hash;
-        if (!g_state->set(key, e)) return false;
-        it->second.not_loaded = "";
+        if (it == g_items.end() || !g_state) return false;
+        const std::string asked = std::exchange(it->second.asking, "");
+        if (yes && on() && !asked.empty() && asked == it->second.hash) {
+            Entry e = g_state->of(key);   // (its old library stays until the new one is there)
+            e.allowed = asked;
+            ok = g_state->set(key, e);
+            it->second.not_loaded = "";
+        }
     }
-    build(key);
-    return true;
+    if (ok) build(key);
+    else changed();
+    return ok;
 }
 
 Checks checks() {
