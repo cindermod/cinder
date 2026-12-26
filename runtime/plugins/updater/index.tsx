@@ -149,6 +149,8 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
         case "staged":
+            // ("off": `cinder --update-now` asked for this one while updates were off, patcher/linux_update.py lets_in)
+            if (off && st.wanted === "off") return { ...base, status: `${name} is ready.`, detail: "It installs the next time Discord starts.", action: null, busy: false };
             if (off) return { ...base, status: `${name} is downloaded.`, detail: `${OFF} It is not installed.`, action: null, busy: false };
             return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
                 detail: error ?? (info.mode === "auto" || st.wanted

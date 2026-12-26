@@ -126,6 +126,9 @@ const detail = (i) => U.describe(i).detail;
 check("staged, notify without a request: Restart installs it", detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Restart to install it now.");
 check("staged, notify and asked for: installs on close", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "notify" })), "It installs when you close Discord, or now with Restart.");
 check("off: a staged release offers no Restart", view(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" })), ["Cinder 0.5.0 is downloaded.", null, false]);
+check("off, but asked for in a terminal: it goes in", (d => [d.status, d.detail, d.action])(U.describe(mk({ state: "staged", latest: "0.5.0", wanted: "off" }, { mode: "off", ...lx }))),
+    ["Cinder 0.5.0 is ready.", "It installs the next time Discord starts.", null]);
+check("off, with a yes from before: it doesn't", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "off", ...lx })).endsWith("It is not installed."), true);
 check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
 check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
 check("rollback pending: not up to date", view(mk({ state: "rollback-pending", latest: "0.5.0" })), ["Cinder 0.5.0 could not be installed.", null, false]);
