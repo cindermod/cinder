@@ -510,8 +510,9 @@ notification names the folder and `cinder --phoenix <folder>`, and nothing of it
 
 Crash detection and the failed-scan memo (work plan 2) are in the launcher script
 (`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
-(signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
-background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
+(its exit status comes back; Ctrl+C becomes a SIGTERM, since a background child ignores SIGINT; a
+SIGTERM or SIGHUP to the script goes on to it only when it still runs 3 s later: at a logout Discord
+gets the signal itself, and a second one makes it drop a text that was typed last), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
 was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
 SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
 and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
