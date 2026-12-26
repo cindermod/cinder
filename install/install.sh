@@ -361,7 +361,8 @@ Details: $die_log}"
    fi
    exit 1
 }
-vlog() { printf '%s\n' "$*" >>"$log"; [ -n "$verbose" ] && printf '%s  %s%s\n' "$c_dim" "$*" "$c_reset"; return 0; }
+# (a full disk is said once, by die, and not by each line that has no room: vlog, fact, dsection)
+vlog() { printf '%s\n' "$*" >>"$log" 2>/dev/null; [ -n "$verbose" ] && printf '%s  %s%s\n' "$c_dim" "$*" "$c_reset"; return 0; }
 
 # The width of the terminal (80 when unknown).
 cols() {
@@ -420,12 +421,12 @@ tilde() { case $1 in "$home"/*) printf '~%s' "$(visible "${1#"$home"}")" ;; *) v
 section() { printf '\n%s%s%s\n' "$c_bold" "$*" "$c_reset"; }
 # Facts are detail: shown with --verbose, always written to install.log.
 fact() {
-   printf '  %-16s %s\n' "$1" "$2" >>"$log"
+   printf '  %-16s %s\n' "$1" "$2" >>"$log" 2>/dev/null
    [ -n "$verbose" ] && printf '  %s%-16s%s %s\n' "$c_dim" "$1" "$c_reset" "$2"
    return 0
 }
 # A section of facts: its heading only shows when they do.
-dsection() { printf '\n%s\n' "$*" >>"$log"; [ -n "$verbose" ] && section "$*"; return 0; }
+dsection() { printf '\n%s\n' "$*" >>"$log" 2>/dev/null; [ -n "$verbose" ] && section "$*"; return 0; }
 
 # A box around lines (one argument per line) for the summary.
 box() {

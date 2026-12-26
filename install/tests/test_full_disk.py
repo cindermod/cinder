@@ -63,6 +63,11 @@ def test_a_log_that_has_no_room_either(tmp_path):
     assert code == 1 and said.endswith(f"x Finish failed: the disk with {tmp_path}/the-temp is full. {FREE}\n"), said
 
 
+def test_lines_for_the_log_that_have_no_room_say_nothing(tmp_path):
+    code, said = sh(tmp_path, "log=/dev/full; vlog one; fact two three; dsection four; echo END")
+    assert code == 0 and said == "END\n", said
+
+
 @pytest.mark.parametrize("place", ["/the-temp", "/the-opt"])
 def test_a_download_on_a_full_disk(tmp_path, place):
     then = """fetch() { echo "curl: (23) Failure writing output to destination"; return 23; }
