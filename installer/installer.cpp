@@ -217,6 +217,13 @@ std::wstring widen(const std::string& s) {
     return w;
 }
 
+std::string narrow(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
 // ---- payload --------------------------------------------------------------------------------
 bool resource(int id, const uint8_t** data, size_t* size) {
     HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
@@ -848,9 +855,8 @@ std::wstring json_unescape(const std::string& text) {   // what is between the q
 }
 
 std::string json_quote(const std::wstring& w) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string u(n, 0), r = "\"";
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), u.data(), n, nullptr, nullptr);
+    const std::string u = narrow(w);
+    std::string r = "\"";
     for (char c : u) { if (c == '\\' || c == '"') r += '\\'; r += c; }   // (paths and commands: no control characters)
     return r + "\"";
 }
@@ -1581,7 +1587,7 @@ std::wstring install_app(bool desktop) {
     std::wstring err;
     if (!unpack(fresh, &err)) { clear(L"app.setup"); return L"!Install failed: " + err; }
     std::wstring version = payload_version();
-    std::string v8(version.begin(), version.end());
+    const std::string v8 = narrow(version);
     write_file(fresh + L"\\version.txt", (const uint8_t*)v8.data(), v8.size());
     const char unfinished[] = "The install of this Cinder is not finished yet.\r\n";
     if (!write_file(fresh + L"\\" + kUnfinished, (const uint8_t*)unfinished, sizeof unfinished - 1) ||
