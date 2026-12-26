@@ -1,29 +1,29 @@
 # Native C++
 
-Some plugins that come with Cinder have a part in C++. This page says when that makes sense, who can do it and how it works.
+Some plugins that come with Cinder are partly written in C++. This page explains when that makes sense, who can do it and how it works.
 
 ## Who can use it
 
-**Only plugins that are built into Cinder.** A plugin that comes as a file, for the `userplugins` folder, can't contain C++. That is also true for one in its own folder: Cinder only loads JavaScript from there.
+**Only plugins that are built into Cinder.** A plugin file in the `userplugins` folder can't contain C++. That's also true for a plugin in its own folder there, because Cinder only loads JavaScript from it.
 
-The C++ of a plugin becomes a part of Cinder itself when Cinder is built. So you have two ways:
+A plugin's C++ becomes part of Cinder itself when Cinder is built. That gives you two options:
 
 - **For yourself:** get the source, add your plugin and build your own Cinder.
-- **For everybody:** open a pull request. Once it's in, your plugin comes with the next version.
+- **For everyone:** open a pull request. Once it's merged, your plugin will be included in the next version.
 
 ## Do you need it?
 
-Most likely not. Nearly every plugin of Cinder's is only TypeScript. Look here first:
+Probably not. Nearly all of Cinder's plugins only use TypeScript. Look here first:
 
-- To change a text, a name or a colour, there are [fields](/docs-fields).
+- To change text, a name or a colour, there are [fields](/docs-fields).
 - To show something, there are [elements](/docs-interface#elements), windows and menus.
 - For events and requests, see [events and data](/docs-data).
 
-C++ is for what JavaScript can't reach, or for something that would be too slow. It's also harder: a mistake in it can crash Discord, where one in JavaScript only stops your plugin.
+C++ is for things JavaScript can't reach or would be too slow for. It's also harder. A mistake in C++ can crash Discord, while one in JavaScript only stops your plugin.
 
 ## How the two talk to each other
 
-The C++ file offers a function under a name. The TypeScript file calls it.
+The C++ file provides a named function, and the TypeScript file calls it.
 
 ```cpp runtime/plugins/byteCount/byteCount.cpp
 #include "core/plugins.h"
@@ -50,33 +50,33 @@ const size = helper.utf8Size?.("Hello");
 1. `"ByteCount"` is the `name` of the plugin.
 2. `"utf8Size"` is the name of the function in TypeScript.
 3. `utf8_size` is the C++ function.
-4. `true` says that it needs nothing from Discord itself. Then it also works where Cinder can't reach into Discord.
+4. `true` means that it doesn't need anything from Discord itself. That way, it also works where Cinder can't reach into Discord.
 
 ### What goes in and out
 
-- Your function gets everything as one list of JSON. Check how many there are and of which kind.
-- What you return is JSON as well. `nullptr` becomes `undefined`.
+- Your function gets all its arguments as one JSON list. Check how many there are and what type they have.
+- What you return is also JSON. `nullptr` becomes `undefined`.
 - Discord waits for the answer, so be quick.
-- Always call it with `?.`, because the function is missing in a version of Cinder that was built without it.
+- Always call it with `?.`, because the function is missing if Cinder was built without it.
 
 ## From an empty folder to a tested plugin
 
 The chapter about [native code](/dev-native) has the whole example with an explanation. These are the steps:
 
-1. [Get the source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and make a plugin:
+1. [Get the source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and create a plugin:
 
 ```sh
 npm ci --prefix runtime/tools
 node runtime/tools/new-plugin.mjs ByteCount --author Alice
 ```
 
-2. Write `index.ts` so that it works without the C++ part, and test it:
+2. Write `index.ts` so it works without the C++ part, and test it:
 
 ```sh
 node runtime/test/byteCount_test.mjs
 ```
 
-3. Put the `.cpp` file next to `index.ts`. On Windows and Linux, the build finds every `.cpp` file in the folder of a plugin.
+3. Put the `.cpp` file next to `index.ts`. On Windows and Linux, the build finds every `.cpp` file in a plugin's folder.
 
 4. Build Cinder. The [guide for developers](https://github.com/cindermod/cinder/blob/main/docs/development.md) has what you need on each system.
 
@@ -92,16 +92,16 @@ runtime/build.sh
 
 ### On a Mac
 
-The build for macOS has its own list of files. A new `.cpp` file has to be added to it.
+The macOS build has its own list of files, so you need to add a new `.cpp` file to it.
 
 ## Changing Discord itself
 
-A plugin can also have a function that runs once at the start, with `NativePatch` from `core/plugins.h`. That's how some of Cinder's plugins change what Discord draws. It depends on the exact version of Discord and has to be checked again with each new one.
+A plugin can also have a function that runs once at the start, with `NativePatch` from `core/plugins.h`. That's how some of Cinder's plugins change what Discord draws. It depends on the exact version of Discord and has to be checked again for each new one.
 
-Ask in an [issue](https://github.com/cindermod/cinder/issues) before you start with that. Often there is a field for it already, or a new one would help other plugins too.
+Ask in an [issue](https://github.com/cindermod/cinder/issues) before you start. There's often a field for it already, or a new one would help other plugins too.
 
 ## If you want to share it
 
-- Say in the pull request why it needs C++, and on which systems you tried it.
-- Keep the plugin useful without the native part, or name what it needs in [requires](/docs-fields#requires).
+- In the pull request, say why it needs C++ and which systems you tried it on.
+- Keep the plugin useful without the native part, or list what it needs in [requires](/docs-fields#requires).
 - Check every value that comes from outside. This code runs without a safety net.
