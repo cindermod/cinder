@@ -378,9 +378,9 @@
         if (!byStates || requiredOf(p) || hostUsable(p)) return undefined;
         const gone = requiredGone(p), all = gone.length ? gone : [...entryFeatures(p)], parts = all.filter(f => !f.startsWith("hook."));
         const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
-        const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
+        const linux = hostPlatform() === "linux", where = !no ? "this version of Discord" : linux ? "Linux yet" : "this platform";
         return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
-            : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
+            : no ? linux ? ": Cinder can't change this part of Discord" : ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
             + (savedOn(p) ? ". It starts by itself once this works" : "");
     }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].

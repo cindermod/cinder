@@ -2,7 +2,7 @@
 
 This is the first release for Linux, and it is early. Plugins, themes, Cinder's settings pages, buttons in the chat bar and plugin items in right-click menus work.
 
-Of the 136 plugins that come with Cinder, 63 have all they need on Linux, 27 work in part and 46 can't do anything yet. Those 46 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
+Of the 136 plugins that come with Cinder, 60 have all they need on Linux, 30 work in part and 46 can't do anything yet. Those 46 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
 
 What is still missing:
 - Slash commands and keyboard shortcuts of plugins.

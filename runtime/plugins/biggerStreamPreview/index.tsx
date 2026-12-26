@@ -57,6 +57,7 @@ export default definePlugin({
     authors: [Devs.phil],
     privacy: [],
     security: [],
+    uses: ["image.paint"],
     contextMenus: {
         "user-context": userContextPatch
     }

@@ -522,6 +522,7 @@ export default definePlugin({
     privacy: [],
     security: [],
     tags: ["Servers", "Utility"],
+    uses: ["image.paint"],   // the avatars on the page of a voice channel
     settings,
 
     start() {

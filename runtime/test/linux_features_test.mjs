@@ -79,10 +79,8 @@ What each of Cinder's plugins can do on Linux. The app says the same: a plugin t
 its card says why; one that works in part says what is missing on its page. \`cinder --status\` names them too. A plugin
 that you had switched on stays chosen, and starts by itself once its part is there.
 
-This page is written from the code by \`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md\`, and
-the same test keeps it true. It says what Cinder has the way in for, not that somebody tried each plugin: see
-[PROGRESS.md](../PROGRESS.md) for that. What the app says comes from the Discord that runs, so a new version of Discord
-can take more away.
+This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
+that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
 **${full.length}** have all they need, **${part.length}** work in part, **${off.length}** can't do anything yet.
 
@@ -101,6 +99,11 @@ ${part.map(n => `| ${n} | ${cell(lacks.get(n).note.split("\n").map(l => l.replac
 ## Have all they need
 
 ${full.join(", ")}.
+
+## For developers
+
+This page is written from the code by \`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md\`. The same
+test checks that it is up to date.
 `;
     if (process.argv.includes("--doc")) { process.stderr.write(doc); process.exit(0); }
     const now = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "";
