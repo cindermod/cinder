@@ -74,7 +74,8 @@ RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), 
 # The jobs of checks.yml that run tests: (system, kinds, which of the Python tests that differ on Windows, --windows-py: "" is
 # every Python test). test_checks.py compares.
 JOBS = {"linux": ("linux", "js,sh", ""), "linux-python": ("linux", "py", ""), "scanner": ("linux", "cargo", ""),
-        "windows-launcher": ("windows", "py", "launcher"), "windows-python": ("windows", "py", "rest"), "windows-native": ("windows", "native,ps1", ""),
+        "windows-launcher": ("windows", "py", "launcher"), "windows-longest": ("windows", "py", "longest"),
+        "windows-python": ("windows", "py", "rest"), "windows-native": ("windows", "native,ps1", ""),
         "website": ("linux", "website", "")}
 # Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
 LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
@@ -84,8 +85,10 @@ LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
 WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
 WINDOWS_TOO = {"install/tests/test_make_manifest.py", "runtime/tools/test_cl_build.py", "runtime/tools/test_qjs_stamp.py"} | {"patcher/tests/test_" + n + ".py" for n in (
     "app_access_arm64 app_exe arm_discord check hosted_maps pe_arm64 progress_text runtime_dll stale_maps support_report update_failure winarm64_patch").split()}
-# The launcher's tests take longer than all the others there, so this one runs with the others: both jobs then need about 15 minutes.
-WITH_THE_REST = {"launcher/tests/test_second_start.py"}
+# The Python tests there take about 25 minutes, so three jobs share them. The two longest files have one, and one of the launcher's
+# runs with the others: the three then need about the same time.
+LONGEST = {"launcher/tests/test_second_start.py", "launcher/tests/test_uninstall_last.py"}
+WITH_THE_REST = {"launcher/tests/test_app_swap.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
@@ -382,8 +385,8 @@ def differs_on_windows(test):
 
 
 def part(test):
-    """Which of the two jobs for Python tests on Windows has this one."""
-    return "launcher" if test.startswith("launcher/tests/") and test not in WITH_THE_REST else "rest"
+    """Which of the three jobs for Python tests on Windows has this one."""
+    return "longest" if test in LONGEST else "launcher" if test.startswith("launcher/tests/") and test not in WITH_THE_REST else "rest"
 
 
 def wanted(test, only, windows_py):
@@ -521,8 +524,8 @@ def main(argv=None):
     ap.add_argument("--files", nargs="+", help="as if these files had changed")
     ap.add_argument("--all", action="store_true", help="every test")
     ap.add_argument("--only", default=",".join(KINDS), help="only these kinds: " + ", ".join(KINDS))
-    ap.add_argument("--windows-py", choices=("all", "launcher", "rest"), default="",
-                    help="of the Python tests, only those that differ on Windows: all of them, the launcher's, or the rest")
+    ap.add_argument("--windows-py", choices=("all", "launcher", "longest", "rest"), default="",
+                    help="of the Python tests, only those that differ on Windows: all of them, the launcher's, the two longest files, or the rest")
     ap.add_argument("--json", help="write the choice to this file")
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
@@ -555,7 +558,7 @@ def main(argv=None):
           + (", ".join(f"{count[k]} {k}" for k in KINDS if count[k]) or "none") + f". Left out: {len(left)}.")
     if a.windows_py and "py" in only:
         other = [t for t in picked if wanted(t, ["py"], "all") and t not in mine]
-        for line in ([f"{len(other)} picked Python test files that differ on Windows are in the other part, not in \"{a.windows_py}\"."] if other else []) + the_same(picked):
+        for line in ([f"{len(other)} picked Python test files that differ on Windows are in the other parts, not in \"{a.windows_py}\"."] if other else []) + the_same(picked):
             print(line)
     if a.list:
         for t in left:

@@ -208,11 +208,12 @@ def test_every_launcher_test_runs_on_windows():
         return [name for name, (_, only, windows_py) in jobs.items() if checks.wanted(t, only.split(","), windows_py)]
     ours = [t for t, kind in checks.tests().items() if kind == "py" and t.startswith("launcher/tests/")]
     assert len(ours) > 20 and "launcher/tests/test_updater_stage.py" in ours
-    assert {t: where(t) for t in ours if where(t) != ["windows-launcher"]} == {t: ["windows-python"] for t in checks.WITH_THE_REST}
+    assert {t: where(t) for t in ours if where(t) != ["windows-launcher"]} == \
+        {**{t: ["windows-python"] for t in checks.WITH_THE_REST}, **{t: ["windows-longest"] for t in checks.LONGEST}}
     assert [t for t in ours if checks.why_not(t, "py", "windows") and checks.SYSTEM.get(t) in (None, "windows")] == []
-    assert checks.WINDOWS_TOO | checks.WITH_THE_REST <= set(checks.tests())            # no entry outlives its test
+    assert checks.WINDOWS_TOO | checks.WITH_THE_REST | checks.LONGEST <= set(checks.tests())            # no entry outlives its test
     assert [t for t in sorted(checks.WINDOWS_TOO) if where(t) != ["windows-python"] or checks.why_not(t, "py", "windows")] == []
-    # every other one that differs there is in one of the two jobs, and in one only
+    # every other one that differs there is in one of the three jobs, and in one only
     assert [t for t, kind in checks.tests().items() if kind == "py" and len(where(t)) != checks.wanted(t, ["py"], "all")] == []
 
 
@@ -222,9 +223,10 @@ def test_the_log_names_what_counts_as_the_same_everywhere(monkeypatch, capsys):
     def said(*args):
         assert checks.main(["pick", "--files", "tools/checks.py", "--only", "py", *args]) == 0
         return capsys.readouterr().out
-    parts = {p: set(re.findall(r"^  (\S+\.py)   \(", said("--windows-py", p), flags=re.M)) for p in ("launcher", "rest", "all")}
-    assert parts["launcher"] and parts["rest"] and parts["launcher"] | parts["rest"] == parts["all"] and not parts["launcher"] & parts["rest"]
-    assert f"\n{len(parts['rest'])} picked Python test files that differ on Windows are in the other part" in said("--windows-py", "launcher")
+    parts = {p: set(re.findall(r"^  (\S+\.py)   \(", said("--windows-py", p), flags=re.M)) for p in ("launcher", "longest", "rest", "all")}
+    assert parts["launcher"] and parts["rest"] and parts["longest"] == checks.LONGEST
+    assert sorted(t for p in ("launcher", "longest", "rest") for t in parts[p]) == sorted(parts["all"])        # each in one part
+    assert f"\n{len(parts['all'] - parts['launcher'])} picked Python test files that differ on Windows are in the other parts" in said("--windows-py", "launcher")
     log, ran = said("--windows-py", "all"), parts["all"]
     named = {f"{folder}/{n}" for folder, names in re.findall(r"^  the same everywhere, (\S+): (.*)$", log, flags=re.M) for n in names.split(", ")}
     assert "patcher/tests/test_set_click.py" in named and not ran & named
