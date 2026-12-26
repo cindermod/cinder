@@ -350,13 +350,13 @@ function putMessage(m) {
     msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
     if (m.member && m.guild_id && m.author) putMember(m.guild_id, { ...m.member, user: m.author });
     list.delete(m.id); list.set(m.id, msg);
-    if (!prev) inOrder.delete(list);
     if (list.size > (isOpen(m.channel_id) ? MAX_OPEN_CHANNEL : MAX_PER_CHANNEL)) {
         // Not insertion order: a REST page arrives newest first, so drop the oldest by id.
         let oldest;
         for (const k of list.keys()) if (oldest === undefined || idOrder(k, oldest) < 0) oldest = k;
         list.delete(oldest);
     }
+    if (!prev || list.size !== before) inOrder.delete(list);   // one came or went
     messageCount += list.size - before;
     dropOldChannels();
     return msg;
