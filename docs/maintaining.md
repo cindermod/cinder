@@ -220,6 +220,8 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
 3. **Dry run** (the default, reads only the patch maps from the server). Copy the tree that is online first
    (`rsync -av --exclude=/linux <server>:<folder behind https://cinder.inimi.dev/dl>/ ../rel/online/`): it is also the way back.
    For Linux it is the folder `linux` in there, without the `--exclude`. The first Linux release has nothing to copy: leave out `--older`.
+   `curl -sI https://cinder.inimi.dev/dl/linux/manifest.json | head -n 1` has to say 404 before it. With any other answer the signing and
+   the draft can't tell that nothing is there, and stop: then sign with `--online ../rel/dl`, and upload the signed folder before the draft.
    Write the notes into a file outside the checkout, and capture the UTC timestamp once for a new candidate.
    Keep the same `--released` value for retries and the draft so the manifest and checksums match.
 
@@ -332,11 +334,21 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
      already published under a version are never replaced: a repair gets a new version. (Only the lists change when
      [a released Cinder gets a new Discord](#a-new-discord-for-a-released-cinder).)
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`, for Linux into the folder
-     `linux` in there. Look at the end of that line twice: the wrong folder puts one system's list in the other's place
-     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless; with it, `/dl/linux` would go too). HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
+     `linux` in there. Look at the end of that line twice: the wrong folder puts one system's list in the other's place.
+     The page and the scripts are at the root, the files under `<version>/`. Without `--delete` older version folders stay,
+     which is harmless. With it, `/dl/linux` would go too. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, the same line for the other address still shows its old one, and a one-line install on a test machine goes through.
+   - **With the first Linux release, renew the page at `/dl/`.** The one from Cinder 1.0.0 says "Not available yet" for Linux, until the
+     next Windows release. This makes the same page with a link to `/dl/linux/`. `../rel/windows` is a copy of `/dl` without the folder `linux`:
+
+     ```
+     rm ../rel/windows/*.sig        # only in the copy: a signed folder gets no new page
+     python install/dl_page.py ../rel/windows
+     ```
+
+     Upload only its `index.html` and `SHA256SUMS`. The signed lists and the files stay as they are. `/dl/install.sh` stays too: on Linux
+     it says "has no build for linux-x86_64 yet" until the next Windows release brings the new script.
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
      set `version` and `installer`, or for Linux `linuxVersion`, and `systems` (only systems with a release) in
      `website/components/release.json`, and read the install page. With the first Linux release, also take out that there is none yet:
