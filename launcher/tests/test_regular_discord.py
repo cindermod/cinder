@@ -396,3 +396,32 @@ def test_only_the_process_that_was_meant_is_ended(child, monkeypatch):
     assert p.poll() is None
     assert cinder.end_process(p.pid, exe, born) and p.wait(timeout=30) == 0
     assert not cinder.end_process(p.pid, exe, born)
+
+
+def test_startup_skips_unrelated_programs(monkeypatch):
+    paths = {i: f"apps/program{i}.exe" for i in range(500)}
+    paths[501] = "Discord/app-1.0.9/Discord.exe"
+    monkeypatch.setattr(updater, "process_paths", lambda: paths)
+    monkeypatch.setattr(cinder, "regular_roots", lambda a: {"discord", "Discord"})
+    monkeypatch.setattr(cinder, "session_of", lambda pid: 1)
+    monkeypatch.setattr(cinder, "load_state", lambda: {})
+    looked = []
+    with monkeypatch.context() as m:
+        m.setattr(cinder.os.path, "realpath", lambda p: looked.append(p) or p)
+        found = cinder.regular_procs(None)
+    assert found == {501: paths[501]}
+    assert looked == [paths[501]]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_startup_state_only_written_after_cleanup(monkeypatch, gone):
+    saved = []
+    st = {"failed": {"old": {}} if gone else {}, "crashes": {}}
+    monkeypatch.setattr(cinder, "single_instance", lambda *args, **kw: contextlib.nullcontext())
+    monkeypatch.setattr(cinder, "_read_json", lambda path: (st, True))
+    monkeypatch.setattr(cinder, "save_state", lambda data, path: saved.append(data))
+    with monkeypatch.context() as m:
+        m.setattr(cinder.os.path, "isdir", lambda path: False)
+        cinder.update_state(cinder.tidy_state, "test.json")
+    assert st["failed"] == {}
+    assert len(saved) == int(gone)

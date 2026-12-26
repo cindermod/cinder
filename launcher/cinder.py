@@ -421,6 +421,9 @@ def save_state(st, path=None):
                 os.remove(tmp)
 
 
+_UNCHANGED = object()
+
+
 def update_state(fn, path=None):
     """Read, change with fn(state), write, under a small lock (launchers and the watcher share the
     file). Returns fn's result. Without the lock in 10 s it goes on anyway: losing a count is
@@ -433,6 +436,8 @@ def update_state(fn, path=None):
             log.warning("%s.lock: %s; going on without it", path, e)
         st, known = _read_json(path)
         r = fn(_whole_state(st))
+        if r is _UNCHANGED:
+            return None
         if known:
             save_state(st, path)
         else:
@@ -1236,8 +1241,11 @@ def regular_procs(a, *, fallback=None):
     try:
         paths = updater.process_paths(strict=True) if fallback is not None else updater.process_paths()
         for pid, p in paths.items():
+            # Resolving junctions opens files on Windows. Do it only for Discord.
+            if os.path.basename(p).lower() not in names:
+                continue
             folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
-            if os.path.basename(p).lower() in names and os.path.dirname(folder) in roots and session_of(pid) == here:
+            if os.path.dirname(folder) in roots and session_of(pid) == here:
                 if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
                     found[pid] = p
                 elif buildinfo.parse_version(os.path.basename(folder)):
@@ -1246,7 +1254,7 @@ def regular_procs(a, *, fallback=None):
         log.debug("processes not listed: %s", e)
         if fallback is not None:
             return fallback
-    return found if marked_runs(load_state().get("stock_started"), new) else {**found, **new}
+    return found if not new or marked_runs(load_state().get("stock_started"), new) else {**found, **new}
 
 
 def ask_window(title, text, yes, no, obsolete=None):
@@ -1449,8 +1457,11 @@ def regular_open(a):
     if a.stock or a.gate_only or a.build_only or load_config(RECORD_PATH).get("mode") != "Replace":
         return False
     cfg = load_config()
-    name, regular = pick_build(a.source, cfg), regular_procs(a)
-    if not name or is_paused(cfg, name) or not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
+    name = pick_build(a.source, cfg)
+    if not name or is_paused(cfg, name):
+        return False
+    regular = regular_procs(a)
+    if not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
         return False
     with contextlib.ExitStack() as held:
         try:
@@ -1913,10 +1924,14 @@ def tidy_state(st):
             return not os.path.isdir(build_dir) and not backups_of(build_dir)
         except OSError:
             return True
+    # A routine launch should not flush a new state file just to remove nothing.
+    before = len(st["failed"]) + len(st["crashes"])
     for d in [d for d in st["failed"] if not os.path.isdir(d)]:
         del st["failed"][d]
     for k in [k for k in st["crashes"] if gone(k.split("|", 1)[0])]:
         del st["crashes"][k]
+    if len(st["failed"]) + len(st["crashes"]) == before:
+        return _UNCHANGED
 
 
 def built_access(build_dir):

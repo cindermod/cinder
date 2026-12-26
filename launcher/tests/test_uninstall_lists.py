@@ -410,7 +410,13 @@ def test_only_cinders_names_go_in_its_own_folders():
 def test_a_sign_in_entry_goes_only_when_it_is_cinders():
     """Any program can have an entry with that name: all four places compare what it starts."""
     assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
-    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == ["Get-RegValue $script:RunKey $script:LnkName"] * 2   # (Get-SignInEntry itself, and whether the name is free)
+    assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == (
+        ["Get-RegValue $script:RunKey $script:LnkName"] * 2 + ["Get-RegValue $script:RunKey 'Discord'"] * 2
+    )
+    startup = PS[PS.index("function Set-DiscordStartup"):PS.index("function Set-EntryPoints")]
+    assert "Remove-ItemProperty" not in startup and "New-Item" not in startup
+    assert "if ((Get-RegValue $script:RunKey 'Discord') -ceq $now)" in startup
+    assert "(Discord-StartupCommand $next) -ine $now" in startup
     assert PS.count("if ($null -ne (Get-SignInEntry)) { Act") == 2 and "run = (Get-SignInEntry);" in PS
 
 
@@ -683,7 +689,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
 def test_the_window_asks_what_opens_cinder():
     """Two real radio buttons, for stable only, and install.ps1 makes the shortcuts. Screen readers and tests find them by these."""
     assert "constexpr int kChoiceId[2] = {201, 202};" in CPP and "AUTORADIOBUTTON" in CPP
-    assert 'L"Replace (suggested): Your usual Discord icon opens Discord with Cinder."' in CPP
+    assert 'L"Replace (suggested): Discord shortcuts and enabled Windows startup use Cinder."' in CPP
     assert 'L"Alongside: Cinder gets its own icon, and Discord\'s shortcuts stay as they are."' in CPP
     script = body(CPP, "Icons set_icons(const Choice& c, bool saved) {")
     for option in re.findall(r"-(\w+)", " ".join(re.findall(r'L"([^"]*)"', script))):

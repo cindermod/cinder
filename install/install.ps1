@@ -6,7 +6,7 @@
 #
 # Installs Cinder for the current user the way CinderInstaller.exe does: %LOCALAPPDATA%\Cinder\app
 # (Cinder.exe + cindercore.dll), the Start Menu shortcut, the Apps & Features entry, and a first patch
-# of Discord. Nothing of it starts when you sign in to Windows. No admin rights.
+# of Discord. Replace follows Discord's Windows startup preference. No admin rights.
 #
 #   -Update        newest Cinder release (and the tested Phoenix if this script installed Phoenix)
 #   -Repair        reinstall the current release (with -Mode: switch modes)
@@ -2221,6 +2221,7 @@ function Plain-Plan([string]$Mode, [bool]$Takes, [bool]$Makes) {
     if ($Takes) { Say "  $($G.dot) open whenever you open Discord or a Discord link" }
     elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"$(if ($Makes) { 'Discord' } else { 'Cinder' })`", and open Discord links" }
     else { Say "  $($G.dot) be its own app in your Start Menu and leave Discord unchanged" }
+    if ($Mode -eq 'Replace') { Say "  $($G.dot) open Discord with Cinder at sign-in if Discord startup is on" }
     Say "  $($G.dot) look after Discord updates while Discord is open"
 }
 
@@ -2546,16 +2547,42 @@ function Opens-Cinder([string]$Lnk) {
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
 # Discord (its Electron host or a Phoenix), and the discord:// handler.
 $DiscordLnks = { @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir) | ForEach-Object { Join-Path $_ 'Discord.lnk' } }
+# Discover renamed Discord shortcuts in the same user folders. Only use
+# existing files, including in Startup. Never create a Startup shortcut.
+function Find-DiscordLinks {
+    $dirs = @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'),
+              $script:DesktopDir, $script:TaskbarDir, (Join-Path $script:ProgramsDir 'Startup'))
+    foreach ($dir in $dirs | Select-Object -Unique) {
+        if (-not (Plain-Folder $dir)) { continue }
+        foreach ($link in Get-ChildItem -LiteralPath $dir -File -Filter '*.lnk' -ErrorAction SilentlyContinue) {
+            if ($link.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $link.FullName
+        }
+    }
+}
+
 function Discord-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }   # a PTB/canary Cinder takes over nothing
     $stock = @($script:DiscordDir + '\')
     if ($script:PhxOwned) { $stock += $script:PhxOwned + '\' }
     $out = @()
-    foreach ($l in & $DiscordLnks) {
+    $ordinary = @(& $DiscordLnks)
+    $extra = @(Find-DiscordLinks | Where-Object { $ordinary -notcontains $_ })
+    foreach ($l in $ordinary + $extra) {
         if (-not (Test-Path -LiteralPath $l)) { continue }
         $s = Read-Shortcut $l
         if (-not $s) { continue }
-        foreach ($p in $stock) { if ($s.target.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { $out += @{ path = $l; info = $s }; break } }
+        foreach ($p in $stock) {
+            if (-not $s.target.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($ordinary -notcontains $l) {
+                $rel = $s.target.Substring($p.Length)
+                if ($rel -ieq 'Update.exe') {
+                    if ($s.args -notmatch '^--processStart (Discord\.exe|"Discord\.exe")$') { continue }
+                } elseif ($rel -notmatch '^((app|phoenix)-[0-9.]+\\)?Discord\.exe$' -or $s.args) { continue }
+            }
+            $out += @{ path = $l; info = $s }
+            break
+        }
     }
     return $out
 }
@@ -2590,6 +2617,45 @@ function Discord-Icon {
         return "$keep,0"
     }
     return $null
+}
+
+# Keep Discord's single, user-controlled Startup Apps entry. Never create an
+# entry, enable a disabled one, or restore a command supplied by another app.
+function Discord-StartupCommand([string]$Original) {
+    if (-not $Original) { return }
+    $base = [regex]::Escape($script:DiscordDir)
+    $app = $base + '\\Discord\.exe'
+    $update = $base + '\\Update\.exe'
+    $direct = '^(?:"' + $app + '"|' + $app + ')(?<mini> --start-minimized)?\z'
+    $squirrel = '^(?:"' + $update + '"|' + $update + ') --processStart (?:"Discord\.exe"|Discord\.exe)(?<mini> --process-start-args (?:"--start-minimized"|--start-minimized))?\z'
+    if ($Original -match $direct -or $Original -match $squirrel) {
+        $argsForDiscord = if ($Matches['mini']) { ' -- --start-minimized' } else { '' }
+        return '"' + $script:AppDir + '\Cinder.exe"' + $argsForDiscord
+    }
+}
+
+function Set-DiscordStartup([switch]$Restore) {
+    if ($script:Side -ne 'stable') { return }
+    $now = Get-RegValue $script:RunKey 'Discord'
+    if ($now -isnot [string] -or -not $now) { return }
+    if ($Restore) {
+        $saved = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'startup' })
+        if ($saved.Count -ne 1) { return }
+        $next = Prop $saved[0] 'old'
+        if ($next -isnot [string] -or (Discord-StartupCommand $next) -ine $now) { return }
+        $action = 'Restore Discord at Windows sign-in'
+    } else {
+        $next = Discord-StartupCommand $now
+        if (-not $next) { return }
+        $script:Takeover += @{ kind = 'startup'; old = $now }
+        Save-Takeover
+        $action = 'Open Discord with Cinder at Windows sign-in when enabled'
+    }
+    Act $action {
+        if ((Get-RegValue $script:RunKey 'Discord') -ceq $now) {
+            Set-ItemProperty -LiteralPath $script:RunKey -Name Discord -Value $next -ErrorAction Stop
+        }
+    }
 }
 
 # Mode Replace: Discord's shortcuts and discord:// open Cinder, and Cinder has no icon of its own. Alongside: it has its
@@ -2651,6 +2717,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         New-Item -Path $script:ProtoIcon -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
+    Set-DiscordStartup
     if (-not $own) { Set-OwnIcons $false $Desk }   # (last: until here they were what surely opens Cinder)
     "took over $n shortcut(s) and discord://"
 }
@@ -2802,12 +2869,15 @@ function Is-OurBackup([string]$Path) {
 
 function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
     $noDiscord = $Leaving -and (Discord-Gone)
+    Set-DiscordStartup -Restore
     Restore-Protocol $noDiscord $CopyToo
     $script:NotBack = @(); $script:Gone = @()
     $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
         ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup'); created = [bool](Prop $_ 'created')
             locked = [bool](Prop $_ 'locked'); readonly = [bool](Prop $_ 'readonly') } })
     foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = ''; created = $false; locked = $false; readonly = $false } } }
+    $existingLinks = @()
+    if ($script:Side -eq 'stable') { $existingLinks = @(Find-DiscordLinks) }
     $menu = Menu-Icon; $menuSaved = Join-Path $script:CinderHome 'takeover\start-menu.lnk'
     $kept = @()
     foreach ($t in $list) {
@@ -2815,6 +2885,11 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
             # (only in the places Cinder knows, and only from its own folder)
             $discords = $t.path -ieq $menu -and (Is-OurBackup $menuSaved) -and (Test-Path -LiteralPath $menuSaved -PathType Leaf)
             $known = @(& $DiscordLnks) -contains $t.path; $ours = $t.backup -and (Is-OurBackup $t.backup)
+            # Extra links were never created by Cinder. Restore only a recorded,
+            # backed-up link that still belongs to this install.
+            if (-not $known -and $ours -and -not $t.created -and $existingLinks -contains $t.path) {
+                $known = Opens-Cinder $t.path
+            }
             if (-not $known -or ($t.backup -and -not $ours -and -not (Test-Path -LiteralPath $t.path))) {
                 $kept += $t
                 if ($script:LeaveGone -contains $t.path) { "left $($t.path): it is gone"; continue }

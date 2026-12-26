@@ -207,8 +207,8 @@ export default function Install() {
                       Alongside, open <strong>Cinder</strong> there instead.
                     </p>
                     <p className="note">
-                      <strong>Does Discord open by itself when Windows starts?</strong> That’s your regular Discord, without
-                      Cinder. If you chose Replace, click its icon, and Cinder asks to switch.
+                      <strong>Does Discord open by itself when Windows starts?</strong> Replace uses Cinder for Discord’s usual
+                      startup entry. Alongside leaves it alone. Neither mode turns startup on for you.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
@@ -266,8 +266,8 @@ export default function Install() {
                       your login. Your regular Discord stays signed in.
                     </p>
                     <p className="note">
-                      <strong>Does Discord open by itself when Windows starts?</strong> That’s your regular Discord, without
-                      Cinder. Click its icon, and Cinder asks to switch.
+                      <strong>Does Discord open by itself when Windows starts?</strong> Replace uses Cinder for Discord’s usual
+                      startup entry. Alongside leaves it alone. Neither mode turns startup on for you.
                     </p>
                   </li>
                 </ol>
@@ -280,7 +280,7 @@ export default function Install() {
                   <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
                   <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
                   <Option text="-Mode Replace">
-                    Your usual Discord icon opens Discord with Cinder. A first Stable install does this by default.
+                    Discord shortcuts and enabled Windows startup use Cinder. A first Stable install does this by default.
                   </Option>
                   <Option text="-Mode Alongside">
                     Cinder gets its own icon, and Discord’s shortcuts stay as they are.
