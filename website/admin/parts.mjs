@@ -2,6 +2,7 @@
 // people see first"), and the page draws them with the same functions afterwards. Every text is the owner's, so it gets escaped.
 import { notices } from './settings.mjs';
 import { pinFor } from './pin.mjs';
+import { plansFor } from './planned.mjs';
 
 const escape = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -34,6 +35,22 @@ export function announcementHTML(site, preview = false) {
   );
 }
 
+const pieces = {
+  text: ({ text }) => escape(text),
+  bold: ({ text }) => `<strong>${escape(text)}</strong>`,
+  code: ({ text }) => `<code>${escape(text)}</code>`,
+  link: ({ text, to }) => `<a href="${escape(to)}">${escape(text)}</a>`,
+};
+/** The plans on top of /changelog, or '' for none. `plans` comes from plansFor(). */
+export function plannedHTML(plans) {
+  if (!plans) return '';
+  const points = plans.items.map((item) => `<li>${item.map((piece) => pieces[piece.kind](piece)).join('')}</li>`);
+  return (
+    `<section class="planned" id="next" aria-labelledby="planned"><h2 id="planned">Planned for ${escape(plans.version)}</h2>` +
+    `<p>These are plans. They can change or move to a later version.</p><ul>${points.join('')}</ul></section>`
+  );
+}
+
 /** Data for a script element. Nothing in a text can end the element or start a comment in it. */
 export const dataJSON = (data) =>
   JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
@@ -43,8 +60,11 @@ export const dataJSON = (data) =>
 export function part(name, data, version) {
   if (name === 'settings') return dataJSON(data);
   if (name === 'announcement') return announcementHTML(data.settings) || ' ';
-  if (name === 'pin' && /^(\d[\w.+-]{0,39})?$/.test(version ?? '-'))
-    return pinHTML(pinFor(data.settings, { released: !!version, version }));
+  if (!/^(\d[\w.+-]{0,39})?$/.test(version ?? '-')) return;
+  const release = { released: !!version, version };
+  if (name === 'pin') return pinHTML(pinFor(data.settings, release));
+  // nginx keeps what was built when the answer is empty. A space replaces it with nothing.
+  if (name === 'planned') return data.settings.planned.show === 'built' ? '' : plannedHTML(plansFor(data.settings.planned, release, null)) || ' ';
 }
 
 /** The place for a part in the built page. nginx replaces all of it, with `otherwise` if the service doesn't answer.
@@ -52,6 +72,10 @@ export function part(name, data, version) {
 export const include = (name, otherwise, query = '') =>
   `<!--# block name="${name}" -->${otherwise}<!--# endblock --><!--# include virtual="/page/${name}${query}" stub="${name}" -->`;
 
+const forRelease = (release) => '?release=' + (release.released ? encodeURIComponent(release.version) : '');
+
 /** The pin as it is built, with the text for that release until nginx knows better. */
-export const pinInclude = (html, release) =>
-  include('pin', html, '?release=' + (release.released ? encodeURIComponent(release.version) : ''));
+export const pinInclude = (html, release) => include('pin', html, forRelease(release));
+
+/** The plans as they are built, from next.txt. */
+export const plannedInclude = (html, release) => include('planned', html || ' ', forRelease(release));

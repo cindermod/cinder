@@ -31,7 +31,7 @@ export function server({ owner, file, stats, request = fetch }) {
   function upgrade(value, base = defaults) {
     const { mapReviews, announcementType, announcementTitle, announcementEnabled } = base;
     const { pluginAuthors, pluginCredits } = base;
-    const { pinEnabled, pinOwn, pinWord, pinText, pinTone, pinRelease } = base;
+    const { pinEnabled, pinOwn, pinWord, pinText, pinTone, pinRelease, planned } = base;
     return settings({
       mapReviews,
       announcementType,
@@ -45,6 +45,7 @@ export function server({ owner, file, stats, request = fetch }) {
       pinText,
       pinTone,
       pinRelease,
+      planned,
       ...value,
     });
   }
@@ -56,6 +57,7 @@ export function server({ owner, file, stats, request = fetch }) {
     if (!site.announcementEnabled || !site.announcement.trim())
       Object.assign(settings, { announcement: '', announcementTitle: '' });
     if (!site.pinEnabled) Object.assign(settings, { pinWord: '', pinText: '' });
+    if (site.planned.show !== 'own') settings.planned = { ...defaults.planned, show: site.planned.show };
     // The editor keeps the name and link of an author who isn't shown. Nobody else gets them.
     settings.pluginAuthors = Object.fromEntries(
       Object.entries(site.pluginAuthors).map(([id, author]) => [
@@ -195,7 +197,7 @@ export function server({ owner, file, stats, request = fetch }) {
       }
       const updated = [
         { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
-        ...history.slice(0, 20),
+        ...history.slice(0, 50),
       ];
       writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
       renameSync(file + '.tmp', file);

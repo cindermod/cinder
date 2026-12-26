@@ -158,7 +158,7 @@ PLACE = re.compile(r'(?s)<!--# block name="([a-z]+)" -->(.*?)<!--# endblock -->'
 
 def check_places(page, text):
     """nginx fills these in (admin/parts.mjs). It does what every "<!--#" says, so there can't be another one."""
-    wanted = ['settings', 'announcement'] + ['pin'] * (page == 'index.html')
+    wanted = ['settings', 'announcement'] + {'index.html': ['pin'], 'changelog.html': ['planned']}.get(page, [])
     if page == 'admin.html' or not page.endswith('.html'):
         wanted = []
     found = [name for name, _ in PLACE.findall(text)]
