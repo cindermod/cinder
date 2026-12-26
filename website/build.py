@@ -19,6 +19,7 @@ REPO = HERE.parent
 OUTPUT = HERE / 'public'
 PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
 SOURCE = REPO / 'runtime' / 'plugins'
+LINUX = REPO / 'docs' / 'linux-plugins.md'
 UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
 
 
@@ -34,7 +35,7 @@ def clean(text):
 
 
 def ratings(mark, note):
-    # The progress legend describes Windows. Only publish explicit exceptions elsewhere.
+    # The progress legend describes Windows. Only publish explicit exceptions elsewhere. Linux has a list of its own (catalog).
     win = {'✅': 'Ported', '⚠️': 'Partial', '🧩': 'Built in', '🚧': 'In progress',
            '⌛': 'Blocked', '➖': 'Unrated', '❌': 'Unavailable'}.get(mark, 'Unrated')
     if mark == '✅' and re.search(r'not (?:checked|tested) live|not live|untested', note, re.I):
@@ -46,9 +47,37 @@ def ratings(mark, note):
         mac = 'Unavailable'
     if 'only colours on macOS' in note:
         mac = 'Partial'
-    if 'spd-say on Linux' in note:
-        linux = 'Untested'
     return win, mac, linux
+
+
+def linux_plugins():
+    """The rating for Linux by a plugin's name in lowercase, or None for one that has all it needs there.
+
+    docs/linux-plugins.md is written from the code. When it doesn't look as expected, the build stops: a list that is
+    only half read would put wrong ratings on the site, and nobody would notice.
+    """
+    page = LINUX.read_text(encoding='utf-8')
+    lists = {  # heading: the count above, how a name looks in the list, the rating
+        'Have all they need': (r'\*\*(\d+)\*\* have all they need', r'\w+', None),
+        'Work in part': (r'\*\*(\d+)\*\* work in part', r'^\| (?!Plugin \|)(\w+) \|', 'Partial'),
+        "Can't do anything yet": (r"\*\*(\d+)\*\* can't do anything yet", r'^\| (?!Plugin \|)(\w+) \|', 'Unavailable'),
+    }
+    parts = re.split(r'^## (.+)\n', page, flags=re.M)
+    if sorted(parts[1::2]) != sorted(lists):
+        raise ValueError(f'{LINUX.name}: the lists have other names than build.py knows: {", ".join(parts[1::2])}')
+    found = {}
+    for title, body in zip(parts[1::2], parts[2::2]):
+        count, name, rating = lists[title]
+        said = re.search(count, parts[0])
+        names = re.findall(name, body, re.M)
+        if not said or len(names) != int(said[1]):
+            raise ValueError(f'{LINUX.name}: build.py reads {len(names)} plugins under "{title}", '
+                             f'the count above says {said[1] if said else "nothing"}')
+        for plugin in names:
+            if plugin.lower() in found:
+                raise ValueError(f'{LINUX.name}: {plugin} is there twice')
+            found[plugin.lower()] = rating
+    return found
 
 
 def plugin_key(folder):
@@ -93,6 +122,7 @@ def always_on():
 
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
+    on_linux = linux_plugins()
     records = []
     for folder in folders():
         row = rows.get(plugin_key(folder))
@@ -103,7 +133,13 @@ def catalog():
             description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
         else:
             raise ValueError(f'No progress entry for {folder.name}')
-        records.append((name, NOTES.get(name, description), ratings(mark, note)))
+        win, mac, linux = ratings(mark, note)
+        if name.lower() in on_linux:
+            # With all it needs, a plugin is as far there as on Windows. The list doesn't say that somebody tried it.
+            linux = on_linux[name.lower()] or win
+        else:
+            print(f'{name} is not in {LINUX.name}. On the site it is "{linux}" for Linux')
+        records.append((name, NOTES.get(name, description), (win, mac, linux)))
     if not records:
         raise ValueError('Empty plugin list')
     return records

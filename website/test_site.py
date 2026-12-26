@@ -218,6 +218,45 @@ class SiteTests(unittest.TestCase):
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
 
+    def test_linux_ratings(self):
+        # Every plugin is in one of the lists. One that lacks nothing on Linux is rated as on Windows.
+        states = {name: rating for name, _, rating in build.catalog()}
+        listed = build.linux_plugins()
+        self.assertLessEqual({name.lower() for name in states}, set(listed))
+        for name, (windows, _, linux) in states.items():
+            self.assertEqual(linux, listed[name.lower()] or windows, name)
+        self.assertGreater(len({linux for _, _, linux in states.values()}), 2)
+
+    def test_unfamiliar_linux_lists(self):
+        good = ('# Plugins on Linux\n\n**3** have all they need, **1** work in part, **2** can\'t do anything yet.\n\n'
+                '## Can\'t do anything yet\n\n| Plugin | What is missing |\n|---|---|\n| PinDMs | A \\| B |\n| oneko | C |\n\n'
+                '## Work in part\n\n| Plugin | What is missing |\n|---|---|\n| SilentTyping | Slash commands |\n\n'
+                '## Have all they need\n\nClearURLs, iLoveSpam, Translate.\n')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'LINUX', Path(tmp) / 'linux-plugins.md'):
+            def read(text):
+                build.LINUX.write_text(text, encoding='utf-8')
+                return build.linux_plugins()
+            self.assertEqual(read(good), {'pindms': 'Unavailable', 'oneko': 'Unavailable', 'silenttyping': 'Partial',
+                                          'clearurls': None, 'ilovespam': None, 'translate': None})
+            for old, new, message in [
+                    ('## Work in part', '## Partly', 'Partly'),                      # a list with another name
+                    ('**1** work in part', '1 work in part', 'count above says nothing'),
+                    ('**3** have', '**4** have', 'reads 3 .* says 4'),
+                    ('| oneko | C |', '- oneko: C', 'reads 1 .* says 2'),              # another table
+                    ('Translate.', 'and others like them.', 'Have all they need'),
+                    ('ClearURLs', 'PinDMs', 'PinDMs is there twice')]:
+                self.assertIn(old, good)
+                with self.assertRaisesRegex(ValueError, message):
+                    read(good.replace(old, new))
+            # A plugin that isn't listed gets no rating made up for it, and the build says so.
+            read(good)
+            with mock.patch.object(build, 'in_release', return_value={'pinDms', 'silentTyping', 'clearUrls', 'messageLogger'}), \
+                    mock.patch('builtins.print') as said:
+                linux = {name: rating[2] for name, _, rating in build.catalog()}
+            self.assertEqual(linux['MessageLogger'], 'Unconfirmed')
+            self.assertEqual(linux['SilentTyping'], 'Partial')
+            self.assertIn('MessageLogger is not in', str(said.call_args_list))
+
     def test_plugin_notes(self):
         plugins = build.catalog()
         notes = build.plugin_notes(plugins)
