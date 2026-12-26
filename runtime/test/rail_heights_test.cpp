@@ -15,10 +15,12 @@ static std::shared_ptr<const nlohmann::json> g_part;
 struct Heights { int64_t strong = 1, weak = 1, flag = 0; int home = 0; };
 static int g_real = 40, g_remeasures = 0, g_renders = 0;
 static uint8_t* g_rail_seen = nullptr;
+static int g_app_there;
+static void* g_context[2] = {&g_app_there, (void*)7};   // the App, then which view it is
 static void phoenix_remeasure(void* list) { g_remeasures++; (*(Heights**)list)->home = 0; }
 static void* phoenix_render(void* out, uint8_t* rail, void* window, void* cx) {
     g_renders++;
-    g_rail_seen = window == (void*)2 && cx == (void*)3 ? rail : nullptr;
+    g_rail_seen = window == (void*)2 && cx == g_context ? rail : nullptr;
     Heights* h = *(Heights**)(rail + 0x370);
     if (!h->home) h->home = g_real;
     return out;
@@ -31,6 +33,9 @@ bool cinder_hook(const char*, void* detour, void** original) { g_detour = detour
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return name == "serverlist-above" ? g_part : nullptr; }
 static const void* g_noted = nullptr;
 void modal_redraw_note_rail(const void* cx) { g_noted = cx; }
+static void *g_window_seen = nullptr, *g_app_seen = nullptr;
+static int g_captured_before = -1;
+void modal_capture(void* window, void* app) { g_window_seen = window; g_app_seen = app; if (g_captured_before < 0) g_captured_before = g_renders; }
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 void CinderFaultGuard::caught() noexcept {}
@@ -51,10 +56,11 @@ int main() {
     Heights h, *hp = &h;
     memcpy(rail + 0x370, &hp, 8);
     int out;
-    auto render = [&] { return ((RailRender)g_detour)(&out, rail, (void*)2, (void*)3); };
+    auto render = [&] { return ((RailRender)g_detour)(&out, rail, (void*)2, g_context); };
 
     check("Phoenix's render gets its arguments and answers", render() == &out && g_rail_seen == rail);
-    check("the view that draws a changed part is known", g_noted == (void*)3);
+    check("the view that draws a changed part is known", g_noted == g_context);
+    check("Cinder's windows can open from the first one on", g_window_seen == (void*)2 && g_app_seen == &g_app_there && g_captured_before == 0);
     check("no part: nothing is measured again", h.home == 40 && g_remeasures == 0);
     g_part = std::make_shared<const nlohmann::json>(nlohmann::json{{"type", "div"}});
     g_real = 63;
