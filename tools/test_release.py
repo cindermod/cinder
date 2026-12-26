@@ -657,6 +657,10 @@ def test_the_release_for_linux(tmp_path):
     with open(os.path.join(out, "dl", "manifest.json"), encoding="utf-8") as f:
         manifest = json.load(f)
     assert manifest["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}-linux"
+    # the first one has no older ones, and nothing is written before that is said: the same command works without --older
+    r = run_release("--linux", "--dist", dist, "--compat", compat, "--out", os.path.join(root, "first"), "--older", os.path.join(root, "online"), *this)
+    assert r.returncode == 2 and "there is no such folder" in r.stderr and "leave it out" in r.stderr and "Traceback" not in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(root, "first"))
     # only the other system's files: that is the other release
     for files, option, says in ((OTHERS, ["--linux"], "leave out --linux"), ([LINUX], [], "add --linux")):
         wrong, _ = fake_dist(os.path.join(root, says[:3]), names=files)

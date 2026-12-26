@@ -184,6 +184,11 @@ def test_older_versions_of_the_other_kind_stop_it(tmp_path):
         release(str(tmp_path / "windows"), older=mixed)
 
 
+def test_no_folder_with_older_versions(tmp_path):
+    with pytest.raises(ValueError, match="there is no such folder.*leave out --older"):
+        release(str(tmp_path), older=str(tmp_path / "online"))
+
+
 def test_sums_cover_the_page(tmp_path):
     out = release(str(tmp_path))
     listed = dict(reversed(line.split("  ")) for line in read(out, "SHA256SUMS").splitlines())

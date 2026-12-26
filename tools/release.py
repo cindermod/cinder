@@ -1231,6 +1231,8 @@ def main(argv=None):
         ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
+    if args.older and not os.path.isdir(args.older):      # before anything is written
+        ap.error(f"--older {args.older}: there is no such folder. The first release at an address has none to copy: leave it out")
     if args.publish is not None and not LINUX_TAG.fullmatch(args.publish):
         ap.error("--publish is for a release for Linux (v1.1.0-linux). The one for Windows is published on GitHub")
     if args.publish and (args.draft or args.dist or args.asset):
