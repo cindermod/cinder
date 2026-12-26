@@ -27,8 +27,8 @@ export default function Navigation() {
   }, []);
   function current(route: string) {
     if (path === route) return 'page';
-    // The course, the chapters and the plugin reference belong to Developers.
-    if (route === '/developers' && /^\/(learn$|dev-|docs$|docs-)/.test(path)) return 'true';
+    // The course, the chapters, the plugin reference and the theme builder belong to Developers.
+    if (route === '/developers' && /^\/(learn$|theme-builder$|dev-|docs$|docs-)/.test(path)) return 'true';
   }
   return (
     <header>

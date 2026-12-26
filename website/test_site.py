@@ -103,7 +103,7 @@ class SiteTests(unittest.TestCase):
         def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
             return f'<nav><a href="/developers"{current}>Developers</a>{menu}</nav>{more}<footer>{footer}</footer>'
         here, entry = ' aria-current="true"', '<a href="/docs">Open</a>'
-        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html'):
+        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html', 'theme-builder.html'):
             check_menu(page, html(here))
             with self.assertRaisesRegex(ValueError, 'not marked'):
                 check_menu(page, html())
