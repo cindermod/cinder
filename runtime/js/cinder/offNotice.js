@@ -33,7 +33,7 @@ export function absentText(off) {
 }
 
 // remind: say it at every start until the user closed it or clicked on it. Else a notification counts as told by itself: this
-// can stay so for months, and where there is no bar (Linux for now) nobody can close it for good.
+// can stay so for months, and where there is no bar nobody can close it for good.
 function tell(key, off, words, remind) {
     const before = told(key), all = off.map(p => p.name), fresh = off.filter(p => !before.includes(p.name));
     const remember = () => N.settingSet("Cinder", key, JSON.stringify(all));

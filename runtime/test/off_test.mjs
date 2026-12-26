@@ -132,7 +132,7 @@ check("... only lost in this version of Discord: not said of Linux", s.notices, 
 s = await session(undefined, { platform: "windows", states: { ...states, "text.typing": "missing" } });
 s.ready();
 check("on Windows the same plugin keeps its switch, and there is no notice", ["off" in s.page.Dots, "unusable" in s.page.Dots, s.notices], [false, false, []]);
-// Linux has no notice bar yet, and what goes on for months must not come as a notification at every start.
+// Where there is no notice bar: what goes on for months must not come as a notification at every start.
 fresh({ "Unused.enabled": "false" });
 s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
 s.ready();
