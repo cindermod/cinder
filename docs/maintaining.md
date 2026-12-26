@@ -446,8 +446,8 @@ installer offers the new build.
 3. **Add it** to `install/compat.json` as the new `pin` ([how](discord-updates.md#on-a-new-phoenix-build), step 7), in a pull
    request into `develop` as always. Use that file below.
 4. **Its patch map**: made in the tag's checkout, signed and published ([before a release](#before-a-release)). Without it
-   everybody's own scan does the work, and Cinder calls it "experimental". Whoever has scanned this Discord keeps that scan until the next
-   Discord, also when the map is there later. It finds the same.
+   everybody's own scan does the work, and `cinder --status` says that some features may be off. Whoever has scanned this Discord keeps that
+   scan until the next Discord, also when the map is there later. It finds the same.
 5. **Make the folder again**, in the tag's checkout, with the release's own `../rel/dist` and notes, and its `min_updater` if it has one. (Without that
    folder: take the files from the release on GitHub, all but `SHA256SUMS`, the manifests and their signatures.) First copy what is
    online now. It is also the way back:
