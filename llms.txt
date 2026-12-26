@@ -5,6 +5,21 @@
 Read this first: what Cinder is, what is in scope, where things are and how to check your work.
 
 - [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)
+- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)
+
+## Write a plugin
+
+In this order:
+
+1. [The plugin guide](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md)
+2. [Everything a plugin can use](https://cinder.inimi.dev/docs): every field, event, menu and import
+3. [A small complete plugin](https://raw.githubusercontent.com/cindermod/cinder/main/website/examples/plugins/wave/index.ts) and [its test](https://raw.githubusercontent.com/cindermod/cinder/main/website/examples/test/wave_test.mjs)
+4. [The rules for privacy and security notes](https://raw.githubusercontent.com/cindermod/cinder/main/docs/writing-plugins.md#privacy-and-security-notes)
+5. [How to test it](https://cinder.inimi.dev/docs-testing)
+
+## Make a theme
+
+- [Themes](https://raw.githubusercontent.com/cindermod/cinder/main/docs/themes.md): a theme is one file with colours, without code
 
 ## Documentation
 
