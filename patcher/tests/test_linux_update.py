@@ -80,8 +80,8 @@ class Web:
 
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb" if isinstance(data, bytes) else "w") as f:
-        f.write(data)
+    with open(path, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode())
     return path
 
 
@@ -282,7 +282,7 @@ def test_damaged_settings_ask():
     def unreadable(h):
         write(h.paths.config, "{}")
         os.chmod(h.paths.config, 0)
-        return os.geteuid() != 0
+        return hasattr(os, "geteuid") and os.geteuid() != 0      # (Windows and root read it all the same)
 
     def nowhere(h):
         os.symlink(os.path.join(h.t, "gone", "launcher.json"), h.paths.config)
@@ -304,6 +304,8 @@ def test_damaged_settings_ask():
 
 
 def test_install_sh_reads_the_same_choice():
+    if sys.platform == "win32":
+        raise unittest.SkipTest("install.sh runs on Linux and macOS")
     with open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8") as f:
         text = f.read()
     theirs = text[text.index("\nupdates_mode() {"):]
