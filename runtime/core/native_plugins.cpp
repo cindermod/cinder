@@ -209,7 +209,7 @@ void look(std::vector<Plugin> all) {
                     news = true;
                 }
                 for (const std::string& key : g_state->keys())   // its folder is gone, or its C++ is, and so is the yes
-                    if (const auto f = found.find(key); (f == found.end() || !f->second.any()) && !g_items[key].building) g_state->set(key, {});
+                    if (const auto f = found.find(key); (f == found.end() || !f->second.any()) && !(g_items.count(key) && g_items[key].building)) g_state->set(key, {});
             }
             for (const std::string& key : again) build(key);
             if (any && on()) find_tools(false);

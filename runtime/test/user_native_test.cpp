@@ -2,9 +2,12 @@
 // runtime folder, argv[2]: a new, empty folder of the test's own; what it makes stays there.
 #include <cstdio>
 #include <cstdarg>
+#include <atomic>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <sstream>
+#include <thread>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -57,6 +60,32 @@ static CinderNativeApi fake() {
     a.smolstr_filter = [](CinderSmolStr f) { g_filter = f; return 1; };
     a.build = [](int) { return "phoenix-1"; };
     return a;
+}
+
+// The C++ of Cinder's own plugins builds as a user's plugin too: "the same file works in both places". GitHub builds all of it.
+static void built_in(const fs::path& runtime, const fs::path& dir, const std::vector<Header>& headers) {
+    // These use more of Cinder than plugins are offered. One that is gone from here can't come back unnoticed.
+    const std::set<std::string> more = {"callTimer", "favoriteEmojiFirst", "messageLogger", "pictureInPicture", "showAllMessageButtons", "typingTweaks"};
+    const bool every = getenv("GITHUB_ACTIONS") || getenv("CINDER_ALL_NATIVE");
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(runtime / "plugins")) {
+        const std::string name = e.path().filename().string();
+        if (fs::exists(e.path() / "native.cpp") && !more.count(name) && (every || name == "replyTimestamp")) names.push_back(name);
+    }
+    check("Cinder's own plugins with C++ were found", names.size() >= (every ? 20u : 1u), std::to_string(names.size()));
+    std::vector<std::string> errors(names.size());
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4 && t < (int)names.size(); t++) threads.emplace_back([&, t] {
+        const fs::path builds = dir / ("built-in-" + std::to_string(t));
+        const Tools tools = find_tools(builds, headers);
+        for (size_t i; (i = next++) < names.size();) {
+            const Built b = build(builds, headers, tools, names[i], sources_in(runtime / "plugins" / names[i]));
+            if (!b.ok) errors[i] = b.errors.empty() ? "no reason" : b.errors;
+        }
+    });
+    for (auto& t : threads) t.join();
+    for (size_t i = 0; i < names.size(); i++) check((names[i] + " builds in the plugins folder too").c_str(), errors[i].empty(), errors[i]);
 }
 
 int main(int argc, char** argv) {
@@ -223,6 +252,7 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     auto put = [](void* to, const char* t, size_t n) { ((std::string*)to)->assign(t, n); };
     check("a filter of short texts", g_filter && g_filter("ab", 2, put, &out) == 1 && out == "ab!" && g_filter("abc", 3, put, &out) == 0);
 
+    built_in(runtime, dir, headers);
     printf("%d/%d checks passed\n", all - bad, all);
     return bad ? 1 : 0;
 }

@@ -15,4 +15,5 @@ core/symbols.h core/symbols.h
 json.hpp third_party/json/json.hpp
 linux/windows.h platform/linux/include/windows.h
 native/api.h native/api.h
+ui/native_page.h ui/native_page.h
 native/glue.cpp native/glue.cpp

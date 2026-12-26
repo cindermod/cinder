@@ -59,7 +59,7 @@ This works on Windows and Linux with an x64 processor. It only works for a plugi
 
 ### What it can use {since: 1.0.2}
 
-Include the same headers as Cinder's own plugins: `core/plugins.h`, `core/symbols.h`, `core/hook_batch.h`, `core/settings.h`, `core/features.h`, `core/smolstr.h`, `core/prehook.h`, `core/seh.h`, `core/log.h`, `json.hpp` and `MinHook.h`. Every function in them has a comment that says what it does.
+Include the same headers as Cinder's own plugins: `core/plugins.h`, `core/symbols.h`, `core/hook_batch.h`, `core/settings.h`, `core/features.h`, `core/smolstr.h`, `core/prehook.h`, `core/seh.h`, `core/log.h`, `ui/native_page.h`, `json.hpp` and `MinHook.h`. Every function in them has a comment that says what it does.
 
 A few of Cinder's own plugins use more than that. If your code calls a function that isn't offered, the page says "Cinder doesn't offer ... to plugins".
 
