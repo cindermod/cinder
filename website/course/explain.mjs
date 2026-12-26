@@ -3,46 +3,46 @@
 import { explain, given, isCloser } from './course.mjs';
 
 const WORDS = [
-  ['onBeforeMessageSend', 'onBeforeMessageSend is called by Cinder before each message that you send.'],
+  ['onBeforeMessageSend', 'Cinder calls onBeforeMessageSend before each message you send.'],
   ['message.content', 'message.content is the text of the message.'],
   ['message.author', 'message.author is the person who wrote the message.'],
-  ['settings.store', 'settings.store has what is chosen in the plugin’s settings.'],
+  ['settings.store', 'settings.store has the values from the plugin’s settings.'],
   ['showToast', 'showToast shows a short message on the screen.'],
-  ['copyWithToast', 'copyWithToast copies a text and says so on the screen.'],
-  ['definePluginSettings', 'definePluginSettings makes the settings of a plugin.'],
+  ['copyWithToast', 'copyWithToast copies text and says so on the screen.'],
+  ['definePluginSettings', 'definePluginSettings creates a plugin’s settings.'],
   ['definePlugin', 'definePlugin hands the plugin over to Cinder.'],
   ['MESSAGE_CREATE', 'MESSAGE_CREATE is what Discord calls a new message.'],
-  ['channelId', 'channelId is the number of the channel.'],
+  ['channelId', 'channelId is the channel’s ID.'],
   ['authors', 'authors is the list of the people who made the plugin.'],
   ['description', 'description is a sentence that tells people what it does.'],
-  ['replaceAll', 'replaceAll looks for a text and puts another one there, every time it finds it.'],
-  ['replace', 'replace looks for a text and puts another one there, only the first time.'],
-  ['includes', 'includes asks if something is in there. The answer is yes or no.'],
-  ['startsWith', 'startsWith asks if the text begins like this.'],
-  ['endsWith', 'endsWith asks if the text ends like this.'],
-  ['toUpperCase', 'toUpperCase makes all letters big.'],
-  ['toLowerCase', 'toLowerCase makes all letters small.'],
-  ['trim', 'trim takes away the spaces at both ends.'],
-  ['split', 'split cuts a text into a list of pieces.'],
-  ['join', 'join makes one text out of a list.'],
-  ['push', 'push adds something at the end of a list.'],
-  ['length', 'length is how long a text or a list is.'],
-  ['Math.random', 'Math.random gives a random number from 0 up to 1.'],
+  ['replaceAll', 'replaceAll replaces one piece of text with another, every time it finds it.'],
+  ['replace', 'replace replaces one piece of text with another, but only the first time.'],
+  ['includes', 'includes checks if something is in there. The answer is yes or no.'],
+  ['startsWith', 'startsWith checks if the text starts with this.'],
+  ['endsWith', 'endsWith checks if the text ends with this.'],
+  ['toUpperCase', 'toUpperCase makes all letters uppercase.'],
+  ['toLowerCase', 'toLowerCase makes all letters lowercase.'],
+  ['trim', 'trim removes the spaces at both ends.'],
+  ['split', 'split cuts text into a list of pieces.'],
+  ['join', 'join turns a list into one piece of text.'],
+  ['push', 'push adds something to the end of a list.'],
+  ['length', 'length is how long some text or a list is.'],
+  ['Math.random', 'Math.random gives you a random number between 0 and 1.'],
   ['Math.floor', 'Math.floor cuts off what comes after the decimal point.'],
   ['console.log', 'console.log writes a note for you. Other people don’t see it.'],
-  ['import', 'import fetches a ready-made piece.'],
+  ['import', 'import gets a ready-made piece.'],
   ['if', 'if asks a question. What follows only happens if the answer is yes.'],
-  ['else', 'else says what happens when the answer was no.'],
-  ['return', 'return ends the function here. If something stands after it, that is the answer.'],
-  ['const', 'const gives something a name. The name keeps standing for the same thing.'],
-  ['let', 'let gives something a name, and you can put something else there later.'],
+  ['else', 'else says what happens if the answer is no.'],
+  ['return', 'return ends the function here. If something comes after it, that’s the result.'],
+  ['const', 'const gives something a name. The name always means the same thing.'],
+  ['let', 'let gives something a name, and you can change what it holds later.'],
   ['function', 'function starts a set of instructions.'],
   ['for', 'for does something several times.'],
-  ['while', 'while does something again and again, as long as the answer is yes.'],
+  ['while', 'while keeps doing something as long as the answer is yes.'],
   ['await', 'await waits until something is ready.'],
-  ['=>', 'The arrow => makes a small function: what goes in stands before it, what happens stands after it.'],
-  ['===', '=== asks if both sides are the same.'],
-  ['!==', '!== asks if the two sides are different.'],
+  ['=>', 'The arrow => makes a small function. What goes in comes before it, and what happens comes after it.'],
+  ['===', '=== checks if both sides are the same.'],
+  ['!==', '!== checks if the two sides are different.'],
   ['&&', '&& means “and”.'],
   ['||', '|| means “or”.'],
   ['+=', '+= adds the right side to what is on the left.'],
@@ -82,7 +82,7 @@ export function openerOf(lines, i) {
 const MADE_UP = /\b10{14,}\d+n?\b/;
 export function about(level, step, lines, i) {
   const { text, ...rest } = meant(level, step, lines, i);
-  return { ...rest, text: MADE_UP.test(lines[i]) ? `${text} The ID is made up: put your own there, or leave it out.` : text };
+  return { ...rest, text: MADE_UP.test(lines[i]) ? `${text} The ID is made up, so put your own there or leave it out.` : text };
 }
 function meant(level, step, lines, i) {
   const line = lines[i];
@@ -93,7 +93,7 @@ function meant(level, step, lines, i) {
   if (ours) return { text: ours, opens };
   if (/^\s*\/\//.test(line)) return { text: 'A note for people. The computer skips everything after the two slashes.', own: true, opens };
   const known = wordsOf(line);
-  const text = /[\w$.(,=+&|!<>]\s*$/.test(line) ? 'This line isn’t finished yet.' : 'There is no word in it that we know, and we don’t want to guess. Press Check to see what your plugin does.';
+  const text = /[\w$.(,=+&|!<>]\s*$/.test(line) ? 'This line isn’t finished yet.' : 'We don’t recognise anything in this line, and we don’t want to guess. Press Check to see what your plugin does.';
   return { text: known.length ? known.join(' ') : text, own: true, opens };
 }
 

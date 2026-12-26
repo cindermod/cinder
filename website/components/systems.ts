@@ -15,4 +15,4 @@ export const outNow =
     ? `Cinder ${release.version} is here for ${list(release.systems.filter((system) => system !== 'linux'))}, and Cinder ${release.linuxVersion} for Linux.`
     : `Cinder ${release.version} is here for ${outFor}.`;
 export const comesLater =
-  later.length > 0 && `${list(later)} ${later.length > 1 ? 'come' : 'comes'} after ${release.systems.length > 1 ? 'them' : 'it'}.`;
+  later.length > 0 && `${list(later)} will follow.`;

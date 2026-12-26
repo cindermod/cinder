@@ -83,12 +83,12 @@ export default function Install() {
     <>
       <PlatformPicker>
         <h1>
-          <SiteText field="">Install Cinder</SiteText>
+          <SiteText field="">Install Cinder for Discord</SiteText>
         </h1>
         <p className="lead">
           {release.released ? (
             <>
-              <strong>Out now</strong> {outNow} {comesLater}
+              <strong>Out now</strong> {outNow} {comesLater} <a href="/changelog">What’s new</a>
             </>
           ) : (
             <>
@@ -295,7 +295,7 @@ export default function Install() {
               </li>
               <li>Under System type, look for an x64-based processor.</li>
             </ol>
-            <p>Windows on ARM isn’t supported yet.</p>
+            <p>Cinder is made for Windows 11, 64-bit (x64). Windows on ARM isn’t supported yet.</p>
             <a className="textlink" href="/builds">
               Check Discord builds →
             </a>
@@ -571,13 +571,13 @@ export default function Install() {
         <section className="setup-help" aria-labelledby="after" data-system={release.systems.join(' ')}>
           <h2 id="after">After installing</h2>
           <p>
-            Open <strong>User Settings → Cinder Settings → Plugins</strong> in Discord, and switch on what you like. The{' '}
-            <a href="/library">list of plugins</a> says what each one does.
+            Open <strong>User Settings → Cinder Settings → Plugins</strong> in Discord and turn on the plugins you want.
+            The <a href="/library">plugin list</a> explains what each one does.
           </p>
           <details id="from-vencord">
             <summary>Bring your settings from Vencord</summary>
             <ol>
-              <li>Export your settings in Vencord. You get a file.</li>
+              <li>Export your settings in Vencord to a file.</li>
               <li>
                 Open <strong>Backup &amp; Restore</strong> in Cinder settings.
               </li>
@@ -585,7 +585,10 @@ export default function Install() {
                 Choose <strong>Import Settings</strong> and select that file.
               </li>
             </ol>
-            <p>Only plugins that Cinder has too are taken over. There’s no cloud sync.</p>
+            <p>
+              Cinder only imports settings for plugins it also has. There’s no cloud sync.{' '}
+              <a href="/vencord">What else is different from Vencord</a>.
+            </p>
           </details>
           <details id="themes" data-system="windows linux">
             <summary>Change Discord’s colours with a theme</summary>
@@ -593,14 +596,15 @@ export default function Install() {
               <li>
                 Open <strong>Themes</strong> in Cinder settings and choose <strong>Open Themes Folder</strong>.
               </li>
-              <li>Put the theme file into that folder.</li>
+              <li>Put the theme file in that folder.</li>
               <li>
-                Choose <strong>Reload Themes</strong> and switch the theme on.
+                Choose <strong>Reload Themes</strong> and turn on the theme.
               </li>
             </ol>
             <p>
-              Files for Discord Phoenix (<code>.json</code>) work, and so do Vencord themes (<code>.css</code>). Of
-              those, only the colours count: Discord’s new app has no layout that a theme could change.
+              Files for Discord Phoenix (<code>.json</code>) work, and so do Vencord themes (<code>.css</code>). Only
+              the colours of a Vencord theme are used, because Discord’s new app has no layout that a theme could
+              change.
             </p>
           </details>
         </section>
@@ -622,8 +626,8 @@ export default function Install() {
                   Choose <strong>Update now</strong> to download the release.
                 </li>
                 <li>
-                  When “Cinder [version] is ready” appears, choose <strong>Restart now</strong>. Or keep going: the
-                  update goes in when you close Discord.
+                  When “Cinder [version] is ready” appears, choose <strong>Restart now</strong>. You can also keep
+                  going, and the update will be installed when you close Discord.
                 </li>
               </ol>
               <details>
@@ -659,14 +663,14 @@ export default function Install() {
                 <Copy text={'"updates": "off"'} label="Copy the setting" />
               </details>
               <details>
-                <summary>If your PC went off before or during an update</summary>
+                <summary>If your PC shut down before or during an update</summary>
                 <p>
-                  Open Discord as usual. If the power went during an update, Cinder finishes it, or goes back to the
+                  Open Discord as usual. If the power went out during an update, Cinder will finish it or go back to the
                   version you had before.
                 </p>
                 <p>
-                  If you shut Windows down while Discord is open, a waiting update goes in the next time you open
-                  Discord. A small window says so, and Discord opens when it is done.
+                  If you shut down Windows while Discord is open, a waiting update will be installed the next time you
+                  open Discord. A small window will tell you, and Discord will open when it’s done.
                 </p>
               </details>
             </On>
@@ -724,7 +728,7 @@ export default function Install() {
             <summary>Repair a broken installation</summary>
             <On systems="windows">
               <h3>Windows, with PowerShell</h3>
-              {windows && <Option text={withOptions}>Start with this command. Put one of the options behind it.</Option>}
+              {windows && <Option text={withOptions}>Start with this command and add one of the options after it.</Option>}
               <Option text="-Repair">Reinstalls the current release.</Option>
               <Option text="-Update">Installs the newest one.</Option>
               <details>
@@ -780,13 +784,13 @@ export default function Install() {
             <ol>
               <li>Export a copy of your current settings first.</li>
               <li>
-                Choose <strong>Import Settings</strong> and select the file of your Cinder backup.
+                Choose <strong>Import Settings</strong> and select your Cinder backup file.
               </li>
             </ol>
           </details>
           <details id="discord">
             <summary>What if Discord updates first?</summary>
-            <p>Usually there’s nothing to do. The first start can take longer.</p>
+            <p>You usually don’t need to do anything. The first start can take longer.</p>
             <p>If the installer says the Discord build is unsupported, you may see three choices:</p>
             <ul>
               <li>
@@ -804,20 +808,20 @@ export default function Install() {
             <On systems="windows" as="details">
               <summary>A window says “This version of Discord is too old”</summary>
               <p>
-                You can see this when you haven’t opened Cinder for a few weeks. Cinder is getting the new Discord,
-                which can take a few minutes. Discord opens when it is done.
+                You may see this if you haven’t opened Cinder for a few weeks. Cinder is getting the new version of
+                Discord, which can take a few minutes. Discord will open when it’s done.
               </p>
             </On>
             <On systems="windows" as="details">
               <summary>Your Discord icon opens Discord without Cinder again</summary>
               <p>
                 Discord’s own installer can change its icons back. The desktop icon, the one under “Discord Inc” in the
-                Start menu and Discord links then open regular Discord. <a href="#repair">Repair Cinder</a>, and they
-                open Discord with Cinder again.
+                Start menu and Discord links will then open regular Discord. To open Discord with Cinder again,{' '}
+                <a href="#repair">repair Cinder</a>.
               </p>
               <p>
                 With Replace, <strong>Discord</strong> in the Start menu keeps opening Cinder. Cinder makes that icon
-                read-only, so regular Discord doesn’t take it back when it starts. You can still rename or delete it.
+                read-only, so regular Discord can’t change it back when it starts. You can still rename or delete it.
               </p>
             </On>
             <On systems="linux" as="details">
@@ -836,8 +840,8 @@ export default function Install() {
               <summary>How Cinder checks a new version</summary>
               <On systems="windows linux" as="p">
                 Cinder can use a <a href="/security#maps">signed patch map</a> that matches your Discord
-                files. If no map fits, Cinder can scan the new build on your computer, which can take longer. You
-                don’t need to download a map yourself.
+                files. If there’s no matching map, Cinder can scan the new build on your computer, which can take
+                longer. You don’t need to download a map yourself.
               </On>
               <On systems="mac" as="p">
                 The Mac launcher checks each new Discord build locally, even if a map is listed on
@@ -862,8 +866,8 @@ export default function Install() {
                 <li>Use Installed apps, or select Uninstall in the installer for your channel.</li>
               </ol>
               <p>
-                <strong>Removing Discord too?</strong> Uninstall Cinder first. The other way round leaves icons that open
-                nothing.
+                <strong>If you want to remove Discord too,</strong> uninstall Cinder first. Otherwise, you’ll be left
+                with icons that don’t open anything.
               </p>
             </On>
             <On systems="mac">
@@ -903,19 +907,19 @@ export default function Install() {
             </On>
             <On systems="windows" as="details">
               <summary>With PowerShell: also delete settings, or keep Phoenix</summary>
-              {windows && <Option text={withOptions}>Start with this command. Put the options behind it.</Option>}
+              {windows && <Option text={withOptions}>Start with this command and add the options after it.</Option>}
               <Option text="-Uninstall">Removes Cinder.</Option>
-              <Option text="-KeepPhoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>
+              <Option text="-KeepPhoenix">Use it with -Uninstall to keep a downloaded copy of Phoenix.</Option>
               <Option text="-Purge">
-                Together with it: <strong>deletes the settings of all channels</strong>.
+                If you add this to -Uninstall, it also <strong>deletes the settings of all channels</strong>.
               </Option>
             </On>
             <On systems="mac" as="details">
               <summary>With the shell installer: also delete settings, or keep Phoenix</summary>
               <Option text="--uninstall">Removes Cinder.</Option>
-              <Option text="--keep-phoenix">Together with it: keeps a downloaded copy of Phoenix.</Option>
+              <Option text="--keep-phoenix">Use it with --uninstall to keep a downloaded copy of Phoenix.</Option>
               <Option text="--purge">
-                Together with it: <strong>deletes your settings</strong>.
+                If you add this to --uninstall, it also <strong>deletes your settings</strong>.
               </Option>
             </On>
           </details>
@@ -925,7 +929,7 @@ export default function Install() {
             <a href="/security#report">send a private report</a> instead.
           </p>
           <a className="textlink" href="/security">
-            What changes on your computer? →
+            What changes on your computer →
           </a>
         </section>
       </PlatformPicker>

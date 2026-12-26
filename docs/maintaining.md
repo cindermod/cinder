@@ -252,9 +252,11 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
    `--notes FILE` replaces both with one text of your own: the notice and the release page then say exactly the same. It has
    to be plain text in UTF-8, at most 4000 characters, without Markdown (only headings such as `# New` work), control
    characters, `TODO` or `(draft)`. Otherwise release.py stops and says why; it never cuts anything off. The text is
-   signed with the manifest, so it can't be changed afterwards. Keep the file outside the checkout.
-   [release-notes-linux.txt](release-notes-linux.txt) is the text for the first Linux release in that form: check it
-   against the release and copy it into your file.
+   signed with the manifest, so it can't be changed afterwards. Commit it before as `docs/releases/<version>.txt`
+   (`docs/releases/<version>-linux.txt` for Linux) and use that file. The website's changelog shows it as soon as
+   `website/components/release.json` has the version, or the `.md` beside it when that is there: the same words with bold, code and
+   links (website/README.md). [release-notes-linux.txt](release-notes-linux.txt) is the text for the first Linux release in that form: check it
+   against the release and copy it into that file.
 
    A Windows release links to `/dl/linux/` on its page. Before the first Linux release, `python install/dl_page.py --none ../rel/none`
    makes a page to put there that says there is no download yet.
