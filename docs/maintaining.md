@@ -269,12 +269,14 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
+     (the page and the scripts at the root, files under `<version>/`). Never add `--delete`: the website offers the
+     installer of the version before, with its checksum, until it is updated too. HTTPS only. The folder has to be signed
+     first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
-     set `version`, `installer` and `systems` (only systems this release has files for) in `website/components/release.json`, and
+     run `python website/release_day.py ../rel/dl/manifest.json`. It writes the version and the installer's address, size and
+     checksum into `website/components/release.json`. Set `systems` there too (only systems this release has files for), and
      read the install page. With the first Linux release, also take out that there is none yet:
      - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
        come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".

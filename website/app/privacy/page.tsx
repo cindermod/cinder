@@ -3,6 +3,7 @@ import StatsSwitch from '../../components/StatsSwitch';
 import Enhancements from '../../components/Enhancements';
 import { pageMetadata } from '../../components/metadata';
 import Copy from '../../components/Copy';
+import PowerShellCommand from '../../components/PowerShellCommand';
 import release from '../../components/release.json';
 import { out } from '../../components/systems';
 export const metadata = pageMetadata('/privacy');
@@ -92,8 +93,8 @@ export default function Privacy() {
                 {out('windows') && (
                   <li>
                     In PowerShell, add <code>?stats=off</code> to the address of the script:
-                    <Copy
-                      text={release.powershell.replace(/https:\S+/, "'$&?stats=off'")}
+                    <PowerShellCommand
+                      command={release.powershell.replace(/https:\S+/, "'$&?stats=off'")}
                       label="Copy the command without statistics"
                     />
                   </li>

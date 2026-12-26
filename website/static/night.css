@@ -652,7 +652,7 @@ ul.points { list-style:disc }
 .setup code { font-size:.95em; color:#b0f2df }
 .setup-help h2 + p { margin-bottom:18px }
 .setup-help code { display:inline-block; max-width:100% }
-.setup kbd { border:1px solid #555976; padding:1px 5px; border-radius:5px; color:var(--text) }
+:is(.setup,.asks) kbd { border:1px solid #555976; padding:1px 5px; border-radius:5px; color:var(--text) }
 .setup-help { margin-top:52px; max-width:74ch }
 .setup details { border-top:1px solid var(--line); scroll-margin-top:24px }
 .setup details p { margin:0 0 18px }
@@ -711,19 +711,19 @@ ul.points { list-style:disc }
 .methods { border:0; min-width:0; display:flex; flex-wrap:wrap; gap:10px }
 .methods input { scroll-margin-top:90px }
 .methods legend { padding:0; margin-bottom:10px; font-size:.94rem; color:var(--sub) }
-.methods label {
+.methods > label {
   flex:1 1 13rem; display:grid; grid-template-columns:16px 1fr; gap:3px 12px; align-content:center;
   padding:13px 16px; cursor:pointer; line-height:1.35; font-weight:650;
   background:var(--panel); border:1px solid #494d70; border-radius:11px; color:var(--text);
 }
-.methods label::before {
+.methods > label::before {
   content:""; grid-row:1 / 3; align-self:center; width:14px; height:14px;
   border-radius:50%; border:1px solid #838bb1;
 }
 .methods :checked + label::before { border-color:#98e6cd; background:#98e6cd; box-shadow:inset 0 0 0 3px #203638 }
-.methods label:hover { background:#24294b }
+.methods > label:hover { background:#24294b }
 .methods small { color:var(--sub); font-weight:500; font-size:.85rem }
-.methods input:first-of-type + label small { color:#98e6cd }
+.methods:not(.asks) input:first-of-type + label small { color:#98e6cd }
 .methods :checked + label { background:#203638; border-color:#98e6cd; color:white }
 .methods :focus-visible + label { outline:3px solid #ffdc87; outline-offset:3px }
 .methods > div { flex:0 0 100%; min-width:0; display:none }
@@ -731,9 +731,60 @@ ul.points { list-style:disc }
 .methods input:first-of-type:checked ~ .method-main,
 .methods input:last-of-type:checked ~ .method-alt { display:block }
 @media(prefers-reduced-motion:no-preference) {
-  .methods label { transition:color .2s, border-color .2s, background-color .2s }
+  .methods > label { transition:color .2s, border-color .2s, background-color .2s }
   .methods > div { animation:arrive .27s var(--spring) }
 }
+
+/* The question before the two ways to install on Windows */
+.asks legend { margin-bottom:4px; color:var(--text); font-size:1.2rem; font-weight:700; letter-spacing:-.025em }
+.asks > p { flex:0 0 100%; margin-bottom:6px; font-size:.95rem }
+.asks .asks-heading { display:none }
+@media(scripting:none) {
+  .asks > label { display:none }
+  .asks > div,.asks .asks-heading { display:block }
+  .asks > div { margin-top:18px }
+}
+.get-now .asks { margin-top:20px }
+.get-now .asks > div { margin-top:8px }
+.get-now .asks .command { margin-top:8px }
+
+/* The installer with its checksum */
+.download { margin:16px 0 22px; padding:22px; border:1px solid #494d70; border-radius:16px; background:var(--panel) }
+.download[data-over] { border-color:var(--peach); box-shadow:0 0 0 2px var(--peach) }
+.download-file { display:flex; align-items:center; gap:16px }
+.download-file img { flex:none; image-rendering:pixelated }
+.download-file strong { display:block; line-height:1.3 }
+:is(.setup-guide,.get) .download-file p { margin-top:4px; font-size:.95rem }
+.download .big-button { display:flex; margin-top:18px }
+.download > .textlink { display:flex; width:fit-content; margin:10px auto 0; font-size:.92rem }
+.download h4 { margin:0; font-size:1rem; letter-spacing:-.01em }
+.download-sum,.download-check { margin-top:14px; padding-top:18px; border-top:1px solid var(--line) }
+.download-sum { margin-top:8px }
+:is(.setup-guide,.get) .download .command { margin:8px 0 12px }
+.download-sum p,.download-check p { font-size:.95rem }
+.download-check label {
+  display:flex; align-items:center; justify-content:center; min-height:46px; margin-top:12px; padding:8px 18px;
+  border:1px dashed #838bb1; border-radius:11px; font-weight:650; cursor:pointer;
+}
+.download-check label:hover { background:#24294b }
+.download-check label:has(:focus-visible) { outline:3px solid #ffdc87; outline-offset:3px }
+:is(.setup-guide,.get) .download-result p { margin-top:12px; padding:12px 14px; border-radius:11px; background:#24294b; color:var(--text) }
+:is(.setup-guide,.get) .download-result strong { color:inherit }
+.download-result small { display:block; margin-top:2px; color:var(--sub); font-size:.85rem }
+:is(.setup-guide,.get) .download-result[data-result=original] p { background:#203638; box-shadow:inset 0 0 0 1px #98e6cd; color:#b6f1db }
+:is(.setup-guide,.get) .download-result:is([data-result=different],[data-result=other],[data-result=unreadable],[data-result=several]) p {
+  background:#421f31; box-shadow:inset 0 0 0 1px #ffadb5; color:#ffd3d7;
+}
+.download-result[data-result=original] strong::before { content:"✓ " / "" }
+.download-result[data-result=different] strong::before { content:"✕ " / "" }
+.download details { margin-top:20px }
+:is(.setup-guide,.get) .download details p { margin:0 0 12px; font-size:.95rem }
+.download details > :last-child { margin-bottom:0 }
+.download summary { padding-bottom:12px }
+.download details:not([open]) summary { padding-bottom:0 }
+.keep-file { margin-top:20px }
+.keep-file + .note { margin-top:14px }
+@media(max-width:600px) { .download { padding:16px } }
 
 /* Developer guide */
 .course-start,.chapter-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 26px; margin-top:26px }
@@ -904,10 +955,12 @@ ul.points { list-style:disc }
 .or { margin:26px 0 8px }
 /* The button moves below a command that has no room beside it. The gap is the line between the two. */
 .command { display:flex; flex-wrap:wrap; gap:1px; border:1px solid #494d70; border-radius:11px; background:#494d70; overflow:hidden }
-.command code { flex:999 1 auto; min-width:0; max-width:100%; padding:13px 16px; background:#090b1e; font-size:.84rem }
+.command code { flex:999 1 auto; min-width:0; max-width:100%; padding:13px 16px; background:#090b1e; font-size:.84rem; -webkit-user-select:all; user-select:all }
 .command button { flex:1 0 88px; min-height:46px; border:0; background:#24294b; color:var(--text); font:inherit; font-weight:650; cursor:pointer }
 .command button:hover { background:#343a63 }
 .command button:focus-visible { outline-offset:-4px }
+.setup .command:has(+ .blockers) { margin-bottom:0 }
+.command + .blockers { margin-top:8px; font-size:.9rem; max-width:60ch }
 .needs { margin:-6px 0 20px; font-size:1.07rem }
 .fine { margin-top:12px; font-size:.94rem; max-width:52ch }
 .get-more { display:flex; flex-wrap:wrap; gap:0 28px; margin-top:22px }
