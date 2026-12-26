@@ -156,6 +156,11 @@ const bytes = (text) => new TextEncoder().encode(text).length;
 export const blankCss = (text) => text.replace(/\/\*[^]*?(?:\*\/|$)/g, (one) => one.replace(/[^\n]/g, ' '));
 const withoutCssComments = (text) => text.replace(/\/\*[^]*?(?:\*\/|$)/g, '');
 export function basesOf(selector) {
+  // Match themes.cpp. Each selector contributes its own bases to the rule.
+  return [...new Set(selector.split(',').flatMap((one) => basesForOne(trim(one))))].sort((a, b) => a - b);
+}
+
+function basesForOne(selector) {
   const has = (part) => selector.includes(part);
   const bases = [
     ...(has('.theme-light') ? [1] : []),
