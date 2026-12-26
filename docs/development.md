@@ -189,7 +189,7 @@ before Discord starts. The old one is kept, and put back if the install fails or
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). `top -H` shows what
-each of Cinder's own threads costs: they are named `cinder-js` (timers, events and drawing of the plugins),
+each thread of Cinder's core costs: they are named `cinder-js` (timers, events and drawing of the plugins),
 `cinder-log`, `cinder-rest` and so on. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
