@@ -88,6 +88,8 @@ C.presenceHeld();
 check("... and nothing is said, as the rest comes when it has", toasts, []);
 C.sync();
 check("... and does", after(300)[0], [[8, 3, "online", "Four"]]);
+C.presenceHeld("1");
+check("one that went while the plugins started, told once they have: nothing is said either", [toasts, logs.some(l => l.includes("IgnoreActivities hadn't started; the activities"))], [[], true]);
 const real = Ignore.gatewaySend.PRESENCE_UPDATE;
 Ignore.gatewaySend.PRESENCE_UPDATE = () => { throw new Error("boom"); };
 refreshPresence();

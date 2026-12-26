@@ -2974,7 +2974,7 @@ static std::string presence_bare(int op, const std::string& text, const std::str
     if (got == presence_guard::Bare::unreadable) cinder_js_presence_unchecked(op, "it can't be read");
     if (got != presence_guard::Bare::made) return {};
     vp_log("js: op %d sent without activities: a plugin that protects them couldn't check it", op);
-    post([] { call_cinder("presenceHeld", {}); });
+    post([starting = std::string(g_startup.running() ? "1" : "")] { call_cinder("presenceHeld", {starting}); });
     return to;
 }
 

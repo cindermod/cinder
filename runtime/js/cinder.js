@@ -3105,9 +3105,10 @@
         },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
         // checked: where Cinder can send one that is when the plugin has started, so nothing is said about a late one there.
-        presenceHeld() {
+        // starting: "1" when it went while the plugins started. This runs once all of them have.
+        presenceHeld(starting) {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
-            const late = who.filter(p => !p.started);
+            const late = starting ? who : who.filter(p => !p.started);
             const said = late.length ? late : who, names = said.map(p => p.name).join(", ");
             console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
             if (heldTold || !names || late.length && canRefreshPresence()) return;
