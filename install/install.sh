@@ -3411,7 +3411,8 @@ vulkan_pkgs() {
          pacman:0x10de) if [ -e "${dsys:-}/proc/driver/nvidia/version" ]; then vp_out="$vp_out nvidia-utils"; else vp_out="$vp_out vulkan-nouveau"; fi ;;
          zypper:0x8086) vp_out="$vp_out libvulkan_intel" ;;
          zypper:0x1002) vp_out="$vp_out libvulkan_radeon" ;;
-         zypper:0x10de) vp_out="$vp_out libvulkan_nouveau" ;;
+         # (only Tumbleweed has this one; zypper installs nothing at all when it doesn't know one of the names)
+         zypper:0x10de) grep -Eq '^ID="?(opensuse-leap|sle)' "${dsys:-}/etc/os-release" 2>/dev/null || vp_out="$vp_out libvulkan_nouveau" ;;
       esac
    done
    # (another card, or none that can be seen: the driver that draws with the processor)
