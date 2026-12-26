@@ -266,6 +266,7 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     privacy: [],
     security: [],
+    uses: ["image.paint"],
     settings,
 
     stop() {

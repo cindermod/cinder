@@ -84,6 +84,7 @@ extern char** environ;
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
+#include "core/user_questions.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
 
@@ -268,7 +269,7 @@ const std::string& intern(const std::string& s) {
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
 enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -997,6 +998,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     }
     if (kind_of(a) == K_THEME_RELOAD) {
         themes_reload();
+        return;
+    }
+    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
+        cinder_user_answer(plugin_of(a), opt_of(a) == 1);
         return;
     }
     size_t pi = plugin_of(a);
@@ -2691,6 +2696,30 @@ bool switch_on(const PluginDef& p) {
     return cinder_safe_start() ? cinder_setting_bool(p.name, "enabled", p.enabledByDefault) : cinder_plugin_enabled(p.name, p.enabledByDefault);
 }
 
+// The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
+void user_questions(DivBuf& root) {
+    for (const userplugins::Shown& q : cinder_user_questions()) {
+        const std::string id = std::to_string(q.id);
+        DivBuf c;
+        card(c, 16, 8);
+        st_box(c, g_look.warn_bg, 0, -1, -1);
+        st_border(c, g_look.warn_line);
+        add_label(c, pooled(q.title), 20, 600, g_look.text);
+        for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
+        for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
+        add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
+        for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
+        add_label(c, pooled(q.trust), 14, 0, g_look.text);
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
+        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
+        add_div(c, row);
+        add_div(root, c);
+        space(root, 12);
+    }
+}
+
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
     std::vector<size_t> order(ps.size());
@@ -2717,6 +2746,7 @@ void build_plugins(DivBuf& root) {
         vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
+    user_questions(root);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});

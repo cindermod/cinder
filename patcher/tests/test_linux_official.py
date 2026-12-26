@@ -190,7 +190,7 @@ def test_a_path_in_discords_folder_stands_for_the_next_build():
         write(os.path.join(away, "discord-packaging.json"), "{}")
         assert picks(h, away) == (os.path.realpath(exe), "--phoenix")
         assert lo.where(exe) is None and lo.stamp(exe) == "" and lo.notes(exe) == []
-        assert exits(picks, h, os.path.join(h.cfg, "app-1.0.176")).startswith("cinder: no Phoenix executable")
+        assert exits(picks, h, os.path.join(h.cfg, "app-1.0.176")).startswith("cinder: there is no Discord app that Cinder can use in ")
 
 
 def test_several_channels():
@@ -253,9 +253,11 @@ def test_an_update_while_discord_runs():
         # Discord deletes the old folder while that build still runs
         shutil.rmtree(os.path.join(h.cfg, "phoenix-" + OLD))
         assert linux.discord_running(b[NEW]) == b[OLD]
-        assert "quit Discord first" in exits(linux.uninstall, h.root, False, False)
+        assert "Discord is open. Quit it completely" in exits(linux.uninstall, h.root, False, False)
         h.exes = {b[NEW]}
         assert "running    yes\n" in printed(linux.status, h.root)
+        with unittest.mock.patch.object(linux.linux_start, "open_without_cinder", return_value="1 2"):
+            assert "running    yes, without Cinder\n" in printed(linux.status, h.root)
         h.exes = set()
         assert "running    no\n" in printed(linux.status, h.root)
         linux.uninstall(h.root, False, False)
@@ -270,11 +272,11 @@ def test_an_uninstall_while_discord_runs():
         installed(h, b[NEW])
         h.exes = {b[NEW]}
         with unittest.mock.patch.object(linux, "has_terminal", return_value=True):
-            assert "quit Discord first" in handed()
+            assert "Discord is open. Quit it completely" in handed()
             script = write(os.path.join(h.root, "install.sh"), "")
             assert handed() == f"{script} --uninstall"
         with unittest.mock.patch.object(linux, "has_terminal", return_value=False):
-            assert "quit Discord first" in handed()
+            assert "Discord is open. Quit it completely" in handed()
         h.exes = set()
         assert handed() == f"{script} --uninstall"
 

@@ -78,8 +78,8 @@ def test_helpers_places_and_the_rest():
 
 def test_the_words_make_no_map_stale_and_no_difference():
     names = cinder_symbols.declared("w")
-    old = a_map([n for n in names if n not in map_notes.INSTEAD["win", "x64"]], ["ui_style_box", "settings_page_off", "settings_prev_off", "window_modifiers"],
-                list(map_notes.INSTEAD["win", "x64"]))
+    absent = [n for n in map_notes.INSTEAD["win", "x64"] if n != "ui_switch_row"]     # it and ui_child_switch stand in for each other
+    old = a_map([n for n in names if n not in absent], ["ui_style_box", "settings_page_off", "settings_prev_off", "window_modifiers"], absent)
     new = {**map_notes.explain(old), "made": 6}
     assert new["missing"] == [] and mapapply.not_looked_for(old) == mapapply.not_looked_for(new) == []
     assert mapapply.supersedes(new, mapapply.made(old), []) and not mapapply.supersedes(old, 6, [])
