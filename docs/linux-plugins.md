@@ -9,20 +9,18 @@ the same test keeps it true. It says what Cinder has the way in for, not that so
 [PROGRESS.md](../PROGRESS.md) for that. What the app says comes from the Discord that runs, so a new version of Discord
 can take more away.
 
-**63** have all they need, **27** work in part, **46** can't do anything yet.
+**66** have all they need, **27** work in part, **43** can't do anything yet.
 
 ## Can't do anything yet
 
 | Plugin | What is missing |
 |---|---|
-| AlwaysExpandRoles | Cinder can't make its change inside Discord there |
 | AlwaysTrust | Cinder can't make its change inside Discord there |
 | BetterGifPicker | Cinder can't make its change inside Discord there |
 | BetterUploadButton | Cinder can't make its change inside Discord there |
 | CharacterCounter | Cinder can't make its change inside Discord there |
 | CustomCommands | Slash commands: run them when sent, and list them while typing |
 | DisableCallIdle | Cinder can't make its change inside Discord there |
-| DontRoundMyTimestamps | Cinder can't make its change inside Discord there |
 | FavoriteEmojiFirst | Cinder can't make its change inside Discord there |
 | ForceOwnerCrown | Text after a name in the member list, and the owner’s crown |
 | FriendInvites | Slash commands: run them when sent, and list them while typing |
@@ -51,7 +49,6 @@ can take more away.
 | ReplyTimestamp | The name in the line above a reply, of the message it answers |
 | RevealAllSpoilers | Show the spoilers in a message’s text as opened |
 | SecretRingToneEnabler | Cinder can't make its change inside Discord there |
-| ShowAllMessageButtons | Cinder can't make its change inside Discord there |
 | ShowMeYourName | The author’s name on a message |
 | SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't make its change inside Discord there |
@@ -96,4 +93,4 @@ can take more away.
 
 ## Have all they need
 
-AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.
+AddAttachments, AlwaysExpandRoles, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, DontRoundMyTimestamps, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowAllMessageButtons, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.

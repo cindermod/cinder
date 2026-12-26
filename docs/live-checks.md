@@ -402,3 +402,24 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
    "1 attachment deleted" under the message, as for a file on both.
    Clear Message History takes the second one away.
 6. Dismiss a bot's "Only you can see this" answer: it goes.
+
+## ShowAllMessageButtons (Linux)
+Linux. In a server of your own.
+1. Plugin off: hover a message, note the buttons; hold Shift, note the extra ones.
+2. Plugin on: hover it without Shift: the extra buttons are there too, each does what it does with Shift held.
+3. Hover a system message (a join, a pin) and a failed message: nothing odd, Discord doesn't close.
+4. In a server where you may not pin: no pin button.
+The log has `ShowAllMessageButtons: hover bar hook` with `MH_OK`, and `extra buttons added to the hover bar`.
+
+## DontRoundMyTimestamps (Linux)
+Linux.
+1. Find a relative time past the middle of its unit: an account that is 1 year and 7 or more months old in "Member
+   since", or a message with `<t:N:R>`, N being the Unix time 100 minutes ago.
+2. Plugin off: it says "2 hours ago". Plugin on: "1 hour ago" ("an hour ago").
+3. `<t:N:R>` with N 100 minutes ahead: "in an hour", not "in 2 hours".
+
+## AlwaysExpandRoles (Linux)
+Linux. A member with more roles than their profile card shows at once.
+1. Plugin off: open the card: some roles and "View All Roles".
+2. Plugin on: all roles and "Collapse Roles" at once. Click it: some roles and "View All Roles"; click again: all.
+3. A member with one role: no button. The full profile and your own card: nothing odd.

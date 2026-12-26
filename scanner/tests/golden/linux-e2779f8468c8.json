@@ -532,6 +532,22 @@
     "rust_panic_cleanup": {
       "rva": 447661850,
       "head": "554889e5415653ff15c112a6004889c3"
+    },
+    "hover_bar_render": {
+      "rva": 286962831,
+      "head": "554157415641554154534881ecd80000"
+    },
+    "relative_time_bucket": {
+      "rva": 447287552,
+      "head": "4156534883ec484889fbf20f100d9ef1"
+    },
+    "profile_roles_count": {
+      "rva": 303379859,
+      "head": "41574156534883ec604889fb488d7c24"
+    },
+    "profile_roles_section": {
+      "rva": 197556296,
+      "head": "554157415641554154534881ec580400"
     }
   },
   "fields": {
@@ -585,6 +601,8 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "hover_bar_extra_kinds": 32,
+    "hover_bar_delete_only": 108
   }
 }

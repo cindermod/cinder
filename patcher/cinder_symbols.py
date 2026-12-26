@@ -298,16 +298,16 @@ GROUPS = [
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wm", ""),
         ("char_counter_props", "w", ""),               # (counter_state inlined into it on 2.0.101652)
-        ("hover_bar_render", "wm", ""),                # showAllMessageButtons
+        ("hover_bar_render", "wlm", ""),               # showAllMessageButtons
         ("gif_picker_new", "w", ""),                   # betterGifPicker
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
-        ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
-        ("profile_roles_count", "w", ""),              # alwaysExpandRoles
-        ("profile_roles_section", "wm", ""),
+        ("relative_time_bucket", "wl", ""),            # dontRoundMyTimestamps
+        ("profile_roles_count", "wl", ""),             # alwaysExpandRoles
+        ("profile_roles_section", "wlm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
@@ -415,6 +415,10 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "hover_bar_render",
+    "relative_time_bucket",
+    "profile_roles_count",
+    "profile_roles_section",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -432,6 +436,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "hover_bar_extra_kinds",
+    "hover_bar_delete_only",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
