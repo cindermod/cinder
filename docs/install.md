@@ -321,9 +321,9 @@ root besides dpkg unpacking the files.
 `cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
 `<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
 same things as the script, including the Phoenix the script downloaded (asked; the default is to
-remove it). `linux.py`'s own uninstall deletes `install.conf`, the only record of that Phoenix. A
-checkout install (`install-linux.sh`) still uses `linux.py`'s uninstall, which names a downloaded
-Phoenix it leaves behind. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
+remove it). A checkout install (`install-linux.sh`), and an install that stopped before the script was saved, still use
+`linux.py`'s uninstall. It leaves a downloaded Phoenix, names it with the command that removes it, and keeps its line in
+`install.conf`, so that the script still knows of it. install.sh sets `CINDER_INSTALLER=1` when it runs `linux.py --uninstall`
 itself, so the handoff does not loop.
 
 Of the files called `cinder`, `linux.py`'s uninstall deletes only the launcher of the install it removes: the file starts as
@@ -436,6 +436,9 @@ An uninstall keeps what is yours in Cinder's folder (`%LOCALAPPDATA%\Cinder`, `~
 - **Themes:** the whole `themes` folder.
 - **Plugin data:** what plugins saved, such as messages MessageLogger wrote to a file and the notification log.
 - **Logs** of Cinder and its launcher.
+
+On Linux `--purge` also works after an uninstall that kept them: run `install.sh --uninstall --purge` for that. Without `--purge` it then says
+that your settings are still there, and how to delete them.
 
 The scripts don't ask about this again; the installer windows do. Any other file in the folder stays, and so does a downloaded
 Discord that you keep, also when it is in there. But don't keep your own files inside Cinder's app, a Discord build it made
@@ -716,7 +719,8 @@ unknown (no size in the manifest and no `curl` for the HEAD request) or `df` giv
 A step or a download that fails on a full disk says so in one sentence on Linux (`full_disk`), instead of the end of the log.
 
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
-default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
+default. When no `install.conf` names it any more, `~/.local/opt/cinder-phoenix` counts as Cinder's when Cinder's mark is in it and there is no
+Cinder with another data folder. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it. When it stays, the last line says where it is.
 

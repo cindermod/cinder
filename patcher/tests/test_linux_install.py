@@ -1636,15 +1636,28 @@ def test_update_starts_only_cinders_install_sh():
 
 
 def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
-    with temp_home() as h:
-        px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
-        write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
-        write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
-        linux.save_conf(h.root, json.loads(record(h.root, source="/src/cinder")))
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            assert run_main("--uninstall") == 0
-        assert px in err.getvalue() and os.path.isdir(px)
+    """And install.sh, which can remove it, still knows of it (an install that stopped halfway has no install.sh of its own either)."""
+    for how in ("--uninstall", "--purge"):
+        with temp_home() as h:
+            px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
+            write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
+            write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
+            linux.save_conf(h.root, json.loads(record(h.root, source="/src/cinder")))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert run_main(how) == 0
+            said = err.getvalue()
+            assert px in said and os.path.isdir(px) and linux.installer_uninstall(h.root) in said, said
+            assert sorted(os.listdir(h.root)) == [linux.MARKER, "install.conf"], os.listdir(h.root)
+            with open(os.path.join(h.root, "install.conf"), encoding="utf-8") as f:
+                assert f.read() == f"phoenix_owned={px}\n"      # (no version: nothing takes it for an installed Cinder)
+
+
+def test_the_command_that_removes_the_rest():
+    with temp_home():
+        usual = linux.installer_uninstall(linux.default_data_dir())
+        assert usual.endswith("/install.sh | sh -s -- --uninstall") and "CINDER_DATA_DIR" not in usual
+        assert linux.installer_uninstall("/srv/my data").endswith("/install.sh | CINDER_DATA_DIR='/srv/my data' sh -s -- --uninstall")
 
 
 def refused(f, *a):

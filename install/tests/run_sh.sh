@@ -101,8 +101,8 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 # counts and ids are --verbose detail (and always in install.log).
 # Without a terminal (--yes, `cinder --uninstall` from a menu or a script) the Phoenix the script
 # downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
-has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
-lacks linux-uninstall "Remove Phoenix installed by Cinder"
+has linux-uninstall "Cinder downloaded Discord's new app (~/.local/opt/cinder-phoenix): Keep it (default)"
+lacks linux-uninstall "Remove Discord's new app"
 has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
 has linux-uninstall "Remove Cinder and put back what it changed"
 has macos-uninstall "Remove Cinder and give Discord back its entry points"

@@ -16,7 +16,7 @@ from test_found_discord import INSTALL, record, running, sh  # noqa: E402
 pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("cc"), reason="needs Linux and cc")
 STOP = "Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed."
 ASKS = "Discord is open. Close it, and open it again when this is done? If you are in a call, it ends. [y/N]"
-CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "was installed by Cinder", "no longer uses it"
+CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "Cinder downloaded Discord's new app (", "no longer uses it"
 
 # Its main program saves at a SIGTERM and ends. The helper program it starts ends with it, and writes down when it was told to.
 PROGRAM = r"""
@@ -292,6 +292,7 @@ def test_an_uninstall_and_discord_is_opened_again(h):
 def test_another_program_beside_discord(h):
     """--phoenix can name a program that lies among others. Those are no Discord, and nobody closes them."""
     shutil.rmtree(h.data)
+    shutil.rmtree(h.own)
     tools = h.home / "tools"
     tools.mkdir()
     for name in ("discord-phoenix", "other"):

@@ -2409,6 +2409,7 @@ this_installer() {
 installer_command() {
    ti_base=''
    [ "$CINDER_BASE_URL" = "$CINDER_DEFAULT_BASE" ] || ti_base="CINDER_BASE_URL=$(sh_quote "$CINDER_BASE_URL") "
+   if [ "${os:-}" = linux ] && [ -n "${state_dir:-}" ] && [ "$state_dir" != "${data_home:-}/cinder" ]; then ti_base="${ti_base}CINDER_DATA_DIR=$(sh_quote "$state_dir") "; fi
    case $CINDER_BASE_URL in
       https://*)
          ti_get=curl ti_how=-fsSL
@@ -4490,6 +4491,10 @@ do_uninstall() {
       fi
       own_cinder=$(own_command "$du_dir")   # (--bindir)
    fi
+   # The record of the app this script downloaded can be gone, as after an uninstall that left it. In the usual folder its mark is
+   # enough, unless there is a Cinder with another data folder: it can be that one's.
+   if [ "$os" = linux ] && [ -z "$prev_owned" ] && [ "$du_dir" = "$data_home/cinder" ] && cinders_phoenix "$owned_default" &&
+      { ! cinders_launcher "$bindir/cinder" || launcher_of "$bindir/cinder" "$du_dir"; }; then prev_owned=$owned_default; fi
    du_parts=0
    if [ "$os" = linux ] && [ -z "$dry_run" ]; then du_parts=$(parts_size "$(phoenix_home)"); fi
    phoenix_leftovers
@@ -4498,10 +4503,8 @@ do_uninstall() {
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || { [ "$os" = linux ] && launcher_of "$own_cinder" "$du_dir" 1; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
-      { [ "$os" = linux ] && [ -z "$unproven" ] && { [ -n "$prev_part" ] || there "$state_dir/backup/bin/cinder" || cinders_phoenix "$prev_owned"; }; } ||
-      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."
-         [ "$du_parts" = 0 ] || say "  What was downloaded of Discord's app is deleted."
-         return 0; }
+      { [ "$os" = linux ] && [ -z "$unproven" ] && { [ -n "$prev_part" ] || there "$state_dir/backup/bin/cinder" || cinders_phoenix "$prev_owned" || { [ -n "$purge" ] && has_data; }; }; } ||
+      { nothing_to_do; return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
       die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then look into the folder it leads to: it can hold other files too. Remove only what you know is Cinder's, and the link."
@@ -4512,7 +4515,9 @@ do_uninstall() {
       # not undone, and --uninstall without --keep-phoenix in a terminal removes it.
       ro=2
       [ -n "$tty_in" ] && ro=1
-      menu ro "$ro" "Phoenix at $(tilde "$prev_owned") was installed by Cinder" "Remove it too (your Discord login and data stay)" "Keep it"
+      ro_what="Phoenix at $(tilde "$prev_owned") was installed by Cinder"
+      [ "$os" != linux ] || ro_what="Cinder downloaded Discord's new app ($(tilde "$prev_owned"))"
+      menu ro "$ro" "$ro_what" "Remove it too (your Discord login and data stay)" "Keep it"
       [ "$ro" = 1 ] && remove_owned=$prev_owned
    fi
    steps=0
@@ -4521,7 +4526,9 @@ do_uninstall() {
    du_back="give Discord back its entry points"
    [ "$os" != linux ] || du_back="put back what it changed"
    step "Remove Cinder${purge:+ and its settings} and $du_back"; s_rm=$steps
-   [ -n "$remove_owned" ] && { step "Remove Phoenix installed by Cinder"; s_px=$steps; }
+   ro_what="Remove Phoenix installed by Cinder"
+   [ "$os" != linux ] || ro_what="Remove Discord's new app"
+   [ -n "$remove_owned" ] && { step "$ro_what"; s_px=$steps; }
    step "Remove the installer's files"; s_files=$steps
    draw_plan "Uninstalling"
    [ -z "$s_quit" ] || quit_discord "$s_quit"
@@ -4569,12 +4576,65 @@ do_uninstall() {
    fi
 }
 
+nothing_to_do() {
+   section "Nothing to do"
+   say "  Cinder is not installed (no $conf)."
+   [ "$du_parts" = 0 ] || say "  What was downloaded of Discord's app is deleted."
+   [ "$os" = linux ] || return 0
+   if [ -n "$unproven" ]; then
+      [ -z "$purge" ] || say "  $(tilde "$state_dir") is still there, and nothing in it shows that it is Cinder's, so it was left alone. $(mark_advice "$state_dir")"
+   elif has_data; then
+      say "  Your settings are still in $(tilde "$state_dir"). To delete them too: $(whole "$(installer_command) --uninstall --purge")"
+   fi
+}
+
 # package_note: the menu entry that an uninstall can't remove (linux-pkg/make_deb.py).
 package_note() {
    is_linux_here   # ($dsys: where a dry run looks for the system's files)
    if [ "$os" = linux ] && [ -e "$dsys/usr/bin/cinder-setup" ]; then
       say "  \"Cinder\" in your app menu belongs to the package cinder-setup. To remove that too: $(whole "sudo apt remove cinder-setup")"
    fi
+}
+
+# is_data NAME (Linux): a file of the user's settings and Cinder's logs, as linux.py's DATA_NAMES has them. An uninstall keeps them,
+# --purge deletes them.
+is_data() {
+   d6='[0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z][0-9A-Za-z]' d10='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+   case $1 in
+      settings.json | settings.json.tmp | settings.json.damaged-${d10}[0-9][0-9][0-9]-[0-9] | settings.json.damaged-${d10}[0-9][0-9][0-9]-[1-9][0-9] | \
+      settings.json.last-good.json | settings.json.last-good.json.tmp | datastore.json | datastore.json.tmp | datastore.json.bad-$d10 | \
+      msglog.jsonl | msglog.jsonl.old | notification-log.json | notification-log.json.tmp | health.json | health.json.tmp | \
+      errors.json | user-plugins.json | user-plugins.json.tmp | user-plugins-running.json | \
+      import-vencord.json | import-vencord.imported.json | import-vencord.read.json | \
+      cindercore.log | cindercore.log.1 | vpcore.log | vpcore.log.1 | launcher.log.1 | install.log | install.log.1 | \
+      core.lock | cinder.lock | vp-symbols.json | dev-page | progress-detail.txt) return 0 ;;
+      settings.json.tmp.$d6 | datastore.json.tmp.$d6 | notification-log.json.tmp.$d6 | health.json.tmp.$d6 | user-plugins.json.tmp.$d6) return 0 ;;
+      cinder-settings-before-import-$d10*)
+         id=${1#cinder-settings-before-import-??????????}
+         case $id in -[1-9].json*) id=${id#-?} ;; -[1-9][0-9].json*) id=${id#-??} ;; esac
+         case $id in .json | .json.tmp | .json.tmp.$d6) return 0 ;; esac ;;
+   esac
+   return 1
+}
+# has_data: is something of it still in the data folder? Not the logs alone.
+has_data() {
+   for hd_f in settings.json settings.json.last-good.json datastore.json msglog.jsonl notification-log.json user-plugins.json userplugins themes; do
+      if there "$state_dir/$hd_f"; then return 0; fi
+   done
+   return 1
+}
+# purge_data: deletes it, when linux.py isn't there any more to do that. What isn't Cinder's stays, and so does a Discord in there.
+purge_data() {
+   for pd_f in "$state_dir"/*; do
+      if is_data "${pd_f##*/}" && { [ -f "$pd_f" ] || [ -L "$pd_f" ]; }; then act rm -f "$pd_f" || return 1; fi
+   done
+   for pd_f in "$state_dir/userplugins" "$state_dir/themes"; do
+      if [ -L "$pd_f" ]; then act rm -f "$pd_f" || return 1
+      elif [ -d "$pd_f" ]; then
+         if holds_discord "$pd_f"; then echo "left $pd_f: Discord's app is in there"
+         else remove_tree "$pd_f" || return 1; fi
+      fi
+   done
 }
 
 # data_note: what happened to the user's data, looked at and not assumed: without linux.py or Cinder.app
@@ -4597,6 +4657,11 @@ data_note() {
 # `cinder --uninstall` does), back to this.
 linux_uninstall() {
    undo_extras || { fail_step; return 1; }
+   if [ -n "$purge" ] && [ -z "$unproven" ] && [ ! -f "$state_dir/app/patcher/linux.py" ]; then
+      # (the mark first: when this is cut short, the folder has to be known the next time)
+      [ -n "$dry_run" ] || [ ! -d "$state_dir" ] || there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
+      purge_data || { fail_step; return 1; }
+   fi
    if [ -f "$state_dir/app/patcher/linux.py" ]; then
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
