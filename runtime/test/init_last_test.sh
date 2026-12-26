@@ -51,7 +51,7 @@ int main(int, char** argv) {
     for (int i = 0; early && i < 200; i++) {   // until the thread has written its line to the log; at most 20 seconds
         char line[4096];
         if (FILE* f = fopen(argv[1], "r")) {
-            while (fgets(line, sizeof line, f)) if (strstr(line, "crash log on")) _exit(0);
+            while (fgets(line, sizeof line, f)) if (strstr(line, "js: runtime ")) _exit(0);
             fclose(f);
         }
         usleep(100000);
@@ -71,6 +71,6 @@ said=$(cd "$dir" && timeout 60 env -i PATH=/usr/bin:/bin HOME="$dir/home" ASAN_O
 ok $r "a slow main thread at start doesn't crash (exit $r) $(tail -c 300 "$dir/err")"
 [ "$said" = "main, thread made before" ] && r=0 || r=1
 ok $r "Cinder's thread ran before main() ($said)"
-grep -q "crash log on" "$dir/data/cindercore.log" 2>/dev/null && r=0 || r=1
-ok $r "and got past opening its files"
+grep -q "js: runtime " "$dir/data/cindercore.log" 2>/dev/null && r=0 || r=1
+ok $r "and got past loading the plugins"
 exit $fail
