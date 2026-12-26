@@ -306,7 +306,7 @@ NOTES_MAX = 4000   # characters: the notice and the Updater page show a short ch
 
 
 def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
-         notes_url=None, older=None):
+         notes_url=None, older=None, urgent=False):
     """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
     (GitHub release assets) instead of under <version>/. older: a copy of the tree that is online now, whose
     versions the page lists."""
@@ -358,6 +358,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         manifest["min_updater"] = min_updater
     if notes:
         manifest["notes"] = notes
+    if urgent:
+        manifest["urgent"] = True
     if notes_url:
         manifest["notes_url"] = notes_url
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
@@ -407,6 +409,7 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
     ap.add_argument("--flat", action="store_true", help="every file at the top of OUT (GitHub release assets)")
+    ap.add_argument("--urgent", action="store_true", help="label this update as urgent without changing update settings")
     ap.add_argument("--notes", metavar="FILE", help="short plain-text changelog (UTF-8) for the update notice")
     ap.add_argument("--notes-url", help="https:// page with the full changelog (the GitHub release)")
     a = ap.parse_args(argv)
@@ -417,7 +420,7 @@ def main(argv=None):
         ap.error("--dist and --out are needed (or --collect DIST)")
     notes = open(a.notes, encoding="utf-8").read() if a.notes else None
     m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater, flat=a.flat, notes=notes,
-             notes_url=a.notes_url)
+             notes_url=a.notes_url, urgent=a.urgent)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")

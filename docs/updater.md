@@ -69,6 +69,7 @@ keeps working:
 |---|---|
 | `version`, `build` | release version (`0.15.0`) and build (`0.15.0+abc1234`). The updater compares `version` as numbers (major.minor.patch) and never installs a lower or equal one. |
 | `released` | UTC time the release was made |
+| `urgent` (optional) | `--urgent` marks a release in the signed manifest. The Updater page labels it as urgent without changing the update mode or restarting Discord. |
 | `files[]` | `{name, os, arch, role, size, sha256, url}`; `url` relative to the manifest's own location, or absolute `https://` |
 | `discord` | compat, as today |
 | `notes` (new, optional) | a short plain-text changelog for this release (a few lines; shown in the update notice and page) |

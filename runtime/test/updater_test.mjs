@@ -78,6 +78,8 @@ check("not Windows", view(mk({}, { supported: false }))[1], null);
 }
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
+check("urgent releases respect disabled updates", view(mk({ state: "available", latest: "1.1.0", urgent: true }, { mode: "off" })), ["Cinder 1.1.0 (urgent) is available.", null, false]);
+check("urgent is a boolean", view(mk({ state: "staged", latest: "1.1.0", urgent: "false" })), ["Cinder 1.1.0 is ready.", "restart", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
 for (const result of ["rolled-back", "not-installed"])
     check(result + ": not up to date", view(mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last: { version: "0.5.0", result, why: "x" } })), ["Cinder 0.5.0 could not be installed.", "check", false]);

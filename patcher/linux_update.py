@@ -343,7 +343,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         U.save_state(paths, st)
         return st, None, None
     latest = m["version"]
-    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
+    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"), urgent=m.get("urgent") is True,
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = U.parse_version(cur)
