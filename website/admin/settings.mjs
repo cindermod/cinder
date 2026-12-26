@@ -51,7 +51,7 @@ export const defaults = {
   showPlayground: true,
   showMapHistory: true,
   pinEnabled: true,
-  pinOwn: false, // false: components/pin.mjs writes the text
+  pinOwn: false, // false: pin.mjs writes the text
   pinWord: '',
   pinText: '',
   pinTone: 'accent',

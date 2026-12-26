@@ -167,6 +167,20 @@ def check_download(page, text, release):
             raise ValueError(f'{page}: the download has no {wanted}')
 
 
+PLACE = re.compile(r'(?s)<!--# block name="([a-z]+)" -->(.*?)<!--# endblock -->'
+                   r'<!--# include virtual="/page/\1(?:\?release=[\w.%-]*)?" stub="\1" -->')
+
+
+def check_places(page, text):
+    """nginx fills these in (admin/parts.mjs). It does what every "<!--#" says, so there can't be another one."""
+    wanted = ['settings', 'announcement'] + ['pin'] * (page == 'index.html')
+    if page == 'admin.html' or not page.endswith('.html'):
+        wanted = []
+    found = [name for name, _ in PLACE.findall(text)]
+    if found != wanted or text.count('<!--#') != 3 * len(wanted):
+        raise ValueError(f'{page}: has places for {found}, not for {wanted}, or one of them is broken')
+
+
 def is_docs_link(link):
     # The plugin reference leads to the guides in the repository and to Discord's list of events.
     repo = 'https://github.com/cindermod/cinder/'
@@ -215,6 +229,9 @@ def check_preview(preview=False):
     release_day.check(RELEASE)
     check_authors()
     check_discord_ids()
+    for page in OUTPUT.rglob('*'):
+        if page.suffix in ('.html', '.txt') and page.parent != OUTPUT / 'static':
+            check_places(page.name, page.read_text(encoding='utf-8'))
     pages = {}
     for page in OUTPUT.glob('*.html'):
         parser = PreviewCheck()

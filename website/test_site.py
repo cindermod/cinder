@@ -11,8 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import (PreviewCheck, check_download, check_ids, check_menu, check_names, check_not_found, check_release,
-                          check_systems, is_docs_link, DISCORD)
+from check_export import (PreviewCheck, check_download, check_ids, check_menu, check_names, check_not_found,
+                          check_places, check_release, check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -79,6 +79,23 @@ class SiteTests(unittest.TestCase):
             other = only['linux' if system == 'mac' else 'mac'][0]
             with self.assertRaisesRegex(ValueError, 'not out'):
                 check_systems('install.html', other, plan)
+
+    def test_places_for_nginx(self):
+        def place(name, query=''):
+            return (f'<!--# block name="{name}" -->x<!--# endblock -->'
+                    f'<!--# include virtual="/page/{name}{query}" stub="{name}" -->')
+        both = place('settings') + place('announcement')
+        pin = place('pin', '?release=1.0.0')
+        check_places('index.html', both + '<p>' + pin)
+        check_places('install.html', both)
+        check_places('admin.html', '<!-- a comment -->')
+        check_places('index.txt', '')
+        for page, text in (('index.html', both), ('index.html', both + pin + pin), ('install.html', ''),
+                           ('install.html', both + '<!--# echo var="uri" -->'), ('admin.html', both), ('index.txt', pin),
+                           ('install.html', both.replace('/page/settings', '/api/admin')),
+                           ('index.html', both + pin.replace('1.0.0', '$arg_x'))):
+            with self.assertRaisesRegex(ValueError, 'places', msg=text):
+                check_places(page, text)
 
     def test_docs_belong_to_developers(self):
         def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
