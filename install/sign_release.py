@@ -172,6 +172,11 @@ def left_out(new, online, drop=()):
             for s in sorted(whole(online) - whole(new) - set(drop))]
 
 
+def belongs(folder):
+    """The address that this folder is uploaded to."""
+    return dl_page.address(json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8")))
+
+
 def keeps_every_system(folder, where=None, drop=()):
     """ValueError when the folder would take a system away that is online. where: not at the address the folder is for."""
     new = json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8"))
@@ -413,11 +418,10 @@ def main(argv=None):
             same(ROOT, a.folder, a.tested)
             keeps_every_system(a.folder, a.online, a.drop)
             sign(ROOT, a.folder, a.tested)
-            where = dl_page.address(json.loads((a.folder / "manifest.json").read_bytes().decode("utf-8")))
-            print(f"ALL GOOD: signed with Cinder's release key, and checked. It belongs at {where}.")
+            print(f"ALL GOOD: signed with Cinder's release key, and checked. It belongs at {belongs(a.folder)}.")
         else:
             check(ROOT, a.folder, a.tested)
-            print("ALL GOOD: the tested release, signed with Cinder's release key.")
+            print(f"ALL GOOD: the tested release, signed with Cinder's release key. It belongs at {belongs(a.folder)}.")
     except KeyboardInterrupt:
         print("\nSTOP: cancelled. Nothing was signed.")
         return 1

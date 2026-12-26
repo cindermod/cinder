@@ -302,6 +302,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     U.save_state(paths, st)
     try:
         m, fbase = U.read_manifest(base, opener)
+        if "linux" not in (m.get("systems") or ()):     # (one key signs the releases of every system)
+            raise ValueError(f"the release at {base} is for another system")
     except Exception as e:   # network, TLS, JSON: again at the next interval
         st.update(state="staged" if staged_latest(paths, st) else "failed", error=f"could not read the release manifest: {e}")
         U.save_state(paths, st)

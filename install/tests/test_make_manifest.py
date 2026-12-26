@@ -34,6 +34,11 @@ def test_default_layout_is_unchanged():
         if f["role"] != "script":
             assert f["url"] == f"0.15.0/{f['name']}"
     assert "notes" not in m and "notes_url" not in m
+    # for whom it is: the installer and the updater on Linux take no other
+    systems = sorted({f["os"] for f in m["files"]} - {"any"})
+    assert systems and m["systems"] == systems
+    with open(os.path.join(out, "manifest.txt"), encoding="utf-8") as f:
+        assert [r.split("\t")[1] for r in f.read().splitlines() if r.startswith("system\t")] == systems
 
 
 def test_flat_layout_for_github_release_assets():

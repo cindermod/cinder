@@ -873,7 +873,7 @@ def test_a_draft_asks_what_is_online(tmp_path):
                         fetch_release_branch=lambda args: "main", local_problems=lambda *a: [], remote_problems=lambda *a: [],
                         map_report=lambda *a: [], print_plan=lambda *a: None, make_draft=lambda *a: ({}, [])), \
             patch.object(release.sign_release, "online_manifest", return_value=None), patch.dict(os.environ, GITHUB_TOKEN=TOKEN):
-        for option, says in (([], "publish it by hand on GitHub"), (["--linux"], "gh release edit v0.9.0-linux --repo cindermod/cinder --draft=false --latest=false")):
+        for option, says in (([], "publish it by hand on GitHub"), (["--linux"], "python tools/release.py --publish v0.9.0-linux")):
             with contextlib.redirect_stdout(io.StringIO()) as said:
                 assert release.main([*draft, *option]) == 0
             assert says in said.getvalue() and ("latest" in said.getvalue()) == bool(option)
@@ -912,6 +912,11 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         if m:
             page = int(m[1])
             return self._json(200, s["existing"][(page - 1) * 100:page * 100])
+        if self.path == "/repos/o/r/releases/latest":
+            s["looks"] = s.get("looks", 0) + 1
+            if s["looks"] == s.get("late"):        # it takes GitHub a moment
+                s["latest"] = s["mine"]
+            return self._json(200, {"tag_name": s["latest"]}) if s.get("latest") else self._json(404, {"message": "Not Found"})
         if self.path == "/repos/o/r":
             return self._json(200, {"full_name": "o/r", "default_branch": "develop"})
         if self.path.startswith("/repos/o/r/git/ref/tags/"):
@@ -953,6 +958,20 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             return self._json(201, {"id": i, "name": m[1], "size": len(data), "state": "uploaded",
                                     "digest": f"sha256:{sha(data)}", "url": f"{base}/repos/o/r/releases/assets/{i}"})
         self._json(404, {"message": "Not Found"})
+
+
+    def do_PATCH(self):
+        self._auth()
+        s = self.state
+        change = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        rel, = [r for r in s["existing"] if self.path == f"/repos/o/r/releases/{r['id']}"]
+        s.setdefault("changes", []).append((rel["tag_name"], change))
+        rel["draft"] = change.get("draft", rel["draft"])
+        if change.get("make_latest") == "true" and not s.get("stuck"):
+            s["latest"] = rel["tag_name"]
+        elif s.get("ignores") and "draft" in change:                      # a GitHub that makes it the latest all the same
+            s["latest"] = rel["tag_name"]
+        self._json(200, dict(rel, html_url="https://github.example/" + rel["tag_name"]))
 
 
 @contextlib.contextmanager
@@ -1027,7 +1046,59 @@ def test_draft_against_fake_github(tmp_path):
     with fake_github(head=plan["head"]) as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
         assert bad == [] and (st["release"]["tag_name"], st["release"]["name"]) == ("v0.9.0-linux", "Cinder 0.9.0 for Linux")
+        assert st["release"]["make_latest"] == "false"
         assert [n for n, _ in st["assets"]] == [LINUX, DEBUG, "SHA256SUMS"]
+
+
+def test_a_linux_release_is_never_githubs_latest():
+    """--publish: CinderInstaller.exe and the download links read the latest release, so that stays the one for Windows."""
+    mine, out_there = "v1.2.0-linux", {"id": 7, "tag_name": "v1.0.1", "draft": False}
+    others = [{"id": 5, "tag_name": "v1.0.0", "draft": False}, out_there, {"id": 8, "tag_name": "v1.1.0-linux", "draft": False},
+              {"id": 9, "tag_name": "v1.10.0", "draft": True}, {"id": 10, "tag_name": "v1.9.0", "draft": False, "prerelease": True}]
+    published, back = (mine, {"draft": False, "make_latest": "false"}), ("v1.0.1", {"make_latest": "true"})
+
+    def run(existing=others, draft=True, **state):
+        """What was changed on GitHub, what is the latest then, what was said, and why it stopped."""
+        waits, out, why = [], io.StringIO(), None
+        rels = [dict(r) for r in existing] + [{"id": 11, "tag_name": mine, "draft": draft}]
+        with fake_github(**{"existing": rels, "latest": "v1.0.1", "mine": mine, **state}) as (st, api):
+            try:
+                release.publish_linux(mine, "o/r", release.GitHub("o/r", TOKEN, api=api), out=out, sleep=waits.append)
+            except release.GitHubError as e:
+                why = str(e)
+            assert TOKEN not in out.getvalue() + str(why)
+            return st.get("changes", []), st["latest"], out.getvalue(), why
+
+    changes, latest, said, why = run()
+    assert changes == [published] and latest == "v1.0.1" and not why and "latest release is v1.0.1, as it has to be" in said, (said, why)
+    changes, latest, said, why = run(ignores=True)                      # it became the latest: put right at once
+    assert changes == [published, back] and latest == "v1.0.1" and not why and "Making it v1.0.1 again" in said, (said, why)
+    changes, latest, said, why = run(late=3)                            # only a moment later
+    assert changes == [published, back] and latest == "v1.0.1" and not why, (said, why)
+    changes, latest, said, why = run(draft=False, latest=mine)          # published with the button on GitHub
+    assert changes == [back] and latest == "v1.0.1" and not why and "published already" in said, (said, why)
+    changes, latest, said, why = run(draft=False)                       # a look alone changes nothing
+    assert changes == [] and not why
+    changes, latest, said, why = run(latest="v1.0.0")                   # an older one for Windows, chosen by hand, stays
+    assert changes == [published] and latest == "v1.0.0" and not why
+    changes, latest, said, why = run(ignores=True, stuck=True)          # it can't be put right: say so, loudly
+    assert latest != "v1.0.1" and "as it has to be" not in said and "it has to be v1.0.1" in why and "Set as the latest release" in why, (said, why)
+    # nothing is published when it would be the latest for sure, or when it isn't clear which release is meant
+    changes, _, _, why = run(existing=others[2:])
+    assert changes == [] and "no release for Windows" in why
+    changes, _, _, why = run(existing=[*others, {"id": 12, "tag_name": mine, "draft": True}])
+    assert changes == [] and "has 2 releases with the tag" in why
+    changes, _, _, why = run(latest=None)
+    assert changes == [] and "HTTP 404" in why
+
+
+def test_only_a_release_for_linux_is_published_here(tmp_path):
+    for args, says in ((["--publish", "v1.1.0"], "The one for Windows is published on GitHub"), (["--publish", "x-linux"], "is for a release for Linux"),
+                       (["--publish", ""], "is for a release for Linux"), (["--publish", "v1.1.0-linux", "--draft"], "makes nothing"),
+                       (["--publish", "v1.1.0-linux", "--dist", str(tmp_path)], "makes nothing"),
+                       (["--publish", "v1.1.0-linux"], "--publish needs a token in GITHUB_TOKEN")):
+        r = run_release(*args)
+        assert r.returncode == 2 and says in r.stderr, (args, r.stdout + r.stderr)
 
 
 def test_draft_takes_the_signed_folder(tmp_path):

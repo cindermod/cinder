@@ -123,6 +123,19 @@ def test_the_version_has_three_numbers(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+@pytest.mark.parametrize("os_,names,good", [
+    ("linux", ["linux"], True), ("linux", ["linux", "windows"], True), ("linux", ["windows"], False), ("linux", ["linux2"], False),
+    ("linux", [], False),       # (the Windows releases up to 1.0.1 say nothing)
+    ("macos", [], True), ("macos", ["macos", "windows"], True), ("macos", ["linux"], False)])
+def test_a_release_for_another_system_is_refused(tmp_path, os_, names, good):
+    """One key signs all of them, so a good signature doesn't say for whom a release is."""
+    (tmp_path / "source").write_text("cinder\t1\nversion\t1.2.3\nbuild\tx\n" + "".join(f"system\t{n}\n" for n in names))
+    r = shell(tmp_path, f'os={os_}\nCINDER_BASE_URL=/made-up\ncheck_base() {{ :; }}\nfetch_small() {{ cp "$work/source" "$2"; }}\n'
+                        'load_manifest\necho "taken $release"\n')
+    assert ("taken 1.2.3" if good else "stopped: The release at /made-up is for another system") in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
 @pytest.mark.parametrize("says,fits", [
     ('Unsupported operation for -Y: "x"', True), ("ssh-keygen: unknown option -- Y", False),
     ("ssh-keygen: invalid option -- 'Y'", False), (None, False)])

@@ -56,7 +56,7 @@ class Web:
         self.files = {"cinder-linux-x86_64.tar.gz": tar or bundle_tar(build), "install.sh": b"#!/bin/sh\n# install.sh " + version.encode()}
         roles = {"cinder-linux-x86_64.tar.gz": ("linux", "x86_64", "bundle"), "install.sh": ("any", "any", "script")}
         self.manifest = {
-            "schema": 1, "name": "cinder", "version": version, "build": build,
+            "schema": 1, "name": "cinder", "version": version, "build": build, "systems": ["linux"],
             "files": [{"name": n, "os": roles[n][0], "arch": roles[n][1], "role": roles[n][2], "size": len(d),
                        "sha256": sha(d), "url": f"{version}/{n}" if roles[n][2] != "script" else n} for n, d in self.files.items()],
             "discord": {"linux-x86_64": {"unlisted": unlisted, "builds": {b: {"status": "ok"} for b in builds}}},
@@ -230,6 +230,21 @@ def test_linux_has_an_address_of_its_own():
     web = Web()
     h.tick(web, now=1000)
     assert web.asked == [BASE + "/manifest.json"]
+
+
+def test_a_release_for_another_system_is_refused():
+    """Signed with the same key, and with files that would fit. (Windows releases up to 1.0.1 name no system.)"""
+    for systems in (["windows"], ["macos", "windows"], [], None):
+        h = Home("auto")
+        web = Web(systems=systems)
+        h.tick(web, now=1000)
+        st = U.load_state(h.paths)
+        assert st["state"] == "failed" and "is for another system" in st["error"], (systems, st)
+        assert web.asked == [BASE + "/manifest.json"] and not h.runs and not st.get("latest"), (systems, web.asked)
+    h = Home("auto")
+    web = Web()
+    h.tick(web, now=1000)
+    assert len(web.asked) > 1 and not U.load_state(h.paths).get("error")       # (this one says linux)
 
 
 def test_a_check_waits_its_interval():

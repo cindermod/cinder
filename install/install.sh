@@ -1804,6 +1804,11 @@ load_manifest() {
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   # One key signs the releases of every system. Linux takes only one that says it is for Linux. What is at /dl may say
+   # nothing (releases up to 1.0.1), so another system only refuses one that names others.
+   if ! grep -q "^system	$os$" "$man" && { [ "$os" = linux ] || grep -q "^system	" "$man"; }; then
+      die "The release at ${CINDER_BASE_URL%/} is for another system"
+   fi
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
    case $release in

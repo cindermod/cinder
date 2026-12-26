@@ -4,6 +4,7 @@
 
     python tools/release.py [--linux] --dist DIST [--asset PATH[=NAME] ...] [--out OUT] [--dl-out DIR]
     python tools/release.py --dist DIST --draft --signed DL --tested CODE     # also: a DRAFT GitHub release
+    python tools/release.py --publish v1.1.0-linux       # publishes the draft for Linux, never as GitHub's latest release
 
 DIST is what `python install/make_manifest.py --collect DIST` gathered on a build machine; --asset
 adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
@@ -32,8 +33,12 @@ the patch maps from there. --dl-out DIR copies OUT/dl to DIR
 (token from GITHUB_TOKEN, never printed), uploads the assets and downloads each one back to check
 its size and SHA-256. It needs the /dl folder that was tested and signed (install/sign_release.py), makes
 the same release again and stops when a byte differs. Its manifests and signatures become assets too:
-CinderInstaller.exe finds a newer release through them. Publishing the draft is done by hand. The version is from
-tools/version.py.
+CinderInstaller.exe finds a newer release through them. The version is from tools/version.py.
+
+Publishing is a step of its own. The draft for Windows and macOS is published on GitHub. The one for Linux is published
+with --publish TAG: the button there would make it GitHub's latest release, and CinderInstaller.exe and the download
+links read that one. Afterwards --publish looks which release is the latest, and puts it right when it is one for
+Linux. Run it again at any time for that look alone.
 
 A draft also needs published patch maps that aren't behind this commit's finders (tools/mapbehind.py):
 --new-maps DIR has the maps made again from this commit, to compare with. A draft always reads the maps
@@ -1036,17 +1041,22 @@ def remote_problems(plan, args, gh, branch):
         problems.append(f"{args.repo} already has a tag {plan['tag']}")
     elif code != 404:
         problems.append(f"could not check {args.repo} for a tag {plan['tag']} (HTTP {code})")
-    page = 1
-    while True:
-        rels = gh.request("GET", f"/repos/{args.repo}/releases?per_page=100&page={page}") or []
-        for rel in rels:
-            if rel.get("tag_name") == plan["tag"]:
-                kind = "a draft" if rel.get("draft") else "a release"
-                problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
-        if len(rels) < 100:
-            break
-        page += 1
+    for rel in every_release(gh, args.repo):
+        if rel.get("tag_name") == plan["tag"]:
+            kind = "a draft" if rel.get("draft") else "a release"
+            problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
     return problems
+
+
+def every_release(gh, repo):
+    """All releases of the repo, the drafts too (every page)."""
+    out, page = [], 1
+    while True:
+        rels = gh.request("GET", f"/repos/{repo}/releases?per_page=100&page={page}") or []
+        out += rels
+        if len(rels) < 100:
+            return out
+        page += 1
 
 
 def upload_and_verify(gh, release, row, out=sys.stdout):
@@ -1079,7 +1089,7 @@ def make_draft(plan, args, gh, out=sys.stdout):
     """Creates the draft release and uploads every asset. Returns (release, [problems])."""
     release = gh.request("POST", f"/repos/{args.repo}/releases", body={  # nothing exists on GitHub before this
         "tag_name": plan["tag"], "target_commitish": plan["head"], "name": plan["title"],
-        "body": plan["notes"], "draft": True, "prerelease": False})
+        "body": plan["notes"], "draft": True, "prerelease": False, **({"make_latest": "false"} if plan["linux"] else {})})
     if not release.get("draft"):
         raise GitHubError("GitHub did not make the release a draft; stopping before any upload")
     print(f"draft release created: {release.get('html_url')}", file=out)
@@ -1093,6 +1103,45 @@ def make_draft(plan, args, gh, out=sys.stdout):
             bad.append(f"{row['name']}: {why}")
             print(f"  {row['name']:<38} FAILED: {why}", file=out)
     return release, bad
+
+
+WINDOWS_TAG, LINUX_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)"), re.compile(r"v\d+\.\d+\.\d+-linux")
+LATEST_LOOKS, LATEST_WAIT = 3, 5      # how often, and the seconds in between: GitHub can take a moment to change it
+
+
+def publish_linux(tag, repo, gh, out=None, sleep=time.sleep):
+    """Publishes the draft for Linux with this tag, or looks after one that is out already. GitHubError when a release for
+    Linux is GitHub's latest one in the end, or could become it."""
+    say = lambda s: print(s, file=out or sys.stdout)  # noqa: E731
+    path = f"/repos/{repo}/releases"
+    latest = lambda: (gh.request("GET", f"{path}/latest") or {}).get("tag_name")  # noqa: E731
+    releases = every_release(gh, repo)
+    mine = [r for r in releases if r.get("tag_name") == tag]
+    if len(mine) != 1:
+        raise GitHubError(f"{repo} has {len(mine) or 'no'} releases with the tag {tag}, and it has to be one. Nothing was published")
+    windows = {r["tag_name"]: r for r in releases
+               if WINDOWS_TAG.fullmatch(r.get("tag_name") or "") and not r.get("draft") and not r.get("prerelease")}
+    if not windows:
+        raise GitHubError(f"{repo} has no release for Windows, so this one would become the latest. Nothing was published")
+    before = latest()
+    stays = before if before in windows else max(windows, key=lambda t: [int(x) for x in WINDOWS_TAG.fullmatch(t).groups()])
+    if mine[0].get("draft"):
+        done = gh.request("PATCH", f"{path}/{mine[0]['id']}", body={"draft": False, "make_latest": "false"})
+        if done.get("draft"):
+            raise GitHubError(f"GitHub did not publish {tag}")
+        say(f"{tag} is published: {done.get('html_url')}")
+    else:
+        say(f"{tag} was published already: {mine[0].get('html_url')}")
+    for look in range(LATEST_LOOKS):
+        if look:
+            sleep(LATEST_WAIT)
+        if (now := latest()) != stays:
+            say(f"GitHub's latest release is {now}. Making it {stays} again.")
+            gh.request("PATCH", f"{path}/{windows[stays]['id']}", body={"make_latest": "true"})
+    if (now := latest()) != stays:
+        raise GitHubError(f"GitHub's latest release is {now}, and it has to be {stays}: CinderInstaller.exe and the download links "
+                          f'read it. Edit {stays} on GitHub now and tick "Set as the latest release"')
+    say(f"GitHub's latest release is {stays}, as it has to be.")
 
 
 # ---- main ------------------------------------------------------------------------------------
@@ -1129,6 +1178,8 @@ def main(argv=None):
                                                     f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
     ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
     ap.add_argument("--allow-ptb-behind", action="store_true", help="--draft even when a PTB patch map is behind")
+    ap.add_argument("--publish", metavar="TAG", help="publish the draft for Linux with this tag (v1.1.0-linux), and nothing else. "
+                                                     "GitHub's latest release stays the one for Windows")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
@@ -1138,6 +1189,10 @@ def main(argv=None):
         ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
+    if args.publish is not None and not LINUX_TAG.fullmatch(args.publish):
+        ap.error("--publish is for a release for Linux (v1.1.0-linux). The one for Windows is published on GitHub")
+    if args.publish and (args.draft or args.dist or args.asset):
+        ap.error("--publish makes nothing: it can't go with --draft, --dist or --asset")
 
     if args.draft and args.maps is not None:
         ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
@@ -1150,15 +1205,23 @@ def main(argv=None):
         return 2
 
     gh = branch = None
-    if args.draft:
+    if args.draft or args.publish:
         token = os.environ.get("GITHUB_TOKEN", "").strip()
         if not token:
-            print("error: --draft needs a token in GITHUB_TOKEN", file=sys.stderr)
+            print(f"error: --{'publish' if args.publish else 'draft'} needs a token in GITHUB_TOKEN", file=sys.stderr)
             return 2
         if not re.fullmatch(r"[A-Za-z0-9_]+", token):   # GitHub tokens are; anything else could end up in an error
             print("error: GITHUB_TOKEN is not a GitHub token (only letters, digits and _); not using it",
                   file=sys.stderr)
             return 2
+    if args.publish:
+        try:
+            publish_linux(args.publish, args.repo, GitHub(args.repo, token))
+        except GitHubError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
+    if args.draft:
         early = override_problems(args)
         if early:
             print("not making the draft:", file=sys.stderr)
@@ -1232,8 +1295,9 @@ def main(argv=None):
         return 1
     print(f"\nDraft ready: {release.get('html_url')}")
     if args.linux:      # CinderInstaller.exe and the links to it read GitHub's latest release: that stays the one for Windows
-        print("Check it, then publish it (that creates the tag). It must not become GitHub's latest release:\n"
-              f"  gh release edit {plan['tag']} --repo {args.repo} --draft=false --latest=false")
+        print("Check it, then publish it (that creates the tag) with this, not with the button on GitHub. It must not become "
+              f"GitHub's latest release:\n  python tools/release.py --publish {plan['tag']}"
+              + (f" --repo {args.repo}" if args.repo != GITHUB_REPO else ""))
     else:
         print("Check it, then publish it by hand on GitHub (that creates the tag).")
     return 0

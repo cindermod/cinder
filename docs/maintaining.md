@@ -166,7 +166,10 @@ One run makes one release, for Windows and macOS or for Linux:
   each is from (`1.1.0+1a2b3c4`).
 - **GitHub's latest release stays the one for Windows.** CinderInstaller.exe and the download links in the README and in
   [install.md](install.md) read it. With a Linux release there, the links lead nowhere, and an older installer offers a version that has no installer. It
-  can be put right at once: edit the newest Windows release on GitHub and tick "Set as the latest release".
+  can be put right at once: `python tools/release.py --publish v<version>-linux` looks at it and puts it right, also for a release that is out already.
+- **A release says for whom it is** (`systems` in `manifest.json`, `system` in `manifest.txt`). The same key signs both kinds, so a signature
+  alone can't tell them apart. `install.sh` and the updater on Linux refuse a release that doesn't name Linux. The Windows programs don't look at it:
+  Cinder 1.0.0 and 1.0.1 don't know it, and their releases don't have it.
 - **Who has which address.** `install.sh` is the same file in both places and takes the address of the system it runs on. A
   Linux test build from before asks `/dl` and finds nothing there: run the Linux command once. From then on Cinder asks at the
   new address, whatever was saved before. A `cinder-setup` package from before has the old address in it, so it needs the new package.
@@ -318,14 +321,15 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag on the commit (`git fetch --tags` afterwards, so the next notes start there).
      https://cinder.inimi.dev/dl/ shows the page from step 3.
-   - **Publish a Linux draft with this command**, not with the button on GitHub, which would make it the latest release:
+   - **Publish a Linux draft with this command**, not with the button on GitHub, which would make it the latest release. The token is
+     the same as in step 6:
 
      ```
-     gh release edit v<version>-linux --repo cindermod/cinder --draft=false --latest=false
-     gh api repos/cindermod/cinder/releases/latest --jq .tag_name
+     GITHUB_TOKEN=... python tools/release.py --publish v<version>-linux
      ```
 
-     The second line has to print the tag of the newest Windows release, without `-linux`.
+     It publishes the draft, looks for a few seconds which release is the latest, and makes the one for Windows the latest again when it has to.
+     The last line has to be `GitHub's latest release is v..., as it has to be.` It publishes nothing while there is no release for Windows.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
      not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
