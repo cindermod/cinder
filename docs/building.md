@@ -224,7 +224,8 @@ is red without a change in Cinder, compare them first.
 `linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
 place: once without a symbol map, twice with every plugin on and one of the user's own, once with broken settings, and it looks
 at how far the log gets. The program has none of Phoenix's functions, so the hooks, pages and themes only show there that they
-stay off. Whether they work, only Discord shows. The data folders have a space and letters such as "ö" and "日" in their path.
+stay off. Whether they work, only Discord shows. The data folders have a space and letters such as "ö" and "日" in their path, and
+one more has a name that isn't UTF-8: there Discord has to start without Cinder.
 
 It also fails when the library has code that turns a path into wide text or back, which `wide_paths_test.mjs` looks for in the
 sources. Built with the compiler of a release, such code ends Discord when the path has a letter outside ASCII. `core/wpath.h`

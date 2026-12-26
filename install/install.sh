@@ -888,6 +888,12 @@ check_state_dir() {
       state_dir=   # (no install.log there either)
       die "Cinder's data folder (CINDER_DATA_DIR) has to be the full path of a folder of its own, not '$sd_was'"
    fi
+   # (linux.py's not_utf8, which comes too late)
+   if [ "$action" != uninstall ] && printf '%s' "$home$state_dir" | LC_ALL=C grep -q '[^ -~]' && command -v python3 >/dev/null 2>&1 &&
+      ! python3 -I -c 'import os, sys; [os.fsencode(p).decode("utf-8") for p in sys.argv[1:]]' "$home" "$state_dir" 2>/dev/null; then
+      state_dir=
+      die "Cinder needs the paths of its data folder (CINDER_DATA_DIR) and of your home folder in UTF-8, and one of them is not: '$home', '$sd_was'. Nothing was changed."
+   fi
    if [ -L "$state_dir" ] && [ ! -e "$state_dir" ]; then   # (linux.py's link_gone_advice)
       state_dir=
       die "Cinder's data folder $sd_was is a link to a folder that is not there. Nothing was changed. Is its disk connected? Otherwise remove the link and install Cinder again."

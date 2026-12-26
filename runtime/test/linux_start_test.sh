@@ -83,6 +83,7 @@ all_on() {
   printf '%s\n' 'import definePlugin from "@utils/types";' "${2:-}" \
     'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$data/userplugins/日本 ö.js"
   echo '{ "plugins": 7,' > "$data/userplugins/broken.js"
+  echo 'export default 1;' > "$data/userplugins/$(printf '\377').js"   # (a name that isn't text: asked about, as every new one)
   echo "{\"format\": 1, \"plugins\": {$(allowed "日本 ö.js"), $(allowed broken.js)}}" > "$data/user-plugins.json"
   start off "js: plugins started in "
   expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
@@ -113,6 +114,14 @@ start off "js: plugins started in "
 expect "js: $plugins plugin(s) loaded, 0 failed"
 if grep -q '"enabled": tr$' "$data"/settings.json.damaged-*; then echo "PASS the damaged settings are kept in a copy"
 else fail "no copy of the damaged settings: $(ls "$data")"; fi
+
+# A folder whose name isn't text: Discord starts, and Cinder says that it stays off
+prepare not-utf8
+data=$at/$(printf 'j\366rg')
+mkdir -m 700 "$data"
+launch on "its path has to be in UTF-8. Discord runs without Cinder." "$at/said" 2>"$at/said"
+if [ -z "$(ls -A "$data")" ] && [ "$(ls "$at" | wc -l)" -eq 6 ]   # (this one, prepare's four and said)
+then echo "PASS nothing is written there or elsewhere"; else fail "written: $(ls "$at" "$data")"; fi
 
 [ "$failed" = 0 ] && { echo "ok"; exit 0; }
 for f in "$dir"/*/failed; do
