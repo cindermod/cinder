@@ -8,13 +8,21 @@ using namespace look;
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-// The bytes that differ from the fill, as "at+length" parts
-static std::string changed(const uint8_t* p, size_t n) {
+// The bytes that write() writes, as "at+length" parts. It runs over two different fills: what it writes has addresses in it,
+// and a byte of those can be the same as one fill, but not as both.
+template <class Write>
+static std::string changed(Write&& write) {
+    uint8_t p[kMost], q[kMost];
+    memset(p, 0xcc, sizeof p);
+    memset(q, 0x33, sizeof q);
+    write(p);
+    write(q);
+    const auto same = [&](size_t i) { return p[i] == 0xcc && q[i] == 0x33; };
     std::string out;
-    for (size_t i = 0; i < n; i++) {
-        if (p[i] == 0xcc) continue;
+    for (size_t i = 0; i < kMost; i++) {
+        if (same(i)) continue;
         size_t from = i;
-        while (i < n && p[i] != 0xcc) i++;
+        while (i < kMost && !same(i)) i++;
         char part[32];
         snprintf(part, sizeof part, "%s%zx+%zx", out.empty() ? "" : " ", from, i - from);
         out += part;
@@ -58,10 +66,9 @@ int main() {
         memset(a, 0xcc, sizeof a);
         fill_avatar(a, l, id, 7, face, &deco, &moving);
         CHECK(!memcmp(a, &face, 0x20) && !memcmp(a + 0x20, &deco, 0x20) && !memcmp(a + 0x40, &moving, 0x20) && a[0x60] == 1 && a[l.scale] == 7 && !memcmp(a + l.id, &id, sizeof id));
-        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+61 70+28 17b+1" : "0+61 98+28 1bb+1") && l.scale < l.size && l.size <= kMost);
-        memset(a, 0xcc, sizeof a);
-        fill_avatar(a, l, id, 0, face, nullptr, &moving);   // a moving decoration without a still one is none
-        CHECK(changed(a, sizeof a) == (l.size == 0x180 ? "0+20 70+28 17b+1" : "0+20 98+28 1bb+1"));
+        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 7, face, &deco, &moving); }) == (l.size == 0x180 ? "0+61 70+28 17b+1" : "0+61 98+28 1bb+1") && l.scale < l.size && l.size <= kMost);
+        // A moving decoration without a still one is none
+        CHECK(changed([&](uint8_t* to) { fill_avatar(to, l, id, 0, face, nullptr, &moving); }) == (l.size == 0x180 ? "0+20 70+28 17b+1" : "0+20 98+28 1bb+1"));
     }
     CHECK(arc[0] == 1 && arc[1] == 1 && arc[2] == 1);   // the references are the caller's work
 
@@ -78,10 +85,10 @@ int main() {
         CHECK(size == 18 && line == 23 && d[0x70] == 1 && d[0x78] == 1);
         CHECK(d[l.weight] == 1 && d[l.weight + 2] == (700 & 255) && d[l.weight + 3] == 700 >> 8);
         CHECK(d[l.loops] == 1 && d[l.animate] == 2 && d[l.effect] == 1 && d[l.font] == 6);
-        CHECK(changed(d, sizeof d) == (l.size == 0x110 ? "10+18 70+10 f4+4 100+1 107+3" : "10+18 70+10 fc+4 108+1 10f+3") && l.font < l.size && l.size <= kMost);
+        CHECK(changed([&](uint8_t* to) { fill_name(to, l, colors, 2, 1, 6, true, 18, 23, 700); }) == (l.size == 0x110 ? "10+18 70+10 f4+4 100+1 107+3" : "10+18 70+10 fc+4 108+1 10f+3") && l.font < l.size && l.size <= kMost);
         memset(d, 0xcc, sizeof d);
         fill_name(d, l, nullptr, 0, 0, 0, false, 16, 20, 0);   // no colours, no weight: the constructor's own stay
-        CHECK(changed(d, sizeof d) == (l.size == 0x110 ? "70+10 100+1 107+3" : "70+10 108+1 10f+3") && d[l.animate] == 1);
+        CHECK(changed([&](uint8_t* to) { fill_name(to, l, nullptr, 0, 0, 0, false, 16, 20, 0); }) == (l.size == 0x110 ? "70+10 100+1 107+3" : "70+10 108+1 10f+3") && d[l.animate] == 1);
     }
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
