@@ -352,6 +352,45 @@ def told(pc):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def test_only_a_failed_attempt_is_shown_as_failed(pc):
+    running(pc, OLD)
+
+    def why():
+        return cinder.tell_end(pc.a, pc.cfg(), lambda n: "")["why"]
+
+    assert pc.round(-6 * DAY) is None and not pc.looks
+    assert why() == ""
+    pc.brings = False
+    assert pc.round(-4 * DAY) == "quiet"
+    assert why() == "failed"
+    pc.server = None
+    pc.round(-3 * DAY)
+    assert why() == "offline"
+    pc.server, pc.brings = (2, 0, 9), True
+    assert pc.round(-2 * DAY) == "quiet"
+    running(pc, NEW)
+    assert why() == ""   # before the first check on the new version
+
+
+@pytest.mark.parametrize("rc", [None, 1, cinder.CHECK_STOPPED])
+def test_no_download_failure_for_a_skipped_or_unanswered_check(pc, monkeypatch, rc):
+    running(pc, OLD)
+    monkeypatch.setattr(cinder, "run_check_update", lambda *args, **kw: rc)
+    assert pc.round(-4 * DAY) == "quiet"
+    assert pc.state()["new"] == NEW
+    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "")["why"] == ""
+
+
+def test_a_different_offer_has_no_failure_yet(pc):
+    running(pc, OLD)
+    pc.brings = False
+    assert pc.round(-9 * DAY, asked=True) == "now"
+    assert cinder.no_newer(pc.state()) == "failed"
+    pc.server = (2, 0, 10)
+    assert pc.round(-7 * DAY) is None
+    assert pc.state()["new"] == NEWER and cinder.no_newer(pc.state()) == ""
+
+
 def test_what_the_page_is_told(pc):
     running(pc, OLD)
     can = {"phoenix-" + NEW: "getting"}
