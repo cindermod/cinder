@@ -55,7 +55,7 @@ export default function Course() {
   }, [now]);
 
   function startOver(level) {
-    if (!window.confirm('Start this course over? Your code and your ticks for it will be gone, and also what you have chosen and the name, the sentence and the author of your plugin.')) return;
+    if (!window.confirm('Start this course over? This deletes your code and progress for this course, along with your choices and your plugin’s name, description and author.')) return;
     const { id } = levels[level].steps[0];
     store(level, { at: id, done: [], code: {}, project: undefined, reached: undefined, before: {}, kept: {}, placed: {} }, () => ({}));
     // On the first step the address stays the same, and nobody would tell us.
@@ -92,10 +92,10 @@ function Question({ saved }) {
     <section className="question" id="level">
       <h1>Make your own Discord plugin</h1>
       <p className="lead">
-        This tutorial takes you to a working Cinder plugin, right here in the browser. There is nothing to install and no
-        account to make.
+        This tutorial takes you to a working Cinder plugin, right here in the browser. There’s nothing to install, and
+        you don’t need an account.
       </p>
-      <h2>How familiar are you with programming?</h2>
+      <h2>How much coding experience do you have?</h2>
       <p>Your answer decides how much we explain.</p>
       <ul className="level-list">
         {Object.entries(levels).map(([level, { answer, make, steps }]) => {
@@ -116,7 +116,7 @@ function Question({ saved }) {
           );
         })}
       </ul>
-      <p>No answer is the wrong one. You can switch at any time, and each course keeps its own progress.</p>
+      <p>There’s no wrong answer. You can switch at any time, and each course keeps its own progress.</p>
     </section>
   );
 }
@@ -157,7 +157,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
       <h2 className="step-title" aria-level={1} tabIndex={-1}>
         {step.title}
       </h2>
-      {live && wants[own.want]?.step[level] === step.id && <p className="picked">This is the part that you picked at the start: {wants[own.want].title.toLowerCase()}.</p>}
+      {live && wants[own.want]?.step[level] === step.id && <p className="picked">This is the part you picked at the start: {wants[own.want].title.toLowerCase()}.</p>}
       <div className="step-body">
         <div className="step-text">
           <h2>What we do</h2>
@@ -168,7 +168,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
           <p>
             <Text>{say(step.why)}</Text>
           </p>
-          <h2>{step.quiet ? 'How it goes on' : 'The code'}</h2>
+          <h2>{step.quiet ? 'What happens next' : 'The code'}</h2>
           <p>
             <Text>{step.about}</Text>
           </p>
@@ -219,7 +219,8 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
                 <h2>Your turn</h2>
                 <Texts>{say(step.task)}</Texts>
                 <noscript>
-                  <p>To write and try code here, your browser needs JavaScript. You can read all steps without it.</p>
+                  <p>To write and try code here, your browser needs JavaScript. You can still read all the steps without
+                  it.</p>
                 </noscript>
               </div>
             </>
@@ -236,7 +237,8 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
         </div>
         {!next && (
           <p>
-            You are through! If you want to go on, <a href="#level">the other two courses</a> make another plugin each.
+            You’ve finished the course! If you want to keep going, you’ll make a different plugin in each
+            of <a href="#level">the other two courses</a>.
           </p>
         )}
       </div>

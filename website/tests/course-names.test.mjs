@@ -110,7 +110,7 @@ test('a known word has its meaning, and an unknown one has none', () => {
   };
   assert.equal(what(CODE.replace('onBefore', 'on¦Before')), said.fields.onBeforeMessageSend[0]);
   assert.equal(what(put('message.con¦tent = 1')), said.members.message.content);
-  assert.equal(what(put('settings.store.gree¦ting')), 'A setting of yours: What to say');
+  assert.equal(what(put('settings.store.gree¦ting')), 'Your setting: What to say');
   assert.equal(what(put('nothing¦Here()')), undefined);
   assert.equal(what(put('"con¦tent"')), undefined);
   assert.deepEqual(list(settingsIn(CODE)), ['greeting']);

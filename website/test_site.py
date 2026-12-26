@@ -59,7 +59,7 @@ class SiteTests(unittest.TestCase):
             for text in both + only['mac'] + only['linux']:
                 with self.assertRaisesRegex(ValueError, 'not out', msg=text):
                     check_systems(page, text, plan)
-            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>After Windows</p><code>-Uninstall</code>', plan)
+            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>Coming after Windows</p><code>-Uninstall</code>', plan)
         check_systems('dev-platforms.html', ''.join(both), plan)   # building it from source
         for system in only:
             plan['systems'] = ['windows', system]
