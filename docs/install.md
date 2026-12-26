@@ -75,12 +75,13 @@ open at the end. See [Modes](#modes) to override that choice.
   Arch, and offers to install them (with `--yes` it only names them). `cinder --doctor` shows the same list later. On Silverblue, Kinoite and Bazzite it names the
   `rpm-ostree` command instead. Where the system's own files are read-only, as on SteamOS, it only names the packages.
 
-Discord's app can't run on some systems, whatever you install. The installer then stops before the download and says why:
+Discord's app or Cinder can't run on some systems, whatever you install. The installer then stops before the download and says why:
 
 | System | What you can do |
 |---|---|
 | Alpine and others that use musl instead of glibc | Nothing: Discord makes no build for them. |
 | glibc older than 2.35 | Upgrade to a newer release of your system. |
+| openSUSE Leap 15 | Upgrade to Leap 16: the `python3` of Leap 15 is 3.6, too old for Cinder. |
 | NixOS | Turn on `programs.nix-ld` with the libraries Discord uses, or use an FHS environment. Not tested. |
 | ARM, 32-bit and other processors | Nothing: Discord's Linux app is for x86-64 only. |
 | The folder is on a disk mounted `noexec` | Pick another folder with `--dir` (Discord) or `CINDER_DATA_DIR` (Cinder). |
