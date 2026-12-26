@@ -133,7 +133,8 @@ needs its own signature, so releases don't use it.
    out, so an old release that is offered again still has a good one: only the version keeps it out. The
    launcher compares when it checks and once more before it installs. The installers refuse an older release
    too, with `-Update` and `-CheckUpdate` (they change nothing) as well as by hand (they stop). To go back,
-   uninstall Cinder, then install the older release; the settings stay.
+   uninstall Cinder, then install the older release; the settings stay. On Linux the manifest's `systems` must also name
+   `linux`: the same key signs the releases of every system, and Linux has its own address.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.

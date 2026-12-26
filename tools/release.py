@@ -657,11 +657,19 @@ def build(args):
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
         "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
                     + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
-                    + debug_warnings(found, debug) + pin_problem(manifest),
+                    + debug_warnings(found, debug) + pin_problem(manifest) + notes_warnings(notes),
         "out": out, "dl": dl, "notes": notes, "manifest": manifest,
         "manifest_missing": [k for k in manifest["missing"] if k.startswith("linux-") == linux], "dirty": build_id.endswith("-dirty"), "version_source": source,
         "notice": notice_line(own, short, messages),
     }
+
+
+MOST_NOTES = 125000     # characters: GitHub takes no longer text for a release
+
+
+def notes_warnings(notes):
+    return [f"the release notes have {len(notes)} characters, and GitHub takes {MOST_NOTES}: give a text of your own with --notes"] \
+        if len(notes) > MOST_NOTES else []
 
 
 def notice_line(own, short, messages):
@@ -682,6 +690,9 @@ def use_signed_options(args):
     folder, signed with Cinder's key."""
     sign_release.check(Path(REPO), Path(args.signed), args.tested)
     m = json.loads((Path(args.signed) / "manifest.json").read_bytes().decode("utf-8"))
+    if dl_page.for_linux(m) != args.linux:
+        raise ValueError("the signed folder is the release for Linux: add --linux" if dl_page.for_linux(m) else
+                         "the signed folder is not a release for Linux: leave out --linux")
     for name in ("released", "min_updater"):
         if getattr(args, name) not in (None, m.get(name)):
             raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
@@ -816,7 +827,9 @@ class GitHub:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
             except NET_ERRORS + (AttributeError,):
                 msg = ""
-            raise self.error(f"{where}: HTTP {e.code} {msg}".strip()) from None
+            hint = " (the token may lack a permission: it needs Contents and Workflows, both read and write)" \
+                if method != "GET" and e.code in (403, 404) else ""      # GitHub says "Not Found" for that too
+            raise self.error(f"{where}: HTTP {e.code} {msg}".strip() + hint) from None
         except urllib.error.URLError as e:
             raise self.error(f"{where}: {e.reason}") from None
         except NET_ERRORS as e:
@@ -1109,9 +1122,26 @@ WINDOWS_TAG, LINUX_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)"), re.compile(r"v\d+\
 LATEST_LOOKS, LATEST_WAIT = 3, 5      # how often, and the seconds in between: GitHub can take a moment to change it
 
 
+def not_whole(gh, release):
+    """What is wrong with the files of a draft, compared with its SHA256SUMS. (An upload can fail or be cut off.)"""
+    there = {a["name"]: a for a in release.get("assets") or [] if a.get("state") == "uploaded"}
+    if "SHA256SUMS" not in there:
+        return ["SHA256SUMS is not there"]
+    try:
+        with gh.request("GET", there["SHA256SUMS"]["url"], accept="application/octet-stream", raw=True) as resp:
+            sums = dict(reversed(line.split("  ", 1)) for line in resp.read().decode().splitlines())
+    except NET_ERRORS as e:
+        raise gh.error(f"reading the draft's SHA256SUMS: {e.__class__.__name__}: {e}") from None
+    wrong = [f"{name} is not there" for name in [*sums, *SIGNED_ASSETS] if name not in there]
+    if not any(name.startswith("cinder-linux-") for name in sums):
+        wrong.append("SHA256SUMS names no file for Linux")
+    return wrong + [f"{name} is not the file that SHA256SUMS names" for name, a in there.items()
+                    if name in sums and a.get("digest") not in (None, "sha256:" + sums[name])]
+
+
 def publish_linux(tag, repo, gh, out=None, sleep=time.sleep):
-    """Publishes the draft for Linux with this tag, or looks after one that is out already. GitHubError when a release for
-    Linux is GitHub's latest one in the end, or could become it."""
+    """Publishes the draft for Linux with this tag, or looks after one that is out already. GitHubError when the draft isn't
+    whole, or when a release for Linux is GitHub's latest one in the end or could become it."""
     say = lambda s: print(s, file=out or sys.stdout)  # noqa: E731
     path = f"/repos/{repo}/releases"
     latest = lambda: (gh.request("GET", f"{path}/latest") or {}).get("tag_name")  # noqa: E731
@@ -1126,21 +1156,32 @@ def publish_linux(tag, repo, gh, out=None, sleep=time.sleep):
     before = latest()
     stays = before if before in windows else max(windows, key=lambda t: [int(x) for x in WINDOWS_TAG.fullmatch(t).groups()])
     if mine[0].get("draft"):
+        if wrong := not_whole(gh, mine[0]):
+            raise GitHubError(f"the draft for {tag} is not complete: {'; '.join(wrong)}. Nothing was published. Delete the draft and make it again")
         done = gh.request("PATCH", f"{path}/{mine[0]['id']}", body={"draft": False, "make_latest": "false"})
         if done.get("draft"):
             raise GitHubError(f"GitHub did not publish {tag}")
         say(f"{tag} is published: {done.get('html_url')}")
     else:
         say(f"{tag} was published already: {mine[0].get('html_url')}")
-    for look in range(LATEST_LOOKS):
-        if look:
+    # The release is out now. Whatever GitHub answers from here on, the last word has to be what is left to do.
+    now, failed = None, None
+    for look in range(LATEST_LOOKS + 1):        # (the last one only looks)
+        if 0 < look < LATEST_LOOKS:
             sleep(LATEST_WAIT)
-        if (now := latest()) != stays:
-            say(f"GitHub's latest release is {now}. Making it {stays} again.")
-            gh.request("PATCH", f"{path}/{windows[stays]['id']}", body={"make_latest": "true"})
-    if (now := latest()) != stays:
-        raise GitHubError(f"GitHub's latest release is {now}, and it has to be {stays}: CinderInstaller.exe and the download links "
-                          f'read it. Edit {stays} on GitHub now and tick "Set as the latest release"')
+        now = None
+        try:
+            now = latest()
+            if now != stays and look < LATEST_LOOKS:
+                say(f"GitHub's latest release is {now}. Making it {stays} again.")
+                gh.request("PATCH", f"{path}/{windows[stays]['id']}", body={"make_latest": "true"})
+        except GitHubError as e:
+            failed = e
+            say(f"That didn't work: {e}")
+    if now != stays:
+        raise GitHubError(f"{tag} is published, but GitHub's latest release is {now or 'unknown'}, and it has to be {stays}: CinderInstaller.exe "
+                          f'and the download links read it. Edit {stays} on GitHub now and tick "Set as the latest release". Then run '
+                          f"--publish {tag} once more: it only looks" + (f" ({failed})" if failed else ""))
     say(f"GitHub's latest release is {stays}, as it has to be.")
 
 

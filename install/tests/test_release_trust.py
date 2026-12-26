@@ -126,13 +126,32 @@ def test_the_version_has_three_numbers(tmp_path):
 @pytest.mark.parametrize("os_,names,good", [
     ("linux", ["linux"], True), ("linux", ["linux", "windows"], True), ("linux", ["windows"], False), ("linux", ["linux2"], False),
     ("linux", [], False),       # (the Windows releases up to 1.0.1 say nothing)
-    ("macos", [], True), ("macos", ["macos", "windows"], True), ("macos", ["linux"], False)])
+    ("macos", [], True), ("macos", ["macos", "windows"], True), ("macos", ["windows"], True)])     # (a Mac hears "no build for it yet")
 def test_a_release_for_another_system_is_refused(tmp_path, os_, names, good):
-    """One key signs all of them, so a good signature doesn't say for whom a release is."""
+    """One key signs all of them, so a good signature doesn't say for whom a release is. Only Linux has its own address."""
     (tmp_path / "source").write_text("cinder\t1\nversion\t1.2.3\nbuild\tx\n" + "".join(f"system\t{n}\n" for n in names))
     r = shell(tmp_path, f'os={os_}\nCINDER_BASE_URL=/made-up\ncheck_base() {{ :; }}\nfetch_small() {{ cp "$work/source" "$2"; }}\n'
                         'load_manifest\necho "taken $release"\n')
-    assert ("taken 1.2.3" if good else "stopped: The release at /made-up is for another system") in r.stdout, r.stdout + r.stderr
+    assert ("taken 1.2.3" if good else "stopped: The release at /made-up is for another system. That is") in r.stdout, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")
+def test_the_note_of_a_check_has_the_real_reason(tmp_path):
+    """`cinder --status` said "no connection" about a release that was read and refused."""
+    note = tmp_path / "check-failed"
+    for source, dry, says in (("cinder\t1\nversion\t1.2.3\nsystem\twindows\n", "", "is for another system"), ("<html>", "", "is not a Cinder manifest"),
+                              ("cinder\t1\nversion\tx\nsystem\tlinux\n", "", "no valid version number"), ("<html>", "1", "no connection"),
+                              (None, "", "no connection")):
+        note.write_text("no connection\n")
+        (tmp_path / "source").unlink(missing_ok=True)
+        if source is not None:
+            (tmp_path / "source").write_text(source)
+        shell(tmp_path, f'os=linux dry_run={dry} cu_note=$work/check-failed\nCINDER_BASE_URL=/made-up\ncheck_base() {{ :; }}\n'
+                        'fetch_small() { cp "$work/source" "$2"; }\nload_manifest\n')
+        assert says in note.read_text() and len(note.read_text().splitlines()) == 1, (source, note.read_text())
+    note.unlink()
+    shell(tmp_path, 'os=linux cu_note=$work/check-failed\nCINDER_BASE_URL=/made-up\ncheck_base() { :; }\nfetch_small() { echo x >"$2"; }\nload_manifest\n')
+    assert not note.exists()        # (a check by hand leaves none)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX installer")

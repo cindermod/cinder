@@ -239,7 +239,7 @@ def test_a_release_for_another_system_is_refused():
         web = Web(systems=systems)
         h.tick(web, now=1000)
         st = U.load_state(h.paths)
-        assert st["state"] == "failed" and "is for another system" in st["error"], (systems, st)
+        assert st["state"] == "failed" and st["error"] == f"the release at {BASE} is for another system", (systems, st)
         assert web.asked == [BASE + "/manifest.json"] and not h.runs and not st.get("latest"), (systems, web.asked)
     h = Home("auto")
     web = Web()

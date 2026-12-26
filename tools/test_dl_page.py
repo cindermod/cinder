@@ -173,6 +173,17 @@ def test_older_versions(tmp_path):
     assert read(again, "SHA256SUMS") == read(new, "SHA256SUMS") and read(again) == text
 
 
+def test_older_versions_of_the_other_kind_stop_it(tmp_path):
+    """Their files are at the other address, so every link would lead nowhere."""
+    root = str(tmp_path)
+    mixed = release(root, "1.2.9", names=(LINUX,))
+    os.rename(os.path.join(release(root, "1.2.2"), "1.2.2"), os.path.join(mixed, "1.2.2"))      # (copied over the other one)
+    with pytest.raises(ValueError, match=r"1\.2\.2.*Windows and macOS, and this one is for Linux"):
+        release(root, names=(LINUX,), older=mixed)
+    with pytest.raises(ValueError, match=r"1\.2\.9.*for Linux, and this one is for Windows and macOS"):
+        release(str(tmp_path / "windows"), older=mixed)
+
+
 def test_sums_cover_the_page(tmp_path):
     out = release(str(tmp_path))
     listed = dict(reversed(line.split("  ")) for line in read(out, "SHA256SUMS").splitlines())

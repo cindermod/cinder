@@ -161,6 +161,11 @@ def online_manifest(where, opener=updater.open_url):
 def left_out(new, online, drop=()):
     """What this release would do to people when it takes the place of the one that is online: a line for each system
     that can be installed from there and not from here. drop: the ones that are meant to go."""
+    if dl_page.for_linux(new) != dl_page.for_linux(online):
+        kinds = "Windows and macOS", "Linux"
+        return [f"the release that is online there, Cinder {online['version']}, is the one for {kinds[dl_page.for_linux(online)]}, and this one is for "
+                f"{kinds[dl_page.for_linux(new)]}. Either this is the wrong address or copy, or somebody uploaded a release to the wrong "
+                "folder: then put the right one back first (docs/maintaining.md)"]
     def whole(m):
         roles = {}
         for f in m["files"]:

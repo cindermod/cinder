@@ -641,7 +641,9 @@ def test_the_release_for_linux(tmp_path):
     """From the same folder as the one for Windows: only the Linux files, with an address, a tag and a page of their own."""
     root = str(tmp_path)
     dist, compat = fake_dist(root)
-    out, this = os.path.join(root, "out"), ("--version", VERSION, "--build", BUILD, "--released", RELEASED)
+    notes = tmp_path / "notes.txt"      # (without a text, the first one lists everything since the first commit: too long for GitHub)
+    notes.write_text("Cinder for Linux.\n", encoding="utf-8")
+    out, this = os.path.join(root, "out"), ("--version", VERSION, "--build", BUILD, "--released", RELEASED, "--notes", str(notes))
     r = run_release("--linux", "--dist", dist, "--compat", compat, "--out", out, *this)
     assert r.returncode == 0 and "MISSING" not in r.stdout and "Warnings:" not in r.stdout, r.stdout + r.stderr
     assert f"Cinder {VERSION} for Linux (build {BUILD}), tag v{VERSION}-linux, for https://cinder.inimi.dev/dl/linux\n" in r.stdout
@@ -916,6 +918,8 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
             s["looks"] = s.get("looks", 0) + 1
             if s["looks"] == s.get("late"):        # it takes GitHub a moment
                 s["latest"] = s["mine"]
+            if s["looks"] in s.get("down", ()):
+                return self._json(502, {"message": "Bad Gateway"})
             return self._json(200, {"tag_name": s["latest"]}) if s.get("latest") else self._json(404, {"message": "Not Found"})
         if self.path == "/repos/o/r":
             return self._json(200, {"full_name": "o/r", "default_branch": "develop"})
@@ -965,6 +969,8 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         s = self.state
         change = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         rel, = [r for r in s["existing"] if self.path == f"/repos/o/r/releases/{r['id']}"]
+        if rel["tag_name"] in s.get("no_right", ()):
+            return self._json(404, {"message": "Not Found"})
         s.setdefault("changes", []).append((rel["tag_name"], change))
         rel["draft"] = change.get("draft", rel["draft"])
         if change.get("make_latest") == "true" and not s.get("stuck"):
@@ -1060,8 +1066,14 @@ def test_a_linux_release_is_never_githubs_latest():
     def run(existing=others, draft=True, **state):
         """What was changed on GitHub, what is the latest then, what was said, and why it stopped."""
         waits, out, why = [], io.StringIO(), None
-        rels = [dict(r) for r in existing] + [{"id": 11, "tag_name": mine, "draft": draft}]
-        with fake_github(**{"existing": rels, "latest": "v1.0.1", "mine": mine, **state}) as (st, api):
+        with fake_github(**{"latest": "v1.0.1", "mine": mine, **state}) as (st, api):
+            files = {name: name.encode() for name in [LINUX, DEBUG, *release.SIGNED_ASSETS]}
+            files["SHA256SUMS"] = "".join(f"{sha(files[n])}  {n}\n" for n in (LINUX, DEBUG)).encode()
+            files.update(state.get("files", {}))
+            st["assets"] = [(n, d) for n, d in files.items() if d is not None]
+            assets = [{"name": n, "state": "starter" if n == state.get("cut") else "uploaded", "digest": f"sha256:{sha(d)}",
+                       "url": f"{api}/repos/o/r/releases/assets/{i}"} for i, (n, d) in enumerate(st["assets"])]
+            st["existing"] = [dict(r) for r in existing] + [{"id": 11, "tag_name": mine, "draft": draft, "assets": assets}]
             try:
                 release.publish_linux(mine, "o/r", release.GitHub("o/r", TOKEN, api=api), out=out, sleep=waits.append)
             except release.GitHubError as e:
@@ -1083,6 +1095,22 @@ def test_a_linux_release_is_never_githubs_latest():
     assert changes == [published] and latest == "v1.0.0" and not why
     changes, latest, said, why = run(ignores=True, stuck=True)          # it can't be put right: say so, loudly
     assert latest != "v1.0.1" and "as it has to be" not in said and "it has to be v1.0.1" in why and "Set as the latest release" in why, (said, why)
+    # it is out, and GitHub refuses or doesn't answer: the last word is still what is left to do
+    changes, latest, said, why = run(ignores=True, no_right=["v1.0.1"])
+    assert changes == [published] and latest == mine and f"{mine} is published, but" in why and "Set as the latest release" in why, (said, why)
+    assert f"--publish {mine} once more" in why and "Contents and Workflows" in why, why
+    changes, latest, said, why = run(down=[2])                          # one bad answer: the next look counts
+    assert changes == [published] and not why and "HTTP 502" in said and "as it has to be" in said, (said, why)
+    changes, latest, said, why = run(down=range(2, 9))
+    assert changes == [published] and "latest release is unknown, and it has to be v1.0.1" in why, (said, why)
+    changes, _, _, why = run(no_right=[mine])                           # not published at all
+    assert changes == [] and "Contents and Workflows" in why and "is published" not in why, why
+    # a draft that lacks a file stays one
+    for state, says in (({"files": {DEBUG: None}}, f"{DEBUG} is not there"), ({"cut": LINUX}, f"{LINUX} is not there"),
+                        ({"files": {"manifest.txt.sig": None}}, "manifest.txt.sig is not there"), ({"files": {"SHA256SUMS": None}}, "SHA256SUMS is not there"),
+                        ({"files": {LINUX: b"another"}}, f"{LINUX} is not the file"), ({"files": {"SHA256SUMS": b""}}, "names no file for Linux")):
+        changes, _, _, why = run(**state)
+        assert changes == [] and says in why and "Nothing was published" in why, (state, why)
     # nothing is published when it would be the latest for sure, or when it isn't clear which release is meant
     changes, _, _, why = run(existing=others[2:])
     assert changes == [] and "no release for Windows" in why
@@ -1090,6 +1118,23 @@ def test_a_linux_release_is_never_githubs_latest():
     assert changes == [] and "has 2 releases with the tag" in why
     changes, _, _, why = run(latest=None)
     assert changes == [] and "HTTP 404" in why
+
+
+def test_notes_that_github_does_not_take():
+    assert release.notes_warnings("x" * 125000) == [] and "--notes" in release.notes_warnings("x" * 125001)[0]
+
+
+def test_the_signed_folder_is_of_this_kind(tmp_path, monkeypatch):
+    monkeypatch.setattr(release.sign_release, "check", lambda *a: None)
+    for os_, linux, says in (("linux", False, "add --linux"), ("windows", True, "leave out --linux"), ("linux", True, None), ("windows", False, None)):
+        (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"os": os_}, {"os": "any"}]}))
+        args = types.SimpleNamespace(signed=str(tmp_path), tested="x", linux=linux, released=None, min_updater=None)
+        try:
+            release.use_signed_options(args)
+            why = None
+        except ValueError as e:
+            why = str(e)
+        assert (why is None) if says is None else says in why, (os_, linux, why)
 
 
 def test_only_a_release_for_linux_is_published_here(tmp_path):

@@ -118,14 +118,18 @@ def check_files(tree, m):
 
 
 def older_manifests(folders, newest):
-    """The manifests of the versions below newest in these trees, the newest of them first."""
+    """The manifests of the versions below newest's in these trees, the newest of them first. newest: a manifest."""
     key = lambda v: tuple(map(int, v.split(".")))  # noqa: E731
     found = {}
     for folder in folders:
         for v in os.listdir(folder):
             path = os.path.join(folder, v, "manifest.json")
-            if VERSION_RE.fullmatch(v) and key(v) < key(newest) and os.path.isfile(path):
+            if VERSION_RE.fullmatch(v) and key(v) < key(newest["version"]) and os.path.isfile(path):
                 m = read_manifest(path)
+                if for_linux(m) != for_linux(newest):       # its files are at the other address
+                    kinds = "Windows and macOS", "Linux"
+                    fail(f"{path} is of a release for {kinds[for_linux(m)]}, and this one is for {kinds[for_linux(newest)]}. "
+                         "Copy what is online at this release's own address into a new folder")
                 if m["version"] != v:
                     fail(f"{path} is for version {m['version']}")
                 found[v] = m
@@ -270,7 +274,7 @@ def write(tree, older=None):
         path = os.path.join(tree, deb)
         extra = [{"name": deb, "os": "linux", "arch": "x86_64", "role": "setup", "size": os.path.getsize(path),
                   "sha256": sha256_file(path), "url": deb}]
-    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), v), signatures, extra))
+    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), m), signatures, extra))
     return m
 
 

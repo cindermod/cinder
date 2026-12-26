@@ -221,8 +221,10 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
    Linux release needs none. Without it, an older
    Cinder that skipped the last release would install this one by itself.
 3. **Dry run** (the default, reads only the patch maps from the server). Copy the tree that is online first
-   (`rsync -av --exclude=/linux <server>:<folder behind https://cinder.inimi.dev/dl>/ ../rel/online/`): it is also the way back.
-   For Linux it is the folder `linux` in there, without the `--exclude`. The first Linux release has nothing to copy: leave out `--older`.
+   (`rsync -av --delete --exclude=/linux <server>:<folder behind https://cinder.inimi.dev/dl>/ ../rel/online/`): it is also the way back.
+   **For Linux** copy both. `/dl` goes into `../rel/online-windows` with the same command, in case the upload lands one folder too high.
+   The folder `linux` in there goes into `../rel/online`, without the `--exclude`. The two never go into one folder: a page
+   would then list files that aren't at its address, and release.py stops. The first Linux release has no folder `linux` to copy: leave out `--older`.
    `curl -sI https://cinder.inimi.dev/dl/linux/manifest.json | head -n 1` has to say 404 before it. With any other answer the signing and
    the draft can't tell that nothing is there, and stop: then sign with `--online ../rel/dl`, and upload the signed folder before the draft.
    Write the notes into a file outside the checkout, and capture the UTC timestamp once for a new candidate.
@@ -238,7 +240,8 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
    and a MISSING line for each one not given; files in `--dist` that belong to the other release, which it leaves out; the `/dl` tree; warnings; the release notes; and what would stop a draft. It writes
    `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, with `libcinder.so.debug` and `SHA256SUMS`),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
-   tag of the same kind, grouped into New, Plugins and Fixed; the first release lists everything; or your own text, see below) and, with
+   tag of the same kind, grouped into New, Plugins and Fixed; or your own text, see below. The first release for Linux lists every commit there is, which is
+   longer than the 125,000 characters GitHub takes: it needs `--notes`) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
    The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
    `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand.
@@ -294,7 +297,8 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
    `--allow-missing` when step 3 had no MISSING line. `manifest.json`, `manifest.txt` and their signatures become assets
    as well, so GitHub and `/dl` have the same list. An older CinderInstaller.exe finds the release through them.
 
-   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
+   The token needs **Contents and Workflows, both read and write**, on cindermod/cinder. GitHub asks for Workflows as soon as a workflow
+   file differs between the release's commit and develop, which is nearly always, and answers only "Not Found" without it. The token is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's `main`, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -328,13 +332,16 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
      GITHUB_TOKEN=... python tools/release.py --publish v<version>-linux
      ```
 
-     It publishes the draft, looks for a few seconds which release is the latest, and makes the one for Windows the latest again when it has to.
+     It first checks that every file is there, and publishes nothing when one is missing. Then it publishes the draft, looks for a few seconds which release is the latest, and makes the one for Windows the latest again when it has to.
      The last line has to be `GitHub's latest release is v..., as it has to be.` It publishes nothing while there is no release for Windows.
+     With any other last line, do what it says and run the command again: for a release that is out it only looks.
+   - **After taking back a Windows release** (deleted, or made a draft or a pre-release again), run the same command at once with the tag of
+     the newest Linux release. GitHub then takes the newest release that is left as the latest one, and that can be the one for Linux.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`), so a release is
      not out for existing installs until the `/dl` tree is uploaded. CinderInstaller.exe reads only the
      newest published GitHub release (docs/updater.md). It doesn't see drafts and pre-releases.
-   - Keep `../rel/online`, so it can be put back as a whole. Files that are
+   - Keep `../rel/online` (and `../rel/online-windows`), so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version. (Only the lists change when
      [a released Cinder gets a new Discord](#a-new-discord-for-a-released-cinder).)
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`, for Linux into the folder
@@ -353,6 +360,8 @@ These steps are for the Windows release. **For Linux**, only the Linux files are
 
      Upload only its `index.html` and `SHA256SUMS`. The signed lists and the files stay as they are. `/dl/install.sh` stays too: on Linux
      it says "has no build for linux-x86_64 yet" until the next Windows release brings the new script.
+     (If a Windows release with the new script is out before the first Linux release, that script can only say on Linux that it
+     couldn't download the manifest from `/dl/linux`: nothing is there yet.)
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
      set `version` and `installer`, or for Linux `linuxVersion`, and `systems` (only systems with a release) in
      `website/components/release.json`, and read the install page. With the first Linux release, also take out that there is none yet:

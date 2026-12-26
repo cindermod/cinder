@@ -904,13 +904,17 @@ python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat
 an os-arch without files is listed under `missing`. The team
 publishes the releases.
 
-`manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
+`manifest.json`: `{schema: 1, name: "cinder", version, build, released, systems: [windows|linux|macos], files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
 {status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?, built?, release?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
 API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
 `python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
 stops connecting in less than 5 days.
+
+`systems` names the systems the release has files for (in `manifest.txt` one line `system<tab>linux` each). On Linux the installer
+and the updater take only a release that names `linux`, because one key signs the releases of every system. Releases up to 1.0.1
+don't have the field, and Windows and macOS don't ask for it. A mirror or a test server for Linux needs a list made by this version or newer.
 
 ## Tests (no system changes)
 
