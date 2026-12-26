@@ -70,9 +70,29 @@ def say(cmd, path=None):
     return r.stdout + r.stderr
 
 
+def os_id():
+    """The distribution's ID in /etc/os-release, "" when it isn't said."""
+    try:
+        with open(ROOT + "/etc/os-release") as f:
+            m = re.search(r'^ID="?([\w.-]+)"?$', f.read(), re.M)
+    except OSError:
+        return ""
+    return m.group(1) if m else ""
+
+
+def vulkan_drivers(pm):
+    """VULKAN as far as this system has the packages: only Tumbleweed has Mesa's driver for NVIDIA cards, openSUSE
+    Leap and SUSE's own systems don't. {} where one package has all drivers."""
+    names = dict(VULKAN.get(pm, {}))
+    if pm == "zypper" and os_id().startswith(("opensuse-leap", "sle")):
+        del names["0x10de"]
+    return names
+
+
 def vulkan_packages(pm):
     """The Vulkan drivers for the graphics cards in this computer, as install.sh's vulkan_pkgs."""
-    if pm not in VULKAN:
+    drivers = vulkan_drivers(pm)
+    if not drivers:
         return ["mesa-vulkan-drivers"]
     makers = set()
     for path in glob.glob(ROOT + "/sys/class/drm/card*/device/vendor"):
@@ -81,10 +101,10 @@ def vulkan_packages(pm):
                 makers.add(f.read().strip())
         except OSError:
             pass
-    names = [VULKAN[pm][m] for m in sorted(makers) if m in VULKAN[pm]]
+    names = [drivers[m] for m in sorted(makers) if m in drivers]
     if pm == "pacman" and os.path.exists(ROOT + "/proc/driver/nvidia/version"):   # NVIDIA's own kernel driver
         names = ["nvidia-utils" if n == "vulkan-nouveau" else n for n in names]
-    return names or [VULKAN[pm][""]]
+    return names or [drivers[""]]
 
 
 def packages(pm, feature):
@@ -124,13 +144,7 @@ def libc():
 
 
 def is_nixos():
-    if os.path.exists(ROOT + "/etc/NIXOS"):
-        return True
-    try:
-        with open(ROOT + "/etc/os-release") as f:
-            return re.search(r'^ID="?nixos"?$', f.read(), re.M) is not None
-    except OSError:
-        return False
+    return os.path.exists(ROOT + "/etc/NIXOS") or os_id() == "nixos"
 
 
 def machine():
