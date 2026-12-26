@@ -110,6 +110,21 @@ int main(int argc, char** argv) {
     CHECK(has(b.headers, "Location: /final") || has(b.headers, "location: /final"));
     FetchResult c = wait(cinder_fetch_no_redirect, "GET", base + "/final");
     CHECK(c.status == 200 && c.body == "final");
+    // no body: says so, and doesn't call it a form
+    CHECK(wait(cinder_fetch, "PUT", base + "/").body == "0 None");
+    {
+        std::mutex m;
+        std::condition_variable cv;
+        std::string got;
+        cinder_fetch("PUT", base + "/", {{"content-Type", "text/x-made-up"}}, "", [&](FetchResult r) {
+            std::lock_guard<std::mutex> l(m);
+            got = r.body + ".";
+            cv.notify_one();
+        });
+        std::unique_lock<std::mutex> l(m);
+        cv.wait(l, [&] { return !got.empty(); });
+        CHECK(got == "0 text/x-made-up.");
+    }
     // no server: an error, not a hang
     FetchResult d = wait(cinder_fetch_no_redirect, "HEAD", "http://127.0.0.1:1/");
     CHECK(d.status == 0 && !d.error.empty());

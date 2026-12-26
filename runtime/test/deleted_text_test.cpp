@@ -40,6 +40,8 @@ void vp_log(const char*, ...) {}
 void Sleep(DWORD) {}
 CinderFaultGuard::CinderFaultGuard() {}   // (render.cpp's SEH_TRY needs them; the real ones are in platform/linux/win32.cpp)
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
 #endif
 

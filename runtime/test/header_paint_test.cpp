@@ -44,6 +44,8 @@ const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 #else   // instead of platform/linux/win32.cpp, which doesn't build on macOS: no text here faults
 CinderFaultGuard::CinderFaultGuard() : prev(nullptr) {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 void Sleep(DWORD) {}
 HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
 #endif
