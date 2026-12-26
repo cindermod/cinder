@@ -62,7 +62,7 @@ export default function Privacy() {
               </p>
               <p>
                 <strong>How long.</strong> The log is deleted after 14 days. Requests from before 24 December
-                2026 are in an older log, and the last of those are gone by the middle of February 2027.
+                2026 are in an older log, and the last of those will be gone by mid-February 2027.
               </p>
               <p>
                 <strong>Who else.</strong> The server is in the EU, at Amazon Web Services. Requests reach it
@@ -75,8 +75,8 @@ export default function Privacy() {
             <section id="statistics">
               <h2>Statistics</h2>
               <p>
-                We count visits to this website and downloads of the install scripts and installers, to see how
-                many there are and which systems matter most. The server adds a line like this one:{' '}
+                We count visits to this website and downloads of the install scripts and installers to see how many
+                there are and which systems matter most. The server adds a line like this one:{' '}
                 <code>2026-12-24 visit windows</code>. It has the day, what was opened or downloaded and the
                 operating system. It has no IP address, no time and nothing that tells one visitor from another.
               </p>
@@ -130,16 +130,16 @@ export default function Privacy() {
               <h2>Cinder on your computer</h2>
               <p>
                 Your settings, plugin data and logs stay on your computer. Cinder doesn’t send us usage data,
-                crash reports, messages or anything about your Discord account. By itself it contacts:
+                crash reports, messages or anything about your Discord account. On its own, it contacts:
               </p>
               <ul>
                 <li>
-                  <strong>our server</strong>, for new Cinder versions and for patch maps that fit your version
-                  of Discord. The log described above sees these requests.
+                  <strong>our server</strong>, for new Cinder versions and for patch maps that match your version of
+                  Discord. These requests appear in the log described under <a href="#server">What the server sees</a>.
                 </li>
                 <li>
-                  <strong>GitHub</strong>, when you open the Windows installer. It looks there for a newer
-                  version, and downloads it if you say so. GitHub sees your IP address then, and{' '}
+                  <strong>GitHub</strong>, when you open the Windows installer. It checks for a newer version there and
+                  downloads it if you agree. GitHub sees your IP address as soon as the installer checks, and{' '}
                   <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">
                     its privacy statement
                   </a>{' '}
@@ -164,8 +164,8 @@ export default function Privacy() {
               </p>
               <p>
                 Only three plugins run from the start: Settings, Updater and NoTrack. NoTrack removes most of
-                Discord’s own analytics. All others are off until you turn them on, so check what one does first.
-                The <a href="/library">plugin directory</a> says at each plugin what it sends and keeps.
+                Discord’s own analytics. All others are off until you turn them on, so check what a plugin does first.
+                The <a href="/library">plugin directory</a> tells you what each plugin sends and keeps.
               </p>
             </section>
             <section id="contact">
