@@ -298,7 +298,8 @@ arguments of ours, and no code path is new to Phoenix.
 choice only puts the command into the box, and a second Enter sends it: `submit_classify` then gets `/track` or
 `/track query:lamp`, which reads like Cinder's own `/track`. So the hook notes, for the box's channel, the name of the
 command that was chosen, and leaves Enter to Phoenix while the box starts with that name. Typed anew in full, it is
-Cinder's again. Seen where: Enter on every system, Tab and a click on Linux (`picker_accept`, section 9.2). Where a
+Cinder's again. That it starts otherwise is seen when the chat bar is built, so nothing is noted before the first one, or where
+Cinder can't follow them (no hook on the gift button, or a box that can't be read). Seen where: Enter on every system, Tab and a click on Linux (`picker_accept`, section 9.2). Where a
 choice isn't seen, Cinder's command with that name runs. A space typed after the full name makes Phoenix show the
 bot's command too; that is no choice from the list, and Cinder's runs. A name that is only begun (`/prev`) is no Cinder command, so Enter
 chooses the highlighted row as always. One case changes: when a bot command begins with the full name of a Cinder

@@ -61,6 +61,7 @@ std::atomic<bool> g_submit_in{false};
 // the box starts with that name.
 struct Picked { uint64_t channel; std::string name; };
 std::vector<Picked> g_picked;
+bool g_boxes_drawn = false;   // box_drawn is told of them; without that a choice would never end, so none is kept
 bool g_submitted = false;   // submit_classify was asked since it was last set to false (UI thread only)
 constexpr size_t kMostPicked = 32;
 
@@ -77,7 +78,7 @@ void unpick(uint64_t channel) { std::erase_if(g_picked, [&](const Picked& p) { r
 
 void pick(uint64_t channel, const std::string& text) {
     std::string name = first_word(text);
-    if (!channel || name.size() < 2) return;
+    if (!channel || !g_boxes_drawn || name.size() < 2) return;
     unpick(channel);
     if (g_picked.size() >= kMostPicked) g_picked.erase(g_picked.begin());
     g_picked.push_back({channel, std::move(name)});
@@ -92,6 +93,7 @@ bool picked(uint64_t channel, const std::string& text) {
 
 // Each time a chat bar is built: a box that starts otherwise (sent, emptied, typed anew) has no chosen command.
 void box_drawn(uint64_t channel, const std::string& text) {
+    g_boxes_drawn = channel != 0;
     if (g_picked.empty()) return;
     if (!channel) g_picked.clear();   // boxes can't be read any more
     else if (!picked(channel, text)) unpick(channel);

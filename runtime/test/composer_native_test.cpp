@@ -253,6 +253,16 @@ static void chosen_commands() {
     choose();
     g_drawn(0, "");
     CHECK(enter() == "cinder: /tenor");
+    // ... and nobody would say when the box is empty again (a build without the hook on the chat bar): what is
+    // chosen then isn't kept, or a command of Cinder's typed later would be posted
+    for (const bool click : {false, true}) {
+        g_box = "/te";
+        g_pane.state = 0;
+        g_pane.row = 0;
+        if (click) choose(); else CHECK(enter() == "" && g_box == "/tenor");
+        g_box = "/tenor cat";
+        CHECK(enter() == "cinder: /tenor cat");
+    }
     // Without picker_accept Enter's choice is still seen
     g_hooks.clear();
     g_missing = "picker_accept";
