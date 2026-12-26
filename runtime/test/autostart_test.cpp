@@ -89,6 +89,13 @@ int main() {
     CHECK(autostart_settle(dir, odd) == 1);
     CHECK(slurp(file) == entry("\"" + odd + "\" --start-minimized\nX-Cinder-Exec=" + package + " --start-minimized"));
     CHECK(autostart_settle(dir, odd) == 0);
+    // One that not every desktop reads right from an entry: Discord's line stays, so a login opens Discord.
+    for (const char* part : {"/50%", "/a\"b", "/a\\b"}) {
+        const std::string bad = std::string(getenv("MARK_DIR")) + part;
+        CHECK(symlink(launcher.c_str(), bad.c_str()) == 0);
+        write(file, entry(package + " --start-minimized"));
+        CHECK(autostart_settle(dir, bad) == 0 && slurp(file) == entry(package + " --start-minimized"));
+    }
     // Somebody changed the line after Cinder: theirs stays, also when the regular app is chosen.
     const std::string changed = entry("/bin/true\nX-Cinder-Exec=" + package);
     write(file, changed);
