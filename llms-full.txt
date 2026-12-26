@@ -59,16 +59,16 @@ export default definePlugin({
 - **A user plugin** is a file in a folder on your computer. It has to be plain JavaScript, and it’s only for you and the people you give it to.
 - **A built-in plugin** is part of Cinder’s source. It can be TypeScript with JSX, and it can have C++ next to it.
 
-Both use the same fields and imports. The examples here are TypeScript, and [files and logs](https://cinder.inimi.dev/docs-files) says what to change for a user plugin.
+Both use the same fields and imports. The examples here are TypeScript, and [files and logs](https://cinder.inimi.dev/docs-files) tells you what to change for a user plugin.
 
 ## How to read an entry
 
-- A mark such as `Windows only` says where something is limited. Without a mark, the code and the plugin guide name no limit.
-- **From the next version** means that it isn’t in the version you can download yet. It is on the `develop` branch.
-- **Does nothing here** means that the name only exists so that a Vencord plugin loads.
+- A label such as `Windows only` tells you where something is limited. If there’s no label, the code and the plugin guide don’t mention a limit.
+- **From the next version** means that it isn’t in the version you can download yet. You can find it on the `develop` branch.
+- **Does nothing here** means that the name only exists so Vencord plugins can load.
 - **All details** opens the full text of the [plugin guide on GitHub](https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md).
 
-Cinder is out for Windows. Marks for other systems describe what the source can do there today.
+Cinder is out for Windows. Labels for other systems describe what the source can do there today.
 
 ---
 
@@ -80,10 +80,10 @@ Where a plugin’s file goes, how Cinder loads it and where to look when it does
 
 ## A user plugin
 
-Put your file into Cinder’s `userplugins` folder. On Windows that is `%LOCALAPPDATA%\Cinder\userplugins`. You don’t need Cinder’s source for this.
+Put your file in Cinder’s `userplugins` folder. On Windows, that’s `%LOCALAPPDATA%\Cinder\userplugins`. You don’t need Cinder’s source for this.
 
 - `myPlugin.js` is a plugin in a single file.
-- `myPlugin\index.js` is a plugin in its own folder, for when it has more files.
+- `myPlugin\index.js` is a plugin in its own folder, for when it has several files.
 
 myPlugin.js:
 
@@ -100,23 +100,23 @@ export default definePlugin({
 });
 ```
 
-Restart Discord. Cinder asks if you want to allow the file, and your answer counts from the next start. Then switch the plugin on in Cinder Settings, Plugins.
+Restart Discord. Cinder asks if you want to allow the file, and your answer takes effect the next time Discord starts. Then turn on the plugin under Cinder Settings, Plugins.
 
 ### What a user plugin can’t do
 
 - It can’t be TypeScript or JSX, because nothing compiles it. Write `Menu.MenuItem({ id, label, action })` instead of `<Menu.MenuItem … />`.
 - It can’t contain C++. See [native C++](https://cinder.inimi.dev/docs-native).
-- It can’t have the name of a built-in plugin.
-- `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user switches it on.
+- It can’t have the same name as a built-in plugin.
+- `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user can turn it on.
 - It can only import files that it names in quotes, such as `"./helper.js"`.
 
-Cinder asks again whenever your file, or one that it imports, has changed.
+Cinder asks again whenever your file, or one it imports, has changed.
 
 ## A built-in plugin
 
-It lives in the source of Cinder, in `runtime/plugins/<name>/`. The main file is `index.ts`, or `index.tsx` if it uses JSX. The build puts it into Cinder.
+It lives in Cinder’s source, in `runtime/plugins/<name>/`. The main file is `index.ts`, or `index.tsx` if it uses JSX. The build puts it into Cinder.
 
-From the folder of the source:
+In the source folder:
 
 ```
 npm ci --prefix runtime/tools
@@ -124,15 +124,15 @@ node runtime/tools/new-plugin.mjs MyPlugin --author Alice
 node runtime/test/myPlugin_test.mjs
 ```
 
-The second line makes the plugin and a test for it. The chapter about [your first plugin](https://cinder.inimi.dev/dev-first-plugin) goes through both.
+The second line creates the plugin and a test for it. The chapter on [your first plugin](https://cinder.inimi.dev/dev-first-plugin) explains both.
 
 ### Libraries from npm
 
-A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`. A user plugin can’t: it would have to bring the library along as its own `.js` file.
+A built-in plugin can import a library from npm, and the build puts it inside. Add it with `npm install` in `runtime/tools`. A user plugin can’t do that, so it has to include the library as its own `.js` file.
 
 ## Reload while Discord runs
 
-A user plugin needs a restart of Discord after a change. A built-in one can be swapped while Discord runs. Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
+After you change a user plugin, you need to restart Discord. A built-in one can be swapped while Discord runs. Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
 
 Example:
 
@@ -140,11 +140,11 @@ Example:
 node runtime/tools/build_plugins.mjs --only myPlugin
 ```
 
-A new plugin, changed settings and changed C++ still need a restart. With `CINDER_JS_DIR` set, Cinder doesn’t ask about user plugins, so you can change one and just restart.
+You still need to restart for a new plugin, changed settings or changed C++. With `CINDER_JS_DIR` set, Cinder doesn’t ask about user plugins, so you can change one and just restart.
 
 ### What happens on a reload
 
-Cinder stops the old plugin, loads the new file and starts it. If the new one doesn’t load, the old one stays. Do your setup in `start()` and undo it in `stop()`, because code outside of them runs again on every reload.
+Cinder stops the old plugin, loads the new file and starts it. If the new one doesn’t load, the old one stays. Do your setup in `start()` and undo it in `stop()`, because code outside them runs again on every reload.
 
 All details:
 
@@ -170,22 +170,22 @@ Code a plugin runs at import time (outside `start()`) runs again on every reload
 
 ## The log
 
-Everything a plugin prints with `console.log`, and every error, goes to `cindercore.log`. On Windows it is in `%LOCALAPPDATA%\Cinder`. Your own lines look best with [Logger](https://cinder.inimi.dev/docs-imports#utils-logger-logger).
+Everything a plugin prints with `console.log`, and every error, goes to `cindercore.log`. On Windows, it’s in `%LOCALAPPDATA%\Cinder`. Your own lines look best with [Logger](https://cinder.inimi.dev/docs-imports#utils-logger-logger).
 
-- An error has its kind, a status number and the line of the code. The text of the error isn’t in it, because it could contain something private.
+- An error shows its kind, a status number and the line of code. The error text isn’t included, because it could contain something private.
 - A user plugin is called `user plugin 3 of 5` there, never by its name. The number counts the files in the folder by name.
 
-People share this file when they ask for help. Never log what somebody wrote or received, names or IDs.
+People share this file when they ask for help. Never log names, IDs or anything someone wrote or received.
 
 ### My plugin doesn’t show up
 
-- It isn’t in the list: Cinder hasn’t been allowed to run it yet, or it has an error that keeps it from loading. The log has the line.
-- The log says that it imports a module Cinder doesn’t have: the import doesn’t exist here. See [all imports](https://cinder.inimi.dev/docs-imports).
-- It is in the list but can’t be switched on: something it needs is missing in this version of Discord. Its settings say what.
+- If it isn’t in the list, Cinder hasn’t been allowed to run it yet, or it has an error that keeps it from loading. The log tells you the line.
+- If the log says that it imports a module Cinder doesn’t have, that import doesn’t exist here. See [all imports](https://cinder.inimi.dev/docs-imports).
+- If it’s in the list but can’t be turned on, something it needs is missing in this version of Discord. Its settings page tells you what.
 
 ### Where your data is
 
-- `settings.json` has the settings of all plugins, under `plugins.<Name>`.
+- `settings.json` has the settings for all plugins, under `plugins.<Name>`.
 - `datastore.json` has what plugins save with [DataStore](https://cinder.inimi.dev/docs-data#api-datastore).
 - `user-plugins.json` has your answers about user plugins.
 
@@ -197,7 +197,7 @@ From https://cinder.inimi.dev/docs-fields
 
 # Plugin fields
 
-Everything you can write into `definePlugin({ … })`. Only `name`, `description` and `authors` belong into every plugin.
+Everything you can put in `definePlugin({ … })`. Every plugin needs `name`, `description` and `authors`. The rest is optional.
 
 The smallest plugin:
 
@@ -213,13 +213,13 @@ export default definePlugin({
 });
 ```
 
-A field that isn’t on this page does nothing. The [Vencord page](https://cinder.inimi.dev/docs-vencord) lists the ones of Vencord that Cinder leaves alone.
+A field that isn’t on this page does nothing. The [Vencord page](https://cinder.inimi.dev/docs-vencord) lists Vencord’s fields that Cinder ignores.
 
 ## About the plugin
 
 ### `name`
 
-The name in the list of plugins. Settings are saved under it, so a new name loses them, except with [migratePluginSettings](https://cinder.inimi.dev/docs-settings#api-settings-migratepluginsettings).
+The name in the list of plugins. Settings are saved under it, so if you change the name, they’re lost unless you use [migratePluginSettings](https://cinder.inimi.dev/docs-settings#api-settings-migratepluginsettings).
 
 All details:
 
@@ -243,7 +243,7 @@ All details:
 
 ### Your Discord ID - from the next version
 
-An author can also have an `id`. Then your name in Cinder leads to your Discord profile. Everybody can see that ID, so only write your own.
+An author can also have an `id`, which links their name in Cinder to their Discord profile. Everyone can see that ID, so only add your own.
 
 Example:
 
@@ -251,7 +251,7 @@ Example:
 authors: [{ name: "Alice", id: 100000000000000001n }]
 ```
 
-The `n` at the end is needed. Without it, JavaScript changes the last digits of the number.
+You need the `n` at the end. Without it, JavaScript changes the last digits of the number.
 
 All details:
 
@@ -271,7 +271,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 
 ### `privacy` - from the next version
 
-What somebody should know about their privacy before they turn the plugin on. At most 5 notes, each up to 140 characters. An empty list says that there is nothing to know.
+What people should know about their privacy before they turn the plugin on. You can add up to 5 notes of up to 140 characters each. An empty list means there’s nothing to know.
 
 Example:
 
@@ -331,7 +331,7 @@ All details:
 
 ### `settings`
 
-What [definePluginSettings](https://cinder.inimi.dev/docs-settings#api-settings-definepluginsettings) gives you. The settings page of the plugin is made from it.
+What [definePluginSettings](https://cinder.inimi.dev/docs-settings#api-settings-definepluginsettings) gives you. Cinder uses it to create the plugin’s settings page.
 
 All details:
 
@@ -339,11 +339,11 @@ All details:
 
 ### `options`
 
-A short way to write settings: the same object, without `definePluginSettings` around it. Vencord’s older plugins have it. Use `settings` in a new plugin.
+A shorter way to write settings, using the same object without `definePluginSettings` around it. Vencord’s older plugins use it. Use `settings` in a new plugin.
 
 ### `enabledByDefault`
 
-Turns the plugin on when nobody has chosen yet. No plugin that comes with Cinder may use it, and it does nothing in a user plugin.
+Turns the plugin on if the user hasn’t chosen yet. No plugin that comes with Cinder may use it, and it does nothing in a user plugin.
 
 All details:
 
@@ -351,7 +351,7 @@ All details:
 
 ### `required`
 
-The plugin is always on and can’t be switched off. It’s for parts of Cinder itself and does nothing in a user plugin.
+Keeps the plugin on, so it can’t be turned off. It’s for parts of Cinder itself and does nothing in a user plugin.
 
 All details:
 
@@ -373,7 +373,7 @@ All details:
 start()
 ```
 
-Runs when the plugin is switched on, and at every start of Discord while it is on. Do your setup here. It may be `async`.
+Runs when the plugin is turned on, and each time Discord starts while it’s on. Do your setup here. It may be `async`.
 
 All details:
 
@@ -385,7 +385,7 @@ All details:
 stop()
 ```
 
-Runs when the plugin is switched off. Undo here what `start()` did. Fields such as `flux` and `commands` are taken away by themselves, and so are the plugin’s timers.
+Runs when the plugin is turned off. Undo what `start()` did here. Fields such as `flux` and `commands` are removed automatically, and so are the plugin’s timers.
 
 Example:
 
@@ -411,7 +411,7 @@ All details:
 
 ### `requires`
 
-A list of things that this plugin can’t do without, for example `["clipboard"]`. If one is missing, the plugin can’t be switched on and its page says why. Cinder finds out about the fields on this page by itself.
+A list of things this plugin can’t work without, for example `["clipboard"]`. If one is missing, the plugin can’t be turned on and its page says why. You don’t need to list the fields on this page, because Cinder detects them automatically.
 
 All 69 words:
 
@@ -487,7 +487,7 @@ All 69 words:
 
 ### `protects`
 
-For a plugin that keeps something private, for example `["file names"]`. Its hooks run first, and a message is held back when one of them fails. Its words can be `file names`, `message text`, `typing`, `tracking` and `activities`.
+For a plugin that keeps something private, for example `["file names"]`. Its hooks run first, and a message is held back if one of them fails. The possible words are `file names`, `message text`, `typing`, `tracking` and `activities`.
 
 ## Events and requests
 
@@ -495,7 +495,7 @@ For a plugin that keeps something private, for example `["file names"]`. Its hoo
 
 ### `flux`
 
-Runs a function when something happens in Discord. It gets the event in the form Discord’s web client uses. It only watches: it can’t change what Discord shows.
+Runs a function when something happens in Discord. It gets the event in the form Discord’s web client uses. It only watches, so it can’t change what Discord shows.
 
 Example:
 
@@ -533,7 +533,7 @@ All details:
 
 ### `gatewaySend`
 
-The same for what Discord sends to its server, for example your status. Return a changed object to send that instead. You can’t drop one.
+The same for what Discord sends to its server, for example your status. Return a changed object to send that instead. You can’t drop an event here.
 
 All details:
 
@@ -563,7 +563,7 @@ Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
 
 ### `httpResponse`
 
-Changes an answer before Discord reads it. It works like `httpRequest`, and the second argument also has the `status`. Discord waits for it, so don’t load anything here.
+Changes a response before Discord reads it. It works like `httpRequest`, and the second argument also has the `status`. Discord waits for it, so don’t load anything here.
 
 All details:
 
@@ -573,7 +573,7 @@ Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
 
 ### `httpBlock`
 
-Return `true` to stop a request before it’s sent. Discord never gets an answer then, so only block what nothing waits for, such as typing.
+Return `true` to stop a request before it’s sent. Discord won’t get an answer, so only block requests that nothing waits for, such as typing.
 
 All details:
 
@@ -595,7 +595,7 @@ A raised `limit` (NoBlockedMessages asks for older messages at twice the size) i
 
 ### `httpGuards`
 
-For a plugin with `protects`: says if a request has anything in it to protect. Return `false` and the request isn’t held back when your handler fails.
+For a plugin with `protects`. It says whether a request contains anything to protect. If you return `false`, the request isn’t held back when your handler fails.
 
 All details:
 
@@ -603,7 +603,7 @@ All details:
 
 ### `httpRefusable`
 
-For a plugin with `protects`: a list of routes that may be refused when your handler fails. Only for requests that nobody waits for.
+For a plugin with `protects`. It’s a list of routes that may be refused when your handler fails. Only use it for requests that nobody waits for.
 
 All details:
 
@@ -689,7 +689,7 @@ Every listener still has its say at Enter, so a cancel there counts whatever the
 refuseSend(channelId, text)
 ```
 
-Return `true` and the message stays in the box when you press Enter. Unlike `onBeforeMessageSend`, it can’t change the text. The function can ask the user something first and send the message later.
+Return `true` to keep the message in the box when you press Enter. Unlike `onBeforeMessageSend`, it can’t change the text. The function can ask the user something first and send the message later.
 
 ### `commands`
 
@@ -723,7 +723,7 @@ The bot’s command is still there with the arrow keys, Tab or a click. On a bui
 onMessageClick(msg, channel, event)
 ```
 
-Runs for a double-click on a message, and for a click while Backspace is held. `event.detail` is the number of clicks. `event.preventDefault()` keeps Discord from handling the click.
+Runs when you double-click a message, or click one while holding Backspace. `event.detail` is the number of clicks. `event.preventDefault()` keeps Discord from handling the click.
 
 All details:
 
@@ -737,7 +737,7 @@ Inside it, `MessageActions.startEditMessage(...)` and a `FluxDispatcher.dispatch
 messageAuthorName(message, name)
 ```
 
-Shows another name above a message. Return the text, up to 200 characters, or nothing to keep the name. Discord asks while it draws, so only look the answer up.
+Shows a different name above a message. Return the text, up to 200 characters, or nothing to keep the name. Discord asks while it draws, so only look up the answer and don’t load anything.
 
 All details:
 
@@ -783,7 +783,7 @@ An element under a message, for example a translation. See [@api/MessageAccessor
 stickerToDraft(channelId)
 ```
 
-Return `true` to put a chosen sticker into the message box instead of sending it at once. Cinder waits 100 ms for the answer.
+Return `true` to put a chosen sticker in the message box instead of sending it right away. Cinder waits 100 ms for the answer.
 
 All details:
 
@@ -795,7 +795,7 @@ JS has a 100 ms budget for the answer; without one the sticker is sent, so don�
 
 ### `contextMenus`
 
-Adds something to a right-click menu, or takes something out of it. The key is the [name of the menu](https://cinder.inimi.dev/docs-interface#menus).
+Adds something to a right-click menu, or removes something from it. The key is the [name of the menu](https://cinder.inimi.dev/docs-interface#menus).
 
 Example:
 
@@ -820,7 +820,7 @@ All details:
 
 ### `hidesMenuItems`
 
-The IDs of the menu items that you take out, for example `["edit", "reply"]`. The page of the plugin can then say what it hides. On a phone, nothing else can be hidden.
+The IDs of the menu items you remove, for example `["edit", "reply"]`. That way, the plugin’s page can say what it hides. On a phone, only the items listed here can be hidden.
 
 ### `chatBarButton`
 
@@ -832,7 +832,7 @@ A button next to the message box. It has an `icon` and a `render` function. See 
 renderMemberListDecorator(props)
 ```
 
-Text or an icon after a name in the list of members and in private chats. See [@api/MemberListDecorators](https://cinder.inimi.dev/docs-interface#api-memberlistdecorators).
+Text or an icon after a name in the member list and in private chats. See [@api/MemberListDecorators](https://cinder.inimi.dev/docs-interface#api-memberlistdecorators).
 
 ### `channelListName` - Windows only
 
@@ -840,7 +840,7 @@ Text or an icon after a name in the list of members and in private chats. See [@
 channelListName(channel, name)
 ```
 
-Shows another name for a channel in the list of channels. Return a string or elements. Call [redrawChannelNames](https://cinder.inimi.dev/docs-imports#utils-misc-redrawchannelnames) when your answer changes.
+Shows a different name for a channel in the channel list. Return a string or elements. Call [redrawChannelNames](https://cinder.inimi.dev/docs-imports#utils-misc-redrawchannelnames) when the name you return changes.
 
 All details:
 
@@ -854,7 +854,7 @@ Asked when Phoenix draws the row (answers are cached for a quarter second); call
 onChannelClick(channel, event)
 ```
 
-Runs when somebody clicks a channel in the list, before Discord opens it. `event.preventDefault()` makes the click do nothing. `event.detail` is the number of clicks, or 0 for the keyboard.
+Runs when someone clicks a channel in the list, before Discord opens it. `event.preventDefault()` makes the click do nothing. `event.detail` is the number of clicks, or 0 for the keyboard.
 
 All details:
 
@@ -870,7 +870,7 @@ JS has a 100 ms budget for the answer; without one the click goes ahead.
 userColor(kind, { guildId, userId, name })
 ```
 
-The colour of a name. Return `"#rrggbb"`, or nothing to keep Discord’s colour. `kind` says where the name is: `author` (Windows only), `voice`, `mention`, `roleHeader` or `typing`.
+The colour of a name. Return `"#rrggbb"`, or nothing to keep Discord’s colour. `kind` tells you where the name is: `author` (Windows only), `voice`, `mention`, `roleHeader` or `typing`.
 
 All details:
 
@@ -888,7 +888,7 @@ Add `roleHeaderNames()`, the list of names you would colour (`[]` for none), and
 roleHeaderNames()
 ```
 
-Goes with `userColor`. Returns the names of the roles you would colour in the list of members, so that Cinder only asks about those.
+Used together with `userColor`. It returns the names of the roles you want to colour in the member list, so Cinder only asks about those.
 
 ### `typingSeveralText`
 
@@ -904,7 +904,7 @@ Your own text instead of "Several people are typing", up to 300 characters.
 typingSeveralNames(text)
 ```
 
-Goes with `typingSeveralText`. Returns the two names in your text with their colours, as `[{ name, color }, { name, color }]`.
+Used together with `typingSeveralText`. It returns the two names in your text with their colours, as `[{ name, color }, { name, color }]`.
 
 ### `typingDecorate`
 
@@ -918,7 +918,7 @@ Gets the text of the typing line and returns it with something added. It’s mad
 
 ### `keybinds` - Windows only
 
-The key combinations that the plugin wants. Discord doesn’t see them while the plugin is on. Each has a `key`, and `ctrl`, `shift`, `alt`, `meta` or `primary` if you need them.
+The key combinations the plugin uses. Discord doesn’t see them while the plugin is on. Each has a `key`, and `ctrl`, `shift`, `alt`, `meta` or `primary` if you need them.
 
 Example:
 
@@ -951,7 +951,7 @@ Runs when one of the `keybinds` is pressed. `event` has `key`, `code`, `ctrlKey`
 
 ### `keybindsNeedMessageClicks`
 
-Set it to `true` when your keys only start a reply or an edit. Where Cinder can’t do that, it leaves the keys to Discord.
+Set this to `true` if your keys only start a reply or an edit. If Cinder can’t do that on a system, it leaves the keys to Discord.
 
 ### `onOpenLink`
 
@@ -959,7 +959,7 @@ Set it to `true` when your keys only start a reply or an edit. Where Cinder can�
 onOpenLink(url)
 ```
 
-Runs before Discord opens a link. Return another address to open that one, `false` to open nothing, or nothing to go on as usual.
+Runs before Discord opens a link. Return a different address to open that one instead, `false` to open nothing, or nothing to continue as usual.
 
 All details:
 
@@ -971,7 +971,7 @@ All details:
 
 ### `choices`
 
-A few decisions of Discord that a plugin can change, from a fixed list in Cinder. A new one has to be added to Cinder first, so a user plugin can’t bring its own.
+A few of Discord’s decisions that a plugin can change, from a fixed list in Cinder. A new one has to be added to Cinder first, so a user plugin can’t add its own.
 
 ---
 
@@ -979,7 +979,7 @@ From https://cinder.inimi.dev/docs-settings
 
 # Settings
 
-A plugin says which settings it has, and Cinder makes the page for them. The values are saved by themselves.
+A plugin lists its settings, and Cinder creates the page for them. The values are saved automatically.
 
 Example:
 
@@ -1002,7 +1002,7 @@ export default definePlugin({
 });
 ```
 
-Read a value with `settings.store.loud` each time you need it. Then a change counts at once, without a restart.
+Read a value with `settings.store.loud` each time you need it. That way, a change takes effect right away, without a restart.
 
 ## Types of settings
 
@@ -1014,7 +1014,7 @@ A switch. The value is `true` or `false`.
 
 ### `STRING`
 
-A text field. With `multiline: true` it has several lines.
+A text field. With `multiline: true`, it has several lines.
 
 ### `NUMBER`
 
@@ -1039,15 +1039,15 @@ size: {
 
 ### `SLIDER`
 
-A number between fixed steps. Give it `markers`, a list of the steps. [makeRange](https://cinder.inimi.dev/docs-imports#utils-types-makerange) makes one for you.
+A slider with fixed steps. Give it `markers`, a list of the steps. [makeRange](https://cinder.inimi.dev/docs-imports#utils-types-makerange) makes one for you.
 
 ### `COMPONENT`
 
-Your own element on the settings page. Give it a `component`, which gets `setValue`, `setError` and `option`. It’s drawn after the other settings.
+Your own element on the settings page. Give it a `component`, which receives `setValue`, `setError` and `option`. It’s drawn after the other settings.
 
 ### `CUSTOM`
 
-Any value that has no field on the page, such as a list. Changes inside it are saved too, for example `settings.store.words.push("hi")`. Cinder doesn’t check the value, so check it yourself.
+Any value that doesn’t have a field on the page, such as a list. Changes inside it are saved too, for example `settings.store.words.push("hi")`. Cinder doesn’t check the value, so check it yourself.
 
 ### `BIGINT`
 
@@ -1057,34 +1057,34 @@ A very large whole number. Cinder’s settings page has no editor for it. For an
 
 - `type`: one of the types above.
 - `description`: the text next to the setting.
-- `default`: the value until somebody changes it. A `SELECT` marks one of its options instead.
+- `default`: the value until someone changes it. A `SELECT` marks one of its options instead.
 - `options`: the choices of a `SELECT`.
-- `markers`: the steps of a `SLIDER`. Without a `default`, the first one counts.
+- `markers`: the steps of a `SLIDER`. Without a `default`, the first one is used.
 - `multiline`: gives a `STRING` several lines.
-- `hidden`: `true` leaves the setting off the page. A function decides each time something changes.
+- `hidden`: `true` leaves the setting off the page. If it’s a function, it decides again each time something changes.
 - `disabled()`: a function that returns `true` while the setting can’t be used.
-- `isValid(value)` - from the next version: says if a value is allowed. Cinder only asks it when somebody brings settings over from Vencord, not while they type.
-- `onChange(value)`: runs after every change, also while the plugin is off.
-- `component`: the element of a `COMPONENT`.
-- `ifUnreadable`: the value to use when the saved one can’t be read. Use it when the default would show or send more than somebody wanted.
-- `unavailable`: why a setting of a Vencord plugin doesn’t work on Cinder yet. The page shows the setting greyed out, with this text.
+- `isValid(value)` - from the next version: says whether a value is allowed. Cinder only checks this when someone imports settings from Vencord, not while they type.
+- `onChange(value)`: runs after every change, even while the plugin is off.
+- `component`: the element for a `COMPONENT`.
+- `ifUnreadable`: the value to use when the saved one can’t be read. Use it if the default would show or send more than someone wanted.
+- `unavailable`: explains why a Vencord plugin’s setting doesn’t work on Cinder yet. The page shows the setting greyed out, with this text.
 
 ## `@api/Settings`
 
 ### `definePluginSettings`
 
-Makes the settings of a plugin from their descriptions. Put the result into the field `settings`. The second argument can hold `hidden` and `disabled` functions, as in Vencord.
+Creates a plugin’s settings from their descriptions. Put the result in the `settings` field. The second argument can hold `hidden` and `disabled` functions, as in Vencord.
 
-What you get back has these parts:
+You get an object with these parts:
 
-- **store** has the values, for reading and changing: `settings.store.loud = true`.
+- **store** has the values, which you can read and change: `settings.store.loud = true`.
 - **plain** is a copy of all values.
 - **use()** gives you the `store` inside a component.
-- **withPrivateSettings()** is for values that aren’t on the page. In TypeScript you give it their types.
+- **withPrivateSettings()** is for values that aren’t on the page. In TypeScript, you give it their types.
 
 ### `Settings`
 
-The settings of all plugins: `Settings.plugins.<Name>.<setting>`. It also has a few of Cinder’s own, such as `Settings.notifications`.
+The settings for all plugins: `Settings.plugins.<Name>.<setting>`. It also has a few of Cinder’s own settings, such as `Settings.notifications`.
 
 What it has (1):
 
@@ -1104,7 +1104,7 @@ Gives you `Settings` inside a component.
 migratePluginSettings(name, ...oldNames)
 ```
 
-For a plugin that got a new name. Takes over the settings from its old name, if the new one has none yet. Call it before `definePlugin`.
+For a plugin with a new name. It copies the settings from the old name if the new one doesn’t have any yet. Call it before `definePlugin`.
 
 Example:
 
@@ -1120,7 +1120,7 @@ migratePluginSettings("NewName", "OldName");
 migratePluginSetting(pluginName, oldSetting, newSetting)
 ```
 
-The same for one setting that got a new name.
+The same for a single setting with a new name.
 
 ### `savedValue`
 
@@ -1128,7 +1128,7 @@ The same for one setting that got a new name.
 savedValue(pluginName, setting)
 ```
 
-What is saved for a setting, without checking if it fits. It’s for moving a value over when the setting used to be of another kind.
+The saved value of a setting, without checking whether it fits. Use it to move a value over if the setting used to be a different type.
 
 ### `setUiElement`
 
@@ -1136,7 +1136,7 @@ What is saved for a setting, without checking if it fits. It’s for moving a va
 setUiElement(kind, id, enabled)
 ```
 
-Shows or hides a button of a plugin, for example in the chat bar. Cinder’s settings page uses it.
+Shows or hides a plugin’s button, for example in the chat bar. Cinder’s settings page uses it.
 
 All details:
 
@@ -1145,8 +1145,8 @@ All details:
 ## Good to know
 
 - Settings are saved in `settings.json`, under `plugins.<Name>`.
-- A value that doesn’t fit its type counts as the default. The file keeps what it has.
-- A new setting needs a restart of Discord, or a [reload](https://cinder.inimi.dev/docs-files#reload-while-discord-runs) and a restart for a built-in plugin.
+- If a value doesn’t fit its type, the default is used instead. The file isn’t changed.
+- After you add a setting, restart Discord. For a built-in plugin, [reload](https://cinder.inimi.dev/docs-files#reload-while-discord-runs) it, then restart.
 
 ---
 
@@ -1154,11 +1154,11 @@ From https://cinder.inimi.dev/docs-messages
 
 # Messages and commands
 
-Change what is sent, send something yourself, add slash commands, and show something next to a message.
+Change messages before they’re sent, send your own, add slash commands and show something next to a message.
 
 ## Change or stop a message
 
-Use the field [onBeforeMessageSend](https://cinder.inimi.dev/docs-fields#onbeforemessagesend) if your plugin always does it. The functions of [@api/MessageEvents](https://cinder.inimi.dev/docs-messages#api-messageevents) do the same, but can be added and removed while the plugin runs.
+Use the field [onBeforeMessageSend](https://cinder.inimi.dev/docs-fields#onbeforemessagesend) if your plugin should always do this. The functions in [@api/MessageEvents](https://cinder.inimi.dev/docs-messages#api-messageevents) do the same, but you can add and remove them while the plugin runs.
 
 Example:
 
@@ -1171,13 +1171,13 @@ onBeforeMessageSend(channelId, msg, options) {
 
 - **msg** has the `content`, which is the text.
 - **options** has `allowedMentions`, `flags`, `messageReference` for a reply and `stickerIds`.
-- Return `{ cancel: true }` to keep the message from being sent. On Windows the text stays in the box, with a note.
+- Return `{ cancel: true }` to keep the message from being sent. On Windows, the text stays in the box, with a note.
 
 ### Things to know about sending
 
-- An `async` function has 5 seconds. After that, the message goes out without its changes.
-- On Windows your function runs when you press Enter. Files, stickers and the reply aren’t known then, so it can be asked a second time.
-- Because of that, don’t count or pay for something in it without checking.
+- An `async` function has 5 seconds. After that, the message is sent without its changes.
+- On Windows, your function runs when you press Enter. It doesn’t know about files, stickers or the reply at that point, so it may run a second time.
+- Because of that, don’t count or pay for anything in it without checking first.
 
 ## Send something
 
@@ -1189,9 +1189,9 @@ import { sendMessage } from "@utils/discord";
 await sendMessage(channelId, { content: "Hello!" });
 ```
 
-This sends as you, and everybody in the channel sees it. For something only you see, use [sendBotMessage](https://cinder.inimi.dev/docs-messages#api-commands-sendbotmessage). Files go through [@api/Upload](https://cinder.inimi.dev/docs-data#api-upload).
+This sends a message as you, and everyone in the channel can see it. For something only you can see, use [sendBotMessage](https://cinder.inimi.dev/docs-messages#api-commands-sendbotmessage). Files go through [@api/Upload](https://cinder.inimi.dev/docs-data#api-upload).
 
-Only send something when the user just asked for it. Messages that send themselves can cost somebody their account.
+Only send something if the user just asked for it. Messages that send themselves can cost someone their account.
 
 ## Commands
 
@@ -1230,12 +1230,12 @@ You type `/roll sides:20` and press Enter. Discord’s own list of commands can�
 
 - A command with a single text option takes the rest of the line: `/shout good morning`.
 - Otherwise it is `name:value`, with quotes around a value with spaces: `/remind text:"buy milk" minutes:10`.
-- A user is written as a mention or an ID, and a yes or no as `true` or `false`.
-- An option for a file is just its name: `/petpet image`. Cinder then asks for the file.
+- Write a user as a mention or an ID, and yes or no as `true` or `false`.
+- For a file option, only type its name: `/petpet image`. Cinder will then ask for the file.
 
 ### Answering
 
-A command sends nothing by itself. Return `{ content }` with `inputType: ApplicationCommandInputType.BUILT_IN_TEXT` to send a message, as `/shrug` does. For anything else, call `sendBotMessage` or `sendMessage`.
+A command doesn’t send anything on its own. Return `{ content }` with `inputType: ApplicationCommandInputType.BUILT_IN_TEXT` to send a message, like `/shrug` does. For anything else, call `sendBotMessage` or `sendMessage`.
 
 ## `@api/Commands`
 
@@ -1245,7 +1245,7 @@ A command sends nothing by itself. Return `{ content }` with `inputType: Applica
 registerCommand(command, plugin)
 ```
 
-Adds a command while the plugin runs. The field `commands` does this for you, so you only need it for commands that come and go.
+Adds a command while the plugin runs. The `commands` field does this for you, so you only need this for commands that aren’t always there.
 
 ### `unregisterCommand`
 
@@ -1253,7 +1253,7 @@ Adds a command while the plugin runs. The field `commands` does this for you, so
 unregisterCommand(name)
 ```
 
-Takes a command away again, by its name.
+Removes a command by its name.
 
 ### `sendBotMessage`
 
@@ -1261,7 +1261,7 @@ Takes a command away again, by its name.
 sendBotMessage(channelId, message)
 ```
 
-Shows a message in a channel that only you see. It’s from "Cinder", unless you give it another `author`.
+Shows a message in a channel that only you can see. It’s from "Cinder", unless you give it a different `author`.
 
 Example:
 
@@ -1277,13 +1277,13 @@ sendBotMessage(channelId, { content: "Only you can see this." });
 findOption(args, name, fallbackValue)
 ```
 
-The value of an option in `args`. The last argument is what you get when the option is missing.
+The value of an option in `args`. The last argument is what you get if the option is missing.
 
 ### More of `@api/Commands`
 
-- `parseArgs`: reads the options out of the typed text. Cinder calls it for you.
+- `parseArgs`: reads the options from the typed text. Cinder calls it for you.
 - `generateId`: makes an ID for a message that only exists on your computer.
-- `RequiredMessageOption`: a ready option called `message` that has to be filled in.
+- `RequiredMessageOption`: a ready-made option called `message` that has to be filled in.
 
 What it has (1):
 
@@ -1300,7 +1300,7 @@ What it has (6):
   - `required`
 - `ApplicationCommandInputType`: how a command answers, for example `BUILT_IN_TEXT`.
 - `ApplicationCommandOptionType`: the kinds of options, for example `STRING`, `USER` or `ATTACHMENT`.
-- `ApplicationCommandType`: the kinds of commands. Cinder only runs the typed ones.
+- `ApplicationCommandType`: the kinds of commands. Cinder only runs typed ones.
 
 All details:
 
@@ -1314,7 +1314,7 @@ All details:
 addMessagePreSendListener(listener)
 ```
 
-Runs `listener(channelId, msg, options, props)` before you send a message. It is the same as the field `onBeforeMessageSend`. `listener` comes back, so you can keep it for removing.
+Runs `listener(channelId, msg, options, props)` before you send a message. It’s the same as the `onBeforeMessageSend` field. It returns `listener`, so you can remove it later.
 
 Example:
 
@@ -1365,7 +1365,7 @@ An accessory is an element under a message. Cinder draws them for the newest 80 
 addMessageAccessory(id, render, position, options)
 ```
 
-`render({ message, channel })` gives the element, or nothing. `id` is a name of your own. `options.top` puts it above the text instead of under it.
+`render({ message, channel })` returns the element, or nothing. `id` is a name you choose. `options.top` puts it above the text instead of below it.
 
 Example:
 
@@ -1384,7 +1384,7 @@ addMessageAccessory("letters", ({ message }) =>
 removeMessageAccessory(id)
 ```
 
-Takes the accessory away again. Do this in `stop()`.
+Removes the accessory. Do this in `stop()`.
 
 ### More of `@api/MessageAccessories`
 
@@ -1405,7 +1405,7 @@ A decoration is text or an icon after the time in the first line of a message.
 addMessageDecoration(id, render)
 ```
 
-`render({ message, channel, author })` returns a string or an element. Cinder shows its text and its icons, but no other styling. An answer counts for 3 seconds.
+`render({ message, channel, author })` returns a string or an element. Cinder shows its text and icons, but no other styling. The result is reused for 3 seconds.
 
 Example:
 
@@ -1423,7 +1423,7 @@ addMessageDecoration("long", ({ message }) =>
 removeMessageDecoration(id)
 ```
 
-Takes the decoration away again.
+Removes the decoration.
 
 ### More of `@api/MessageDecorations`
 
@@ -1441,14 +1441,14 @@ All details:
 updateMessage(channelId, messageId, fields)
 ```
 
-Changes how a message looks on your screen. Nobody else sees it, and it only works for a message that Cinder has seen.
+Changes how a message looks on your screen. Nobody else sees it, and it only works for messages Cinder has seen.
 
 Example:
 
 ```
 import { updateMessage } from "@api/MessageUpdater";
 
-updateMessage(channelId, messageId, { content: "Another text" });
+updateMessage(channelId, messageId, { content: "Different text" });
 ```
 
 ---
@@ -1457,11 +1457,11 @@ From https://cinder.inimi.dev/docs-interface
 
 # Things on screen
 
-Discord’s native app has no web page inside. You still write elements as in React, and Cinder draws them.
+Discord’s native app has no web page inside. You still write elements like you would in React, and Cinder draws them.
 
 ## Elements
 
-A plugin’s element is written with JSX, or with `React.createElement` in plain JavaScript. Both of these give the same button:
+You can write a plugin’s elements with JSX, or with `React.createElement` in plain JavaScript. Both of these examples make the same button:
 
 With JSX, in a .tsx file:
 
@@ -1481,28 +1481,28 @@ const button = Button({ onClick: () => console.log("Clicked"), children: "Press 
 
 ### Which tags work
 
-- `div`, `span`, `p`, `a`, `strong`, `b` and other boxes and texts.
-- `img`, with a `width` and a `height`. The picture has to be public on the web, as PNG, JPEG, GIF or BMP.
+- `div`, `span`, `p`, `a`, `strong`, `b` and other tags for boxes and text.
+- `img`, with a `width` and a `height`. The picture has to be publicly available on the web as a PNG, JPEG, GIF or BMP.
 - `svg` as a small icon in one colour.
 - `input` for text and `textarea`, with `value`, `placeholder` and `onChange`.
 
 ### Which styles work
 
-Write them into `style`. There are no CSS classes, except [Margins](https://cinder.inimi.dev/docs-interface#components-margins-margins).
+Put them in `style`. There are no CSS classes, except [Margins](https://cinder.inimi.dev/docs-interface#components-margins-margins).
 
 - **Layout:** `display: "flex"`, `flexDirection`, `justifyContent`, `alignItems`, `gap`, `padding`, `margin`.
-- **Size and place:** `width`, `height`, `maxHeight`, `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `overflow`.
+- **Size and position:** `width`, `height`, `maxHeight`, `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `overflow`.
 - **Look:** `color`, `background`, `borderRadius`, `fontSize`, `fontWeight`, `textAlign`, `textTransform`.
 
-A colour is written as `#rrggbb` or `rgb()`, or as one of Discord’s variables such as `var(--text-muted)`.
+Write a colour as `#rrggbb` or `rgb()`, or use one of Discord’s variables such as `var(--text-muted)`.
 
 ### Clicks
 
-Every element can have `onClick`, `onContextMenu`, `onMouseEnter` and `onMouseLeave`. Focus, selected text and keys on an element don’t work yet. For keys, use [keybinds](https://cinder.inimi.dev/docs-fields#keybinds).
+Every element can have `onClick`, `onContextMenu`, `onMouseEnter` and `onMouseLeave`. Focus, text selection and key presses on an element don’t work yet. For keys, use [keybinds](https://cinder.inimi.dev/docs-fields#keybinds).
 
 ### More about elements
 
-Elements are drawn again after an event, a change of state and once a second. The plugin guide has every detail.
+Elements are redrawn after an event, after a state change and once a second. The plugin guide has every detail.
 
 All details:
 
@@ -1538,11 +1538,11 @@ function Counter() {
 }
 ```
 
-They only keep their state inside an element that Cinder draws, such as a window, a chat button or an accessory.
+They only keep their state inside an element Cinder draws, such as a window, a chat button or an accessory.
 
 ## Menus
 
-Use the field [contextMenus](https://cinder.inimi.dev/docs-fields#contextmenus) with one of the names below. The first argument is the list of items, the second says what was clicked.
+Use the field [contextMenus](https://cinder.inimi.dev/docs-fields#contextmenus) with one of the names below. The first argument is the list of items, and the second tells you what was clicked.
 
 Example:
 
@@ -1557,34 +1557,34 @@ contextMenus: {
 }
 ```
 
-`Menu` comes from `@webpack/common`. An `id` can have 23 characters, longer ones are cut. A menu inside a menu is shown as "Parent: Child".
+`Menu` comes from `@webpack/common`. An `id` can have up to 23 characters, and longer ones are cut off. A menu inside a menu is shown as "Parent: Child".
 
 ### Items
 
-- **Menu.MenuItem** has `id`, `label`, `action`, and if you like `icon`, `disabled` and `color="danger"`.
+- **Menu.MenuItem** has `id`, `label` and `action`. `icon`, `disabled` and `color="danger"` are optional.
 - **Menu.MenuGroup** and **Menu.MenuSeparator** keep items together.
 - **Menu.MenuCheckboxItem** and **Menu.MenuRadioItem** are shown as normal items in a menu you open yourself.
 - **Menu.MenuControlItem** with a **Menu.MenuSliderControl** becomes three items: the value, lower and higher.
 
-`icon` is the name of one of Discord’s icons, such as `"Copy"`, `"Eye"` or `"Trash"`. An own SVG can leave the place empty.
+`icon` is the name of one of Discord’s icons, such as `"Copy"`, `"Eye"` or `"Trash"`. If you use your own SVG, the icon may not appear.
 
 ### Taking an item out
 
-Remove it from `children` and also name it in [hidesMenuItems](https://cinder.inimi.dev/docs-fields#hidesmenuitems). Report, Copy ID and everything about safety or blocked users always stay.
+Remove it from `children` and list it in [hidesMenuItems](https://cinder.inimi.dev/docs-fields#hidesmenuitems). Report, Copy ID and everything about safety or blocked users always stay.
 
 ## Names of the menus
 
 - `message`: a message. You get `{ message, channel }`.
-- `message-actions` - does nothing here: Vencord’s name for the row of buttons on a message. Nothing opens it here.
-- `search-result`: a message in the search results. You get `{ message, channel }`. It needs the plugin FullSearchContext.
-- `user-context`: a user, in the list of members, on a picture or in private chats. You get `{ user, guildId }`.
+- `message-actions` - does nothing here: Vencord’s name for the row of buttons on a message. It’s never opened here.
+- `search-result`: a message in the search results. You get `{ message, channel }`. It needs the FullSearchContext plugin.
+- `user-context`: a user in the member list, on an avatar or in private chats. You get `{ user, guildId }`.
 - `user-profile-actions`: the "..." menu in a profile. You get `{ user, guildId }`.
-- `channel-context`: a channel of a server. You get `{ channel, guild }`.
+- `channel-context`: a channel in a server. You get `{ channel, guild }`.
 - `gdm-context`: a group chat. You get `{ channel }`.
 - `guild-context` - Windows only: the icon of a server. You get `{ guild }`. Icons of items aren’t shown there.
 - `dev-context`: a role in a profile. You get its `{ id }`.
 - `expression-picker`: an emoji in the emoji picker. The emoji is in `target.dataset`.
-- `thread-context` - does nothing here: Vencord’s name for the menu of a thread. Nothing opens it here.
+- `thread-context` - does nothing here: Vencord’s name for the menu of a thread. It’s never opened here.
 - `stream-context` - does nothing here: Vencord’s name for the menu of a stream. Discord’s native app has no such menu.
 
 ## `@api/ContextMenu`
@@ -1595,7 +1595,7 @@ Remove it from `children` and also name it in [hidesMenuItems](https://cinder.in
 addContextMenuPatch(name, patch)
 ```
 
-The same as the field `contextMenus`, for a menu that you only sometimes change. Call it in `start()`, otherwise it isn’t used.
+The same as the `contextMenus` field, for a menu you only change some of the time. Call it in `start()`, or it won’t be used.
 
 ### `removeContextMenuPatch`
 
@@ -1603,7 +1603,7 @@ The same as the field `contextMenus`, for a menu that you only sometimes change.
 removeContextMenuPatch(name, patch)
 ```
 
-Takes the change away again.
+Removes the change.
 
 ### `findGroupChildrenByChildId`
 
@@ -1611,7 +1611,7 @@ Takes the change away again.
 findGroupChildrenByChildId(id, children)
 ```
 
-Finds the group that has the item with this ID, so that you can put yours next to it. You get `null` when there is none.
+Finds the group that has the item with this ID, so you can put yours next to it. You get `null` if there isn’t one.
 
 Example:
 
@@ -1622,7 +1622,7 @@ group.push(<Menu.MenuItem id="my-item" label="My item" action={run} />);
 
 ### More of `@api/ContextMenu`
 
-- `hasServerMenus`: says if plugins can add to the menu of a server on this system.
+- `hasServerMenus`: tells you whether plugins can add to a server’s menu on this system.
 - `addGlobalContextMenuPatch` - does nothing here: in Vencord it changes every menu.
 - `removeGlobalContextMenuPatch` - does nothing here: its counterpart.
 
@@ -1632,7 +1632,7 @@ All details:
 
 ## `@api/ChatButtons`
 
-Buttons next to the message box, left of Discord’s own. The field `chatBarButton` does the same.
+Buttons next to the message box, to the left of Discord’s own. The `chatBarButton` field does the same.
 
 Example:
 
@@ -1653,7 +1653,7 @@ chatBarButton: {
 ChatBarButton({ children, tooltip, onClick, onContextMenu, onAuxClick, buttonProps })
 ```
 
-The button itself. `tooltip` is the text above it, `onClick` and `onContextMenu` run for the left and right mouse button, and `children` is the icon.
+The button itself. `tooltip` is the text above it, and `children` is the icon. `onClick` runs on a left-click and `onContextMenu` on a right-click.
 
 ### `addChatBarButton`
 
@@ -1669,7 +1669,7 @@ Adds a button while the plugin runs.
 removeChatBarButton(id)
 ```
 
-Takes it away again.
+Removes it.
 
 ### More of `@api/ChatButtons`
 
@@ -1684,7 +1684,7 @@ A button can be hidden with `Settings.uiElements.chatBarButtons[id].enabled = fa
 
 ## `@utils/modal`
 
-A modal is a window inside Discord. It closes with its own buttons or a click next to it.
+A modal is a window inside Discord. It closes with its own buttons or when you click outside it.
 
 Example:
 
@@ -1712,7 +1712,7 @@ openModal(props => (
 openModal(render, options)
 ```
 
-Opens a window and returns its key. `render(props)` gives the content, and `props.onClose` closes it. `options` can have a `modalKey` of your own and `onCloseCallback`.
+Opens a window and returns its key. `render(props)` returns the content, and `props.onClose` closes the window. `options` can include your own `modalKey` and an `onCloseCallback`.
 
 ### `openModalWhenReady` - Not on macOS
 
@@ -1720,7 +1720,7 @@ Opens a window and returns its key. `render(props)` gives the content, and `prop
 openModalWhenReady(render, options)
 ```
 
-The same for a window that opens by itself at the start. It waits until Discord has drawn something. `onSeen` runs when the user closed it, and `onUnavailable` when it couldn’t be shown.
+The same for a window that opens on its own at startup. It waits until Discord has drawn something. `onSeen` runs when the user closes it, and `onUnavailable` runs if it couldn’t be shown.
 
 ### `openModalLazy` - Not on macOS
 
@@ -1728,7 +1728,7 @@ The same for a window that opens by itself at the start. It waits until Discord 
 openModalLazy(factory, options)
 ```
 
-The same when the content still has to load. `factory` returns a promise of `render`.
+The same for when the content still has to load. `factory` returns a promise of `render`.
 
 ### `closeModal`
 
@@ -1740,12 +1740,12 @@ Closes the window with this key.
 
 ### More of `@utils/modal`
 
-- `closeAllModals`: closes every window that plugins opened.
-- `hasModalOpen(key)`: says if this window is open.
-- `isModalWaiting(key)`: says if it still waits in `openModalWhenReady`.
-- `ModalRoot`: the window itself. `size` says how wide it is.
+- `closeAllModals`: closes every window opened by plugins.
+- `hasModalOpen(key)`: tells you whether this window is open.
+- `isModalWaiting(key)`: tells you whether it’s still waiting in `openModalWhenReady`.
+- `ModalRoot`: the window itself. `size` sets its width.
 - `ModalHeader`: the row at the top.
-- `ModalContent`: the middle. It scrolls when it is higher than 520 pixels.
+- `ModalContent`: the middle. It scrolls when it’s taller than 520 pixels.
 - `ModalFooter`: the row at the bottom, with the buttons on the right.
 - `ModalCloseButton`: the ✕. Give it `onClick`.
 - `ModalSize`: `SMALL`, `MEDIUM`, `LARGE` and `DYNAMIC`, which is as wide as its content.
@@ -1756,7 +1756,7 @@ What it has (4):
   - `MEDIUM`
   - `LARGE`
   - `DYNAMIC`
-- `ModalTransitionState`: Vencord’s states of the animation. It’s always `ENTERED` here.
+- `ModalTransitionState`: Vencord’s animation states. It’s always `ENTERED` here.
 
 What it has (5):
 
@@ -1765,7 +1765,7 @@ What it has (5):
   - `EXITING`
   - `EXITED`
   - `HIDDEN`
-- `Modals`: all these parts in one object, as some Vencord plugins want them.
+- `Modals`: all these parts in one object, because some Vencord plugins expect it.
 
 What it has (5):
 
@@ -1800,7 +1800,7 @@ A notice is the bar across the top of Discord. One is shown at a time, and the o
 showNotice(messageOrNotice, buttonText, onOkClick)
 ```
 
-Shows a notice with an optional button. It stays until somebody closes it, the plugin is switched off or another account signs in.
+Shows a notice with an optional button. It stays until someone closes it, the plugin is turned off or a different account signs in.
 
 Example:
 
@@ -1817,7 +1817,7 @@ showNotice({
 
 ### More of `@api/Notices`
 
-- `popNotice`: closes the notice that is shown.
+- `popNotice`: closes the current notice.
 - `NoticeColors`: the colours, for example `INFO`, `WARNING` and `DANGER`.
 
 What it has (13):
@@ -1835,13 +1835,13 @@ What it has (13):
   - `PREMIUM_TIER_0`
   - `PREMIUM_TIER_1`
   - `PREMIUM_TIER_2`
-- `dismissNotice(notice)`: takes one notice away.
-- `removeNotices(match)`: takes away every notice for which your function says `true`.
-- `currentNotice`: the notice that is shown now.
-- `noticesQueue`: the ones that wait.
+- `dismissNotice(notice)`: removes one notice.
+- `removeNotices(match)`: removes every notice for which your function returns `true`.
+- `currentNotice`: the notice that is currently shown.
+- `noticesQueue`: the notices that are waiting.
 - `nextNotice`: shows the next one. Cinder calls it for you.
 - `noticeAccount`: tells the notices who signed in.
-- `noticeAccountNow` - from the next version: the account that is signed in now, for a notice that is only shown after some waiting.
+- `noticeAccountNow` - from the next version: the account that is currently signed in, for a notice that is only shown after a while.
 - `VENCORD_NOTICE_TYPE`: Vencord’s name for this kind of notice.
 - `_renderNotice` - does nothing here: Vencord’s web patches call it.
 
@@ -1859,7 +1859,7 @@ The message is shown as plain text
 showNotification(data = {})
 ```
 
-Shows a notification: from the system while you are in another program, and a short message inside Discord otherwise. The user can change that in Cinder’s settings. `onClick` only works for the one from the system.
+Shows a system notification while you’re in another program, and a short message inside Discord otherwise. The user can change that in Cinder’s settings. `onClick` only works for system notifications.
 
 Example:
 
@@ -1871,9 +1871,9 @@ showNotification({ title: "Timer", body: "Your tea is ready." });
 
 ### More of `@api/Notifications`
 
-- `getNotificationLog`: the last notifications. `noPersist: true` in a notification keeps it out of this list.
+- `getNotificationLog`: the most recent notifications. `noPersist: true` in a notification keeps it out of this list.
 - `useLogs`: the same list inside a component.
-- `requestPermission`: always says yes, because Cinder needs no permission.
+- `requestPermission`: always says yes, because Cinder doesn’t need permission.
 
 All details:
 
@@ -1889,7 +1889,7 @@ Badges in a profile. Only people with your plugin see them.
 addProfileBadge(badge)
 ```
 
-Adds a badge. `iconSrc` has to be a picture on `cdn.discordapp.com`. `shouldShow({ userId, guildId })` says in which profiles it is shown.
+Adds a badge. `iconSrc` has to be a picture on `cdn.discordapp.com`. `shouldShow({ userId, guildId })` decides which profiles it’s shown in.
 
 Example:
 
@@ -1909,7 +1909,7 @@ addProfileBadge({
 removeProfileBadge(badge)
 ```
 
-Takes the badge away again. Use the same object as for adding it.
+Removes the badge. Use the same object you added.
 
 ### More of `@api/Badges`
 
@@ -1927,7 +1927,7 @@ What it has (4):
   - `RARE`
   - `EPIC`
   - `MYTHIC`
-- `_getBadges`: puts the badges for a profile together.
+- `_getBadges`: collects the badges for a profile.
 - `badgeIcon`: turns an address into what Discord needs.
 
 All details:
@@ -1944,7 +1944,7 @@ Badges show when Phoenix next fetches the profile
 addMemberListDecorator(id, render, onlyIn)
 ```
 
-Shows text or an icon after a name in the list of members and in private chats. `onlyIn` can be `"guilds"` or `"dms"`.
+Shows text or an icon after a name in the member list and in private chats. `onlyIn` can be `"guilds"` or `"dms"`.
 
 - **In a server,** `render` gets `{ type: "guild", user, guildId, isOwner }`.
 - **In private chats,** it gets `{ type: "dm", user, channel }`.
@@ -1963,7 +1963,7 @@ addMemberListDecorator("bots", ({ user }) => user.bot ? " (a bot)" : null);
 removeMemberListDecorator(id)
 ```
 
-Takes it away again.
+Removes it.
 
 ### More of `@api/MemberListDecorators`
 
@@ -1989,7 +1989,7 @@ Adds an element to the column with your servers. `ServerListRenderPosition.Above
 removeServerListElement(position, render)
 ```
 
-Takes it away again. Use the same function as for adding it.
+Removes it. Use the same function you added.
 
 ### More of `@api/ServerList`
 
@@ -2013,7 +2013,7 @@ All details:
 addAssetOverride(path, replacement)
 ```
 
-Shows another file in place of one of Discord’s own pictures or animations. `replacement` is the path of another file of Discord, or `{ data }` with an SVG or JSON as text. Icons that are on screen change after a restart.
+Shows a different file instead of one of Discord’s own pictures or animations. `replacement` is the path of another Discord file, or `{ data }` with an SVG or JSON as text. Icons that are on screen change after a restart.
 
 Example:
 
@@ -2033,8 +2033,8 @@ Puts Discord’s own file back. Do this in `stop()`.
 
 ### More of `@api/Assets`
 
-- `assetOverridesSupported`: says if it works in this version of Discord.
-- `assetOverridesPlatformSupported`: says if it can work on this system.
+- `assetOverridesSupported`: tells you whether it works in this version of Discord.
+- `assetOverridesPlatformSupported`: tells you whether it can work on this system.
 
 All details:
 
@@ -2058,12 +2058,12 @@ Sets the sentences that Discord shows while it connects. `id` is the name of you
 removeLoadingQuotes(id)
 ```
 
-Takes them away again.
+Removes them.
 
 ### More of `@api/LoadingQuotes`
 
-- `loadingQuotesSupported`: says if it works in this version of Discord.
-- `loadingQuotesPlatformSupported`: says if it can work on this system.
+- `loadingQuotesSupported`: tells you whether it works in this version of Discord.
+- `loadingQuotesPlatformSupported`: tells you whether it can work on this system.
 
 All details:
 
@@ -2085,7 +2085,7 @@ import { Paragraph } from "@components/Paragraph";
 const box = (
     <Card defaultPadding>
         <Heading tag="h3">A title</Heading>
-        <Paragraph>And a text under it.</Paragraph>
+        <Paragraph>And some text below it.</Paragraph>
     </Card>
 );
 ```
@@ -2102,7 +2102,7 @@ const box = (
 
 ## `@components/CodeBlock`
 
-- `CodeBlock`: a block of code, without colours. The code goes into `content`.
+- `CodeBlock`: a block of code, without colours. The code goes in `content`.
 - `InlineCode`: a piece of code inside a sentence.
 
 ## `@components/ConfirmModal`
@@ -2115,7 +2115,7 @@ const box = (
 
 ## `@components/ErrorBoundary`
 
-- `ErrorBoundary`: shows something else when an element fails. Use `ErrorBoundary.wrap(Component)`, because the children of the tag itself are already drawn when it runs.
+- `ErrorBoundary`: shows something else when an element fails. Use `ErrorBoundary.wrap(Component)`, because the tag’s own children are already drawn when it runs.
 - `default`: the same.
 
 All details:
@@ -2136,7 +2136,7 @@ All details:
 
 ## `@components/Grid`
 
-- `Grid`: puts its children into rows, with as many in each row as `columns` says.
+- `Grid`: arranges its children in rows. `columns` sets how many go in each row.
 
 ## `@components/Heading`
 
@@ -2144,11 +2144,11 @@ All details:
 
 ## `@components/Link`
 
-- `Link`: a link that opens in the browser, or in Discord when it leads there.
+- `Link`: a link that opens in the browser, or in Discord if it leads there.
 
 ## `@components/Paragraph`
 
-- `Paragraph`: a small text.
+- `Paragraph`: small text.
 
 ## `@components/PhoenixIcon`
 
@@ -2160,7 +2160,7 @@ All details:
 
 ## `@components/Span`
 
-- `Span`: a small text inside a line.
+- `Span`: small text inside a line.
 
 ## `@components/Switch`
 
@@ -2168,7 +2168,7 @@ All details:
 
 ## `@components/Text`
 
-- `Text`: a text with a `size` from `xxs` to `xxl` and a `weight` such as `medium` or `bold`.
+- `Text`: text with a `size` from `xxs` to `xxl` and a `weight` such as `medium` or `bold`.
 - `BaseText`: the same.
 - `TextSizes`: how many pixels each size has.
 
@@ -2200,7 +2200,7 @@ What it has (8):
 
 ## `@components/UserLook` - from the next version
 
-Shows a person as Discord does. Both elements take a `user`, from [fetchUserLook](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) or a store, and load nothing but the pictures.
+Shows a person the way Discord does. Both elements take a `user` from [fetchUserLook](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) or a store, and only load the pictures.
 
 Example:
 
@@ -2217,11 +2217,11 @@ const me = (
 );
 ```
 
-- `UserAvatar`: the avatar with its decoration, `size` pixels wide. Until the picture is there, you see a letter, or your own `fallback`. `decoration={false}` leaves the decoration out.
-- `StyledName`: the name in the colours its owner chose, or as plain text without any. `name` shows another text in the same look. Give it a `fontSize`, because without one it can be 16.
+- `UserAvatar`: the avatar with its decoration, `size` pixels wide. Until the picture has loaded, you see a letter or your own `fallback`. `decoration={false}` leaves the decoration out.
+- `StyledName`: the name in the colours its owner chose, or as plain text if they didn’t choose any. `name` shows different text in the same style. Give it a `fontSize`, because without one it can be 16.
 - `nameColors(displayNameStyles)`: only the colours, as a list of numbers. It’s empty if there are none.
 
-On Windows, avatars, decorations and names can move as they do in Discord. On macOS and Linux, and where Cinder doesn’t know Discord’s own elements yet, they stand still, and names have colours but no fonts or effects.
+On Windows, avatars, decorations and names can move as they do in Discord. On macOS and Linux, and where Cinder doesn’t know Discord’s own elements yet, they don’t move, and names have colours but no fonts or effects.
 
 All details:
 
@@ -2229,12 +2229,12 @@ All details:
 
 ## `@components/margins`
 
-- `Margins`: names of distances, for `className`, for example `Margins.top8`. The numbers are 8, 16 and 20.
+- `Margins`: spacing names for `className`, for example `Margins.top8`. The numbers are 8, 16 and 20.
 - `generateMarginCss` - does nothing here: there is no CSS.
 
 ## Themes
 
-A plugin can’t bring CSS. A theme is a file of its own that changes Discord’s colours, and people [switch it on](https://cinder.inimi.dev/install#themes) in Cinder settings. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
+A plugin can’t include CSS. A theme is a separate file that changes Discord’s colours, and people [turn it on](https://cinder.inimi.dev/install#themes) in Cinder settings. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
 
 For the colours of your own elements, use Discord’s variables such as `var(--text-default)`. They follow the theme.
 
@@ -2250,7 +2250,7 @@ React to what happens in Discord, look up servers and people, ask Discord or a w
 
 - **Something happened, and I want to know:** the field [flux](https://cinder.inimi.dev/docs-fields#flux).
 - **I want to change or drop it before Discord sees it:** the field [gateway](https://cinder.inimi.dev/docs-fields#gateway).
-- **I want to change a request of Discord:** [httpRequest](https://cinder.inimi.dev/docs-fields#httprequest) and its relatives.
+- **I want to change one of Discord’s requests:** [httpRequest](https://cinder.inimi.dev/docs-fields#httprequest) and the fields after it.
 - **I want to look up a server, channel, person or message:** the [stores](https://cinder.inimi.dev/docs-imports#webpack-common-stores).
 - **I want to ask Discord for something:** [RestAPI](https://cinder.inimi.dev/docs-data#ask-discord).
 - **I want to ask another website:** [fetch](https://cinder.inimi.dev/docs-data#ask-a-website).
@@ -2264,7 +2264,7 @@ Discord’s own documentation has the [list of events](https://discord.com/devel
 
 ### Listen only sometimes
 
-The field `flux` listens while the plugin is on. To start and stop in between, use `FluxDispatcher`:
+The field `flux` listens while the plugin is on. To start and stop listening in between, use `FluxDispatcher`:
 
 Example:
 
@@ -2278,8 +2278,8 @@ FluxDispatcher.unsubscribe("MESSAGE_CREATE", onMessage);
 
 ### Things that may surprise you
 
-- Your own message comes twice as `MESSAGE_CREATE`: first with `optimistic: true`, before Discord has it, then the real one.
-- An event only comes when Discord’s server sends it. Things that only happen on your screen have no event.
+- Your own message arrives twice as `MESSAGE_CREATE`: first with `optimistic: true`, before Discord has it, then as the real one.
+- An event only arrives when Discord’s server sends it. Things that only happen on your screen don’t have an event.
 - A handler in `gateway` can’t wait. If you need to load something first, use `flux`.
 
 ## Ask Discord
@@ -2299,7 +2299,7 @@ const { body } = await RestAPI.get({
 
 ### When a request fails
 
-It throws an error with `status` and `body`. The status is 0 when there was no answer.
+It throws an error with `status` and `body`. The status is 0 if there was no answer.
 
 Example:
 
@@ -2311,15 +2311,15 @@ try {
 }
 ```
 
-While two accounts are signed in at once, only `get` works. Anything else throws with `twoAccounts: true`, and Cinder tells the user.
+While two accounts are signed in at once, only `get` works. Anything else throws an error with `twoAccounts: true`, and Cinder tells the user.
 
 ### Be careful with requests
 
-Only send one because the user just did something. Requests in a loop, or ones that nobody asked for, can cost somebody their account.
+Only send one because the user just did something. Requests in a loop, or ones that nobody asked for, can cost someone their account.
 
 ## Ask a website
 
-`fetch` works as in a browser. It isn’t bound to one site, and it doesn’t send any cookies.
+`fetch` works like it does in a browser, but it isn’t limited to one site and doesn’t send any cookies.
 
 Example:
 
@@ -2333,11 +2333,11 @@ If your plugin sends something to a website, say so in [privacy](https://cinder.
 
 ## Timers
 
-`setTimeout` and `setInterval` work as everywhere. They belong to your plugin: when it is switched off, Cinder clears the ones that are still running. A plugin that is off can’t start new ones.
+`setTimeout` and `setInterval` work as usual. They belong to your plugin, so Cinder clears the ones that are still running when it’s turned off. A plugin that is off can’t start new ones.
 
 ## `@api/DataStore`
 
-Saves data for your plugin in `datastore.json`. Everything is `async`. Lists, objects, dates, Maps, Sets and BigInts come back as they were.
+Saves data for your plugin in `datastore.json`. Everything is `async`. Lists, objects, dates, Maps, Sets and BigInts are restored as they were.
 
 Example:
 
@@ -2348,11 +2348,11 @@ await DataStore.set("MyPlugin_seen", ["one", "two"]);
 const seen = await DataStore.get("MyPlugin_seen") ?? [];
 ```
 
-All plugins share one store. Start your keys with the name of your plugin, or make your own store.
+All plugins share one store. Start your keys with the name of your plugin, or create your own store.
 
 ### Functions
 
-- `get(key, store)`: what is saved under a key, or `undefined`.
+- `get(key, store)`: the value saved under a key, or `undefined`.
 - `set(key, value, store)`: saves a value.
 - `update(key, updater, store)`: changes a value. `updater` gets the old one and returns the new one.
 - `del(key, store)`: deletes a key.
@@ -2362,8 +2362,8 @@ All plugins share one store. Start your keys with the name of your plugin, or ma
 - `keys(store)`: all keys.
 - `values(store)`: all values.
 - `entries(store)`: all keys with their values.
-- `clear(store)`: deletes everything in the store. Without a store of your own, that is the data of every plugin.
-- `createStore(dbName, storeName)`: makes a store of your own, for the last argument of the others.
+- `clear(store)`: deletes everything in the store. If you don’t use your own store, that’s the data of every plugin.
+- `createStore(dbName, storeName)`: creates your own store, which you pass to the other functions as the last argument.
 
 All details:
 
@@ -2384,12 +2384,12 @@ if (file) await sendFiles(channelId, [file], "Look at this");
 
 ### Functions
 
-- `openFile`: lets the user choose a file. You get `null` when they close the window.
+- `openFile`: lets the user choose a file. You get `null` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
 - `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages.
-- `uploadFiles(channelId, files)`: only uploads them, and gives you what a message needs to have them.
+- `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.
 - `fetchMessage(channelId, messageId)`: loads one message from Discord.
-- `contentTypeOf(name)`: the kind of a file by its ending, for example `image/png`.
+- `contentTypeOf(name)`: the file type based on the file extension, for example `image/png`.
 
 All details:
 
@@ -2397,7 +2397,7 @@ All details:
 
 ## `@api/Gateway`
 
-The fields `gateway` and `gatewaySend` as functions, for when you only sometimes need them.
+The `gateway` and `gatewaySend` fields as functions, for when you only need them some of the time.
 
 ### Functions
 
@@ -2437,7 +2437,7 @@ All details:
 ## `@api/PluginManager`
 
 - `plugins`: the other plugins, for example `plugins.MessageLogger`.
-- `isPluginEnabled(name)`: says if a plugin is on.
+- `isPluginEnabled(name)`: tells you whether a plugin is on.
 
 All details:
 
@@ -2449,7 +2449,7 @@ From https://cinder.inimi.dev/docs-imports
 
 # All imports
 
-Every module that a plugin can import, with everything in it. Vencord’s names work here where Cinder has the same thing.
+Every module a plugin can import, with everything in it. Vencord’s names work here if Cinder has the same thing.
 
 Example:
 
@@ -2517,21 +2517,21 @@ import { showToast, UserStore } from "@webpack/common";
 - [`cinder/keys`](https://cinder.inimi.dev/docs-imports#cinder-keys)
 - [`cinder/version`](https://cinder.inimi.dev/docs-imports#cinder-version)
 
-A module that isn’t in this list doesn’t exist in Cinder. A plugin that imports it doesn’t load, and the log says which one it was. [Vencord plugins](https://cinder.inimi.dev/docs-vencord#modules-that-don-t-exist-here) has the names that Vencord knows and Cinder doesn’t.
+If a module isn’t in this list, it doesn’t exist in Cinder. A plugin that imports it won’t load, and the log will say which module it was. [Vencord plugins](https://cinder.inimi.dev/docs-vencord#modules-that-don-t-exist-here) lists the names that Vencord has and Cinder doesn’t.
 
 ## Without an import
 
 These are always there: `console`, `fetch`, `Headers`, `Response`, `URL`, `URLSearchParams`, `FormData`, `Blob`, `File`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` and `open` for links.
 
-There is no `document`, no `localStorage` and no `navigator`. Of `Intl` there is only `Intl.Collator`, so format dates and numbers yourself.
+There is no `document`, no `localStorage` and no `navigator`. The only part of `Intl` is `Intl.Collator`, so format dates and numbers yourself.
 
 ## `@utils/types`
 
 - `default`: `definePlugin`, usually written as `import definePlugin from "@utils/types"`.
-- `definePlugin`: makes a plugin from its [fields](https://cinder.inimi.dev/docs-fields).
+- `definePlugin`: creates a plugin from its [fields](https://cinder.inimi.dev/docs-fields).
 - `OptionType`: the [types of settings](https://cinder.inimi.dev/docs-settings#types-of-settings).
 - `makeRange(start, end, step)`: a list of steps for a slider. `makeRange(0, 10, 5)` is `[0, 5, 10]`.
-- `defineDefault(value)`: gives the value back. Vencord uses it for its types.
+- `defineDefault(value)`: returns the value. Vencord uses it for its types.
 - `StartAt` - does nothing here: when a Vencord plugin starts. Here they all start once Discord has loaded.
 
 What it has (3):
@@ -2576,7 +2576,7 @@ await sendMessage(channelId, { content: "Hello!" });
 confirmAction({ variant, confirmText, title, cancelText, subtitle, onConfirm, onCancel, onCloseCallback })
 ```
 
-Asks the user in a window, and gives you `true` or `false`. Where Cinder can’t open a window, the answer is `false`.
+Asks the user in a window, and gives you `true` or `false`. If Cinder can’t open a window, the answer is `false`.
 
 Example:
 
@@ -2585,7 +2585,7 @@ import { confirmAction } from "@utils/discord";
 
 const yes = await confirmAction({
     title: "Delete your notes?",
-    subtitle: "They can't be brought back.",
+    subtitle: "You can't undo this.",
     confirmText: "Delete"
 });
 ```
@@ -2602,15 +2602,15 @@ Shows a picture in a window, with a link to open it in the browser. It takes an 
 
 - `getCurrentChannel`: the channel that is open.
 - `getCurrentGuild`: the server that is open.
-- `getUniqueUsername(user)`: the name that only this person has.
+- `getUniqueUsername(user)`: the person’s unique username.
 - `getGuildAcronym(guild)`: the letters Discord shows for a server without a picture.
-- `hasGuildFeature(guild, feature)`: says if a server has a feature.
-- `insertTextIntoChatInputBox(text)`: puts text at the end of the message box, or on the clipboard where that isn’t possible.
+- `hasGuildFeature(guild, feature)`: tells you whether a server has a feature.
+- `insertTextIntoChatInputBox(text)`: puts text at the end of the message box, or on the clipboard if that isn’t possible.
 - `copyWithToast`: copies text and says so.
-- `openUserProfile(id)`: opens a profile. On a computer it opens in the browser.
+- `openUserProfile(id)`: opens a profile. On a computer, it opens in the browser.
 - `openPrivateChannel(userId)`: does the same as `openUserProfile`.
 - `openInviteModal(code)`: opens an invite in the browser.
-- `fetchUserProfile(id)` - from the next version: asks Discord for somebody’s profile, with pronouns, bio and badges. Discord refuses that for many people you share nothing with, and then you get `undefined`. The [limits for looking people up](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) count here too.
+- `fetchUserProfile(id)` - from the next version: asks Discord for someone’s profile, with pronouns, bio and badges. Discord often refuses if you have nothing in common with that person, and then you get `undefined`. The [limits for looking people up](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) apply here too.
 - `Theme`: the names `Dark` and `Light`.
 
 What it has (2):
@@ -2618,7 +2618,7 @@ What it has (2):
   - `Dark`
   - `Light`
 - `getTheme` - does nothing here: always says dark.
-- `getIntlMessage` - does nothing here: gives you the key back, because Discord’s texts can’t be read.
+- `getIntlMessage` - does nothing here: returns the key, because Discord’s texts can’t be read.
 
 All details:
 
@@ -2632,17 +2632,17 @@ All details:
 redrawChannelNames()
 ```
 
-Asks for the names in the list of channels again. Call it when your [channelListName](https://cinder.inimi.dev/docs-fields#channellistname) would answer something else now.
+Asks for the names in the channel list again. Call it when your [channelListName](https://cinder.inimi.dev/docs-fields#channellistname) would now return something different.
 
 ### More of `@utils/misc`
 
 - `sleep(ms)`: waits, as in `await sleep(500)`.
-- `openUrl(url)`: opens a link in the browser, or in Discord when it leads to a channel.
-- `requestRedraw`: draws Discord’s windows again. That is slow, so only call it when something changed.
+- `openUrl(url)`: opens a link in the browser, or in Discord if it leads to a channel.
+- `requestRedraw`: redraws Discord’s windows. That’s slow, so only call it when something has changed.
 - `pluralise(amount, singular, plural)`: `pluralise(2, "message")` is "2 messages".
 - `classes`: puts class names together. Cinder has no CSS classes, so you rarely need it.
-- `isObject`: says if a value is an object, and not a list.
-- `isNonNullish`: says if a value is neither `null` nor `undefined`.
+- `isObject`: tells you whether a value is an object and not a list.
+- `isNonNullish`: tells you whether a value is neither `null` nor `undefined`.
 
 All details:
 
@@ -2651,7 +2651,7 @@ All details:
 ## `@utils/clipboard`
 
 - `copyWithToast`: copies text and shows a short message.
-- `copyToClipboard(text)`: only copies. The answer says if it worked, and can be a promise.
+- `copyToClipboard(text)`: only copies. The result tells you whether it worked, and can be a promise.
 
 All details:
 
@@ -2692,8 +2692,8 @@ All details:
 ## `@utils/react`
 
 - `useAwaiter`: loads something for a component. You get `[value, error, pending]`.
-- `useForceUpdater`: gives you a function that draws the component again.
-- `areStatesTheSame`: compares two objects by their direct values.
+- `useForceUpdater`: gives you a function that redraws the component.
+- `areStatesTheSame`: compares two objects by their top-level values.
 
 All details:
 
@@ -2705,7 +2705,7 @@ All details:
 - `IS_MAC`: true on a Mac.
 - `IS_LINUX`: true on Linux.
 - `IS_MOBILE`: true on a phone.
-- `Devs`: authors by name, so that Vencord plugins keep theirs. In a new plugin, write `{ name: "Alice" }` instead.
+- `Devs`: authors by name, so Vencord plugins keep theirs. In a new plugin, write `{ name: "Alice" }` instead.
 - `EquicordDevs`: the same list, for plugins from Equicord.
 - `SUPPORT_CHANNEL_ID` - does nothing here: Vencord’s support channel. It’s "0" here.
 
@@ -2715,7 +2715,7 @@ All details:
 
 ## `@webpack/common`
 
-Vencord finds these inside Discord’s web client. Cinder makes them itself, so some can do less than you know from Vencord.
+Vencord finds these inside Discord’s web client. Cinder provides its own versions, so some of them can do less than in Vencord.
 
 ### Short messages and the clipboard
 
@@ -2749,7 +2749,7 @@ What it has (5):
   - `back()`
   - `forward()`
   - `getHistory()`
-- `MessageActions`: deletes a message, jumps to one or starts an edit. Starting an edit only works in a click on a message or in `onKeyDown`.
+- `MessageActions`: deletes a message, jumps to one or starts an edit. You can only start an edit when a message is clicked or in `onKeyDown`.
 
 What it has (6):
 
@@ -2759,7 +2759,7 @@ What it has (6):
   - `deleteMessage(channelId, messageId)`
   - `sendGreetMessage(channelId, stickerId, options = {})`
   - `getSendMessageOptionsForReply(reply)`
-- `ContextMenuApi`: `openContextMenu(event, render)` opens your own menu at the mouse. Use it in `onContextMenu` of an element.
+- `ContextMenuApi`: `openContextMenu(event, render)` opens your own menu at the mouse pointer. Use it in an element’s `onContextMenu`.
 
 What it has (2):
 
@@ -2783,7 +2783,7 @@ What it has (6):
   - `patch(o)`
   - `del(o)`
   - `delete(o)`
-- `UploadManager`: uploads files as Vencord plugins do. In a new plugin, use [@api/Upload](https://cinder.inimi.dev/docs-data#api-upload).
+- `UploadManager`: uploads files the way Vencord plugins do. In a new plugin, use [@api/Upload](https://cinder.inimi.dev/docs-data#api-upload).
 
 What it has (2):
 
@@ -2820,7 +2820,7 @@ What it has (27):
   - `reactParserFor()`
   - `astParserFor()`
   - `inlineText`
-- `MessageTypeSets`: `REPLYABLE` has the types of messages that can be replied to.
+- `MessageTypeSets`: `REPLYABLE` has the message types you can reply to.
 
 What it has (1):
 
@@ -2846,14 +2846,14 @@ What it has (9):
 - `useLayoutEffect`: the same as `useEffect` here.
 - `useMemo`: remembers a result.
 - `useCallback`: remembers a function.
-- `useRef`: keeps a value without drawing again.
-- `useReducer`: a `useState` with rules for the changes.
+- `useRef`: keeps a value without redrawing.
+- `useReducer`: like `useState`, but with rules for the changes.
 - `useStateFromStores(stores, getState)`: gives you what `getState` returns.
-- `useStatusFillColor(status)`: the colour of online, idle and so on.
+- `useStatusFillColor(status)`: the colour for online, idle and so on.
 
 ### Stores
 
-A store knows what Discord has loaded: people, servers, messages. Asking one costs nothing and sends no request. You only get what this account has seen since the start.
+A store knows what Discord has loaded: people, servers, messages. Reading from one is free and doesn’t send a request. You only get what this account has seen since Discord started.
 
 Example:
 
@@ -2864,7 +2864,7 @@ const me = UserStore.getCurrentUser();
 const channel = ChannelStore.getChannel("100000000000000001");
 ```
 
-- `UserStore`: people, and yourself.
+- `UserStore`: people, including yourself.
 
 What it has (6):
 
@@ -2993,7 +2993,7 @@ What it has (6):
   - `getActivities(uid)`
   - `getClientStatus(uid)`
   - `getState()`
-- `PermissionStore`: what somebody may do in a server or channel.
+- `PermissionStore`: what someone is allowed to do in a server or channel.
 
 What it has (7):
 
@@ -3030,7 +3030,7 @@ What it has (8):
   - `getAllApplicationStreamsForChannel(cid)`
   - `getActiveStreamForApplicationStream()`
   - `getCurrentUserActiveStream()`
-- `ApplicationStreamPreviewStore`: the small picture of a stream. This one does send a request.
+- `ApplicationStreamPreviewStore`: the preview picture of a stream. This one does send a request.
 
 What it has (5):
 
@@ -3071,7 +3071,7 @@ What it has (10):
   - `isSuppressRolesEnabled(guildId)`
   - `getGuildFlags(guildId)`
   - `isOptInEnabled(guildId)`
-- `UserAffinitiesStore`: the people you write with most.
+- `UserAffinitiesStore`: the people you talk to most.
 
 What it has (11):
 
@@ -3086,7 +3086,7 @@ What it has (11):
   - `compare(a, b)`
   - `compareByDmProbability(a, b)`
   - `fetch(force = false)`
-- `SessionsStore`: where you are signed in at the moment.
+- `SessionsStore`: where you’re currently signed in.
 
 What it has (4):
 
@@ -3152,7 +3152,7 @@ What it has (3):
   - `isEditing()`
   - `isEditingAny()`
   - `getEditingMessage()`
-- `WindowStore` - does nothing here: always says that the window is in front.
+- `WindowStore` - does nothing here: always says that the window is active.
 
 What it has (4):
 
@@ -3167,7 +3167,7 @@ What it has (4):
 fetchUserLook(id, { profile, size })
 ```
 
-Gives you what everybody can see of a person: names, avatar, decoration, name colours, banner and server tag. They don’t have to be a friend or on one of your servers. What somebody doesn’t have is `null`.
+Gives you what everyone can see about a person: names, avatar, decoration, name colours, banner and server tag. They don’t have to be a friend or in one of your servers. Anything they don’t have is `null`.
 
 Example:
 
@@ -3178,9 +3178,9 @@ const look = await fetchUserLook("100000000000000001");
 if (look) console.log(look.displayName, look.avatarURL);
 ```
 
-- **It can send a request.** It asks Discord only for what isn’t known yet, and remembers an answer for 10 minutes. With `profile: true` it asks for the profile too, which is in `look.profile` or stays `undefined`.
-- **It can take a moment.** People are looked up one after the other, for all plugins together. After a refusal, nobody is looked up for a minute or longer.
-- **It can give `undefined`.** Then Discord doesn’t know the ID, or can’t be asked now. It never throws.
+- **It can send a request.** It only asks Discord for what isn’t known yet, and remembers an answer for 10 minutes. With `profile: true`, it also asks for the profile, which will be in `look.profile` or stay `undefined`.
+- **It can take a moment.** People are looked up one at a time, for all plugins together. If Discord refuses, nobody is looked up for a minute or longer.
+- **It can return `undefined`.** That means Discord doesn’t know the ID or can’t be asked right now. It never throws an error.
 
 To show the person, use [@components/UserLook](https://cinder.inimi.dev/docs-interface#components-userlook).
 
@@ -3211,12 +3211,12 @@ Users from the stores and from `UserUtils.getUser` have `displayNameStyles`, `na
 
 ### Helpers for the stores
 
-- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren’t known yet. It throws if Discord doesn’t know them or can’t be asked now.
+- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren’t known yet. It throws an error if Discord doesn’t know them or can’t be asked right now.
 
 What it has (1):
 
   - `getUser(id)`
-- `IconUtils` - from the next version: makes the addresses of pictures, such as avatars, banners and server icons. It sends no request.
+- `IconUtils` - from the next version: creates the addresses of pictures, such as avatars, banners and server icons. It doesn’t send a request.
 
 What it has (10):
 
@@ -3230,13 +3230,13 @@ What it has (10):
   - `getGuildMemberBannerURL({ guildId, id, banner, canAnimate = false, size = 480 })`
   - `getChannelIconURL(channel)`
   - `isAnimatedIconHash`
-- `UsernameUtils`: the names of a person, as Discord shows them.
+- `UsernameUtils`: a person’s names, as Discord shows them.
 
 What it has (2):
 
   - `getGlobalName(u)`
   - `getUserTag(u)`
-- `SnowflakeUtils`: turns an ID into the time it was made, and back.
+- `SnowflakeUtils`: turns an ID into the time it was created, and back.
 
 What it has (3):
 
@@ -3314,19 +3314,19 @@ What it has (7):
 ### Elements
 
 - `TextInput`: a text field. `onChange` gets the text itself.
-- `TextArea`: the same here, with a single line.
+- `TextArea`: the same as `TextInput` here, with a single line.
 - `Select`: a list to choose from.
 - `SearchableSelect`: a list with a search field.
 - `Checkbox`: a box to tick.
 - `Switch`: the one from [@components/Switch](https://cinder.inimi.dev/docs-interface#components-switch).
 - `Button`: the one from [@components/Button](https://cinder.inimi.dev/docs-interface#components-button).
-- `Text`: a text with Discord’s `variant`, such as `"text-md/normal"`.
+- `Text`: text with Discord’s `variant`, such as `"text-md/normal"`.
 - `Heading`: the same as `Text`.
 - `TabBar`: tabs. Each one is a `TabBar.Item` with an `id`.
-- `Timestamp`: a date as Discord writes it.
+- `Timestamp`: a date in Discord’s format.
 - `Tooltip`: shows `text` while the mouse is over its child. The child is a function that gets props.
 - `TooltipContainer`: the same, but with normal children.
-- `Modal`: a whole window with `title` and `actions`, as newer Vencord plugins use it.
+- `Modal`: a complete window with `title` and `actions`, the way newer Vencord plugins use it.
 - `Forms`: the next five in one object.
 
 What it has (5):
@@ -3337,17 +3337,17 @@ What it has (5):
   - `FormDivider({ style })`
   - `FormSwitch({ children, note, value, onChange, disabled, hideBorder })`
 - `FormTitle`: a small title.
-- `FormText`: a small grey text.
+- `FormText`: small grey text.
 - `FormSection`: a part with a title.
 - `FormDivider`: a line.
-- `FormSwitch`: a switch with a text.
+- `FormSwitch`: a switch with text.
 
 ### Also here
 
 - `openModal` - Not on macOS: the one from [@utils/modal](https://cinder.inimi.dev/docs-interface#utils-modal).
 - `openModalLazy` - Not on macOS: the same for a window that still has to load.
 - `closeModal`: closes a window.
-- `closeAllModals`: closes all windows of plugins.
+- `closeAllModals`: closes all windows opened by plugins.
 - `openMediaModal` - does nothing here: use [openImageModal](https://cinder.inimi.dev/docs-imports#utils-discord-openimagemodal).
 - `moment` - does nothing here: `undefined`, because the library isn’t included.
 
@@ -3359,7 +3359,7 @@ The stores don’t keep everything: 20,000 people (those not heard of for longes
 
 ## `@webpack`
 
-In Vencord, these search Discord’s web code. Discord’s native app has none, so they can’t find anything. They only exist so that a Vencord plugin loads.
+In Vencord, these search Discord’s web code. Discord’s native app has none, so they can’t find anything. They only exist so Vencord plugins can load.
 
 ### Two that find something
 
@@ -3372,7 +3372,7 @@ In Vencord, these search Discord’s web code. Discord’s native app has none, 
 - `findByPropsLazy`: the same as `findByProps`.
 - `mapMangledModule`: gives you what Cinder has under the names you ask for.
 - `mapMangledModuleLazy`: the same.
-- `proxyLazyWebpack(factory)`: runs `factory` at once and gives you the result.
+- `proxyLazyWebpack(factory)`: runs `factory` right away and gives you the result.
 
 ### The rest
 
@@ -3406,11 +3406,11 @@ What it has (4):
 
 ## `@vencord/discord-types/enums`
 
-Names for Discord’s numbers, so that you can write `ChannelType.GUILD_TEXT` instead of `0`. In TypeScript, the types come from `@vencord/discord-types`.
+Names for Discord’s numbers, so you can write `ChannelType.GUILD_TEXT` instead of `0`. In TypeScript, the types come from `@vencord/discord-types`.
 
 ### The names
 
-- `ActivityFlags`: what somebody can do with an activity, for example join it.
+- `ActivityFlags`: what someone can do with an activity, for example join it.
 
 What it has (11):
 
@@ -3463,7 +3463,7 @@ What it has (7):
   - `CUSTOM_STATUS = 4`
   - `COMPETING = 5`
   - `HANG_STATUS = 6`
-- `ApplicationCommandHandlerType`: who answers a command of an app.
+- `ApplicationCommandHandlerType`: who answers an app’s command.
 
 What it has (2):
 
@@ -3723,13 +3723,13 @@ What it has (3):
   - `DISABLED = 0`
   - `MEMBERS_WITHOUT_ROLES = 1`
   - `ALL_MEMBERS = 2`
-- `GuildMFALevel`: if moderators need two-factor login.
+- `GuildMFALevel`: whether moderators need two-factor login.
 
 What it has (2):
 
   - `NONE = 0`
   - `ELEVATED = 1`
-- `GuildMemberFlags`: properties of a member, for example if they came back.
+- `GuildMemberFlags`: properties of a member, for example whether they rejoined.
 
 What it has (11):
 
@@ -3791,7 +3791,7 @@ What it has (4):
   - `UNREADS_ONLY_MENTIONS = 4096`
   - `OPT_IN_CHANNELS_OFF = 8192`
   - `OPT_IN_CHANNELS_ON = 16384`
-- `GuildVerificationLevel`: what new members need before they can write.
+- `GuildVerificationLevel`: what new members need before they can send messages.
 
 What it has (5):
 
@@ -4056,7 +4056,7 @@ What it has (4):
   - `INAPPROPRIATE_CONVERSATION_TIER_1 = 2`
   - `INAPPROPRIATE_CONVERSATION_TIER_2 = 3`
   - `LIKELY_ATO = 4`
-- `SpeakingFlags`: how somebody is speaking.
+- `SpeakingFlags`: how someone is speaking.
 
 What it has (5):
 
@@ -4095,7 +4095,7 @@ What it has (2):
 
   - `STANDARD = 1`
   - `GUILD = 2`
-- `SystemChannelFlags`: which system messages a server switched off.
+- `SystemChannelFlags`: which system messages a server has turned off.
 
 What it has (8):
 
@@ -4192,18 +4192,18 @@ What it has (4):
 What this system can do. Most plugins don’t need it, because a missing function does nothing.
 
 - `hostPlatform`: `windows`, `macos`, `linux`, `ios` or `android`.
-- `hostHas(feature)`: says if something works here, for example `hostHas("clipboard")`. The names are at [requires](https://cinder.inimi.dev/docs-fields#requires).
+- `hostHas(feature)`: tells you whether something works here, for example `hostHas("clipboard")`. The names are listed under [requires](https://cinder.inimi.dev/docs-fields#requires).
 - `hostState(feature)`: the same in more detail: `yes`, `starting`, `no` or `missing`.
 - `hostInfo`: everything Cinder knows about this system.
 
 ## `cinder/keys`
 
-- `primaryKey(e)`: says if Ctrl is held, or Cmd on a Mac.
+- `primaryKey(e)`: tells you whether Ctrl is held, or Cmd on a Mac.
 - `PRIMARY_KEY`: its name, for a description: "Ctrl" or "Cmd".
 
 ## `cinder/canvas` - Windows and Linux
 
-Draws pictures, for example for a GIF. There is no `<canvas>`, but this has the parts you need for one picture.
+Draws pictures, for example for a GIF. There is no `<canvas>`, but this has what you need to draw a single picture.
 
 - `loadImage(source)`: loads a picture from an address or a file.
 - `decodeImage(bytes)`: turns the bytes of a picture into its pixels.
@@ -4221,12 +4221,12 @@ All details:
 
 ## `cinder/accounts`
 
-For plugins that do something later for the account that is signed in.
+For plugins that do something later for the account that’s signed in.
 
-- `twoAccounts`: true while two accounts are connected, or one is just leaving.
-- `isConnected(id)`: says if this account is connected.
+- `twoAccounts`: true while two accounts are connected, or while one is disconnecting.
+- `isConnected(id)`: tells you whether this account is connected.
 - `onAccountsChange(fn)`: runs `fn` when that changes. It gives you a function that stops it.
-- `requestTracker` - from the next version: tells which account an answer belongs to, when two ask for the same.
+- `requestTracker` - from the next version: tells you which account an answer belongs to if two ask for the same thing.
 - `tellRefused`: tells the user that something wasn’t done.
 
 ## `cinder/version`
@@ -4236,12 +4236,12 @@ For plugins that do something later for the account that is signed in.
 
 ## Inner parts
 
-These modules can be imported as well, but they are Cinder’s own. They can change with every version, so use what is next to them.
+These modules can be imported as well, but they are Cinder’s own. They can change with every version, so use the alternatives listed next to them.
 
 - `cinder/stores`: the stores themselves. Import them from `@webpack/common`.
 - `cinder/ui`: draws the elements. For a menu on the account panel, it has `addElementContextMenu("account-panel", fn)` and `removeElementContextMenu`.
 - `cinder/rest`: `RestAPI` itself. Import it from `@webpack/common`.
-- `cinder/lookups` - from the next version: slows down looking people up. `RestAPI` uses it by itself.
+- `cinder/lookups` - from the next version: limits how fast people are looked up. `RestAPI` uses it automatically.
 - `cinder/userLook` - from the next version: `fetchUserLook` and `UserProfileStore` themselves. Import them from `@webpack/common`.
 - `cinder/credits` - from the next version: the people in the window that opens from a name on Cinder’s page. It has nothing to import.
 - `cinder/iconUtils` - from the next version: `IconUtils` itself. Import it from `@webpack/common`.
@@ -4251,9 +4251,9 @@ These modules can be imported as well, but they are Cinder’s own. They can cha
 - `cinder/collate`: `Intl.Collator`, which is there without an import.
 - `cinder/activities`: what you share about your activity.
 - `cinder/fallbackNames`: names for people whose name isn’t known yet.
-- `cinder/fileTypes`: the endings of files.
-- `cinder/offNotice`: the text when a plugin had to be switched off.
-- `cinder/safeMode` - from the next version: the text of safe mode.
+- `cinder/fileTypes`: file extensions.
+- `cinder/offNotice`: the text shown when a plugin had to be turned off.
+- `cinder/safeMode` - from the next version: the text for safe mode.
 - `cinder/userplugins`: the question about new user plugins.
 - `cinder/vencordImport` - from the next version: brings settings over from Vencord.
 - `cinder/welcome`: the first start.
@@ -4264,30 +4264,30 @@ From https://cinder.inimi.dev/docs-native
 
 # Native C++
 
-Some plugins that come with Cinder have a part in C++. This page says when that makes sense, who can do it and how it works.
+Some plugins that come with Cinder are partly written in C++. This page explains when that makes sense, who can do it and how it works.
 
 ## Who can use it
 
-**Only plugins that are built into Cinder.** A plugin that comes as a file, for the `userplugins` folder, can’t contain C++. That is also true for one in its own folder: Cinder only loads JavaScript from there.
+**Only plugins that are built into Cinder.** A plugin file in the `userplugins` folder can’t contain C++. That’s also true for a plugin in its own folder there, because Cinder only loads JavaScript from it.
 
-The C++ of a plugin becomes a part of Cinder itself when Cinder is built. So you have two ways:
+A plugin’s C++ becomes part of Cinder itself when Cinder is built. That gives you two options:
 
 - **For yourself:** get the source, add your plugin and build your own Cinder.
-- **For everybody:** open a pull request. Once it’s in, your plugin comes with the next version.
+- **For everyone:** open a pull request. Once it’s merged, your plugin will be included in the next version.
 
 ## Do you need it?
 
-Most likely not. Nearly every plugin of Cinder’s is only TypeScript. Look here first:
+Probably not. Nearly all of Cinder’s plugins only use TypeScript. Look here first:
 
-- To change a text, a name or a colour, there are [fields](https://cinder.inimi.dev/docs-fields).
+- To change text, a name or a colour, there are [fields](https://cinder.inimi.dev/docs-fields).
 - To show something, there are [elements](https://cinder.inimi.dev/docs-interface#elements), windows and menus.
 - For events and requests, see [events and data](https://cinder.inimi.dev/docs-data).
 
-C++ is for what JavaScript can’t reach, or for something that would be too slow. It’s also harder: a mistake in it can crash Discord, where one in JavaScript only stops your plugin.
+C++ is for things JavaScript can’t reach or would be too slow for. It’s also harder. A mistake in C++ can crash Discord, while one in JavaScript only stops your plugin.
 
 ## How the two talk to each other
 
-The C++ file offers a function under a name. The TypeScript file calls it.
+The C++ file provides a named function, and the TypeScript file calls it.
 
 runtime/plugins/byteCount/byteCount.cpp:
 
@@ -4318,20 +4318,20 @@ const size = helper.utf8Size?.("Hello");
 1. `"ByteCount"` is the `name` of the plugin.
 2. `"utf8Size"` is the name of the function in TypeScript.
 3. `utf8_size` is the C++ function.
-4. `true` says that it needs nothing from Discord itself. Then it also works where Cinder can’t reach into Discord.
+4. `true` means that it doesn’t need anything from Discord itself. That way, it also works where Cinder can’t reach into Discord.
 
 ### What goes in and out
 
-- Your function gets everything as one list of JSON. Check how many there are and of which kind.
-- What you return is JSON as well. `nullptr` becomes `undefined`.
+- Your function gets all its arguments as one JSON list. Check how many there are and what type they have.
+- What you return is also JSON. `nullptr` becomes `undefined`.
 - Discord waits for the answer, so be quick.
-- Always call it with `?.`, because the function is missing in a version of Cinder that was built without it.
+- Always call it with `?.`, because the function is missing if Cinder was built without it.
 
 ## From an empty folder to a tested plugin
 
 The chapter about [native code](https://cinder.inimi.dev/dev-native) has the whole example with an explanation. These are the steps:
 
-1. [Get the source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and make a plugin:
+1. [Get the source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and create a plugin:
 
 Example:
 
@@ -4340,7 +4340,7 @@ npm ci --prefix runtime/tools
 node runtime/tools/new-plugin.mjs ByteCount --author Alice
 ```
 
-2. Write `index.ts` so that it works without the C++ part, and test it:
+2. Write `index.ts` so it works without the C++ part, and test it:
 
 Example:
 
@@ -4348,7 +4348,7 @@ Example:
 node runtime/test/byteCount_test.mjs
 ```
 
-3. Put the `.cpp` file next to `index.ts`. On Windows and Linux, the build finds every `.cpp` file in the folder of a plugin.
+3. Put the `.cpp` file next to `index.ts`. On Windows and Linux, the build finds every `.cpp` file in a plugin’s folder.
 
 4. Build Cinder. The [guide for developers](https://github.com/cindermod/cinder/blob/main/docs/development.md) has what you need on each system.
 
@@ -4368,18 +4368,18 @@ runtime/build.sh
 
 ### On a Mac
 
-The build for macOS has its own list of files. A new `.cpp` file has to be added to it.
+The macOS build has its own list of files, so you need to add a new `.cpp` file to it.
 
 ## Changing Discord itself
 
-A plugin can also have a function that runs once at the start, with `NativePatch` from `core/plugins.h`. That’s how some of Cinder’s plugins change what Discord draws. It depends on the exact version of Discord and has to be checked again with each new one.
+A plugin can also have a function that runs once at the start, with `NativePatch` from `core/plugins.h`. That’s how some of Cinder’s plugins change what Discord draws. It depends on the exact version of Discord and has to be checked again for each new one.
 
-Ask in an [issue](https://github.com/cindermod/cinder/issues) before you start with that. Often there is a field for it already, or a new one would help other plugins too.
+Ask in an [issue](https://github.com/cindermod/cinder/issues) before you start. There’s often a field for it already, or a new one would help other plugins too.
 
 ## If you want to share it
 
-- Say in the pull request why it needs C++, and on which systems you tried it.
-- Keep the plugin useful without the native part, or name what it needs in [requires](https://cinder.inimi.dev/docs-fields#requires).
+- In the pull request, say why it needs C++ and which systems you tried it on.
+- Keep the plugin useful without the native part, or list what it needs in [requires](https://cinder.inimi.dev/docs-fields#requires).
 - Check every value that comes from outside. This code runs without a safety net.
 
 ---
@@ -4388,7 +4388,7 @@ From https://cinder.inimi.dev/docs-testing
 
 # Tests
 
-A test runs your plugin without Discord, in a second or two. You need [Cinder’s source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and Node.js for it.
+A test runs your plugin without Discord, in a second or two. You need [Cinder’s source](https://github.com/cindermod/cinder/blob/main/docs/development.md#get-the-source) and Node.js.
 
 Example:
 
@@ -4398,20 +4398,20 @@ node runtime/tools/new-plugin.mjs MyPlugin --author Alice
 node runtime/test/myPlugin_test.mjs
 ```
 
-The second line writes the plugin and a first test for it. The chapter about [tests](https://cinder.inimi.dev/dev-testing) explains each line of one.
+The second line creates the plugin and a first test for it. The chapter on [tests](https://cinder.inimi.dev/dev-testing) explains a test line by line.
 
 ## What a test can do
 
-A test starts Cinder’s real JavaScript with a made-up Discord behind it. Then it does what Discord would do, and looks at the result.
+A test starts Cinder’s real JavaScript with a made-up Discord behind it. Then it does what Discord would do and checks the result.
 
-- Give the plugin an event, and look at what it made of it.
-- Send a message, and look at the text that goes out.
-- Open a menu, and click your item.
-- Change a setting, or switch the plugin off.
+- Give the plugin an event, and check how it reacts.
+- Send a message, and check the text that is sent.
+- Open a menu and click your item.
+- Change a setting, or turn the plugin off.
 
 ### Everything about tests
 
-The parts that all tests share are in `runtime/test/harness.mjs`. A test fails by itself when your plugin logs an error or calls something that Cinder doesn’t have.
+The parts that all tests share are in `runtime/test/harness.mjs`. A test fails automatically if your plugin logs an error or calls something Cinder doesn’t have.
 
 All details:
 
@@ -4461,17 +4461,17 @@ All of them:
 node runtime/test/run_all.mjs
 ```
 
-`-v` also shows what each test prints. Run it this way before you share something: it leaves out things that Node.js has and Cinder doesn’t, such as `Intl.DateTimeFormat`.
+`-v` also shows what each test prints. Run your tests this way before you share something. It leaves out things that Node.js has and Cinder doesn’t, such as `Intl.DateTimeFormat`.
 
 ## Try it in Discord
 
-A test can’t see if something looks right. [Reload while Discord runs](https://cinder.inimi.dev/docs-files#reload-while-discord-runs) says how to try a change quickly.
+A test can’t tell if something looks right. [Reload while Discord runs](https://cinder.inimi.dev/docs-files#reload-while-discord-runs) shows you how to try a change quickly.
 
 ### Before you share it
 
-- Switch the plugin off and on again. Is everything gone, and does it come back?
-- Try it with an empty message, a very long one and with emojis.
-- Look into [the log](https://cinder.inimi.dev/docs-files#the-log). Is there anything of a person in it?
+- Turn the plugin off. Is everything gone? Does it come back when you turn it on again?
+- Try it with an empty message, a very long one and one with emojis.
+- Check [the log](https://cinder.inimi.dev/docs-files#the-log). Does it contain anything about a person?
 - Fill in [privacy](https://cinder.inimi.dev/docs-fields#privacy) and [security](https://cinder.inimi.dev/docs-fields#security).
 
 ---
@@ -4480,24 +4480,24 @@ From https://cinder.inimi.dev/docs-vencord
 
 # Vencord plugins
 
-Cinder uses Vencord’s names, so many plugins need only small changes. What can’t work is everything that changes Discord’s web code, because the native app has none.
+Cinder uses Vencord’s names, so many plugins need only small changes. Anything that changes Discord’s web code can’t work, because the native app has none.
 
 This page is for people who make plugins. If you only use them, read [Vencord plugins on Discord Phoenix](https://cinder.inimi.dev/vencord).
 
 ## Will it work?
 
-- **It has a field called patches:** not as it is. It changes Discord’s web code. Look if there is a [field](https://cinder.inimi.dev/docs-fields) for the same thing.
-- **It uses CSS or document:** only without them. There is no web page.
+- **It has a field called patches:** it won’t work as it is, because it changes Discord’s web code. Check whether there’s a [field](https://cinder.inimi.dev/docs-fields) for the same thing.
+- **It uses CSS or document:** it will only work without them, because there’s no web page.
 - **It works with messages, events, commands, menus or settings:** very likely.
 
-First look if somebody has done it already: the [list of plugins](https://cinder.inimi.dev/library) has everything Cinder comes with.
+First, check whether someone has already done it. The [list of plugins](https://cinder.inimi.dev/library) has everything Cinder comes with.
 
 ## How to bring one over
 
-1. Keep the authors, the copyright lines and the licence, and write down which version you started from.
+1. Keep the authors, copyright lines and licence, and write down which version you started from.
 2. Leave the imports as they are, and try to load it. The log names the first one that’s missing.
-3. Replace what doesn’t exist, with the two lists below.
-4. Test one thing at a time, also with the plugin switched off.
+3. Replace what doesn’t exist here. The lists [Use this instead](https://cinder.inimi.dev/docs-vencord#use-this-instead) and [Modules that don’t exist here](https://cinder.inimi.dev/docs-vencord#modules-that-don-t-exist-here) will help.
+4. Test one thing at a time, and test with the plugin turned off, too.
 
 ## Use this instead
 
@@ -4506,13 +4506,13 @@ First look if somebody has done it already: the [list of plugins](https://cinder
 - **localStorage and @utils/localStorage:** [DataStore](https://cinder.inimi.dev/docs-data#api-datastore).
 - **document.addEventListener for keys:** the field [keybinds](https://cinder.inimi.dev/docs-fields#keybinds).
 - **CSS and managedStyle:** the `style` of an [element](https://cinder.inimi.dev/docs-interface#which-styles-work).
-- **native.ts:** [native C++](https://cinder.inimi.dev/docs-native), and only if you need it. For requests to a website, [fetch](https://cinder.inimi.dev/docs-data#ask-a-website) is enough, because Cinder has no limits like a browser’s.
-- **Intl for dates and numbers:** your own few lines.
+- **native.ts:** [native C++](https://cinder.inimi.dev/docs-native), and only if you need it. For requests to a website, [fetch](https://cinder.inimi.dev/docs-data#ask-a-website) is enough, because Cinder doesn’t have a browser’s limits.
+- **Intl for dates and numbers:** a few lines of your own.
 - **UserStore and other stores:** the same names, from `@webpack/common`.
 
 ## Fields that do nothing here
 
-A plugin can have these, and nothing happens: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions`, `messagePopoverButton` and `settingsAboutComponent`.
+A plugin can have these, but they don’t do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions`, `messagePopoverButton` and `settingsAboutComponent`.
 
 ## Modules that don’t exist here
 
@@ -4524,18 +4524,18 @@ A plugin that imports one of these doesn’t load:
 - **From @webpack:** `patcher` and `types`.
 - **From @vencord:** `@vencord/types`.
 
-Imports that are only types, such as `import type { Message } from "@vencord/discord-types"`, are fine in a built-in plugin.
+Type-only imports, such as `import type { Message } from "@vencord/discord-types"`, are fine in a built-in plugin.
 
 ## What isn’t possible
 
-- **Changing the code of Discord.** The native app has no JavaScript inside that a plugin could change.
-- **Real React components of Discord.** Cinder draws [its own](https://cinder.inimi.dev/docs-interface#components) instead.
+- **Changing Discord’s code.** The native app has no JavaScript inside that a plugin could change.
+- **Using Discord’s real React components.** Cinder draws [its own](https://cinder.inimi.dev/docs-interface#components) instead.
 - **Style sheets.** A [theme](https://cinder.inimi.dev/docs-interface#themes) can change colours.
 - **Reading the login token.** Cinder hides it from plugins. Requests to Discord work [without it](https://cinder.inimi.dev/docs-data#ask-discord).
 
 ## Settings from Vencord
 
-Your settings can come along: Cinder Settings, Backup & Restore takes a settings file from Vencord. Only plugins that Cinder has are taken over.
+You can bring your settings with you. Go to Cinder Settings, Backup & Restore, and import a settings file from Vencord. Cinder only imports settings for plugins it also has.
 
 ---
 
