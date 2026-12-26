@@ -6115,8 +6115,8 @@ list also says which versions of Discord are known not to work with Cinder. If y
 
 Discord goes on talking to its own servers. Cinder changes this:
 
-- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
-  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+- **Crash reports:** Cinder switches Discord's crash reports (Sentry) off in the Discord it starts, on
+  Windows, macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
   crashes that may be Cinder's fault. There is no setting for it.
 - **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.
