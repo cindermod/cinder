@@ -2,9 +2,12 @@ import Copy from './Copy';
 import Demo from './Demo';
 import DiscordIcon from './DiscordIcon';
 import GetPicker from './GetPicker';
+import HaveApp from './HaveApp';
+import Installer from './Installer';
 import NotOut, { State } from './NotOut';
 import Platforms from './Platforms';
 import Pointer from './Pointer';
+import PowerShellCommand from './PowerShellCommand';
 import links from './links.json';
 import release from './release.json';
 import { out } from './systems';
@@ -24,7 +27,7 @@ function Waiting({ children }: { children: React.ReactNode }) {
       <div className="get-text">{children}</div>
       <a className="big-button" href={links.discord}>
         <DiscordIcon />
-        Hear about it on our Discord
+        Get updates on our Discord
       </a>
     </>
   );
@@ -109,7 +112,7 @@ export default function GetCinder() {
         </div>
         <p className="needs">
           Cinder needs Discord’s new app, and only some accounts have access to it.{' '}
-          <a href="#access">What that means for you</a>
+          Read <a href="#access">Do I need access to Discord’s new app?</a>
         </p>
         <Platforms prefix="get-" />
 
@@ -119,17 +122,22 @@ export default function GetCinder() {
             {out('windows') ? (
               <>
                 <p className="get-text">For Windows on a 64-bit PC (x64). No administrator rights needed.</p>
-                <a className="big-button" href="/install#windows-primary">
-                  Install Cinder
-                </a>
-                <p className="fine">The guide shows every step. Discord’s new app comes along if you don’t have it.</p>
+                <HaveApp name="get-app" yes="get-app-yes" no="get-app-no">
+                  <div>
+                    <Installer />
+                    <a className="textlink" href="/install#windows-other">
+                      Installer guide, step by step
+                    </a>
+                  </div>
+                  <div>
+                    <p>Paste this into PowerShell:</p>
+                    <PowerShellCommand />
+                    <a className="textlink" href="/install#windows-primary">
+                      PowerShell guide, step by step
+                    </a>
+                  </div>
+                </HaveApp>
                 <Risk />
-                <p className="or">Know PowerShell? Paste this:</p>
-                <Copy text={release.powershell} label="Copy the PowerShell command" />
-                <p className="fine">
-                  Your usual Discord icon opens Discord with Cinder afterwards. If you already have Discord’s new app, there’s
-                  also <a href="/install#windows-other">an installer window</a>.
-                </p>
               </>
             ) : (
               <Waiting>
@@ -143,8 +151,7 @@ export default function GetCinder() {
             <li>
               <h4>Start the install</h4>
               <p>
-                The PowerShell command gets Discord’s new app, too. The window shown here is for people who already
-                have that app.
+                Open the installer, or paste the command into PowerShell. The window shown here is the installer.
               </p>
             </li>
             <li>
@@ -153,7 +160,9 @@ export default function GetCinder() {
             </li>
             <li>
               <h4>Open Discord</h4>
-              <p>Use your usual icon, unless you gave Cinder its own. Pick your plugins in Discord’s settings.</p>
+              <p>
+                Use your usual icon, unless you gave Cinder its own. Then choose your plugins in Discord’s settings.
+              </p>
             </li>
           </ol>
         </Demo>
@@ -193,10 +202,10 @@ export default function GetCinder() {
         </div>
         <p className="get-more">
           <a className="textlink" href="/install">
-            The whole install guide
+            Full install guide
           </a>
           <a className="textlink" href="/builds">
-            Which Discord versions fit
+            Supported Discord versions
           </a>
         </p>
       </GetPicker>

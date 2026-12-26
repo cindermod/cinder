@@ -115,8 +115,8 @@ The script prints package suggestions for apt, pacman, dnf and zypper.
 
 From [your checkout](#get-the-source), run the installer. The example keeps existing
 menu entries and links. Omit `--desktop-id none` to let Cinder manage them instead.
-To select a specific Phoenix installation, add `--phoenix ~/Applications/discord-phoenix`
-with the path to your copy.
+Unless Phoenix comes from Discord's own package, add `--phoenix ~/Applications/discord-phoenix`
+with the path to your copy. Cinder remembers it.
 
 ```sh
 ./install-linux.sh --desktop-id none
@@ -133,14 +133,18 @@ It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
 `~/.local/share/cinder/app`. The installed copy can run without the checkout.
 Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
 
-The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then
+[Discord's own package](install.md#discords-own-linux-package), then common
 locations under your home folder and `/opt`. These include `~/Applications`,
 `~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
-containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
+containing `discord-packaging.json` or an executable there. A copy that it only found in those
+locations is named, not used: add `--phoenix` with its path. The script checks that before it builds.
+If your copy moves later, run `cinder --phoenix PATH` once.
 
 The default desktop ID is `com.discord.libdiscord`. The installer saves replaced menu
 entries and sets the `discord://` handler. Pass `--desktop-id ID` to use another ID or
-`--desktop-id none` to leave the menu alone. Cinder restores its handler while running
+`--desktop-id none` to leave the menu alone. `--links on` or `--links off` chooses whether
+`discord://` links open in Discord with Cinder; without it they do unless the ID is `none`. Cinder restores its handler while running
 if Phoenix changes it.
 
 ### Launcher commands
@@ -149,14 +153,17 @@ if Phoenix changes it.
 | --- | --- |
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
-| `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --doctor` | Check what Discord's app and Cinder need on this system and get package suggestions. |
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
+| `cinder --phoenix PATH` | Use the Phoenix in that folder from now on, and start it. |
+| `cinder --links on` or `off` | Open `discord://` links in Discord with Cinder, or give them back to the app that had them. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
 | `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes, user plugins and plugin data. Add `--purge` to delete those and all logs too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
+| `cinder --safe` | Start Discord with Cinder's plugins and themes off, this once. Quit Discord first. |
 
 ### Startup and recovery
 
@@ -164,24 +171,37 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
-A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
-same build, or two crashes within 90 seconds of startup, can keep Cinder off until
-an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
-reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
-update Phoenix first. The next launch checks the new build.
+A scan failure or a two-minute timeout starts regular Discord. After two crashes in a row within 90
+seconds of startup, Discord starts with plugins and themes off. If that crashes too, or two scans of the
+same build fail, Cinder stays off until an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. A Phoenix build outside
+Discord's own install stops connecting 14 days after it was made. `cinder --status` shows when, and
+Cinder renews a copy its installer downloaded ([details](updater.md#a-new-discord)). Update any other copy yourself.
 
 A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
-before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
+before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
-Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
+Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
-The doctor checks notification, clipboard, dialog, URL and network support.
+The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
+through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus
+(`dbus.cpp`); `zenity` or `kdialog` is only used where the desktop portal has no file dialog.
 
-Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
-and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,
-role colours on mentions, role headers and typing names, code themes. Instant delivery, message decorations,
-context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
+clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
+takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
+code themes. Instant delivery, message decorations, slash commands, keyboard shortcuts for plugins and most
+plugins' own native changes are still missing. A plugin that can do nothing without them has no switch, and its
+card says why; one that lost only a part says which on its page. `cinder --status` lists both, and
+[Plugins on Linux](linux-plugins.md) has them all.
+
+Nobody keeps that list by hand. `core/features.h` notes for each part which functions its installer asked for and
+which hooks went in, so a plugin works by itself once its hook does: wrap a new installer in
+`cinder_feature_try("<feature>", install)`. A `native.cpp` needs nothing: its hooks say it, or `cinder_feature_says`
+where it makes none at start. On Windows the same record only makes words, on the card, on the page and in
+`health.json`: there every plugin keeps its switch and starts. After porting, write the doc again:
+`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`.
+
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
 ## macOS

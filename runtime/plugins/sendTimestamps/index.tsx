@@ -17,7 +17,7 @@ import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { useState } from "@webpack/common";
+import { useMemo, useState } from "@webpack/common";
 
 const settings = definePluginSettings({
     replaceMessageContents: {
@@ -58,9 +58,10 @@ function addMonths(d: Date, n: number) {
     return r;
 }
 // moment's fromNow() with the thresholds Discord sets for <t:x:R> (s 60, ss -1, m 60). Like moment it
-// counts whole calendar months between the two dates, then the milliseconds left over.
+// counts whole calendar months between the two dates, then the milliseconds left over. Now is rounded to a second as the
+// chosen time is: else a time just taken could be "in 1 seconds".
 function relative(time: number) {
-    const to = new Date(time * 1000), now = new Date(), future = +to > +now;
+    const to = new Date(time * 1000), now = new Date(Math.round(Date.now() / 1000) * 1000), future = +to > +now;
     const [a, b] = future ? [now, to] : [to, now];
     let months = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
     if (+addMonths(a, months) > +b) months--;
@@ -131,6 +132,9 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
     const [time, setTime] = useState(() => Math.round(Date.now() / 1000));
     const [format, setFormat] = useState<Format>("f");
     const formatted = formatTimestamp(time, format);
+    // "5 seconds ago" would be another text every second, and for each one Discord draws its whole window again.
+    // So it is only worked out for a new time, and once a minute.
+    const ago = useMemo(() => preview(time, "R"), [time, Math.floor(Date.now() / 60_000)]);
     // The long formats get rows of their own (text in a button does not wrap).
     const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
 
@@ -165,7 +169,7 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
                 <span style={{ color: "#b5bac1", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
                 {rows.map(([row, width]) => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
-                        {row.map(m => <Button label={preview(time, m)} primary={format === m} width={width} onClick={() => setFormat(m)} />)}
+                        {row.map(m => <Button label={m === "R" ? ago : preview(time, m)} primary={format === m} width={width} onClick={() => setFormat(m)} />)}
                     </div>
                 ))}
                 <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "#1e1f22", padding: "2px 4px" }}>{formatted}</code></span>
@@ -209,6 +213,9 @@ export default definePlugin({
     description: "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
+    uses: ["composer.text"],   // else its button copies the timestamp
+    privacy: [],
+    security: [],
     settings,
 
     chatBarButton: {

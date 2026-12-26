@@ -14,13 +14,13 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-$functions = 'Remove-Cinder', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
+$functions = 'Remove-Cinder', 'Remove-HalfIcons', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderLeft', 'CinderApps', 'CinderAppFiles'
+$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderLeft', 'CinderApps', 'CinderAppFiles', 'DiscordLnks'
 foreach ($name in $lists) {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
@@ -38,7 +38,7 @@ $reg = "HKCU:\Software\$id"
 $ours = @('app\Cinder.exe', 'app\install-unfinished', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.setup\_internal\part.bin', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
-    '.log-0123456789abcdef0123456789abcdef')
+    'discord-end.json', 'discord-end.json.ab_d3fgh.tmp', 'discord-request.json', 'discord-request.json.tmp', '.log-0123456789abcdef0123456789abcdef')
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'settings.json.damaged-1700000000123-0',
     'settings.json.last-good.json', 'themes\a.css')
 $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
@@ -49,7 +49,7 @@ function Run([string]$Side, [bool]$All) {
     $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @()
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
-    $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'
+    $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'; $script:TaskbarDir = Join-Path $top 'taskbar'
     $script:RunKey = "$reg\Run"; $script:RunOnceKey = "$reg\RunOnce"; $script:UninstallKey = "$reg\Uninstall\Cinder$(if ($Side -ne 'stable') { "-$Side" })"
     Start-Remover   # (as Do-Uninstall: the folder can be a new one)
     foreach ($f in $ours + $users + $(if ($Side -eq 'stable') { $never })) {
@@ -70,7 +70,7 @@ function Run([string]$Side, [bool]$All) {
 # without a window, and nothing that this process knows.
 function Put-Script {
     $text = @('param([switch]$Uninstall)', 'Set-StrictMode -Version 2', "`$ErrorActionPreference = 'Stop'", (Not-Copied $ast))
-    foreach ($name in 'Side', 'LnkName', 'CinderHome', 'ProgramsDir', 'DesktopDir', 'RunKey', 'RunOnceKey', 'UninstallKey') {
+    foreach ($name in 'Side', 'LnkName', 'CinderHome', 'ProgramsDir', 'DesktopDir', 'TaskbarDir', 'RunKey', 'RunOnceKey', 'UninstallKey') {
         $text += "`$script:$name = '$((Get-Variable -Scope Script -Name $name -ValueOnly).Replace("'", "''"))'" }
     $text += "`$script:LocalAppData = '$($top.Replace("'", "''"))'"
     $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
@@ -80,7 +80,7 @@ function Put-Script {
     foreach ($name in $lists) { $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true).Extent.Text }
     foreach ($name in $functions + 'Do-Uninstall', 'Data-Note', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
         $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text }
-    foreach ($name in 'Banner', 'Find-Phoenix', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Gone-Lines', 'Taken-Shortcuts') { $text += "function $name { }" }
+    foreach ($name in 'Banner', 'Find-Phoenix', 'Stands-In', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Gone-Lines', 'Taken-Shortcuts') { $text += "function $name { }" }
     $text += 'function Short([string]$Path) { $Path }', 'function Step([string]$Title) { $script:Steps.Add($Title) }', 'function Run-Step([int]$I, [scriptblock]$Body) { $null = & $Body }'
     $text += 'function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }', 'try { Do-Uninstall; exit 0 } catch { Write-Output "$_"; exit 1 }'
     [IO.File]::WriteAllText("$script:CinderHome\install.ps1", ($text -join "`r`n"), (New-Object Text.UTF8Encoding $true))
@@ -109,12 +109,22 @@ try {
     Check 'the names of Cinder''s files' (($yes | Where-Object { -not (Is-CinderName $_ $CinderFiles) }) -join ' ') ''
     Check 'no name of somebody else''s' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
     $yes = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-1700000000123-0', 'settings.json.damaged-1700000000123-7', 'settings.json.damaged-1700000000123-99',
-        'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'user-plugins.json', 'user-plugins.json.tmp', 'datastore.json.bad-1700000000', 'cindercore.log', 'cindercore.log.1', 'vpcore.log.1', 'launcher.log.1'
+        'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'user-plugins.json', 'user-plugins.json.tmp', 'datastore.json.bad-1700000000', 'msglog.jsonl', 'msglog.jsonl.old', 'cindercore.log', 'cindercore.log.1', 'vpcore.log.1', 'launcher.log.1',
+        'import-vencord.read.json', 'cinder-settings-before-import-1700000000.json', 'cinder-settings-before-import-1700000000-12.json',
+        'cinder-settings-before-import-1700000000.json.tmp', 'cinder-settings-before-import-1700000000-12.json.tmp'
     $no = 'user-plugins.json.bak', 'user-plugins.json.mine', 'my user-plugins.json', 'settings.json.bak', 'settings.json.mine', 'settings.json.damaged-mine', 'settings.json.damaged-1700000000-0', 'settings.json.damaged-1700000000123-07',
-        'settings.json.damaged-1700000000123-100', 'settings.json.damaged-1700000000123-0.txt', 'settings.json.last-good.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10', 'cindercore.log.user', 'cindercore.log.10', 'cindercore.log.mine'
+        'settings.json.damaged-1700000000123-100', 'settings.json.damaged-1700000000123-0.txt', 'settings.json.last-good.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'msglog.jsonl.old.mine', 'cindercore.log.user', 'cindercore.log.10', 'cindercore.log.mine', 'vpcore.log.mine', 'vpcore.log.10',
+        'cinder-settings-before-import-mine.json', 'cinder-settings-before-import-1700000000.json.bak', 'cinder-settings-before-import-1700000000-100.json',
+        'cinder-settings-before-import-mine.json.tmp', 'cinder-settings-before-import-1700000000.json.tmp.bak', 'cinder-settings-before-import-1700000000-100.json.tmp', 'cinder-settings-before-import-1700000000.tmp'
     Check 'the names of the settings' (($yes | Where-Object { -not (Is-CinderName $_ $CinderData) }) -join ' ') ''
     Check 'and no copy somebody made of them' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
+    # copies of an icon beside it, from a Cinder that was ended meanwhile; and names that somebody else gave
+    $half = '0123456789abcdef0123456789abcdef.cinder-new'; $icons = 'programs', 'programs\Discord Inc', 'desktop', 'taskbar'
+    $mine = 'Discord.lnk', 'Discord.lnk.cinder-new', "Other.lnk.$half", 'Discord.lnk.0123.cinder-new', "Discord.lnk.$half.txt"
+    foreach ($d in $icons) { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null
+        foreach ($f in $mine + "Discord.lnk.$half", "Cinder.lnk.$half", "Cinder PTB.lnk.$half") { [IO.File]::WriteAllText("$top\$d\$f", 'x') } }
     Run 'stable' $false
+    foreach ($d in $icons) { Check "a half made icon goes, nothing else: $d" ((Get-ChildItem -LiteralPath "$top\$d" -File | ForEach-Object Name | Sort-Object) -join ' ') (($mine + "Cinder PTB.lnk.$half" + $(if ($d -in 'programs\Discord Inc', 'taskbar') { "Cinder.lnk.$half" }) | Sort-Object) -join ' ') }
     Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json settings.json.damaged-1700000000123-0 settings.json.last-good.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'
     Check 'the entry, the record and the script were there until the end' $script:before 'True True True'

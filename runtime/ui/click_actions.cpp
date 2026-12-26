@@ -12,7 +12,9 @@
 //     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
 //   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
 //     one on every build) or from a bounded scan of the row render's frame; both are checked
-//     against ChatPaneView's type id before use.
+//     against ChatPaneView's type id before use. On Linux it comes from the message menu and from
+//     each chat bar as it is built (the pane's own Context), with the channel the pane shows, so a
+//     click goes to the pane of its message's channel (a thread open beside its channel has one too).
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
 #include "core/seh.h"
@@ -31,8 +33,10 @@
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "json.hpp"
+#include "ui/grey_images.h"
 #include "ui/key_settle.h"
 #include "ui/native_page.h"
+#include "ui/pane_list.h"
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
@@ -59,13 +63,20 @@ constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // po
 constexpr uint8_t kButtonLeft = 2, kButtonRight = 3, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
-// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
-// verified offset): onMouseEnter/Leave and keybind commands stay off there.
+// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known: onMouseEnter/Leave
+// and keybind commands stay off there.
 size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate, g_mouse_move_list = 0;
 
+#ifdef __linux__
+// (sret, row, four more words, one f32 in xmm0, four words on the stack): cinder-scan checks that
+// (scanner/src/finders/clicks.rs).
+using row_render_t = void*(*)(void* sret, uint8_t* row, void* a2, void* a3, void* a4, void* a5, float f0,
+                              uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3);
+#else
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
                                         uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
                                         uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7);
+#endif
 using push_t = void(__fastcall*)(void* vec, void* data, const void* vtable);
 using hovered_t = bool(__fastcall*)(const void* hitbox, void* window);
 using cmd_t = uintptr_t(__fastcall*)(const uint8_t* pane, void** app_slot, const uint64_t* id, void* window);
@@ -113,6 +124,7 @@ std::atomic<int> g_logs{0};
 std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
+PaneList g_panes;   // the panes whose channel is known (Linux), under g_pane_mu
 
 // ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
@@ -121,6 +133,7 @@ uint64_t read_u64(const uint8_t* p) {
 bool read_bytes(const uint8_t* p, void* out, size_t n) {
     SEH_TRY { memcpy(out, p, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+#ifndef __linux__
 long scan_type(const uint8_t* base, size_t len) {
     SEH_TRY {
         for (size_t o = 0x10; o + 16 <= len; o += 8)
@@ -128,6 +141,7 @@ long scan_type(const uint8_t* base, size_t len) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     return -1;
 }
+#endif
 
 // A pane handle is usable when its type id matches and its weak pointer is set.
 bool valid_handle(const uint8_t h[0x20]) {
@@ -170,7 +184,12 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
     if (!r.is_object()) return;
     uint8_t pane[0x20];
     bool have;
-    { std::lock_guard<std::mutex> lk(g_pane_mu); have = g_have_pane; memcpy(pane, g_pane, 0x20); }
+    {
+        std::lock_guard<std::mutex> lk(g_pane_mu);
+        have = g_have_pane;
+        memcpy(pane, g_pane, 0x20);
+        if (g_panes.find(strtoull(json_str(r, "channel").c_str(), nullptr, 10), pane)) have = true;
+    }
     const auto cmds = r.find("cmds");
     if (cmds == r.end() || !cmds->is_array()) return;
     for (const json& c : *cmds) {
@@ -205,6 +224,17 @@ bool stop_guarded(void* app) {
     SEH_TRY { *((uint8_t*)app + g_app_propagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+#ifdef __linux__
+// The window's gpui Modifiers {control, alt, shift, platform, function}, one byte each (the field
+// window_modifiers; g_shift_off is its third).
+struct Mods { bool ctrl, alt, shift, meta; };
+Mods read_mods(const uint8_t* window) {
+    uint8_t m[4] = {};
+    if (g_shift_off) read_bytes(window + g_shift_off - 2, m, sizeof m);
+    return {m[0] == 1, m[1] == 1, m[2] == 1, m[3] == 1};
+}
+#endif
+
 bool g_ctrl_clicks = false;   // a single click with Ctrl held is reported too (wanted())
 
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
@@ -224,19 +254,34 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     Press p = read_press(ev, hitbox, window);
     if (!p.ok) { g_failed = true; vp_log("clicks: reading a mouse event faulted, message clicks off"); return; }
     if (!p.hovered || p.button != kButtonLeft) return;
+#ifdef __linux__
+    // The modifiers are the window's own, as Phoenix saw them; Backspace is asked of the platform.
+    const Mods held = read_mods((const uint8_t*)window);
+    const bool back = (GetKeyState(VK_BACK) & 0x8000) != 0;
+#else
     // The key state of this input message, or the key's physical state (Backspace may have been
     // pressed while another window had focus, or its keydown not reached this thread yet).
     bool back = (GetKeyState(VK_BACK) & 0x8000) || (GetAsyncKeyState(VK_BACK) & 0x8000);
+#endif
     if (g_logs.load() < 40 && (p.clicks >= 2 || back)) {
         g_logs++;
         vp_log("clicks: press id %llu clicks %llu phase %u back %d", (unsigned long long)(uintptr_t)data,
                (unsigned long long)p.clicks, phase, back);
     }
-    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+#ifdef __linux__
+    const bool ctrl = held.ctrl;
+#else
+    const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+#endif
     if (phase != kPhaseBubble || (p.clicks < 2 && !back && !(ctrl && g_ctrl_clicks))) return;
+#ifdef __linux__
+    json keys = {{"backspace", back}, {"shift", held.shift}, {"ctrl", ctrl}, {"alt", held.alt},
+                 {"meta", held.meta}};   // the Super key
+#else
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
                  {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
                  {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
+#endif
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
@@ -253,6 +298,7 @@ const void* const kPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (voi
 // window) that reports when the element's hitbox starts or stops being hovered.
 void (*g_ui_hover)(uint64_t id, bool on) = nullptr;
 std::unordered_map<uint64_t, bool> g_hovered;   // id -> hovered as last reported (UI thread only)
+std::atomic<bool> g_hover_ended{false};         // the pointer left the window: g_hovered is out of date
 std::atomic<int> g_move_logs{0};
 int hovered_guarded(const void* hitbox, void* window) {
     SEH_TRY { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
@@ -263,8 +309,8 @@ void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, vo
     int h = hovered_guarded(hitbox, window);
     if (g_move_logs.load() < 2) { g_move_logs++; vp_log("ui hover: first move event (id %llu, hovered %d)", (unsigned long long)id, h); }
     if (h < 0) return;
-    // Ids are new with each render of the tree, so the first state seen for an id is always
-    // reported; the JS side keeps the hovered state under a key that outlives renders.
+    if (g_hover_ended.load(std::memory_order_relaxed) && g_hover_ended.exchange(false)) g_hovered.clear();
+    // The first state seen for an id is always reported; the JS side ignores one it already knows.
     auto it = g_hovered.find(id);
     if (it != g_hovered.end() && it->second == (h == 1)) return;
     if (g_hovered.size() > 4096) g_hovered.clear();
@@ -329,15 +375,38 @@ void add_ctx_listener(uint8_t* div, void* ctx) {
     g_push(inter + g_mouse_down_list, (void*)(uintptr_t)*(const uint64_t*)ctx, kUiCtxPressVtable);
 }
 
-struct WrapCtx { uint64_t id; };
-void add_listener(uint8_t* div, void* ctx) {
-    uint8_t* inter = *(uint8_t**)(div + 8);
-    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
-    if (g_key_rows && g_mouse_move_list) g_push(inter + g_mouse_move_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kKeyMoveVtable);
+// A plugin's colour behind a message row (click_actions_set_row_tint).
+uint32_t (*g_row_tint)(uint64_t message) = nullptr;
+#ifdef __linux__
+// How a plugin wants a message's pictures (click_actions_set_row_images).
+GreyImages (*g_row_images)(uint64_t message, std::vector<GreyAttachment>* attachments) = nullptr;
+// On a row with grey pictures: the one under the mouse has its colours back.
+void grey_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void*) {
+    if (phase != kPhaseBubble) return;
+    float at[2];   // MouseMoveEvent's position, as MouseDownEvent's (kEvPosition)
+    if (!read_bytes(ev + kEvPosition, at, sizeof at)) return;
+    if (grey_images_mouse((uint64_t)(uintptr_t)data, at[0], at[1], hovered_guarded(hitbox, window) == 1))
+        native_page_request_redraw();
 }
-bool wrap_guarded(void* sret, uint64_t id) {
+const void* const kGreyMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&grey_move, (void*)&grey_move, (void*)&grey_move};
+#endif
+
+struct WrapCtx { uint64_t id; bool listen; uint32_t tint; bool grey; };
+void add_listener(uint8_t* div, void* ctx) {
+    const WrapCtx& w = *(const WrapCtx*)ctx;
+    if (w.tint) native_div_background(div, w.tint);
+    uint8_t* inter = *(uint8_t**)(div + 8);
+#ifdef __linux__
+    if (w.grey && g_fn[S_HOVERED] && g_mouse_move_list)
+        g_push(inter + g_mouse_move_list, (void*)(uintptr_t)w.id, kGreyMoveVtable);
+#endif
+    if (!w.listen) return;
+    g_push(inter + g_mouse_down_list, (void*)(uintptr_t)w.id, kPressVtable);
+    if (g_key_rows && g_mouse_move_list) g_push(inter + g_mouse_move_list, (void*)(uintptr_t)w.id, kKeyMoveVtable);
+}
+bool wrap_guarded(void* sret, uint64_t id, bool listen, uint32_t tint, bool grey = false) {
     SEH_TRY {
-        WrapCtx c{id};
+        WrapCtx c{id, listen, tint, grey};
         return native_page_wrap(sret, &add_listener, &c);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -351,13 +420,44 @@ bool wanted() {
     if (now - last > 1000) {
         last = now;
         // QuickReply's Reply / Edit run from a message row's listener too (key_move).
+#ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
+#endif
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
         on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
     }
     return on;
 }
 
+#ifdef __linux__
+void* row_render_hook(void* sret, uint8_t* row, void* a2, void* a3, void* a4, void* a5, float f0, uint64_t s0,
+                      uint64_t s1, uint64_t s2, uint64_t s3) {
+    void* r = g_row_orig(sret, row, a2, a3, a4, a5, f0, s0, s1, s2, s3);
+    if (!g_on || g_failed || !native_page_ready()) return r;
+    uint64_t id = read_u64(row + g_row_id);
+    if (!id) return r;
+    if (!plausible_snowflake(id)) {
+        g_failed = true;
+        vp_log("clicks: row+%#zx holds %#llx, no message id: the row's layout moved, message clicks off", g_row_id, (unsigned long long)id);
+        return r;
+    }
+    ui_inject_message(sret, id);   // message accessories, under the row's content
+    const uint32_t tint = g_row_tint ? g_row_tint(id) : 0;
+    std::vector<GreyAttachment> files;
+    const GreyImages images = g_row_images && grey_images_ready() ? g_row_images(id, &files) : GreyImages::none;
+    const bool listen = wanted(), grey = images != GreyImages::none;
+    if (!listen && !tint && !grey) return r;
+    static bool logged = false;   // UI thread only
+    if (!logged) { logged = true; vp_log("clicks: first message row wrapped (%llu)", (unsigned long long)id); }
+    if (!wrap_guarded(sret, id, listen, tint, grey)) {
+        g_failed = true;
+        vp_log("clicks: wrapping a message row faulted, message clicks off");
+    } else if (grey) {
+        grey_images_wrap(sret, id, images, std::move(files));
+    }
+    return r;
+}
+#else
 void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2,
                                  uint64_t s3, uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
     void* r = g_row_orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
@@ -365,20 +465,36 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
     uint64_t id = read_u64(row + g_row_id);
     if (!id) return r;
     ui_inject_message(sret, id);   // message accessories, under the row's content
-    if (!wanted()) return r;
+    const uint32_t tint = g_row_tint ? g_row_tint(id) : 0;
+    const bool listen = wanted();
+    if (!listen && !tint) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
     if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
     static std::atomic<int> rows{0};
     if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
-    if (!wrap_guarded(sret, id)) {
+    if (!wrap_guarded(sret, id, listen, tint)) {
         g_failed = true;
         vp_log("clicks: wrapping a message row faulted, message clicks off");
     }
     return r;
 }
+#endif
 
 }  // namespace
+
+// What a plugin draws behind a message's row: 0xRRGGBBAA, 0 for nothing. Asked on the UI thread for
+// every row drawn, so it must be cheap. Changing the answer needs a redraw.
+void click_actions_set_row_tint(uint32_t (*tint)(uint64_t message)) { g_row_tint = tint; }
+#ifdef __linux__
+// The same for the message's pictures (ui/grey_images.h).
+void click_actions_set_row_images(GreyImages (*images)(uint64_t message, std::vector<GreyAttachment>* attachments)) { g_row_images = images; }
+#endif
+// Whether rows can be tinted on this build: the row hook is in and every check passed.
+bool click_actions_rows() { return g_on && !g_failed && native_page_ready(); }
+#ifdef __linux__
+bool click_actions_row_images() { return click_actions_rows() && grey_images_ready(); }
+#endif
 
 // Called by the message menu builder with its context: *ctx is the pane handle (0x20 bytes).
 void click_actions_note_menu(uint8_t* ctx) {
@@ -389,6 +505,16 @@ void click_actions_note_menu(uint8_t* ctx) {
 }
 
 #ifdef __linux__
+// Called as a chat bar is built, with its Context<ChatPaneView> {&mut App, WeakEntity<ChatPaneView>}
+// and the channel the pane shows (0: not known).
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel) {
+    uint8_t h[0x20];
+    if (!g_on || !read_bytes(cx + 8, h, sizeof h) || !valid_handle(h)) return;
+    note_pane(h, "chat bar");
+    std::lock_guard<std::mutex> lk(g_pane_mu);
+    g_panes.note(channel, h);
+}
+
 // Clicks on plugin elements (ui_inject) on Linux, apart from message clicks: Phoenix's
 // Hitbox::is_hovered and the listener offsets from the symbol map (phxpatch _lx_listener_fields),
 // and Cinder's own push (Phoenix's Linux build allocates with malloc/free).
@@ -410,8 +536,11 @@ static void plugin_clicks_linux() {
     g_alloc = &lx_alloc8;
     g_dealloc = &lx_free;
     g_push = &own_push;
-    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx)",
-           (unsigned long long)down, (unsigned long long)prop);
+    // As on Windows: gpui keeps mouse-move 0x48 after mouse-down, anything else is not that Vec.
+    int64_t move = cinder_field_opt("listeners_mouse_move", kNoField);
+    g_mouse_move_list = move < 0x1000 && move == down + 0x48 ? (size_t)move : 0;
+    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx), hovers %s",
+           (unsigned long long)down, (unsigned long long)prop, g_mouse_move_list ? "on" : "off (mouse-move listeners not found)");
 }
 #endif
 
@@ -460,6 +589,11 @@ bool click_actions_install() {
                g_mouse_down_list, g_mouse_move_list, g_app_propagate, g_fn[S_PUSH] ? "" : ", Cinder pushes itself");
     }
 #endif
+#ifdef __linux__
+    // Rust's Linux build keeps the TypeId apart from the type's name: the finder takes it from the
+    // closures that compare it, right where they name the type.
+    if (uint8_t* id = cinder_symbol_opt("chat_pane_type_id")) g_have_type = read_bytes(id, g_pane_type, 16);
+#else
     char name[sizeof kPaneName - 1];
     for (uint8_t* id : {cinder_symbol_opt("chat_pane_type_id"), exe + kPaneTypeIdRva}) {
         if (id && read_bytes(id + 0x10, name, sizeof name) && memcmp(name, kPaneName, sizeof name) == 0) {
@@ -467,6 +601,7 @@ bool click_actions_install() {
             break;
         }
     }
+#endif
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
     for (int i = 0; i < S_COUNT; i++) {
         if (g_fn[i]) continue;   // Windows: Hitbox::is_hovered and the push, above
@@ -504,9 +639,18 @@ bool click_actions_install() {
         if (!g_shift_off) vp_log("clicks: the window's Shift byte is unknown on this build, Reply always mentions");
     }
 #else
-    g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : kShiftBaseline;
+    {
+        int64_t mods = cinder_field("window_modifiers", kNoField);
+        g_shift_off = mods > 0 && mods < 0x10000 ? (size_t)mods + 2 : 0;
+        if (!g_shift_off) vp_log("clicks: the window's modifiers are unknown on this build, Reply always mentions");
+    }
 #endif
+#ifdef __linux__
+    int64_t row_id = cinder_field("row_message_id", kNoField);
+    if (!g_push) { vp_log("clicks: no way to add listeners on this build, message clicks off"); return false; }
+#else
     int64_t row_id = cinder_field("row_message_id", kRowIdBaseline);
+#endif
     if (row_id < 0) { vp_log("clicks: the row's message id offset is unknown on this build, message clicks off"); return false; }
     g_row_id = (size_t)row_id;
     MH_STATUS st = MH_CreateHook(g_fn[S_ROW], (void*)&row_render_hook, (void**)&g_row_orig);
@@ -514,11 +658,19 @@ bool click_actions_install() {
     vp_log("clicks: row render hook @ +%#llx: %s (shift at window+%#zx, message id at row+%#zx)",
            (unsigned long long)(g_fn[S_ROW] - exe), MH_StatusToString(st), g_shift_off, g_row_id);
     g_on = st == MH_OK;
+#ifdef __linux__
+    if (g_on) grey_images_install();
+#endif
     return g_on;
 }
 
 // Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
-bool click_actions_on() { return g_on && !g_failed && g_mouse_move_list; }
+bool click_actions_on() {
+#ifdef __linux__
+    return false;   // click_actions_run_later
+#endif
+    return g_on && !g_failed && g_mouse_move_list;
+}
 
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
 // from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
@@ -588,6 +740,9 @@ bool click_actions_drop_key_commands() {
     return had;
 }
 
+// Whether click_actions_add_press works on this build.
+bool click_actions_takes_presses() { return g_push && g_fn[S_HOVERED]; }
+
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
     if (!g_push || !g_fn[S_HOVERED]) return false;
@@ -600,6 +755,15 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
         return false;
     }
 }
+
+// Whether the element with this click id is under the mouse (UI thread, building it).
+bool click_actions_hovered(uint64_t id) {
+    if (g_hover_ended.load(std::memory_order_relaxed)) return false;
+    auto it = g_hovered.find(id);
+    return it != g_hovered.end() && it->second;
+}
+// Any thread: nothing is hovered any more, until the next mouse move.
+void click_actions_hover_end() { g_hover_ended = true; }
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {

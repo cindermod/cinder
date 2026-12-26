@@ -1,5 +1,5 @@
-// core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
-// (wl-copy/xclip, zenity/kdialog, xdg-open), each "not available" when its program is missing.
+// core/platform.h on Linux. File dialogs: platform/linux/filedialog.cpp. clipboard_copy:
+// platform/linux/clipboard.cpp. open_url: platform/linux/open.cpp.
 #include "core/platform.h"
 #include "core/data_dir.h"
 #include "platform/linux/os.h"
@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "core/log.h"
+#include "core/no_throw.h"
 
 namespace plat {
 
@@ -61,11 +62,24 @@ bool read_file(const fs::path& path, std::string& out) {
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    const bool ok = !ferror(f);   // else out is only the first part
     fclose(f);
-    return true;
+    return ok;
 }
 
-bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
+static int64_t mtime_of(const struct stat& st) { return (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec; }
+
+bool write_file_atomic(const fs::path& given, const std::string& data, int64_t* mtime) {
+    // A link (somebody keeps the file in another folder) stays one, and what it leads to is replaced. One that leads
+    // nowhere, as when that disk isn't there, is left alone too.
+    fs::path path = given;
+    struct stat st{};
+    if (lstat(given.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+        char* real = realpath(given.c_str(), nullptr);
+        if (!real) return false;
+        path = real;
+        free(real);
+    }
     std::string tmp = path.string() + ".tmp.XXXXXX";
     int fd = mkstemp(tmp.data());
     if (fd < 0) return false;
@@ -77,25 +91,31 @@ bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* m
         else off += (size_t)w;
     }
     ok = ok && fsync(fd) == 0;
+    // (asked before the rename: somebody may edit the new file at once, and that has to be seen as a change)
+    if (ok && mtime && fstat(fd, &st) == 0) *mtime = mtime_of(st);
     close(fd);
     if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
         unlink(tmp.c_str());
         return false;
     }
-    if (mtime) file_mtime(path, *mtime);
+    // The new name is only sure to be there after a power cut once the folder is on the disk too.
+    const fs::path dir = path.has_parent_path() ? path.parent_path() : fs::path(".");
+    if (int at = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); at >= 0) {
+        fsync(at);
+        close(at);
+    }
     return true;
 }
 
 bool file_mtime(const fs::path& path, int64_t& mtime) {
     struct stat st{};
     if (stat(path.c_str(), &st) != 0) return false;
-    mtime = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    mtime = mtime_of(st);
     return true;
 }
 
-bool clipboard_set(const std::string& text) { return os_clipboard_set(text); }
 bool app_focused() { return os_app_focused(); }
-int pointer_inside() { return -1; }   // no portable pointer query on X11/Wayland
+int pointer_inside() { return os_pointer_inside(); }
 
 bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::string& rgba) {
     int iw = 0, ih = 0;
@@ -132,7 +152,7 @@ void start_thread(size_t stack, std::function<void()> fn) {
     pthread_t t;
     int rc = pthread_create(&t, &a, [](void* p) -> void* {
         auto* f = (std::function<void()>*)p;
-        (*f)();
+        cinder_no_throw("thread", *f);
         delete f;
         return nullptr;
     }, job);
@@ -141,11 +161,6 @@ void start_thread(size_t stack, std::function<void()> fn) {
         vp_log("platform: thread could not start (%d)", rc);
         delete job;
     }
-}
-
-bool open_url(const std::string& url) {
-    const char* a[] = {"xdg-open", url.c_str(), nullptr};
-    return os_spawn(a);
 }
 
 }  // namespace plat

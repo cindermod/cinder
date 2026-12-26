@@ -37,7 +37,7 @@ export function Wanted({ wanted, words, onWords }) {
         ))}
       </div>
       <div className="ideas">
-        <span>Or take one of these:</span>
+        <span>Or pick one of these:</span>
         {wanted.ideas.map((idea) => (
           <button key={idea.from} type="button" aria-pressed={idea.from === words.from && idea.to === words.to} onClick={() => onWords(idea)}>
             {idea.from} → {idea.to}
@@ -64,7 +64,7 @@ export function Ideas({ ask, ideas, picked, onPick }) {
         </button>
       </div>
       <p>
-        <Text>{picked === null ? 'Write it wherever it belongs. The list in the editor shows what there is.' : ideas[picked].text}</Text>
+        <Text>{picked === null ? 'Write it wherever it belongs. The editor’s suggestions show you what’s available.' : ideas[picked].text}</Text>
       </p>
     </div>
   );
@@ -73,7 +73,7 @@ export function Ideas({ ask, ideas, picked, onPick }) {
 const NEXT = {
   hint: 'Help me',
   blocks: 'Show me the building blocks',
-  begin: 'Write the beginning for me',
+  begin: 'Start it for me',
   fuller: 'Explain it in more detail',
   show: 'Show me a solution',
 };
@@ -102,7 +102,8 @@ export function Help({ step, words, stage, onStage, onBlock, onShow, ready }) {
       {open('blocks') && (
         <div className="blocks">
           <p>
-            <strong>Building blocks</strong> These pieces are enough. Press one to read what it does, then put it in.
+            <strong>Building blocks</strong> These pieces are all you need. Select one to read what it does, then add
+            it.
           </p>
           <div className="block-row">
             {blocks.map(([code], i) => (
@@ -115,7 +116,7 @@ export function Help({ step, words, stage, onStage, onBlock, onShow, ready }) {
             <p className="block-note" role="status">
               <span>{blocks[looked][1]}</span>
               <button type="button" onClick={() => onBlock(blocks[looked])}>
-                Put it in
+                Add it
               </button>
             </p>
           )}
@@ -151,7 +152,7 @@ export function Lost({ part, onOurs }) {
   return (
     <div className="tabs lost" role="status">
       <p>
-        This step wants to add something, but we can’t find the place for it in your code. Your code is as you left it.
+        This step needs to add something, but we can’t find the right place in your code. We haven’t changed anything.
       </p>
       <button type="button" aria-expanded={shown} onClick={() => show(!shown)}>
         Keep mine and show me what to add
@@ -161,7 +162,7 @@ export function Lost({ part, onOurs }) {
       </button>
       {shown && (
         <>
-          <p>Put these lines where they belong. Our own version of this step shows where that is.</p>
+          <p>Add these lines where they belong. Our own version of this step shows you where.</p>
           <pre>{part}</pre>
         </>
       )}
@@ -172,6 +173,6 @@ export function Lost({ part, onOurs }) {
 // A block that has no place any more.
 export const NoPlace = ({ text }) => (
   <p className="help" role="status">
-    We can’t find the place for this in your code. Copy it and put it in yourself: <Copy text={text} />
+    We can’t find the right place for this in your code. Copy it and add it yourself: <Copy text={text} />
   </p>
 );

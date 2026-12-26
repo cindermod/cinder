@@ -1,6 +1,7 @@
 #include "core/settings.h"
 #include "core/plugins.h"
 #include "core/platform.h"
+#include "core/json_get.h"
 #include "core/log.h"
 #include <chrono>
 #include <condition_variable>
@@ -12,7 +13,9 @@
 #include <mutex>
 #include <set>
 #include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <cerrno>
 #ifdef _WIN32
 #include <io.h>
@@ -25,7 +28,7 @@ using json = nlohmann::json;
 
 namespace {
 namespace fs = std::filesystem;
-std::mutex g_mu;   // guards the cache; readers run on Phoenix's threads, so no disk writes under it
+std::mutex g_mu;   // guards the cache; readers run on Phoenix's threads, so nobody uses the disk while holding it (OffLock)
 std::filesystem::path g_path;
 json g_settings = json::object();
 int64_t g_mtime = 0;
@@ -46,17 +49,35 @@ std::string g_disk;        // compare bytes before a write, even on coarse times
 // Writes happen on Cinder's own writer thread, never on the thread that set the value: a write is
 // temp file + fsync + rename (~50 ms on a busy disk), and settings are set from Phoenix's UI thread
 // (a settings field saves on every key). Changes made while a write runs go out in one more write.
+// The same thread looks once a second whether somebody else changed the file, while settings are being read.
 // Until its changes are on disk the cache is newer than the file, so it is not re-read from it.
 std::condition_variable* g_cv = new std::condition_variable;   // never freed: the writer outlives statics
 bool g_dirty = false;          // the cache has changes the file does not
-bool g_writing = false;        // a write is running (outside g_mu)
+bool g_writing = false;        // a write, or a look at the file, is running (partly outside g_mu): only one at a time
+bool g_look = false;           // the writer thread is asked to look at the file
+bool g_starting = false;       // cinder_settings_init: there are no settings yet, so whoever asks for one waits
+bool g_exiting = false;        // Discord is closing: nothing new is begun
 bool g_write_failed = false;   // the last write failed (its changes stay dirty: tried again)
 bool g_writer = false;         // the writer thread is running
 // The values set since the last write that reached the disk, {plugin: {key: value}}: while writes
 // fail, an edit of the file made outside Discord is read in and these are put back on top of it, so
 // neither is lost. g_inflight: those the running write carries.
 json g_pending = json::object(), g_inflight = json::object();
+std::set<std::string> g_drops, g_inflight_drops;   // plugins whose settings were removed as a whole, likewise
 unsigned g_failures = 0;       // writes failed in a row (the writer backs off; logged once)
+std::chrono::steady_clock::time_point g_next_try;   // after a failed write
+
+// Says that a write or a look runs, from the thread that holds g_mu, until the end of the scope.
+struct Busy {
+    Busy() { g_writing = true; }
+    ~Busy() { g_writing = false; g_cv->notify_all(); }
+};
+// Lets go of g_mu for work on the disk, inside a Busy. g_path and g_recovery change only there, so they may be read meanwhile.
+struct OffLock {
+    std::unique_lock<std::mutex>* lk;
+    explicit OffLock(std::unique_lock<std::mutex>& l) : lk(g_starting ? nullptr : &l) { if (lk) lk->unlock(); }
+    ~OffLock() { if (lk) lk->lock(); }
+};
 
 // Atomic replace: readers see either the old or the new file, never a half-written one.
 bool write_file(const std::filesystem::path& path, const std::string& s, int64_t& mtime) {
@@ -73,7 +94,9 @@ bool write_file(const std::filesystem::path& path, const std::string& s, int64_t
 
 std::string utf8(const std::filesystem::path& p) { auto u = p.u8string(); return std::string(u.begin(), u.end()); }
 
-std::string serialized() { return g_settings.dump(2) + "\n"; }
+// (replace: a text that isn't valid, from wherever it came, must not end the thread that writes)
+std::string text_of(const json& j, int indent) { return j.dump(indent, ' ', false, json::error_handler_t::replace) + "\n"; }
+std::string serialized() { return text_of(g_settings, 2); }
 
 // Puts `from` ({plugin: {key: value}}) on top of `into`; keys already in `into` stay (newer).
 void merge_under(json& into, const json& from) {
@@ -103,6 +126,8 @@ json for_backup(json settings);
 
 bool overlay_pending() {
     bool compatible = true;
+    if (auto p = g_settings.find("plugins"); p != g_settings.end() && p->is_object())
+        for (const auto& name : g_drops) p->erase(name);
     for (auto& [name, keys] : g_pending.items()) {
         auto& plugins = g_settings["plugins"];
         if (plugins.contains(name) && !plugins[name].is_object()) {
@@ -173,7 +198,7 @@ bool save_snapshot(const fs::path& path, const json& settings) {
         std::string previous;
         if (!fs::is_regular_file(status) || fs::hard_link_count(dest, ec) != 1 || ec ||
             !read_complete(dest, previous)) return false;
-        auto backup = json::parse(previous, nullptr, false);
+        auto backup = json_file(previous);
         if (!valid_backup(backup) || !backup.contains("lastGood") || backup["lastGood"] != true) return false;
         if (backup["settings"] == settings) return true;
     }
@@ -181,7 +206,7 @@ bool save_snapshot(const fs::path& path, const json& settings) {
     tmp += ".tmp";
     bool exists;
     json backup = {{"cinder", 1}, {"lastGood", true}, {"settings", settings}};
-    const std::string text = backup.dump(2) + "\n";
+    const std::string text = text_of(backup, 2);
     if (!create_copy(tmp, text, exists)) {
         // Discord was closed while an earlier start wrote it. Without this there would never be a new one.
         if (!exists || !fs::is_regular_file(fs::symlink_status(tmp, ec)) || fs::hard_link_count(tmp, ec) != 1 || ec ||
@@ -226,7 +251,7 @@ bool read_last_good(const fs::path& file, std::string& bytes, bool* held = nullp
         if (held) *held = type == fs::file_type::regular || type == fs::file_type::none || type == fs::file_type::unknown;
         return false;
     }
-    const auto backup = json::parse(bytes, nullptr, false);
+    const auto backup = json_file(bytes);
     return valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true &&
            backup["settings"] != for_backup(cinder_default_settings());
 }
@@ -240,7 +265,7 @@ std::string recovery_notice() {
     std::string saved;
     auto good = last_good(g_path);
     if (read_complete(good, saved)) {
-        auto backup = json::parse(saved, nullptr, false);
+        auto backup = json_file(saved);
         if (valid_backup(backup) && backup.contains("lastGood") && backup["lastGood"] == true)
             text += " To go back to the settings of your last good start, use Import Settings and choose " + utf8(good) + ".";
     }
@@ -291,22 +316,26 @@ bool preserve(const std::string& bytes) {
 // settings.json is gone, but not the backup of the last good start. The next start would replace that with the
 // defaults this one uses, so it is kept like a damaged file first. False when there is nothing to keep. While it
 // can't be read, or there is no room for the copy, nothing is saved, and it is tried again at every look at the file.
-void recover(bool preserved);
-bool keep_last_good() {
-    std::string bytes;
+void recover(std::unique_lock<std::mutex>& lk, bool preserved);
+bool keep_last_good(std::unique_lock<std::mutex>& lk) {
     const bool waited = g_unkept;
-    g_unkept = g_held = false;
-    if (!read_last_good(last_good(g_path), bytes, &g_held) && !g_held) return false;
-    g_unkept = g_held || !preserve(bytes);
-    recover(!g_unkept);
-    if (waited && !g_unkept) {
-        g_write_now = true;
-        g_cv->notify_all();
+    bool held = false, kept = false;
+    {
+        OffLock off(lk);
+        std::string bytes;
+        if (read_last_good(last_good(g_path), bytes, &held)) kept = preserve(bytes);
+        else if (!held) return g_unkept = g_held = false;
     }
+    g_held = held;
+    g_unkept = !kept;
+    recover(lk, kept);
+    if (waited && kept) g_write_now = true;
     return true;
 }
 
-void recover(bool preserved) {
+void recover(std::unique_lock<std::mutex>& lk, bool preserved) {
+    std::string notice;
+    if (preserved) { OffLock off(lk); notice = recovery_notice(); }
     g_blocked = !preserved;
     if (!g_generation) {
         g_settings = cinder_default_settings();
@@ -318,7 +347,7 @@ void recover(bool preserved) {
     }
     const char* using_now = g_using_defaults ? "Using defaults. " : "Keeping your current settings. ";
     std::string warning = std::string(using_now) + (preserved
-        ? recovery_notice()
+        ? notice
         : g_unkept && g_held ? "Saving is paused: settings.json is gone, and the settings of your last good start can't be read right now. "
                                "Close programs that use " + utf8(last_good(g_path)) + ", or check its permissions."
         : g_unkept ? "Saving is paused: settings.json is gone, and there is no room for a copy of your last good settings, " +
@@ -332,37 +361,50 @@ void recover(bool preserved) {
                                                   : "Saving is paused: settings.json can't be read, or there is no room for a copy of it.");
 }
 
-// At a write boundary, include outside edits under pending values even if the
+// Looks at the file, inside a Busy. At a write boundary, include outside edits under pending values even if the
 // timestamp did not change. Only a genuinely absent file counts as first run.
-void reload_locked(bool force = false, bool before_write = false) {
-    if (g_writing || (!before_write && g_dirty && !g_write_failed)) return;
-    uint64_t now = plat::now_ms();
-    if (!force && now - g_last_check < 1000) return;
-    g_last_check = now;
-    std::error_code ec;
-    const auto status = fs::symlink_status(g_path, ec);
-    g_linked = fs::is_symlink(status) || (fs::is_regular_file(status) && fs::hard_link_count(g_path, ec) > 1 && !ec);
+void reload_locked(std::unique_lock<std::mutex>& lk, bool before_write = false) {
+    if (!before_write && g_dirty && !g_write_failed) return;
+    const uint64_t now = g_last_check = plat::now_ms();
+    fs::file_status status;
     int64_t mtime = 0;
-    if (!plat::file_mtime(g_path, mtime)) {
-        if (status.type() != fs::file_type::not_found) return recover(false);
-        if ((g_generation == 0 || g_unkept) && keep_last_good()) return;
+    bool linked, there;
+    {
+        OffLock off(lk);
+        std::error_code ec;
+        status = fs::symlink_status(g_path, ec);
+        linked = fs::is_symlink(status) || (fs::is_regular_file(status) && fs::hard_link_count(g_path, ec) > 1 && !ec);
+        there = plat::file_mtime(g_path, mtime);
+    }
+    g_linked = linked;
+    if (!there) {
+        if (status.type() != fs::file_type::not_found) return recover(lk, false);
+        if ((g_generation == 0 || g_unkept) && keep_last_good(lk)) return;
         if (g_blocked) { g_warning.clear(); ++g_generation; }
         g_blocked = false;
         g_disk.clear();
         if (g_generation == 0) { g_settings = cinder_default_settings(); ++g_generation; }
         if (!before_write && !g_dirty) {
             auto text = serialized();
-            if (write_file(g_path, text, g_mtime)) g_disk = std::move(text);
+            bool ok;
+            { OffLock off(lk); ok = write_file(g_path, text, mtime); }
+            if (ok) { g_mtime = mtime; g_disk = std::move(text); }
         }
         return;
     }
     g_unkept = false;
     if (!g_linked && !before_write && !g_blocked && g_generation && mtime == g_mtime) return;
     std::string bytes;
-    if (!read_complete(g_path, bytes, g_linked)) return recover(false);
+    json j;
+    bool complete;
+    {
+        OffLock off(lk);
+        complete = read_complete(g_path, bytes, linked);
+        if (complete) j = json_file(bytes);
+    }
+    if (!complete) return recover(lk, false);
     g_mtime = mtime;
     if (!g_linked && !g_blocked && !g_disk.empty() && bytes == g_disk) return;
-    json j = json::parse(bytes, nullptr, false);
     if (!readable_settings(j)) {
         // An editor empties a file before it writes the new text: a change that waits to be written waits for that. Not
         // for good: a file that stays broken is copied and replaced like any other, or nothing would be saved anymore.
@@ -375,39 +417,47 @@ void reload_locked(bool force = false, bool before_write = false) {
         }
         g_disk.clear();
         g_unreadable = 0;
-        return recover(!g_linked && preserve(bytes));
+        bool kept = false;
+        if (!g_linked) { OffLock off(lk); kept = preserve(bytes); }
+        return recover(lk, kept);
     }
     g_unreadable = 0;
     g_using_defaults = false;
+    std::string notice;
+    {
+        OffLock off(lk);
+        g_recovery = recovered_copy(j);
+        if (!g_recovery.empty()) notice = recovery_notice();
+    }
     g_settings = std::move(j);
     const bool compatible = overlay_pending();
     std::string warning;
     if (g_linked) warning = "Changes aren't saved: settings.json is a link, or has a second name (a hard link), and Cinder only reads those.";
     else if (!compatible) warning = "Saving is paused: settings.json was edited, and a plugin with unsaved changes has an entry there that isn't {...}.";
     g_blocked = !warning.empty();
-    g_recovery = recovered_copy(g_settings);
-    if (!g_blocked && !g_recovery.empty()) warning = recovery_notice();
+    if (!g_blocked) warning = std::move(notice);
     if (bytes != g_disk || warning != g_warning) ++g_generation;
     g_disk = std::move(bytes);
     g_warning = std::move(warning);
 }
 
 // Writes the cache out; lk holds g_mu, g_dirty is set and no write is running. g_mu is let go
-// during the write, so readers are never held up by the disk.
+// while the disk is used, so readers are never held up by it.
 void write_pending(std::unique_lock<std::mutex>& lk) {
-    reload_locked(true, true);
+    Busy busy;
+    reload_locked(lk, true);
     bool allowed = !g_blocked;
     g_dirty = false;
-    g_writing = true;
     g_inflight = std::move(g_pending);
     g_pending = json::object();
-    std::filesystem::path path = g_path;
+    g_inflight_drops = std::exchange(g_drops, {});
     std::string text = serialized();
-    lk.unlock();
     int64_t mtime = 0;
-    bool ok = allowed && write_file(path, text, mtime);
-    lk.lock();
-    g_writing = false;
+    bool ok;
+    {
+        OffLock off(lk);
+        ok = allowed && write_file(g_path, text, mtime);
+    }
     g_write_failed = !ok;
     if (ok) {
         g_disk = std::move(text);
@@ -417,29 +467,35 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     } else {
         g_dirty = true;   // still not on disk: the writer tries again
         merge_under(g_pending, g_inflight);
+        g_drops.merge(g_inflight_drops);
         if (g_failures++ == 0)
             vp_log("settings: cannot write settings.json; changes are kept and written when it works again (tried again "
                    "after 1 s, then less often, up to every 60 s)");
+        // Disk full, folder gone, file locked: tried again after 1 s, then 2, 4, ... up to 60 s, and not every second (an
+        // fsync) for as long as it fails. Changes made meanwhile are in the cache and go out with the next try; a flush
+        // (exit) tries at once.
+        g_next_try = std::chrono::steady_clock::now() + std::chrono::seconds(std::min(60u, 1u << std::min(g_failures - 1, 6u)));
     }
     g_inflight = json::object();
-    g_cv->notify_all();
+    g_inflight_drops.clear();
 }
 
 void writer() {
     std::unique_lock<std::mutex> lk(g_mu);
     for (;;) {
-        g_cv->wait(lk, [] { return g_dirty && !g_writing; });
-        write_pending(lk);
-        g_write_now = false;    // (what was kept just now went out with this write)
-        // A failed write (disk full, folder gone, file locked) is tried again after 1 s, then 2, 4, ...
-        // up to 60 s: no write (an fsync) every second for as long as it fails. Changes made meanwhile
-        // are in the cache and go out with the next try; a flush (exit) tries at once.
-        if (g_write_failed) {
-            unsigned shift = g_failures > 7 ? 6 : g_failures - 1;
-            auto delay = std::chrono::seconds(std::min(60u, 1u << shift));
-            auto until = std::chrono::steady_clock::now() + delay;
-            g_cv->wait_until(lk, until, [] { return !g_dirty || g_write_now; });   // a flush wrote it meanwhile, or it works again
+        const auto failing = [] { return g_dirty && g_write_failed; };
+        const bool waits = failing();
+        const auto due = [&] { return !g_writing && !g_exiting && (g_look || g_write_now || failing() != waits || (g_dirty && !waits)); };
+        if (waits) g_cv->wait_until(lk, g_next_try, due);
+        else g_cv->wait(lk, due);
+        if (g_writing || g_exiting) {
+            // (a flush, an import or the exit has it now; the time of the next try may be over)
+            g_cv->wait(lk, [] { return !g_writing && !g_exiting; });
+            continue;
         }
+        if (std::exchange(g_look, false)) { Busy busy; reload_locked(lk); }
+        if (g_dirty && (!g_write_failed || g_write_now || std::chrono::steady_clock::now() >= g_next_try)) write_pending(lk);
+        g_write_now = false;    // (what was kept just now went out with this write)
     }
 }
 
@@ -466,11 +522,34 @@ void flush_at_exit() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     std::unique_lock<std::mutex> lk(g_mu, std::adopt_lock);
+    g_exiting = true;
     flush_locked(lk, true);
 }
 
+// The writer thread, from the first moment there is something for it to do.
+void start_writer_locked() {
+    if (g_writer) return;
+    try {
+        std::thread(writer).detach();
+        g_writer = true;
+        atexit(flush_at_exit);   // a change made just before Discord quits
+    } catch (const std::system_error&) {   // no more threads: tried again with the next change
+    }
+}
+
+// For whoever reads a setting, on any thread of Discord: the writer thread looks at the file, once a second at most, and
+// what it finds counts from then on.
+void ask_look_locked() {
+    const uint64_t now = plat::now_ms();
+    if (g_exiting || now - g_last_check < 1000) return;
+    g_last_check = now;
+    g_look = true;
+    start_writer_locked();
+    g_cv->notify_all();
+}
+
 const json* plugin(const char* name) {
-    reload_locked();
+    ask_look_locked();
     auto p = g_settings.find("plugins");
     if (p == g_settings.end() || !p->is_object()) return nullptr;
     auto it = p->find(name);
@@ -479,12 +558,15 @@ const json* plugin(const char* name) {
 } // namespace
 
 void cinder_settings_init(const std::filesystem::path& path) {
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
+    g_cv->wait(lk, [] { return !g_writing; });
     g_path = path;
     const bool first = !g_generation;
     std::error_code ec;
     const bool existing = first && fs::is_regular_file(fs::symlink_status(path, ec));
-    reload_locked(true);
+    g_starting = true;
+    { Busy busy; reload_locked(lk); }
+    g_starting = false;
     // Once per start, and only from a file that was read as it is: never from defaults, and not while the notice about a
     // damaged one is there, because its way back is this backup.
     if (existing && !g_blocked && g_warning.empty() && !g_disk.empty())
@@ -550,6 +632,7 @@ bool cinder_setting_bool(const char* name, const char* key, bool def) {
 // freed (a few at start-up).
 using Blocked = std::set<std::string, std::less<>>;
 static std::atomic<const Blocked*> g_off_plugins{nullptr};
+static std::atomic<bool (*)(const std::string&)> g_kept_on{nullptr};   // cinder_plugin_block_rest
 
 void cinder_plugin_block(const std::string& name) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -559,7 +642,9 @@ void cinder_plugin_block(const std::string& name) {
     g_off_plugins.store(next);
 }
 
+void cinder_plugin_block_rest(bool (*keep)(const std::string&)) { g_kept_on = keep; }
 bool cinder_plugin_blocked(const char* name) {
+    if (auto keep = g_kept_on.load(std::memory_order_relaxed); keep && !keep(name)) return true;
     const Blocked* b = g_off_plugins.load();
     return b && b->find(std::string_view(name)) != b->end();
 }
@@ -577,31 +662,26 @@ bool cinder_plugin_enabled(const char* name, bool def) {
 static void changed_locked() {
     g_generation++;
     g_dirty = true;
-    if (!g_writer) {
-        g_writer = true;
-        std::thread(writer).detach();
-        atexit(flush_at_exit);   // a change made just before Discord quits
-    }
+    start_writer_locked();
     g_cv->notify_all();
 }
 
 void cinder_plugin_settings_drop(const char* name) {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_path.empty()) return;
-    reload_locked(true);
-    if (g_linked) return;   // as in cinder_setting_set
+    if (g_path.empty() || g_linked) return;   // as in cinder_setting_set
     auto p = g_settings.find("plugins");
     if (p == g_settings.end() || !p->is_object() || !p->contains(name)) return;
     p->erase(name);
     g_pending.erase(name);
     g_inflight.erase(name);
+    g_drops.insert(name);
     changed_locked();
 }
 
 bool cinder_setting_set(const char* name, const char* key, const json& value) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_path.empty()) return false;
-    reload_locked(true);   // start from the file as it is now, so outside edits are kept
+    // (an outside edit that isn't read yet is kept: the write begins with the file as it is then)
     if (g_linked) return false;   // else it would be written when a plain file takes the link's place
     auto& plugins = g_settings["plugins"];
     if (plugins.contains(name) && !plugins[name].is_object()) return false;
@@ -618,7 +698,7 @@ bool cinder_settings_flush() {
 
 std::string cinder_settings_warning() {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_path.empty()) reload_locked();
+    if (!g_path.empty()) ask_look_locked();
     return g_warning;
 }
 
@@ -627,9 +707,15 @@ bool cinder_settings_export(json& out) {
     if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
     if (g_dirty) write_pending(lk);
     if (g_dirty || g_write_failed) return false;
-    std::string bytes;
-    if (!read_complete(g_path, bytes, g_linked)) return false;
-    json settings = json::parse(bytes, nullptr, false);
+    json settings;
+    {
+        Busy busy;
+        const bool linked = g_linked;
+        OffLock off(lk);
+        std::string bytes;
+        if (!read_complete(g_path, bytes, linked)) return false;
+        settings = json_file(bytes);
+    }
     if (!readable_settings(settings)) return false;
     out = {{"cinder", 1}, {"settings", for_backup(std::move(settings))}};
     return valid_backup(out);
@@ -669,33 +755,34 @@ bool cinder_settings_export_to(const fs::path& file) {
         if (fs::exists(status) && fs::equivalent(candidate, settings, ec)) return false;
     }
     auto text = backup.dump(4);
-    if (!valid_backup(json::parse(text, nullptr, false)) || !plat::write_file_atomic(file, text)) return false;
+    if (!valid_backup(json_file(text)) || !plat::write_file_atomic(file, text)) return false;
     std::string saved;
     return read_complete(file, saved) && saved == text;
 }
 
 bool cinder_settings_import(const json& backup) {
     if (!valid_backup(backup)) return false;
-    auto text = backup["settings"].dump(4) + "\n";
+    auto text = text_of(backup["settings"], 4);
     std::unique_lock<std::mutex> lk(g_mu);
     if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
-    reload_locked(true, true);
+    Busy busy;
+    reload_locked(lk, true);
     if (g_blocked) return false;
     // An explicit restore supersedes earlier edits only if the write succeeds.
     // Edits arriving during it still belong on top of the restored settings.
     auto earlier = std::move(g_pending);
     g_pending = json::object();
-    g_writing = true;
-    auto path = g_path;
-    lk.unlock();
+    auto earlier_drops = std::exchange(g_drops, {});
     int64_t mtime = 0;
-    bool ok = write_file(path, text, mtime);
-    lk.lock();
-    g_writing = false;
+    bool ok;
+    {
+        OffLock off(lk);
+        ok = write_file(g_path, text, mtime);
+    }
     if (ok) {
         g_settings = backup["settings"];
         overlay_pending();
-        g_dirty = !g_pending.empty();
+        g_dirty = !g_pending.empty() || !g_drops.empty();
         g_disk = std::move(text);
         g_mtime = mtime;
         g_write_failed = false;
@@ -706,13 +793,13 @@ bool cinder_settings_import(const json& backup) {
         ++g_generation;
     } else {
         merge_under(g_pending, earlier);
+        g_drops.merge(earlier_drops);
     }
-    g_cv->notify_all();
     return ok;
 }
 
 unsigned cinder_settings_generation() {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_path.empty()) reload_locked();
+    if (!g_path.empty()) ask_look_locked();
     return g_generation;
 }

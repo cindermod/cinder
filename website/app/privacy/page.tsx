@@ -3,6 +3,7 @@ import StatsSwitch from '../../components/StatsSwitch';
 import Enhancements from '../../components/Enhancements';
 import { pageMetadata } from '../../components/metadata';
 import Copy from '../../components/Copy';
+import PowerShellCommand from '../../components/PowerShellCommand';
 import release from '../../components/release.json';
 import { out } from '../../components/systems';
 export const metadata = pageMetadata('/privacy');
@@ -55,13 +56,14 @@ export default function Privacy() {
                 <li>the page you came from, if your browser says so</li>
                 <li>the name your browser or program gives itself, often with your operating system</li>
               </ul>
+              <p>If your AI tool uses our docs server, the log shows that it sent a request, but not what it asked for.</p>
               <p>
                 <strong>Why.</strong> To keep the server running, find errors and stop attacks. The law calls
                 this a legitimate interest (Article 6(1)(f) of the GDPR).
               </p>
               <p>
                 <strong>How long.</strong> The log is deleted after 14 days. Requests from before 24 December
-                2026 are in an older log, and the last of those are gone by the middle of February 2027.
+                2026 are in an older log, and the last of those will be gone by mid-February 2027.
               </p>
               <p>
                 <strong>Who else.</strong> The server is in the EU, at Amazon Web Services. Requests reach it
@@ -74,8 +76,8 @@ export default function Privacy() {
             <section id="statistics">
               <h2>Statistics</h2>
               <p>
-                We count visits to this website and downloads of the install scripts and installers, to see how
-                many there are and which systems matter most. The server adds a line like this one:{' '}
+                We count visits to this website and downloads of the install scripts and installers to see how many
+                there are and which systems matter most. The server adds a line like this one:{' '}
                 <code>2026-12-24 visit windows</code>. It has the day, what was opened or downloaded and the
                 operating system. It has no IP address, no time and nothing that tells one visitor from another.
               </p>
@@ -91,8 +93,8 @@ export default function Privacy() {
                 {out('windows') && (
                   <li>
                     In PowerShell, add <code>?stats=off</code> to the address of the script:
-                    <Copy
-                      text={release.powershell.replace(/https:\S+/, "'$&?stats=off'")}
+                    <PowerShellCommand
+                      command={release.powershell.replace(/https:\S+/, "'$&?stats=off'")}
                       label="Copy the command without statistics"
                     />
                   </li>
@@ -116,6 +118,10 @@ export default function Privacy() {
                 Cloudflare may set a cookie of its own when it checks that a visitor isn’t a bot.
               </p>
               <p>
+                If you turn off “Show privacy notes” in the <a href="/library">plugin directory</a>, your browser
+                remembers that. It isn’t sent to us.
+              </p>
+              <p>
                 The course for plugin makers remembers your progress and your code in your browser. We never get
                 them.
               </p>
@@ -125,16 +131,16 @@ export default function Privacy() {
               <h2>Cinder on your computer</h2>
               <p>
                 Your settings, plugin data and logs stay on your computer. Cinder doesn’t send us usage data,
-                crash reports, messages or anything about your Discord account. By itself it contacts:
+                crash reports, messages or anything about your Discord account. On its own, it contacts:
               </p>
               <ul>
                 <li>
-                  <strong>our server</strong>, for new Cinder versions and for patch maps that fit your version
-                  of Discord. The log described above sees these requests.
+                  <strong>our server</strong>, for new Cinder versions and for patch maps that match your version of
+                  Discord. These requests appear in the log described under <a href="#server">What the server sees</a>.
                 </li>
                 <li>
-                  <strong>GitHub</strong>, when you open the Windows installer. It looks there for a newer
-                  version, and downloads it if you say so. GitHub sees your IP address then, and{' '}
+                  <strong>GitHub</strong>, when you open the Windows installer. It checks for a newer version there and
+                  downloads it if you agree. GitHub sees your IP address as soon as the installer checks, and{' '}
                   <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">
                     its privacy statement
                   </a>{' '}
@@ -159,7 +165,8 @@ export default function Privacy() {
               </p>
               <p>
                 Only three plugins run from the start: Settings, Updater and NoTrack. NoTrack removes most of
-                Discord’s own analytics. All others are off until you turn them on, so check what one does first.
+                Discord’s own analytics. All others are off until you turn them on, so check what a plugin does first.
+                The <a href="/library">plugin directory</a> tells you what each plugin sends and keeps.
               </p>
             </section>
             <section id="contact">

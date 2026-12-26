@@ -96,6 +96,19 @@ Per page, `0x832607d` gives the selected page (+0x65c, for the highlight), `0x83
   `*_setting` (e.g. `developer_options_sidebar_item`, `developer_options_panel`, `dev_overrides`,
   `premium_type_override`). `0x2be243` maps page to panel key (`account_panel`, `data_and_privacy_panel`, ...).
 
+### Sub-entries under a page (newer builds)
+
+2.0.101989 lists the sections of the selected page under its entry (My Account, Appearance, ...). One function answers
+for a page: `settings_page_subnav`, `(out: Option<entries>, state, page: u8, window, cx) -> out`, 0xb09a0bc there, the
+only one that names "us-developer-options-subnav". It begins with a bound check and a jump table over page - 1; a page
+outside it, 0 included, gets None, and all ten callers handle that. Developer Options, which Cinder borrows for its
+Themes page, has "Overrides" and "Logging" there. Cinder asks for page 0 in its place while the pages are its own.
+2.0.101686 has no sub-entries.
+
+Windows is the same (2.0.101989, 2.0.102154, 2.0.102170, canary 2.0.102220): `out` in rcx, state in rdx, the page in r8b,
+the window in r9, `cx` on the stack; -1 at `out + 0x20` is None, and `out` comes back in rax. The caller owns `out`, and for
+page 0 the function reads and allocates nothing.
+
 ## 2. How the selected page is rendered
 
 ### Page state and the single change handler (high)

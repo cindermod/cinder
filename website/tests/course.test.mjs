@@ -101,7 +101,7 @@ const at = (level, id) => levels[level].steps.findIndex((step) => step.id === id
 test('what the credit step says about an ID', async () => {
   for (const [author, wanted] of [
     ['{ name: "Lin" }', true],
-    ['{ name: "Ada" }', /made up/],
+    ['{ name: "Ada" }', /made-up/],
     ['{ name: "Grace" }, { name: "Lin", id: 100000000000000001n }', true],
     ['{ name: "Lin", id: 100000000000000001 }', /needs an n/],
     ['{ name: "Lin", id: "100000000000000001" }', /quotation marks/],
@@ -268,7 +268,7 @@ test('what the plugin should do gives it a name, but never takes theirs', () => 
   assert.deepEqual(wish({ name: 'Mine', description: wants.button.description }, 'tool'), { want: 'tool', name: 'Mine', description: wants.tool.description });
 });
 
-test('odd names get one sentence, and the plugin still loads', async () => {
+test('odd names get one sentence, and only an empty one keeps the plugin from loading', async () => {
   assert.ok(taken.length > 50);
   for (const [name, bad, wanted] of [
     ['', true, /needs a name/],
@@ -284,7 +284,8 @@ test('odd names get one sentence, and the plugin still loads', async () => {
     assert.equal(problem.say.split(/[.!?](?=\s|$)/).filter(Boolean).length, 1);
     const code = setText(startCode('some', 0), 'name', name);
     const { error } = await runner.load(code);
-    assert.equal(error, undefined, name);
+    if (name) assert.equal(error, undefined, name);
+    else assert.match(error.text, /the name is empty/);
     const { ok } = await checkStep(levels.some.steps[0], runner, setText(code, 'author', 'Lin'), { want: 'own', taken });
     assert.equal(!!ok, !bad, name);
   }
@@ -318,16 +319,16 @@ test('their own line counts if it does the right thing', async () => {
     assert.ok((await say(line)).ok, line);
   for (const [line, wanted] of [
     [`message.content.replaceAll(${from}, ${to});`, /put the new text back/],
-    [`message.content = message.content.replace(${from}, () => ${to});`, /stops after the first/],
+    [`message.content = message.content.replace(${from}, () => ${to});`, /only changes the first/],
     [`message.content = ${to};`, /but it should be/],
     [`message.content = message.content.split(${from}).join(${to}) + "";  message.content = message.content.replace("good", "bad");`, /should stay as it is/],
-    [step.gap, /still empty/],
+    [step.gap, /haven’t added your line/],
   ]) {
     const { ok, say: said, number } = await say(line);
     assert.ok(!ok && wanted.test(said), `${line}: ${said}`);
     assert.equal(number, start.split('\n').findIndex((one) => one.includes(step.gap)) + 1, 'their line');
   }
-  assert.match((await checkStep(step, runner, start, { words: { from: 'a', to: ' ' } })).say, /fields is still empty/);
+  assert.match((await checkStep(step, runner, start, { words: { from: 'a', to: ' ' } })).say, /One of them is still empty/);
 });
 
 test('the building blocks make a right answer', async () => {
@@ -360,7 +361,7 @@ test('a line of the reader is explained truly or not at all', () => {
   const say = (line) => about('first', step, [line], 0);
   assert.match(say('        message.content = message.content.replaceAll("x", "y");').text, /puts the second one there/);
   const mine = say('        message.content = message.content.toUpperCase();');
-  assert.ok(mine.own && /all letters big/.test(mine.text) && !/looks for/.test(mine.text), mine.text);
+  assert.ok(mine.own && /all letters uppercase/.test(mine.text) && !/looks for/.test(mine.text), mine.text);
   assert.match(say('foo(bar);').text, /don’t want to guess/);
   assert.match(say('message.').text, /isn’t finished/);
   assert.match(say('// if this').text, /note for people/);
@@ -441,7 +442,7 @@ test('a name or a description inside of the plugin is not the one of the plugin'
 
 test('a made-up ID is called so where it stands', () => {
   const step = levels.first.steps.find(({ id }) => id === 'credit');
-  assert.match(about('first', step, ['    authors: [{ name: "Ada", id: 100000000000000001n }],'], 0).text, /The ID is made up: put your own there/);
+  assert.match(about('first', step, ['    authors: [{ name: "Ada", id: 100000000000000001n }],'], 0).text, /The ID is made up, so put your own there/);
   assert.doesNotMatch(about('first', step, ['    authors: [{ name: "Ada", id: 123456789012345678n }],'], 0).text, /made up/);
 });
 

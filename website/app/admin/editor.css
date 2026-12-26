@@ -544,6 +544,15 @@
 .admin .pin-editor {
   margin: 22px 0;
 }
+.admin .plan-point textarea {
+  min-height: 84px;
+}
+.admin .plan-point .notice-tools {
+  margin: 8px 0 0;
+}
+.admin .plan-point .notice-tools small {
+  margin-right: auto;
+}
 .admin .pin-editor > button {
   margin-top: 10px;
 }
@@ -587,7 +596,7 @@
 .admin .field input:disabled {
   opacity: 0.5;
 }
-.admin .field input[aria-invalid='true'] {
+.admin .field :is(input, textarea)[aria-invalid='true'] {
   border-color: #ffadb5;
 }
 .admin .problem {

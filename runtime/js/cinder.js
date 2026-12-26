@@ -56,11 +56,11 @@
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
         "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
-        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer margins",
+        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate fallbackNames fileTypes host keys markdown offNotice rest stores timers ui url userplugins welcome",
+        "cinder": "accounts activities canvas collate credits fallbackNames fileTypes host iconUtils keys lookups markdown offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -108,6 +108,7 @@
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
@@ -158,10 +159,12 @@
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
         ["text.typing", "", "The text of the typing indicator"],
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
+        ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
@@ -172,16 +175,16 @@
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
         ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
-        ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
+        ["updater", "updateInfo updateRequest updateSetMode updateQuit discordRequest discordQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
     const STATES = new Set(["yes", "starting", "no", "missing"]);
     const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
     // The words before the feature on a settings page and in the log, per state.
-    const STATE_WORDS = { no: "Not available on this platform", missing: "Doesn't work with this version of Discord" };
-    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    const stateWords = state => state !== "no" ? "Doesn't work with this version of Discord" : hostPlatform() === "linux" ? "Not available on Linux yet" : "Not available on this platform";
+    // A hook of a plugin's own ("hook.PinDMs") is a feature without functions.
     const featureWords = f => {
-        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
-        const w = FEATURES[f]?.what ?? f;
+        if (f.startsWith("hook.")) return `its own change inside Discord (${shownName(f.slice(5))})`;
+        const w = FEATURES[f]?.what ?? shownName(f);   // (what a user's plugin wrote in requires)
         return w[0].toLowerCase() + w.slice(1);
     };
 
@@ -202,10 +205,18 @@
     // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
     //   when all of the feature's functions are there, else "no". A feature without functions of its
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
-    //   and has every plugin's C++.
+    //   and has every plugin's C++;
+    // - then hostInfo().states ({ feature: state }, core/features.h): what the desktop core's installs
+    //   really came to on this Discord, once they ran (hostReady). "hook.<Plugin>": that plugin's
+    //   native.cpp, "no" when it isn't in it, but not in a start without plugins ("safe"), which leaves
+    //   their native sides out whatever they could do. Another feature not in it stays as above.
+    //   Only Linux goes by it (byStates). On another desktop a plugin keeps its switch and starts
+    //   whatever it says, and so does hostState: there it only makes the words on the card and the page.
     // hostInfo().off: what this version of Discord broke, turned off until Cinder is updated
     // (core/broken.h): { plugins: { name: why }, features: { name: why } }. Those features are "missing".
-    let hostInfo = null, listedStates = null, featureState = {}, offPlugins = new Map(), offFeatures = new Map();
+    // hookStates: a desktop core whose hooks into Phoenix come one part at a time (Windows ARM64,
+    // core/js.cpp n_host_info "hookFeatures") says which features that need one run here.
+    let hostInfo = null, listedStates = null, installed = null, byStates = false, featureState = {}, saidState = {}, offPlugins = new Map(), offFeatures = new Map(), hookStates = false;
     const whyMap = v => new Map(v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v).filter(([, why]) => typeof why === "string") : []);
     function deepFreeze(v) {
         if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
@@ -232,11 +243,24 @@
             try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
             featureState["message.cancel"] = on ? "yes" : "no";
         }
+        installed = !listedStates && info?.states && typeof info.states === "object" && !Array.isArray(info.states) ? info.states : null;
+        byStates = !!installed && info.platform === "linux";
+        const hooks = !listedStates && info?.hookFeatures;
+        hookStates = !!hooks && typeof hooks === "object" && !Array.isArray(hooks);
+        if (hookStates) for (const [f, on] of Object.entries(hooks)) if (f in featureState && on !== true) featureState[f] = "no";
+        saidState = { ...featureState };
+        for (const [f, s] of Object.entries(installed ?? {}))   // (message.cancel: "no" above only means that the hook isn't in)
+            if (STATES.has(s) && (saidState[f] !== "no" || f === "message.cancel" && s !== "yes")) saidState[f] = s;
     }
     readHost();
-    const hostState = f => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    const stateIn = (f, seen) => offFeatures.has(f) ? "missing" : listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no")
+        : (seen ? saidState : featureState)[f] ?? (seen && installed && !hostInfo.safe && f.startsWith("hook.") ? "no" : "yes");
+    const hostState = f => stateIn(f, byStates);
+    // What to say about it: what the installs came to, on every desktop.
+    const hostSays = f => stateIn(f, true);
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
-    const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
+    const there = s => s === "yes" || s === "starting";
+    const hostHas = f => there(hostState(f));
     // A host that lists its features has the whole contract, the answers to __cinder.http
     // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
     // answers inside a request instead (runJobs, waitIO: waitHere) and can't stop a request
@@ -263,7 +287,7 @@
             const key = `${who}|${feature}`;
             if (!missingTold.has(key)) {
                 missingTold.add(key);
-                console.warn(`[${who ?? "Cinder"}] ${STATE_WORDS[hostState(feature) === "missing" ? "missing" : "no"]}: ${featureWords(feature)} (__native.${name})`);
+                console.warn(`[${who ?? "Cinder"}] ${stateWords(hostState(feature) === "missing" ? "missing" : "no")}: ${featureWords(feature)} (__native.${name})`);
             }
             return name in NOTHING ? NOTHING[name] : false;
         };
@@ -283,7 +307,8 @@
     // What a plugin's fields need: each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    // plugin can name more in requires: ["speech", "hook.PinDMs"]; a list in it, ["speech", ["text.dmRow",
+    // "text.memberRow"]], needs one of its features. uses: ["image.paint"] names what only a part of it needs.
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message", "search-result": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
@@ -304,25 +329,37 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
-    function entryFeatures(p) {
+    // A plugin's native.cpp, on the desktop core: a feature of its own, and one of the things that make the plugin work.
+    const ownHook = p => `hook.${p.name}`;
+    const nativeSide = p => !!installed && Object.hasOwn(installed, ownHook(p));
+    function entryFeatures(p, native = byStates && nativeSide(p)) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
+            if (field === "choices" && native) continue;   // for phones: here the plugin's native side does it
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        if (native) out.add(ownHook(p));
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
-    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
-    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start).slice(-80));
+    // (its own native.cpp in requires counts for the desktop core: a phone has its own ways, see choices)
+    const requiredList = p => (Array.isArray(p.requires) ? p.requires : []).map(f => [f].flat().filter(x => typeof x === "string" && !(hostFull() && x === ownHook(p)))).filter(l => l.length);
+    const requiredFeatures = p => requiredList(p).flat();
+    // What it requires and the host lacks: of a list in requires, one is enough.
+    const requiredGone = p => requiredList(p).filter(l => !l.some(hostHas)).flat();
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
     function hostUsable(p) {
         if (offPlugins.has(p.name) && !requiredOf(p)) return false;
-        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (requiredGone(p).length) return false;
+        // A plugin that protects something (definePlugin({ protects })) must not look as if it did
+        // where one of its ways in is missing (a core whose hooks come part by part): off, with why.
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
@@ -335,20 +372,52 @@
         if (why === undefined) return undefined;
         return `Off in this version of Discord${why ? `: ${why.replace(/[.\s]+$/, "")}` : ""}. It comes back by itself.`;
     }
+    const list = words => words.join("; ");
+    // Why the plugin can't do anything on this desktop, as its page says it in place of the switch; undefined when it can.
+    function absentLine(p) {
+        if (!byStates || requiredOf(p) || hostUsable(p)) return undefined;
+        const gone = requiredGone(p), all = gone.length ? gone : [...entryFeatures(p)], parts = all.filter(f => !f.startsWith("hook."));
+        const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
+        const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
+        return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
+            : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
+            + (savedOn(p) ? ". It starts by itself once this works" : "");
+    }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
-    const offWanted = () => plugins.filter(p => says(() => offLine(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    const wanted = line => plugins.filter(p => says(() => line(p) !== undefined) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    const offWanted = () => wanted(offLine);
+    // ... and those that can't do anything here for another reason. yet: Linux lacks it, not this version of Discord.
+    const absentWanted = () => wanted(p => offLine(p) === undefined ? absentLine(p) : undefined)
+        .map(p => ({ ...p, yet: absentLine(byName.get(p.name)).startsWith("Does nothing on Linux yet") }));
     function savedOn(p) {
         const v = N.settingGet(p.name, "enabled");
         return v === "true" || (v !== "false" && onByDefault(p));
     }
+    // In a start without plugins (core/safe_mode.h): those the user has on that would protect something.
+    const savedProtectors = () => plugins.filter(p => !requiredOf(p) && protects(p.name) && savedOn(p)).map(p => ({ name: p.name, protects: protects(p.name) }));
+    // One line for each feature the plugin uses that isn't there, "no" first.
+    function lackLines(p) {
+        // (uses is for a host that says it: a phone that doesn't list one of them has its own way)
+        const uses = (Array.isArray(p.uses) ? p.uses : []).filter(f => typeof f === "string" && (!hostFull() || Object.hasOwn(listedStates, f)));
+        const all = [...new Set([...requiredFeatures(p), ...entryFeatures(p, nativeSide(p)), ...uses, ...(p.cinderMissing ?? [])])].slice(0, 20);
+        return ["no", "missing"].flatMap(state => all.filter(f => hostSays(f) === state)
+            .map(f => `${stateWords(state)}: ${f === ownHook(p) ? "what it changes inside Discord" : featureWords(f)}`));
+    }
+    // The line on the card of a plugin that has lackLines and keeps its switch. Off Linux that can be one that lost all it
+    // needs: it runs all the same, because a hook that is wrongly called missing must not take it away.
+    function partLine(p, lines) {
+        if (!hostUsable(p)) return "";   // (the page says why)
+        const has = f => there(hostSays(f)), entries = [...entryFeatures(p, nativeSide(p))];
+        const all = requiredList(p).some(l => !l.some(has)) || !startsItself(p) && entries.length && !entries.some(has);
+        const where = hostPlatform() === "linux" && lines.some(l => l.startsWith(stateWords("no"))) ? "Linux so far" : "this version of Discord";
+        return `${all && !requiredOf(p) ? "May do nothing" : "Works in part"} on ${where}: see its page`;
+    }
     // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
-    // nothing is missing (always on a desktop core).
+    // nothing is missing.
     function hostNotes(p) {
-        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
-        const lines = [];
-        for (const state of ["no", "missing"]) {
-            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
-        }
+        const lines = lackLines(p);
+        if (p.protects && hookStates && [...entryFeatures(p)].some(f => !hostHas(f)))
+            lines.push(`Off here: it protects ${protects(p.name)}, and not all of what it needs for that is in on this platform yet`);
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
@@ -358,7 +427,7 @@
     const host = {
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
-        usable: hostUsable, notes: hostNotes, offWanted,
+        usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -726,8 +795,8 @@
         if (!f) return;
         fetches.delete(id);
         if (status === "0") {
-            // Only a reason of Cinder's own (core/js.cpp). The system's may have the address in it.
-            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^redirect: manual not supported on \w+$/.test(error) ? error : "failed"}`));
+            // Only a reason of Cinder's own (core/js.cpp, the host's fetch). The system's may have the address in it.
+            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^(redirect: manual not supported on \w+|timed out|libcurl not available|response too large)$/.test(error) ? error : "failed"}`));
         }
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
@@ -918,7 +987,9 @@
                 return Object.fromEntries([...keys].map(k => [k, s.store[k]]));
             },
             use() { return s.store; },   // React hook in Vencord; here just the store
-            withPrivateSettings() { return s; },
+            // Cinder: takes the names too, so that an import knows them (cinder/vencordImport).
+            withPrivateSettings(keys) { s.privateKeys = keys ?? []; return s; },
+            privateKeys: [],
         };
         return s;
     }
@@ -944,12 +1015,18 @@
     // core/js.cpp loads the built-in plugins first, then calls beginUser(): from there on every new
     // definition is a user's. defining: the names since beginUser().
     const fromUser = new Set();
+    // Shown at each of them (core/plugin_notes.h has the same, and says so itself whatever comes from here).
+    const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
+    const USER_PRIVACY = "Doesn't say what it does with your data.";
+    const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
         if (/[\ud800-\udfff]/u.test(name)) throw mistake("definePlugin: the name has half an emoji in it");
+        // (the core refuses such a name: userplugins::good_name)
+        if (!name || /\p{Cc}/u.test(name)) throw mistake("definePlugin: the name is empty or has a control character in it");
         // From here on the name is this text: a getter could say something else later, or throw wherever Cinder asks for it.
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
@@ -1091,6 +1168,26 @@
     // (a plugin whose fields can't be read is on as its switch says: it doesn't start, but what it protects is held back)
     const says = f => { try { return !!f(); } catch { return false; } };
     // What a plugin from the user plugins folder says about itself doesn't count.
+    // Vencord's authors: [{ name, id: 123n }], as names and, in the same order, ids as text ("" for none). The id may also be
+    // text. Anything that isn't a Discord id counts as none (as core/plugin_authors.h, which reads them).
+    const plainIds = new Set();
+    const authorsOf = p => {
+        const authors = [p.authors ?? []].flat();
+        const idOf = a => {
+            const id = a && typeof a === "object" ? read(a, "id") : undefined;
+            if (typeof id === "number" && id !== 0 && !plainIds.has(p.name)) {
+                plainIds.add(p.name);
+                console.warn(`plugin ${p.name}: an author's id is a plain number. Those lose digits, so it isn't used. Write it with an n at the end (id: 1234n) or as text (id: "1234")`);
+            }
+            const digits = typeof id === "bigint" || typeof id === "string" ? String(id) : "";
+            return /^[1-9]\d{16,19}$/.test(digits) && BigInt(digits) < 1n << 64n ? digits : "";
+        };
+        const authorIds = authors.map(idOf);
+        return {
+            authors: authors.map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+            ...(authorIds.some(Boolean) ? { authorIds } : {}),
+        };
+    };
     const requiredOf = p => !fromUser.has(p.name) && says(() => p.required), onByDefault = p => !fromUser.has(p.name) && says(() => p.enabledByDefault);
     const isEnabled = p => requiredOf(p) || (N.pluginEnabled(p.name, onByDefault(p)) && !says(() => !hostUsable(p)));
 
@@ -1102,6 +1199,7 @@
     // Each start of a plugin gets a number of its own (startOf): work a plugin began before it was
     // switched off counts for nothing once it is off, also when it was switched on again meanwhile.
     let startSeq = 0;
+    const oddTypes = new Set();   // "plugin.setting": said in the log by describe()
     const unread = new Set();   // the names of plugins describe() couldn't describe: they don't start (syncOne)
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
@@ -1111,18 +1209,28 @@
     const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
     // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
-    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
+    // says false) it comes as a notification. cinderDownNotice: the id of its notice that is shown, 0 for none, and
+    // cinderDownText what it says.
     function downNotice(p, why, then = "Switch it off and on to try again.") {
         if (!protects(p.name)) return;
         p.cinderDown = why;
         try {
-            if (realFn("noticeShow")) {
-                if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
-                const id = noticeId();
-                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`, "", 4) ? id : 0;
-            }
+            if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
+            const id = noticeId();
+            p.cinderDownText = `${shownName(p.name)} ${why}, so Cinder holds back what it would check (${protects(p.name)}). ${then}`;
+            p.cinderDownNotice = realFn("noticeShow") && N.noticeShow(id, p.cinderDownText, "", 4) ? id : 0;
+            if (!p.cinderDownNotice) downNotified(p);
         } catch { }
         noteGuarded();
+    }
+    const downNotified = p => { if (realFn("notify")) N.notify("Cinder", p.cinderDownText, ""); };
+    // Discord's bar turned out to be one Cinder can't use (core/notice.cpp give_up): a notice that was in it comes
+    // as a notification. This one is only downNotice's; the Notices API's own: C.noticeEvent (js/@api/Notices.js).
+    function noticeOff(id) {
+        const p = plugins.find(q => q.cinderDownNotice && String(q.cinderDownNotice) === String(id));
+        if (!p) return;
+        p.cinderDownNotice = 0;
+        downNotified(p);
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
@@ -1139,7 +1247,7 @@
         const name = p.name, again = !!p.cinderCut;
         if (again) {
             console.warn(`plugin ${name}: its start was cut off by the time budget again; what it protects isn't protected until it is switched off and on`);
-            try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`${shownName(name)} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
         } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
         p.cinderRedo = addTimer(() => {
             busy.add(name);
@@ -1650,7 +1758,7 @@
         "--text-danger": "#fa777c", "--status-danger": "#da373c", "--status-positive": "#23a55a", "--status-warning": "#f0b232",
         "--brand-500": "#5865f2", "--brand-experiment": "#5865f2", "--white-500": "#ffffff",
         "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
-        "--background-tertiary": "#1e1f22", "--background-modifier-accent": "#3f4147",
+        "--background-tertiary": "#1e1f22", "--modal-background": "#313338", "--background-modifier-accent": "#3f4147",
     };
     function parseColor(c) {
         if (typeof c === "number") return c >>> 0;
@@ -1831,16 +1939,16 @@
         return out;
     }
 
-    // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
-    function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
-        const p = byName.get(pluginName);
+    // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
+    // side, or null. Only a started plugin that has patches asks for the message.
+    function messageMenuOf(p, getMessage) {
         if (!p?.started) return null;
+        const pluginName = p.name;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
         const stock = new Set(), added = [];
@@ -1858,7 +1966,37 @@
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
-        return JSON.stringify({ hide, add });
+        return { hide, add };
+    }
+    function menuMessage(messageJson) {
+        const message = JSON.parse(messageJson);
+        return message.content === undefined ? globalThis.__cinder.findMessage?.(message.id) ?? message : message;
+    }
+    function messageMenu(pluginName, messageJson) {
+        const menu = messageMenuOf(byName.get(pluginName), () => menuMessage(messageJson));
+        return menu && JSON.stringify(menu);
+    }
+    // The same of every started plugin in one call: JSON [{ plugin, hide, add }]. When the time budget cuts one off,
+    // nothing can be caught here and the call has no answer: messageMenusRest() goes on behind that plugin.
+    let menuRun = null;   // { at, list }: the plugin being asked, what the ones before it gave
+    function messageMenus(messageJson) {
+        menuRun = { at: -1, list: [] };
+        return messageMenusRest(messageJson);
+    }
+    function messageMenusRest(messageJson) {
+        const run = menuRun;
+        if (!run) return null;
+        let message;
+        const getMessage = () => message ??= menuMessage(messageJson);
+        while (++run.at < plugins.length) {
+            const p = plugins[run.at];
+            try {
+                const menu = messageMenuOf(p, getMessage);
+                if (menu) run.list.push({ plugin: p.name, ...menu });
+            } catch (e) { report(`${p.name} context menu`, e); }
+        }
+        menuRun = null;
+        return JSON.stringify(run.list);
     }
 
     // Every started plugin's items for a menu Phoenix builds natively without stock ids to hide
@@ -1972,7 +2110,7 @@
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
-        globalThis.__cinder.uiSchedule?.();
+        globalThis.__cinder.uiSchedule?.(false, type, d);
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
         if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
     }
@@ -2074,8 +2212,27 @@
     // it is defined), but it meant to protect something, so it counts.
     const PROTECTS = { "file names": "file names", "message text": "message text", typing: "that you are typing",
         tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
-    const protectText = v => v === undefined || v === null || v === false ? ""
-        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
+    // A user plugin's own words in one of Cinder's notes: no signs that can't be seen or that turn the text around, no towers
+    // of accents, and not so long that they push the note's own text away (as core/plugin_notes.h does on the pages).
+    // Three accents on a letter, also with joiners between them. In Burmese more than three signs on one are ordinary writing,
+    // so there it is eight, together with the accents.
+    const MARK = "(?!\\ufe0f)\\p{M}(?:\\u200c|\\u200d|\\ufe0f)*", ONE_MARK = new RegExp(MARK, "gu"), TOWER = new RegExp(`(?:${MARK})+`, "gu");
+    const lower = tower => {
+        let accents = 0, all = 0;
+        return tower.replace(ONE_MARK, m => (!/^[\u1000-\u109f\ua9e0-\ua9ff\uaa60-\uaa7f]/.test(m) && ++accents > 3) || ++all > 8 ? "" : m);
+    };
+    const shownName = name => {
+        const clean = [...String(name).replace(/[\s\p{Cc}\u2800]+/gu, " ").replace(/(?!\u200c|\u200d|\ufe0f)[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
+            .replace(/((?:\u200c|\u200d|\ufe0f){2})(?:\u200c|\u200d|\ufe0f)+/g, "$1").replace(TOWER, lower).trim()];
+        return clean.length > 60 ? clean.slice(0, 60).join("").trimEnd() + "..." : clean.join("") || "?";
+    };
+    const shownNames = ps => ps.slice(0, 5).map(p => shownName(p.name)).join(", ") + (ps.length > 5 ? ` and ${ps.length - 5} more` : "");
+    const protectText = v => {   // (as many of them as there are known words)
+        if (v === undefined || v === null || v === false) return "";
+        const words = (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w), most = Object.keys(PROTECTS).length;
+        return words.slice(0, most).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : shownName(w)).join(", ")
+            + (words.length > most ? ` and ${words.length - most} more` : "") || "something";
+    };
     const protects = o => { try { return o ? protectText(byName.get(o)?.protects) : ""; } catch { return "something"; } };
     function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
         const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
@@ -2166,12 +2323,12 @@
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for what the user wrote only (a message stays in the box, to send again); a
             // typing or tracking request that is dropped says nothing on screen.
-            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`, then);
+            if (STOPPABLE.has(key)) stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
         if (refusable(key)) {
             console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
-            stopToast(key, `${o} (protects ${what}) ${why}`, then);
+            stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
@@ -2395,7 +2552,7 @@
             if (refusable(job.key)) {
                 const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
                 console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
-                if (by) stopToast(job.key, `${by} cancelled it`);
+                if (by) stopToast(job.key, `${shownName(by)} cancelled it`);
                 idle(job);
                 return REFUSED;
             }
@@ -2560,17 +2717,17 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
         // protects, and what to do when it failed or ran out of time (true: don't send).
-        protects, protectFailed, startOf,
+        protects, protectFailed, startOf, shownName,
         // A wait inside a request or at Enter that lets the timers of the plugins waited for run.
         waitHere,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
@@ -2580,6 +2737,26 @@
             readHost();
             addStandIns();
             globalThis.__cinder.sync();
+        },
+        // The desktop core's hooks went in (or not), before the first sync: what the Plugins page says about each plugin
+        // that lacks something, [{ name, on, user, off, part, note }]. off: it can't do anything here, so it has no
+        // switch (on Linux, or in core/broken.h's list). Else note: a line for each part that doesn't work, and part: one for them all, for its card.
+        hostReady() {
+            readHost();
+            const out = [];
+            if (installed) for (const p of plugins) try {
+                const off = requiredOf(p) || hostUsable(p) ? undefined : offLine(p) ?? absentLine(p), lines = off ? [] : lackLines(p);
+                if (!off && !lines.length) continue;
+                out.push({ name: p.name, on: !!savedOn(p) || requiredOf(p), user: fromUser.has(p.name), off: off ?? "", part: lines.length ? partLine(p, lines) : "", note: lines.join("\n") });
+            } catch (e) { report(`${p.name}: what it lacks here`, e); }
+            return JSON.stringify(out);
+        },
+
+        // The same without starting or stopping anything: for a core that reads hostInfo again
+        // just before it starts the plugins itself (Windows ARM64, once its hooks are in).
+        hostReread() {
+            readHost();
+            addStandIns();
         },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
@@ -2595,7 +2772,8 @@
         // Metadata for the native plugin registry and settings page. Where the host lacks something
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
-        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h).
+        // when nothing is missing. off: why this version of Discord has the plugin off (core/broken.h), or
+        // that it can do nothing here (absentLine).
         // The types are the ones core/js.cpp reads, whatever the plugin has there. One plugin can't spoil
         // the list for the others: each becomes text by itself. One that can't be described at all is still
         // listed, so it can be switched off, but not started: its hooks aren't known.
@@ -2604,17 +2782,49 @@
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
+            // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
+            const shown = (p, key, type) => {
+                if (Object.values(OptionType).includes(type)) return type;
+                const name = `${p.name}.${key}`;
+                if (!oddTypes.has(name)) { oddTypes.add(name); console.warn(`[Cinder] plugin ${p.name}: its setting ${key} isn't shown, its type isn't one of OptionType`); }
+                return -1;
+            };
+            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+            const notesIn = (p, field, first) => {
+                const out = first ? [first] : [];
+                let had;
+                try {
+                    const list = p[field];
+                    if (!Array.isArray(list)) return null;
+                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+                    for (let i = 0; i < had && out.length < NOTES; i++) {
+                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
+                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+                    }
+                } catch { return null; }
+                return out.length || !had ? out : null;
+            };
+            const saysOf = p => {
+                const own = fromUser.has(p.name);
+                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
+            };
             const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
-                ...(offLine(p) ? { off: offLine(p) } : {}),
+                ...(offLine(p) ?? absentLine(p) ? { off: offLine(p) ?? absentLine(p) } : {}),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: String(p.description ?? ""),
-                authors: [p.authors ?? []].flat().map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
+                ...authorsOf(p),
+                ...saysOf(p),
                 enabledByDefault: wantsOn(p) && !fromUser.has(p.name),
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
@@ -2628,7 +2838,7 @@
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => d && typeof d === "object" && (!d.hidden || typeof d.hidden === "function"))
                     .map(([key, d]) => ({
-                        key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: plain(defaultOf(d)),
+                        key, type: shown(p, key, d.type), description: String(d.description ?? ""), default: plain(defaultOf(d)),
                         ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
@@ -2649,6 +2859,7 @@
                     const flag = k => says(() => p[k]), guards = !!protects(name);
                     return text({
                         name, description: "Cinder can't read what this plugin has, so it doesn't run. The log says why.", authors: [],
+                        privacy: [], security: fromUser.has(name) ? [USER_SECURITY] : [],
                         enabledByDefault: !fromUser.has(name) && (flag("enabledByDefault") || flag("required")), required: requiredOf(p), protects: guards, hidden: false, menus: [], flux: [], options: [],
                         // (it doesn't run, but what it protects still comes here and is held back while it is on: down(), guardsSend)
                         gateway: guards ? Object.keys(FIELD_KEYS).flatMap(f => keysOf(p, f)) : [],
@@ -2799,21 +3010,21 @@
         },
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
-            const names = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")).map(p => p.name).join(", ");
+            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");
             if (!names) return;
             console.warn(`presence: sent before ${names} could check it`);
-            try { if (realFn("toast")) N.toast(`${names} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`${shownNames(who)} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
         },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
         // checked; Cinder can't send one by itself yet.
         presenceHeld() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
             const late = who.filter(p => !p.started);
-            const names = (late.length ? late : who).map(p => p.name).join(", ");
+            const said = late.length ? late : who, names = said.map(p => p.name).join(", ");
             console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
             if (heldTold || !names) return;
             heldTold = true;
-            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${names} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${shownNames(said)} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
@@ -2863,7 +3074,7 @@
         // plugin's onMessageClick(msg, channel, event), as Vencord's MessageEventsAPI does. Commands
         // that only Phoenix can run in that moment (start editing, start a reply) are queued by the
         // MessageActions / FluxDispatcher stand-ins and returned to the native side, which runs them
-        // before the click goes on. Returns JSON { cmds, prevented } or "" (nothing to do).
+        // before the click goes on. Returns JSON { cmds, prevented, channel } or "" (nothing to do).
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
@@ -2927,7 +3138,7 @@
                 try { own = p.refuseSend; } catch (e) {
                     tellUnread(p, "refuseSend", e);
                     if (!protects(p.name)) continue;
-                    stopToast("req:POST /channels/:id/messages", `${p.name} (protects ${protects(p.name)}) can't be read`, SWITCH_OFF);
+                    stopToast("req:POST /channels/:id/messages", `${shownName(p.name)} (protects ${protects(p.name)}) can't be read`, SWITCH_OFF);
                     return true;
                 }
                 if (typeof own !== "function") continue;
@@ -2972,7 +3183,9 @@
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
-            const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
+            // The channel as the stores know it: its permission overwrites decide whether you can reply.
+            const channel = globalThis.__cinder.channelById?.(msg.channel_id)
+                ?? { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
@@ -2993,7 +3206,7 @@
             } finally {
                 uiQueue = null;
             }
-            return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
+            return cmds.length || prevented ? JSON.stringify({ cmds, prevented, channel: msg.channel_id }) : "";
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },
@@ -3166,7 +3379,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

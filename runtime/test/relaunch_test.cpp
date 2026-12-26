@@ -45,8 +45,13 @@ static void run(char* const argv[], bool fork_exec) {
 
 // GPUI's restart script for app.
 static void restart(const char* app, bool fork_exec) {
-    // pid 1 (init): `kill -0 1` fails for us, so the script does not wait
-    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)"1",
+    // The script waits until this process is gone. A child that has already ended, so it doesn't wait. (Not pid 1: in a
+    // container or a sandbox that is a process of ours, and the script would wait forever.)
+    const pid_t gone = fork();
+    if (gone == 0) _exit(0);
+    waitpid(gone, nullptr, 0);
+    const std::string pid = std::to_string(gone);
+    char* argv[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)kScript, (char*)pid.c_str(),
                     (char*)app, (char*)"--arg", nullptr};
     run(argv, fork_exec);
 }
@@ -58,10 +63,75 @@ static void helper(const char* self, const char* flag, const char* app, bool for
     run(argv, fork_exec);
 }
 
+// The helper's arguments after <pid>, one per word, when it is started with two files to delete.
+static std::string with_files(const char* self, const char* app, bool fork_exec) {
+    const std::string out = std::string(getenv("MARK_DIR")) + "/all";
+    unlink(out.c_str());
+    char* argv[] = {(char*)self, (char*)"--phoenix-linux-relaunch", (char*)"1", (char*)app, (char*)"2", (char*)"/x/a.~old", (char*)"/x/b.~old",
+                    (char*)"--args", (char*)"--start-minimized", nullptr};
+    run(argv, fork_exec);
+    return slurp(out);
+}
+
+static void write(const std::string& p, const char* text) {
+    if (FILE* f = fopen(p.c_str(), "w")) { fputs(text, f); fclose(f); }
+}
+
+// This program as the Phoenix of Discord's own package, <dir>/discord/phoenix-2.0.1/bin/discord-phoenix (the script
+// puts it there). relaunch_test.sh also makes: the build 2.0.2 beside it, the package's launcher usr/share/discord/discord
+// with its launcher.conf, and usr/bin/discord, a link to that.
+static int official(const std::string& dir) {
+    char self[4096] = {};
+    readlink("/proc/self/exe", self, sizeof self - 1);
+    std::string launcher = getenv("CINDER_LAUNCHER"), root = dir + "/discord", settings = root + "/launcher_settings.toml";
+    std::string next = root + "/phoenix-2.0.2/bin/discord-phoenix", package = dir + "/usr/bin/discord";
+    CHECK(std::string(self) == root + "/phoenix-2.0.1/bin/discord-phoenix");
+    for (bool fork_exec : {false, true}) {
+        // What the helper is told to start, given <app> and an argument for it.
+        auto starts = [&](const std::string& app, const char* arg = nullptr) {
+            unlink((dir + "/helper").c_str());
+            char* a[] = {self, (char*)"--phoenix-linux-relaunch", (char*)"1", (char*)app.c_str(), (char*)"0",
+                         (char*)(arg ? "--args" : nullptr), (char*)arg, nullptr};
+            run(a, fork_exec);
+            return slurp(dir + "/helper");
+        };
+        write(settings, "channel = \"stable\"\ndistribution = \"phoenix\"\n");
+        CHECK(starts(self) == launcher + "\n");
+        CHECK(starts(next) == launcher + "\n");      // restart to the update
+        CHECK(starts(package) == launcher + "\n");   // the same through the package's launcher
+        CHECK(starts(package, "--distribution=phoenix") == launcher + "\n");
+        CHECK(starts(package, "--distribution=app") == package + "\n");   // back to the regular app: not Cinder's
+        CHECK(starts("/bin/true") == "/bin/true\n");
+        CHECK(starts(root + "/phoenix-crash") == root + "/phoenix-crash\n");   // (no build)
+        CHECK(starts(dir + "/gone") == dir + "/gone\n");
+        write(settings, "distribution = \"app\"\n");   // "Switch Back": Phoenix writes this, then restarts so
+        CHECK(starts(package) == package + "\n");
+        CHECK(starts(next) == launcher + "\n");
+        for (const char* text : {"distribution = 'phoenix'", "[x]\ndistribution = \"phoenix\"\n"}) {   // the package's launcher doesn't take these
+            write(settings, text);
+            CHECK(starts(package) == package + "\n");
+        }
+        write(settings, "distribution=\"phoenix\" # chosen\r\n[x]\n");
+        CHECK(starts(package) == launcher + "\n");
+        unlink(settings.c_str());   // no choice made: the package's launcher runs the regular app
+        CHECK(starts(package) == package + "\n");
+        // Without install-state it isn't Discord's folder: only this program itself, as anywhere else.
+        rename((root + "/install-state").c_str(), (root + "/other").c_str());
+        CHECK(starts(next) == next + "\n");
+        CHECK(starts(self) == launcher + "\n");
+        rename((root + "/other").c_str(), (root + "/install-state").c_str());
+    }
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 3 && (strcmp(argv[1], "--phoenix-linux-relaunch") == 0 || strcmp(argv[1], "--other") == 0)) {
         FILE* f = fopen((std::string(getenv("MARK_DIR")) + "/helper").c_str(), "a");   // the helper's <app>
         fprintf(f, "%s\n", argv[3]);
+        fclose(f);
+        f = fopen((std::string(getenv("MARK_DIR")) + "/all").c_str(), "a");
+        for (int i = 3; i < argc; i++) fprintf(f, "%s ", argv[i]);
         fclose(f);
         return 0;
     }
@@ -72,6 +142,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     std::string dir = getenv("MARK_DIR");
+    if (argc > 1 && strcmp(argv[1], "--official") == 0) return official(dir);
     char self[4096] = {};
     readlink("/proc/self/exe", self, sizeof self - 1);
     for (bool fork_exec : {false, true}) {
@@ -95,6 +166,9 @@ int main(int argc, char** argv) {
         unlink((dir + "/helper").c_str());
         helper(self, "--other", self, fork_exec);   // not the helper: unchanged
         CHECK(slurp(dir + "/helper") == std::string(self) + "\n");
+        // The helper starts nothing when a file to delete is not in <app>'s own folders, which the launcher's aren't.
+        CHECK(with_files(self, self, fork_exec) == launcher + " 0 --args --start-minimized ");
+        CHECK(with_files(self, "/bin/true", fork_exec) == "/bin/true 2 /x/a.~old /x/b.~old --args --start-minimized ");
     }
     // Not the restart script: unchanged (the launcher is never run)
     char* echo[] = {(char*)"/usr/bin/env", (char*)"bash", (char*)"-c", (char*)"exit 0", (char*)"1", self, nullptr};

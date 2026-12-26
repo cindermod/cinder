@@ -9,7 +9,8 @@
 // onMouseEnter and onMouseLeave work on any element.
 //
 // Slots are rendered again when something changes (any Flux event, at most every 250 ms, and once
-// a second), and sent to the native side only when the description changed.
+// a second), and sent to the native side only when the description changed. A provider of many slots
+// can say which events matter to it (addSlotProvider).
 
 // Rendering, hover and click timers are the UI's, not a plugin's (cinder/timers).
 import { setTimeout, setInterval, clearTimeout, clearInterval } from "cinder/timers";
@@ -36,6 +37,9 @@ function box(v) {
     return [t, r, b, l];
 }
 
+// The background of a plugin's window (@utils/modal).
+const MODAL_BG = "var(--modal-background)";
+
 function styleOf(type, p) {
     const s = p.style ?? {};
     const st = {};
@@ -43,6 +47,7 @@ function styleOf(type, p) {
     if (color) st.color = color;
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
     if (bg) st.bg = bg;
+    if (s.background === MODAL_BG) st.themeBg = 1;   // the current theme's instead, where the native side knows it
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
@@ -66,6 +71,7 @@ function styleOf(type, p) {
     else if (px(s.width) !== undefined) st.w = px(s.width);
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
+    else if (s.maxHeight === "100vh") st.fit = 1;   // a window: no higher than Discord's leaves room for
     // position: absolute|relative with top/right/bottom/left in px (others stay auto)
     if (s.position === "absolute" || s.position === "relative") {
         st.pos = s.position === "absolute" ? 1 : 0;
@@ -123,15 +129,20 @@ function forgetHovers(prefix) {
     for (const k of hoverFns.keys()) if (k.startsWith(prefix + "/")) { hoverFns.delete(k); hovered.delete(k); }
 }
 // Leaving the window in one jump sends no move event to see it by: while something is hovered,
-// ask every 200 ms whether the pointer is still over one of Phoenix's windows.
-let leaveTimer = null;
+// ask every 200 ms whether the pointer is still over one of Phoenix's windows. An unknown answer (undefined)
+// is only that: ask again. A host that can never tell (null) isn't asked again: there the next mouse move
+// in the window ends the hover.
+let leaveTimer = null, neverTells = false;
 function watchLeave() {
-    if (leaveTimer) return;
+    if (leaveTimer || neverTells) return;
     leaveTimer = setInterval(() => {
-        if (!hovered.size) { clearInterval(leaveTimer); leaveTimer = null; return; }
-        if (N.pointerInside?.() !== false) return;
+        const inside = hovered.size ? N.pointerInside?.() : undefined;
+        if (inside === null) neverTells = true;
+        if (!hovered.size || neverTells) { clearInterval(leaveTimer); leaveTimer = null; return; }
+        if (inside !== false) return;
         const keys = [...hovered];
         hovered.clear();
+        N.hoverEnd?.();
         for (const k of keys) {
             const fns = hoverFns.get(k);
             try { if (fns?.leave) C.runAs(fns.owner, fns.leave, undefined, { preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null }); }
@@ -144,26 +155,43 @@ function watchLeave() {
 // A scrolling box keeps its offset under an element id, so it needs one that stays the same from
 // one render to the next: a short hash of the slot (prefix) and the box's place among the slot's
 // scrolling boxes. Phoenix keeps ids of up to 23 bytes inline.
-function scrollId() {
+const scrollId = () => shortId("cs", scrollSeq++);
+function shortId(kind, seq) {
     let h = 0x811c9dc5;
     for (let i = 0; i < inputPrefix.length; i++) h = Math.imul(h ^ inputPrefix.charCodeAt(i), 0x01000193);
-    return "cs" + (h >>> 0).toString(36) + "-" + scrollSeq++;
+    return kind + (h >>> 0).toString(36) + "-" + seq;
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
+// hoverBackground (Cinder's own prop, for @components/Button): the background of a clickable element
+// while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
+// the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks) {
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
-    const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
+    fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
+    const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
     if (!ptr && !hv) return null;
     if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
     const click = clickIdFor(inputPrefix + "#" + clickSeq++);
     clickFns.set(click, fns);
     clicks.push(click);
-    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    if (N.hoverEnd) return { ...own, hbg: fns.hoverBg || undefined };
+    return { ...own, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
+}
+
+// What a screen reader is told about an element with a mouse handler: "al", its name (aria-label or title; without one the
+// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button.
+function spoken(type, p, ptr) {
+    if (!ptr || p["aria-hidden"] === true || p["aria-hidden"] === "true") return null;
+    const al = [p["aria-label"], p.title, type === "img" ? p.alt : ""].find(s => typeof s === "string" && s.trim());
+    const link = p.role ? p.role === "link" : type === "a";
+    // (never half of a character at the end: the native side would refuse the whole description)
+    return { al: al?.trim().slice(0, 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
@@ -206,6 +234,7 @@ function convert(node, out, clicks) {
     }
     const type = String(node.type ?? "");
     if (type === "img") { convertImg(p, out, clicks); return; }
+    if (type === "cinder-look") { convertLook(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
@@ -220,8 +249,10 @@ function convert(node, out, clicks) {
     let kids = [];
     convert(p.children, kids, clicks);
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
+    if (st.fit) giveWay(kids);
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
+    if (hd?.bg) st.bg = hd.bg;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
     if (INLINE.has(type) && !click && kids.every(k => k.t === "text" && !k.icon)) {
         // One run of text, styled; nested runs keep their own style.
@@ -244,9 +275,33 @@ function convert(node, out, clicks) {
     const textBlock = !INLINE.has(type) && (!s.display || s.display === "block") && kids.length === 1 && kids[0][PLAIN] &&
         st.w === undefined && st.h === undefined && st.align === undefined && st.justify === undefined && !st.center &&
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
+    // Inline children as wide as the box (inline-block, width 100%: ServerListIndicators' two counts) each take a line.
+    const ownLines = kids.length > 1 && kids.some(k => k.st?.fullWidth);
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
-        : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+        : inlineKids && !textBlock && !ownLines ? "row" : "col";
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, hbg: hd?.hbg, ...spoken(type, p, hd?.ptr), c: kids, inline: INLINE.has(type) ? 1 : undefined });
+}
+
+// What gives way in a plugin's window that Discord's window is too low for (ModalRoot): its scrolling boxes (ModalContent),
+// and each column around one (a <form> with ModalContent and ModalFooter). Phoenix lets a scrolling box shrink down to
+// nothing and others only to what is in them, so such a column scrolls too: it shrinks, the box in it gets less room, and
+// what still doesn't fit can be scrolled to. Rows stay as they are (they centre what is in them, so its top could not be
+// reached): then the window itself scrolls. Returns whether there is a scrolling box in kids.
+const LEAST = 36;   // px such a box keeps: a line of text in ModalContent
+function giveWay(kids) {
+    let found = false;
+    for (const k of kids) {
+        if (k.t !== "div" || k.st.pos === 1) continue;
+        if (!k.st.scroll) {
+            if (k.dir !== "col" || !giveWay(k.c)) continue;
+            k.st.scroll = 1;
+            k.st.sid = scrollId();
+            delete k.st.clip;
+        }
+        if (k.c.length) k.st.minh = Math.min(LEAST, k.st.h ?? LEAST, k.st.maxh ?? LEAST);
+        found = true;
+    }
+    return found;
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
@@ -265,7 +320,9 @@ function iconNode(node) {
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
-// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32.
+// Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32. The picture is always painted in its
+// full size, so its box keeps that size too ("fixed"): Phoenix would shrink a box that only holds tiny text when a list or a
+// window has too little room, and what comes after it would lie on the picture.
 function convertImg(p, out, clicks) {
     const s = p.style ?? {};
     const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
@@ -276,12 +333,38 @@ function convertImg(p, out, clicks) {
     const src = typeof p.src === "string" ? p.src : "";
     const draws = C.host?.full();   // then the host gets the address instead of a marker
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
-    const st = { ...styleOf("img", p), w, h };
+    const st = { ...styleOf("img", p), w, h, fixed: 1 };
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, ...spoken("img", p, hd?.ptr), c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
+}
+
+// <cinder-look look={..}>, of @components/UserLook: a person's avatar or name as Discord's own element, which moves
+// (ui/user_look.cpp). Its children are Cinder's own still look, for every build and host that has no such element.
+// Discord keeps which frame a moving picture is at under the id. So an id stands for exactly what is shown (a number that
+// is never used again, not a hash that two can share): somebody else in the same place, another avatar or another size
+// is another id, and each keeps its motion when a list grows or is sorted.
+const looks = new Map();   // slot and look -> its number; the ones used last
+const LOOKS_MOST = 4096;
+let lookNext = Date.now(), lookTimes = new Map();   // from the clock: not the numbers of before Cinder's code was loaded again
+function lookId(look) {
+    const key = inputPrefix + "\n" + JSON.stringify(look), number = looks.get(key) ?? (lookNext++).toString(36);
+    looks.delete(key);
+    looks.set(key, number);
+    if (looks.size > LOOKS_MOST) looks.delete(looks.keys().next().value);
+    const times = lookTimes.get(number) ?? 0;   // the same person twice
+    lookTimes.set(number, times + 1);
+    return `cl${number}-${times.toString(36)}`;
+}
+const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
+function convertLook(p, out, clicks) {
+    const st = styleOf("div", p), c = [];
+    convert(p.children, c, clicks);
+    if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
+    const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
+    out.push({ ...look, t: "look", id: lookId(look), dir: "col", st, c });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.
@@ -290,6 +373,7 @@ export function describe(tree, clicks = [], prefix = "") {
     inputPrefix = prefix;
     inputSeq = 0;
     scrollSeq = 0;
+    lookTimes = new Map();
     hoverSeq = 0;
     clickSeq = 0;
     try { convert(tree, out, clicks); } catch (e) { C.report?.("ui", e); return null; }
@@ -376,10 +460,12 @@ function renderSlot(name, s) {
 
 // Slots named at render time (one per message, ...): fn() -> Map<slot, () => tree>. A slot it no
 // longer names is cleared.
-const providers = new Map();   // fn -> Map<slot, { last, clicks }>
-export function addSlotProvider(fn) { providers.set(C.claim(fn), new Map()); schedule(); }
+// changes(type, d): whether this event of Discord's can change what the provider shows. Without it every event
+// can. The pass once a second and every other request to draw again ask fn whatever it says.
+const providers = new Map();   // fn -> { had: Map<slot, { last, clicks }>, changes, due }
+export function addSlotProvider(fn, changes) { providers.set(C.claim(fn), { had: new Map(), changes, due: true }); schedule(); }
 export function removeSlotProvider(fn) {
-    const had = providers.get(fn);
+    const had = providers.get(fn)?.had;
     providers.delete(fn);
     for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
@@ -404,18 +490,25 @@ function renderProvider(fn, had) {
     }
 }
 
-export function renderAll() {
+// onlyDue: without the providers nothing has happened for.
+export function renderAll(onlyDue) {
     for (const [name, s] of slots) renderSlot(name, s);
-    for (const [fn, had] of providers) renderProvider(fn, had);
+    for (const [fn, p] of providers) {
+        if (onlyDue === true && !p.due) continue;
+        p.due = false;
+        renderProvider(fn, p.had);
+    }
 }
 
 // Renders again at most every 250 ms; soon (after a click, typing or a state change) sooner.
+// type, d: the event of Discord's it is for, if it is for one.
 let timer = null, timerSoon = false;
-function schedule(soon) {
+function schedule(soon, type, d) {
+    for (const p of providers.values()) p.due ||= type === undefined || !p.changes || p.changes(type, d);
     if (timer && (timerSoon || !soon)) return;
     if (timer) clearTimeout(timer);
     timerSoon = !!soon;
-    timer = setTimeout(() => { timer = null; renderAll(); }, soon ? 16 : 250);
+    timer = setTimeout(() => { timer = null; renderAll(true); }, soon ? 16 : 250);
 }
 
 // From the native side: an element with onClick was clicked.
@@ -428,7 +521,10 @@ C.uiClick = (id, button) => {
         if (+button === 3) { hovered.add(h.hkey); watchLeave(); } else hovered.delete(h.hkey);
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
-    if (!fn) return;
+    if (!fn) {
+        if (h?.hoverBg && +button >= 3 && !N.hoverEnd) schedule(true);
+        return;
+    }
     try {
         C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }

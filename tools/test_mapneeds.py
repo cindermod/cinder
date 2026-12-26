@@ -21,8 +21,9 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp"),
-    "linux": SHARED + ("ui/modal.cpp",),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
+    "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
+                       "platform/linux/ui_task.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -132,14 +133,16 @@ def test_what_the_patcher_requires_is_asked_again_at_signing():
 
 
 def test_the_values_are_the_runtimes_own():
-    """win_dims() in ui/native_page.cpp and inline_icons_init(): a buffer that changes there has to change here."""
+    """win_dims() and lx_dims() in ui/native_page.cpp and inline_icons_init(): a buffer that changes there has to change here."""
     with open(os.path.join(RUNTIME, "ui", "native_page.cpp"), encoding="utf-8") as src:
         text = src.read()
     takes = mn.TAKES["win", "x64"]
     buffers = {n: int(size, 16) for n, size in re.findall(r"struct alignas\(16\) (\w+Buf) \{ uint8_t b\[(0x\w+)\]", text)}
-    dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split("bool win_dims()")[1].split("for (const Dim& d : dims)")[0])
-    assert len(dims) == 8 and {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims} == \
-        {n: r for n, r in takes.items() if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
+    for system, dims_of in (("win", "bool win_dims()"), ("linux", "bool lx_dims()")):
+        dims = re.findall(r'\{"(ui_\w+)", &\w+, (?:sizeof\((\w+)\)|(0x\w+))\}', text.split(dims_of)[1].split("for (const Dim& d : dims)")[0])
+        sizes = {n: range(1, (buffers[b] if b else int(most, 16)) + 1) for n, b, most in dims if n != "ui_style_box"}
+        assert len(sizes) == 8 and sizes == {n: r for n, r in mn.TAKES[system, "x64"].items()
+                                             if n.startswith("ui_") and n not in ("ui_style_box", "ui_text_input_size")}
     assert "if (box < 0x100 || box >= 0x1000 || box % 8)" in text and takes["ui_style_box"] == range(0x100, 0x1000, 8)
     assert "if (kSwitchInner > kSwitch || kSwitchSlot + 16 > kSwitch || kButtonSlot + 16 > kButton)" in text
     assert "if (kSelectSlot + 16 > kSelect) no_dropdowns(" in text      # (without it the pages stay, but a map should have all of it)
@@ -178,13 +181,13 @@ SIZES = {"ui_style_box": 0x448, "ui_switch_size": 0x260, "ui_switch_inner": 0x1f
 
 
 def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000", status="verified-static"):
-    """A map with every must-have: of alternatives the last one."""
+    """A map with every must-have: of alternatives the last one that every Cinder knows."""
     m = {"format": 1, "status": status, "discord": {"build": build, "platform": system[0], "arch": system[1], "channel": channel},
          "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "static gate passed: x"},
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
-            for n in need.replace("?", "+").split("|")[-1].split("+"):
+            for n in [x for x in need.replace("?", "+").split("|") if x not in mn.SINCE_SYMBOL.get(system, {})][-1].split("+"):
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
                         SIZES.get(n[1:], 8) if n[0] == "#" else {"rva": "0x1000", "head": "00" * 16}
@@ -237,7 +240,7 @@ def test_one_of_two_ways_is_enough(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
@@ -286,14 +289,82 @@ def test_the_first_cinder_with_canarys_text_input(allow):
     assert mn.missing(m) == {} and mn.why_not(m) is None
 
 
+def test_the_bigger_button_of_canary(allow, monkeypatch):
+    # Windows 2.0.102219, Linux 2.0.102218. Cinder 1.0.0 for Windows has room for 0x360 bytes; Linux has no release yet
+    m = a_map(("linux", "x64"), channel="canary")
+    m["fields"]["ui_button_size"] = 0x378
+    assert mn.missing(m) == {}
+    m = a_map(channel="canary")
+    for size in (0x361, 0x378, 0x400):
+        m["fields"]["ui_button_size"], m["cinder_min"] = size, "1.0.0"
+        assert mn.missing(m)["pages"].names == [
+            f"ui_button_size (a field: only Cinder 1.0.1 and later take {size:#x}, and the map's cinder_min is 1.0.0)"]
+        m["cinder_min"] = "1.0.1"
+        assert mn.missing(m) == {}
+    monkeypatch.setitem(mn.SINCE, ("win", "x64"), {("ui_button_size", 0x378): "1.2.0"})
+    m["fields"]["ui_button_size"], m["cinder_min"] = 0x378, "1.1.9"
+    assert set(mn.missing(m)) == {"pages", "plugins"} and "only Cinder 1.2.0 and later take 0x378" in (mn.why_not(m) or "")
+    m["cinder_min"] = "1.2.0"
+    assert mn.missing(m) == {} and mn.why_not(m) is None
+
+
 def test_each_new_value_is_one_the_runtime_takes():
     for system, values in mn.SINCE.items():
         for (field, value), since in values.items():
             assert value in mn.TAKES[system][field] and (since is None or mn._version(since)), (field, value)
+    for system, symbols in mn.SINCE_SYMBOL.items():
+        asks = names(" ".join(mn.NEEDS[system].values()))
+        assert all(n in asks and (since is None or mn._version(since)) for n, since in symbols.items())
+
+
+def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    m = a_map(channel="canary")
+    assert old in m["symbols"] and new not in m["symbols"] and mn.missing(m) == {}
+    head = m["symbols"].pop(old)
+    assert mn.missing(m)["settings"].names == [old]                              # neither
+    m["symbols"][new], m["cinder_min"] = head, "9999.0.0"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "0.98.0"})
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "0.97.9"
+    assert "only Cinder 0.98.0 and later take it, and the map's cinder_min is 0.97.9" in (mn.why_not(m) or "")
+    m["symbols"][old] = head
+    assert mn.missing(m) == {}
+
+
+def test_the_new_design_of_the_notice_bar(allow):
+    old, new = "message_notice_new", "global_banner_new"
+    m = a_map(channel="canary")
+    m["cinder_min"] = "1.0.0"
+    head = m["symbols"][old]
+    assert mn.missing(m) == {}                                                   # only the old one, as every Cinder knows it
+    m["symbols"][new] = head
+    assert mn.missing(m) == {}                                                   # both: 0.96.0 takes it too
+    del m["symbols"][old]
+    assert mn.missing(m)["notices"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
+    del m["symbols"][new]
+    assert "notices" in mn.missing(m)
+
+
+def test_a_switch_without_discords_row(allow):
+    old, new = "ui_switch_row", "ui_child_switch"
+    m = a_map(channel="canary")
+    head = m["symbols"].pop(old)
+    assert {"pages", "plugins"} <= set(mn.missing(m))                            # neither
+    m["symbols"][new], m["cinder_min"] = head, "1.0.0"
+    assert mn.missing(m)["pages"].names == [f"{new} (only Cinder 1.0.1 and later take it, and the map's cinder_min is 1.0.0)"]
+    m["cinder_min"] = "1.0.1"
+    assert mn.missing(m) == {}
+    m["symbols"][old], m["cinder_min"] = head, "1.0.0"
+    assert mn.missing(m) == {}
 
 
 @pytest.mark.parametrize("field, value, said", [
-    ("ui_button_size", 0x368, "0x368 is more than the 0x360 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
+    ("ui_button_size", 0x408, "0x408 is more than the 0x400 the runtime has room for, so the runtime has to change"), ("ui_switch_size", 0x281, "more than the 0x280"),
     ("ui_select_size", 0x4a8, "more than the 0x4a0"), ("ui_switch_inner", 0x201, "more than the 0x200"), ("ui_select_option_size", 0x1008, "more than the 0x1000"),
     ("ui_style_box", 0x1000, "more than the 0xff8"), ("ui_style_box", 0x44c, "doesn't take 0x44c"), ("ui_style_box", 0xf8, "doesn't take 0xf8"),
     ("text_run_size", 0x18, "doesn't take 0x18"), ("text_run_size", 0x44, "doesn't take 0x44"), ("text_run_size", 0x88, "more than the 0x80"),
@@ -305,6 +376,10 @@ def test_a_value_the_runtime_refuses_is_missing(allow, field, value, said):
     m["fields"][field] = value
     assert set(mn.missing(m)) == ({"text"} if field == "text_run_size" else {"pages", "version"} if field == "ui_style_box" else {"pages", "plugins"})
     assert said in mn.why_not(m)
+    if field in mn.WIDGET_SIZES:                                                 # Linux checks them the same way
+        m = a_map(("linux", "x64"))
+        m["fields"][field] = value
+        assert "pages" in mn.missing(m) and said in mn.why_not(m)
 
 
 @pytest.mark.parametrize("value", [0, 0x320, 0x340])
@@ -546,6 +621,16 @@ def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     assert startcheck.main([str(path), "--platform", "win"]) == 0
 
 
+def test_startcheck_either_settings_loader():
+    old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
+    piece = f"hook {old}"                       # (a_log writes the first of the two)
+    pages = lambda *said: (startcheck.check(a_log("win", {piece}, said), "win") or {})["pages"][0]
+    for name in (old, new):
+        assert pages(f"hook {name} @ +0x10: MH_OK (queued)") == "ready"
+        assert pages(f"hook {name} @ +0x10: MH_ERROR_MEMORY_PROTECT") == "off"
+    assert pages() == "no word"
+
+
 def test_startcheck_the_plugins_code():
     for said in ("js: runtime failed to start, JS plugins off", "js: cinder.js failed, JS plugins off; context freed"):
         assert startcheck.check(a_log("win", more=(said,)), "win")["plugincode"] == ("off", said)
@@ -557,6 +642,13 @@ def test_startcheck_the_plugins_code():
 def test_startcheck_a_good_start(platform):
     found = startcheck.check(a_log(platform), platform)
     assert {k: v[0] for k, v in found.items()} == dict.fromkeys(startcheck.LINES[platform], "ready")
+
+
+def test_startcheck_names_a_part_that_discord_lost():
+    whole, lost = "features: every part that Cinder has for this platform is in", "features: not in this version of Discord: text.typing"
+    gone, silent = (startcheck.check(log, "linux") for log in (a_log("linux", {whole}, (lost,)), a_log("linux", {whole})))
+    assert gone and gone["parts"] == ("off", lost)
+    assert silent and silent["parts"][0] == "no word"
 
 
 def test_startcheck_says_what_is_off(tmp_path, capsys):
@@ -595,7 +687,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

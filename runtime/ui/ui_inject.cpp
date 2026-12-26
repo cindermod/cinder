@@ -9,6 +9,7 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/features.h"
 #include "core/seh.h"
 #include <algorithm>
 #include <atomic>
@@ -23,7 +24,9 @@
 #include "json.hpp"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/pane_list.h"
 #include "ui/ui_inject.h"
+#include "ui/hover_colors.h"
 #include "ui/tooltip.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -32,6 +35,8 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
+void click_actions_hover_end();
+static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
 
@@ -69,8 +74,15 @@ void on_press(uint64_t id, int button, uint64_t) {
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
+    std::string in;   // the slot to redraw, for an element that changes colour
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (const std::string* s = g_hover_colors.slot(id)) in = *s;
+    }
+    if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
 }
 
@@ -151,6 +163,7 @@ const Site kSites[] = {
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
 bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
+bool g_account_cards = false;    // ... or its cards take the slot (user_panels_install)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
 bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
@@ -214,6 +227,7 @@ const ChatKind kChatKinds[] = {
 constexpr int kChatKindCount = sizeof kChatKinds / sizeof kChatKinds[0];
 using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
+void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
 
 void chat_decorate(void* sret) {
@@ -391,7 +405,11 @@ void read_draft(void* pane, uint64_t cx) {
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
-void modal_redraw_pane();
+bool modal_redraw_pane();
+bool modal_redraw_rail();                       // the server list
+void modal_redraw_front();
+void modal_redraw_front_from_event();
+void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
 #endif
 namespace {
 
@@ -425,25 +443,25 @@ PaneChannel pane_channel(const uint8_t* pane) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return {}; }
 }
 
-void read_channel(const uint8_t* pane) {
-    if (g_pane_layout_bad) return;
+// Returns the channel, 0 when it is not known.
+uint64_t read_channel(const uint8_t* pane) {
+    if (g_pane_layout_bad) return 0;
     PaneChannel pc = pane_channel(pane);
-    if (!pc.ok) return;
+    if (!pc.ok) return 0;
     uint8_t tag = pc.tag;
     uint64_t id = pc.id;
     if (tag > 1) {
         g_pane_layout_bad = true;
         vp_log("ui: the chat pane's channel tag is %u, not 0 or 1: its layout moved, the open channel comes from traffic only", tag);
-        return;
+        return 0;
     }
-    // A snowflake's top 42 bits are milliseconds since 2015: from Discord's launch to well ahead.
-    uint64_t ms = id >> 22;
-    if (ms < 1000ull * 60 * 60 * 24 * 30 || ms > 1000ull * 60 * 60 * 24 * 365 * 40) return;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return;
+    if (!plausible_snowflake(id)) return 0;
+    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
     if (auto fn = g_channel_listener.load()) fn(id);
+    return id;
 }
 
 template <int K>
@@ -453,9 +471,12 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending(a1, s0);
         write_pending_replace(a1, s0);
         read_draft(a1, s0);
-        read_channel((const uint8_t*)a1);
+        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
 #ifdef __linux__
-        if (s0) modal_redraw_note_pane((void*)s0);   // a3 is the Window, s0 the pane's Context
+        if (s0) {   // a3 is the Window, s0 the pane's Context
+            modal_redraw_note_pane((void*)s0);
+            click_actions_note_chat_bar((const uint8_t*)s0, channel);
+        }
 #endif
         if (s0 && a3) modal_capture(a3, *(void**)s0);   // a3: the Window
     }
@@ -781,6 +802,26 @@ bool user_panels_install(uint8_t* exe) {
 }
 }  // namespace
 
+// A slot changed: draws again what shows it. A modal's slot and a plugin setting's component are in
+// Cinder's own view; the chat bar's buttons are in the chat pane. The others are in Phoenix's views.
+// from_event: on the UI thread, in a mouse event.
+static void redraw_slot(const std::string& name, bool from_event) {
+#ifdef __linux__
+    if (name.starts_with("modal:")) { from_event ? modal_redraw_front_from_event() : modal_redraw_front(); return; }
+#else
+    (void)from_event;
+    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
+    // setting, openModal, a credit's window).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0 || name.rfind("credit:", 0) == 0) modal_refresh_soon();
+#endif
+    if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
+#ifdef __linux__
+    if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    if (name == "serverlist-above" && modal_redraw_rail()) return;
+#endif
+    native_page_request_redraw();
+}
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -791,6 +832,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         std::lock_guard<std::mutex> lk(g_mu);
         bool had = g_slots.count(name) != 0;
         if (node) g_slots[name] = node; else g_slots.erase(name);
+        g_hover_colors.set_slot(name, node.get());
         if (int bit = hook_slot_bit(name); bit >= 0) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
@@ -798,15 +840,12 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
+    redraw_slot(name);
+}
+
+void ui_inject_hover_end() {
+    click_actions_hover_end();
     native_page_request_redraw();
-#ifdef _WIN32
-    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
-    // setting, openModal).
-    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
-#endif
-#ifdef __linux__
-    if (name == "chatbar-buttons") modal_redraw_pane();
-#endif
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
@@ -883,6 +922,14 @@ void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     }
 }
 
+// Whether a site of kSites took its hook, or ("chatbar") any button of the message box did, or ("account_panel") its cards.
+bool ui_inject_site_on(const char* name) {
+    if (strcmp(name, "chatbar") == 0) return std::any_of(std::begin(g_chat_hooked), std::end(g_chat_hooked), [](void* at) { return at && !cinder_hook_not_in(at); });
+    if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
+    return false;
+}
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
 
 void ui_inject_append_draft(const std::string& text) {
@@ -918,6 +965,15 @@ bool ui_inject_box_text(const void* handle, void* app, std::string* out) {
     const char* p = nullptr;
     size_t n = 0;
     if (!g_entity_read || !handle || !app || !read_text_raw((const uint8_t*)handle, app, &p, &n)) return false;
+    out->assign(n, '\0');
+    return copy_guarded(out->data(), p, n);
+}
+
+// The same for the message box of a ChatPaneView (cx = its Context). False also when it isn't that view.
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    const char* p = nullptr;
+    size_t n = 0;
+    if (!g_entity_read || !pane || !cx || !read_draft_raw((void*)pane, cx, &p, &n)) return false;
     out->assign(n, '\0');
     return copy_guarded(out->data(), p, n);
 }
@@ -958,7 +1014,7 @@ bool ui_inject_install(uint8_t* exe) {
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
         if (st == MH_OK) st = cinder_enable_hook(p);
-        if (st == MH_OK) chat++;
+        if (st == MH_OK) { chat++; g_chat_hooked[i] = p; }
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }
     if (chat) on++;
@@ -1003,7 +1059,7 @@ bool ui_inject_install(uint8_t* exe) {
     else if (!native_page_ready())
         vp_log("ui: no native page, accountpanel-above off");
     else
-        user_panels_install(exe);
+        g_account_cards = user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

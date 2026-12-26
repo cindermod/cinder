@@ -59,7 +59,8 @@ class SeoTests(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 seo.check_page('builds.html', html('/builds', **changed), seo.HERE)
         good = html('/builds')
-        for old, new, message in [('<h1>x</h1>', '', '0 × h1'), ('<h1>x</h1>', '<h1>x</h1><h1>y</h1>', '2 × h1'),
+        for old, new, message in [('<h1>x</h1>', '', '0 × h1'),
+                                  ('<h1>x</h1>', '<h1><img src="a.svg" alt="Cinder"></h1>', '1 × h1'), ('<h1>x</h1>', '<h1>x</h1><h1>y</h1>', '2 × h1'),
                                   (' alt=""', '', 'without alt'), (' lang="en"', '', 'no language'),
                                   ('</head>', '<title>Again</title></head>', '2 × title')]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
@@ -88,6 +89,11 @@ class SeoTests(unittest.TestCase):
             for address in listed:
                 (out / ('index.html' if address == '/' else address[1:] + '.html')).write_text(html(address, listed), encoding='utf-8')
             seo.check(out)
+            robots = (out / 'robots.txt').read_text(encoding='utf-8')
+            (out / 'robots.txt').write_text(robots + 'Disallow: /admin\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'names /admin'):
+                seo.check(out)
+            (out / 'robots.txt').write_text(robots, encoding='utf-8')
             (out / 'builds.html').rename(out / 'later.txt')
             with self.assertRaisesRegex(ValueError, r"differ: \['https://cinder.inimi.dev/builds'\]"):
                 seo.check(out)
@@ -97,10 +103,25 @@ class SeoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'the same title'):
                 seo.check(out)
 
+    def test_release_systems(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(seo, 'HERE', Path(folder)):
+            self.assertEqual(seo.release(), {'released': False})
+            (Path(folder) / 'components').mkdir()
+            for systems, fine in ((['windows'], True), ({'windows': True, 'mac': False}, False), ('windows', False), (['amiga'], False)):
+                state = {'released': True, 'version': '1.0.0', 'systems': systems}
+                (Path(folder) / 'components/release.json').write_text(json.dumps(state), encoding='utf-8')
+                with self.subTest(systems=systems):
+                    if fine:
+                        self.assertEqual(seo.release(), state)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'has to be a list'):
+                            seo.release()
+
     def test_release(self):
         state = {'released': True, 'version': '1.0.0', 'systems': ['windows']}
         app = seo.facts(PAGES['/'], ['Windows (x64)', 'macOS (arm64)'], state)['@graph'][1]
         self.assertEqual((app['operatingSystem'], app['softwareVersion']), ('Windows (x64)', '1.0.0'))
+        self.assertEqual(seo.facts(PAGES['/'], [], state)['@graph'][0]['alternateName'], 'Cinder for Discord Phoenix')
         self.assertFalse({'offers', 'aggregateRating', 'review'} & app.keys())
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(seo, 'release', return_value=state):
             out = Path(folder)

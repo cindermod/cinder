@@ -34,6 +34,7 @@ const offline = () => ["0", "no internet", ""], good = answer;
 C.sync();
 await wait(0);
 check("loaded once", fetched, ["https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json"]);
+check("... which the log says, once", log.filter(l => /rules loaded, [1-9]\d* providers/.test(l)).length, 1);
 check("a link is cleaned, the rest stays", send(DIRTY), CLEAN);
 check("raw rules, exceptions, no link", [send("https://a.example/x/ref=abc?utm_source=1&b=2"), send("https://twitter.com/keep?s=1"), send("s=1 utm_source=2")], ["https://a.example/x?b=2", "https://twitter.com/keep?s=1", "s=1 utm_source=2"]);
 check("rules that can't be read are left out, with their name in the log", log.filter(l => l.includes("left out the rules for broken")).length, 1);

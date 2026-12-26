@@ -555,6 +555,9 @@ export default definePlugin({
     description: "Clone, edit and delete emojis and stickers, and copy sticker links",
     tags: ["Emotes", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan, Devs.Kyuuhachi],
+    uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 
     start() { running = true; },

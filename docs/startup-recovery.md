@@ -4,10 +4,20 @@ What happens to Discord when something is wrong, what you see, and what helps. F
 Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
 **This page describes Cinder with #341 (settings), #342 (log and lock), #345 (second start on Windows) and #346 (second
-start on Linux).** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
+start on Linux), and on Linux with plugins off after crashes.** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
 
 "Opens" means that the launcher starts the program: whether Discord then connects or signs in is another matter.
 "Without Cinder" is your normal Discord, just as it was installed.
+
+## On Linux: Discord with Cinder's plugins off, this once
+
+A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord, right-click its
+icon in the app menu and choose **Start with Cinder's plugins off**, or run `cinder --safe`. Cinder and its settings pages are there, and your
+plugins and themes are off for this start. What you turned on stays saved. Turn off what you added or changed last, on Cinder's own pages in
+Discord's settings, then restart Discord. After two crashes in a row Cinder does this by itself.
+
+Only what Cinder itself needs stays as it was, and NoTrack. Other plugins that protect something of yours, for example by not sending
+that you are typing, are off too: a notice in Discord names the ones you had turned on.
 
 ## The way out: Discord without Cinder, this once
 
@@ -57,7 +67,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost, unless you close that window |
 | **Your regular Discord is open already,** maybe only in the tray, and its icon opens Cinder (Replace) | Yes | "Discord is open without Cinder. Close it and open it with Cinder?" **Keep it open** brings it to the front. **Open with Cinder** closes it, by force if it doesn't close by itself, and a call in it ends. If that doesn't work, or its updater is running, Cinder says "Discord is still open, so Cinder didn't open a second one." Quit Discord with its icon next to the clock, then open it again. If Discord opens by itself with Windows, that is your regular Discord, without Cinder |
 | **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
-| **Your usual Discord shortcut opens Discord without Cinder again** (Replace) | Yes, without Cinder | The regular Discord can write its shortcuts anew. Its icon in the Start menu is read-only with Replace, so that this one stays Cinder's. For the others, or when it still happens: run the installer again, or `install.ps1` with `-Repair` |
+| **Your usual Discord shortcut opens Discord without Cinder again** (Replace) | Yes, without Cinder | The regular Discord can write its shortcuts anew when it starts. Its icon in the Start menu is read-only with Replace, so that this one stays Cinder's. For the others, or when it still happens: start Discord with Cinder once, from another shortcut (desktop, taskbar, "Discord Inc" in the Start menu): Cinder then points the usual one at itself again, within about 2 minutes. To have an icon that opens Discord without Cinder, choose Alongside in the installer. If all of them open Discord without Cinder, run the installer again, or `install.ps1` with `-Repair` |
 | **Cinder has its own icon although you chose Replace,** because the shortcuts could not be set up, or the installer window was closed before it was done | Yes, with Cinder from that icon | The window says that the shortcuts could not be set up the way you chose, if it is still open. Meanwhile, open **Cinder** in the Start menu. To retry, select **Repair / Update** in the installer |
 | **Discord no longer opens by itself when you sign in to Windows,** after an update of Cinder or after you uninstalled it | Not by itself | Open Discord once by hand |
 | **The log can't be written** | Yes, with Cinder | Nothing. It goes on without a log, and an error message then doesn't name one |
@@ -75,10 +85,14 @@ Your settings stay ([install.md](install.md#modes)).
 | **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. Only when the scan of Discord itself failed the same way twice in a row, it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
 | **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
 | **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most (60 while a Cinder update is installed), and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
-| **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
+| **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, with plugins and themes off for this start | "Cinder's plugins and themes are off this time". Turn off what you added or changed last, then restart Discord. Ending Discord yourself doesn't count, nor does the system ending it (logout, too little memory) |
+| **It crashes with plugins off as well** | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates. To try sooner: right-click its icon in the app menu and choose **Try again with Cinder**, or run `cinder --retry` |
+| **It crashes twice in a row right after Cinder updated itself** (only with the one-line installer) | Yes, with the Cinder from before | "Cinder ... was taken back". That version isn't installed again; the next one is. Only until the new version once ran for 90 seconds. `cinder --status` and the Updater page say it too |
+| **It crashes twice in a row with a new patch map** | Yes, with Cinder | "Cinder is getting ready". Cinder scans Discord itself, which can take a minute, and doesn't use that map again |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: "Cinder could not start", at every start until you install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
+| **Discord was open already, without Cinder,** for example because another program started it | The open one comes to the front | "Discord was open already, without Cinder", once for each time it runs. Quit Discord completely, also in the tray, then open it again |
 | **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
 | **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
 
@@ -99,6 +113,7 @@ This is the same on both systems.
 - **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
+- **Another file of Cinder's can't be written** (`datastore.json` with the plugins' data, `notification-log.json`): what is new stays in memory and is written as soon as it works again. Closing Discord before that loses it. `cindercore.log` says when it starts and when it works again.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
 ## Where to look
@@ -108,15 +123,20 @@ This is the same on both systems.
 | Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `cindercore.log` are there instead, `launcher.log` stays | the one chosen when you installed Cinder: `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder`. Changing the variable later doesn't move it: install again |
 | Why a start went wrong | `launcher.log` | `launcher.log` |
 | What Cinder did inside Discord | `cindercore.log` | `cindercore.log`, `health.json` |
+| Which plugins can't work, and why | `health.json` | `cinder --status` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
 
-The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"
+The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 in a row)", on Windows "2 of 2",
 or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it usually couldn't be written: look at the disk and the folder's permissions first.
+
+When Discord itself crashes with Cinder in it, the end of `cindercore.log` says where: a line that starts with `crash?`, the kind of fault, the file and the place in it,
+and the calls that led there. A report about a crash can be used with those lines. They hold addresses and names of program files, nothing of what was on screen or typed.
+A crash that Discord survives can leave such lines too, hence the question mark. If Discord was ended from outside (`SIGKILL`, too little memory), there is nothing: the system's own log says so.
 
 ## How this was checked
 
 From the code, and by the tests of each part: `launcher/tests/test_launcher.py` and `test_second_start.py`, `patcher/tests/test_linux_crash.py`,
-`test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp`. They use made-up programs and folders.
+`test_linux_update.py`, `test_linux_maps.py`, `test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp` and `safe_mode_test.cpp`. They use made-up programs and folders.
 Nobody has filled a real disk or let a real virus scanner take a file for this page.
 
 The reasons behind it are in [updater.md](updater.md).

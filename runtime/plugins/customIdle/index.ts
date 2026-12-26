@@ -22,9 +22,16 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 
-// Absent where the native side is not built (macOS).
+// Absent where the native side is not built (macOS). A helper that is there but can't run (it
+// throws) counts as not found: the plugin still loads, with Discord's 10 minutes.
 const Native = VencordNative.pluginHelpers.CustomIdle as { timerFound?(): boolean; } | undefined;
-const timerFound = Native?.timerFound?.() === true;
+const timerFound = (() => {
+    try {
+        return Native?.timerFound?.() === true;
+    } catch {
+        return false;
+    }
+})();
 
 const settings = definePluginSettings({
     idleTimeout: {
@@ -59,6 +66,10 @@ export default definePlugin({
     description: "Allows you to set the time before Discord goes idle (or disable auto-idle)",
     tags: ["Activity", "Customisation"],
     authors: [Devs.newwares],
+    privacy: [
+        { text: "Changes after how many minutes others see you as idle." },
+    ],
+    security: [],
     settings,
 
     start() { chosen = undefined; },

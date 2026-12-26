@@ -89,15 +89,16 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. They also ask when they build with a local map
-  after a Cinder update, and every few hours while the map in use was made before Cinder looked for
-  some symbol (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
+  after a Cinder update, and in the background every 6 hours: on Windows always, on Linux unless
+  updates are off (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
   the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
   checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
   before it is used or cached. A server that is down, slow (5 seconds in all, 20 on Windows, 60 for the look in the
   background) or has no map only means the local map stays in use, or without one that the local scan
   runs. Only maps signed with Cinder's key are published there
   (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
-  (Cinder then uses the map it has, or scans locally), but cannot get an unsigned or altered map
+  (Cinder then uses the map it has, or scans locally; on Linux it also scans when the list no longer
+  names the map in use), but cannot get an unsigned or altered map
   applied.
 - **Old signed maps:** a signature doesn't expire, so whoever controls the server or the network can
   offer any map ever signed for the installed build. A client that has a map takes another only if
@@ -117,11 +118,12 @@ If anything below is not true, that is a vulnerability: please report it.
   changes, `patcher/linux.py` reuses the symbols it cached for that binary (from a map or a scan)
   if there are any. Otherwise it looks for a map and takes one only if its signature verifies,
   its platform and architecture match, it has no edits, and its stock hash for the Discord binary
-  equals that binary's SHA-256. A refused map is logged with the reason. Without a map it runs
-  the scanner, `cinder-scan`, a static program that comes in the verified release bundle (no
-  Python packages are installed for it). The installer checks that the bundle's copy is an ELF
-  file and copies it into `<data>/app`, and the launcher runs that copy unless `$CINDER_SCAN`
-  names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
+  equals that binary's SHA-256. A refused map is logged with the reason. Without a map, or with one
+  made before Cinder looked for some functions, it runs the scanner, `cinder-scan`, a static program
+  that comes in the verified release bundle (no Python packages are installed for it). The installer
+  checks that the bundle's copy is an ELF file and copies it into `<data>/app`, and the launcher runs
+  that copy unless `$CINDER_SCAN` names another. A scan is stopped after 120 seconds. Cinder then uses
+  the signed map if it has one, else Discord starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
 - **Inline images** only load directly over HTTPS from cdn.discordapp.com or media.discordapp.net.
@@ -188,13 +190,16 @@ If anything below is not true, that is a vulnerability: please report it.
   exempt. Nothing installed goes to a lower version, because an old release keeps its good signature. The
   first install with the one-line command isn't protected by this: the script comes from the same server as
   the release. docs/updater.md, "What a signature proves", has the details.
-- **Updates ask first.** In notify mode, even a signed release needs the user's approval through
+- **Updates on Windows go in by themselves**, when Discord with Cinder is closed, unless the user chose otherwise. That needs no
+  question, but every check stays: the signature with the pinned key, the SHA-256 sums, a higher version and a Discord build that the
+  release supports. Without a good signature nothing is downloaded. `"updates": "notify"` in launcher.json, or the switch in the Updater plugin's
+  settings, makes Cinder ask first. A value nobody knows and a damaged launcher.json do so too.
+- **Notify mode asks first**, on Linux by default. Even a signed release needs the user's approval through
   Update now on the Updater page, the launcher's window while Cinder is
   paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
   and exact build it was given for: one the download server changes meanwhile (a newer release,
-  the same version published again) is not installed until the user says yes to it. The exceptions are
-  "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
-  on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
+  the same version published again) is not installed until the user says yes to it. While Cinder is paused for a Discord build, it
+  also asks first on Windows, unless the user wrote or switched on `"updates": "auto"`. The exception is running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
 
 ### What Cinder contacts
@@ -204,10 +209,10 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
 | `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
-| `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
-| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. The look every 6 hours can't be turned off |
+| `https://cinder.inimi.dev/maps` | A new Discord or Cinder version, and every 6 hours: on Windows while Discord is open, on Linux unless updates are off | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off`. On Linux `cinder --updates off` ends the regular look |
+| `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows). When the Discord that the installer downloaded has 3 days or less left, has ended or doesn't work with Cinder: which version is the newest, every 6 hours, sooner when that failed or yours has ended (Linux). To download a newer one: by itself from 5 days before yours stops working, or when you select **Update now** (Windows); after a yes or by itself with `cinder --updates auto` (Linux) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. On Windows the look every 6 hours can't be turned off. On Linux `cinder --updates off` turns the look and the download off |
 | `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
-| PyPI, through pip | The Linux installer unpacks Phoenix and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |
+| PyPI, through pip | On Linux, the installer unpacks Phoenix, or Cinder a newer one, and finds no Brotli decoder (`brotli`, Node.js or Python's `brotli` module) | The name of the `brotli` package, and what pip says about itself: its version, your Python, system and processor type | Install `brotli` first |
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
 data, messages, ids or plugin lists are sent.
@@ -221,8 +226,8 @@ list also says which versions of Discord are known not to work with Cinder. If y
 
 Discord goes on talking to its own servers. Cinder changes this:
 
-- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
-  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+- **Crash reports:** Cinder switches Discord's crash reports (Sentry) off in the Discord it starts, on
+  Windows, macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
   crashes that may be Cinder's fault. There is no setting for it.
 - **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.
@@ -245,8 +250,9 @@ Discord for its access token and sends that to Spotify with each request.
 ### Message history
 
 MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
-direct messages, requires enabling file logging. Existing preferences and logs are preserved.
-Disable file logging to stop future writes.
+direct messages, requires enabling file logging. At 10 MB the file is renamed to `msglog.jsonl.old`,
+in place of the one before it, so only the newest records are kept. Disable file logging to stop
+future writes; the two files stay until you delete them.
 
 ## Where the signing key lives
 

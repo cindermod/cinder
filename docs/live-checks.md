@@ -96,7 +96,7 @@ the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is
 Windows, 2.0.101989 or 2.0.102170. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
 1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
-2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
+2. Ctrl+Shift+click: the text spoilers of the channel's last 100 to 500 messages open (as many as Cinder keeps),
    and those of the clicked message, also when it is older. The image stays hidden.
 3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
    ones and on messages without a spoiler.
@@ -236,6 +236,21 @@ Clicking avatars and banners is not ported; these are menu items.
 7. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
    where they have a server banner: "View Server Banner" too. No banner looks stretched.
 
+## Vencord settings import
+
+Any platform with Cinder's page, with a test profile (a Cinder folder made for this check), not your own:
+step 5 renames `import-vencord.json` and replaces an `import-vencord.read.json` from before. Take a copy of
+settings.json first, and compare with it after each step.
+1. Import Settings with a Vencord export that changes at least one setting: under the buttons is what it would change. settings.json is
+   still the same. Long lists wrap and the page scrolls to the buttons at the end.
+2. "Cancel": the list is gone, settings.json is still the same.
+3. Again, "Import these settings": the page names the copy (`cinder-settings-before-import-*.json` in
+   Cinder's folder). What was listed is set, nothing else. After a restart the plugins are on.
+4. Import Settings with that copy: settings.json is as it was before.
+5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
+   nothing is changed, and the file is now `import-vencord.read.json`.
+6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
+
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the
    message with "Dismiss". Dismiss hides it.
@@ -356,3 +371,34 @@ embed links.
 4. With a reply and a file in the box: both are still there after "Cancel".
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
+
+## Redraws in Cinder's own windows (Linux)
+
+Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which
+hides a missing redraw.
+1. Open a plugin's settings from the Plugins page and flip a switch: it moves at once.
+2. Type in a text field there: every letter shows as it is typed, also when nothing in the chat moves.
+3. Close it: the Plugins page under it shows the change.
+4. Move the mouse slowly over the buttons of a Cinder window, then leave it still on one: each button
+   takes its hover colour when the mouse is on it and loses it when the mouse leaves.
+5. Hold a button down: the pressed colour shows while it is held. A copy button says that it copied.
+6. With the caret in no text field and the mouse outside the window, leave Discord alone for a minute in a
+   quiet chat. Something of a plugin's then (a toast, a notice, a changed button) shows at once, not
+   only when something else moves.
+
+## MessageLogger: overlay, bulk deletes, attachments
+Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
+1. The alt sends a text, a picture without text, a link alone and a server emoji alone, then deletes them. Linux:
+   text, link and times turn red, the picture and the emoji grey; the avatar, server tag and role icon keep
+   their colours, and nothing says "deleted". Windows: the text turns red, the others get the "deleted" label.
+   Linux: with the mouse on a grey picture its colours are back, and gone again when it leaves.
+2. Set "The style of deleted messages" to "Red overlay": both rows get a red background over their full
+   width at once, the text has its normal colour, the label is gone (Linux: the pictures stay grey). Hovering the row looks normal.
+3. Right-click one, Toggle Deleted Highlight: the red goes, and comes back the second time. Set the style
+   back to "Red text": as in step 1.
+4. A bot (or a ban with "delete the last hour") deletes several of the alt's messages at once: all stay and
+   are marked. On Linux some may stay plain until the next event arrives.
+5. The alt edits a message with two pictures and takes one out: both stay. Linux: that one is grey. Windows:
+   "1 attachment deleted" under the message, as for a file on both.
+   Clear Message History takes the second one away.
+6. Dismiss a bot's "Only you can see this" answer: it goes.

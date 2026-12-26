@@ -122,6 +122,7 @@ const VIEW = `((element) => {
 })`;
 const view = (id) => `${VIEW}(document.getElementById('${id}').querySelector('.bench-live'))`;
 const EDITOR = "document.activeElement.matches('.cm-content, .code-box textarea')";
+const LOADED = "document.activeElement.matches('.cm-content')"; // not the text field that is there until the editor is
 
 async function pressOn(what, touch) {
   await browser.until(`!!${what} && !${what}.disabled`, 45000);
@@ -219,14 +220,14 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
     await type(`${inStep(id, '.wanted input')}[0]`, 'grüß "dich"');
     await type(`${inStep(id, '.wanted input')}[1]`, 'moin $& 👋🏽');
     await pressOn(button(id, 'Check'), touch);
-    await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('still empty')`, 45000);
+    await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('added your line yet')`, 45000);
     await pressOn(button(id, 'Help me'), touch);
     await pressOn(button(id, 'Show me the building blocks'), touch);
     for (const n of [0, 1, 0, 2]) {
       await pressOn(`${inStep(id, '.block-row button')}[${n}]`, touch);
       await browser.until(`${inStep(id, '.block-row button')}[${n}].getAttribute('aria-pressed') === 'true'`, 4000);
       const before = (await code()).length;
-      await pressOn(button(id, 'Put it in'), touch);
+      await pressOn(button(id, 'Add it'), touch);
       await browser.until(`${now}.length !== ${before}`, 4000);
     }
     assert.ok((await code()).includes('message.content = message.content.replaceAll("grüß \\"dich\\"", "moin $$& 👋🏽");'), await code());
@@ -316,7 +317,7 @@ test('a change in an earlier step reaches the later ones, and nothing is lost on
   assert.ok(both.includes('// mine') && both.includes('count + " times"'), both);
   // The solution takes the place of their code, and theirs comes back with one press, also after a reload.
   await write('first-event', 'showToast(count + " times");', '// your message goes here');
-  for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning']) await pressOn(button('first-event', name));
+  for (const name of ['Help me', 'Show me the building blocks', 'Start it for me']) await pressOn(button('first-event', name));
   const theirs = await browser.run(`${view('first-event')}.text`);
   await pressOn(button('first-event', 'Show me a solution'));
   await answer('first-event', true);
@@ -334,7 +335,7 @@ test('the plugin of somebody else keeps its author, also in our solution', { ski
   await use(1366);
   await fresh('often-port', { level: 'often', own: { name: 'Mine', author: 'Lin' } });
   const { blocks, begin, fuller } = levels.often.steps.find(({ id }) => id === 'port');
-  for (const name of ['Help me', blocks && 'Show me the building blocks', begin && 'Write the beginning', fuller && 'Explain it in more detail', 'Show me a solution']) if (name) await pressOn(button('often-port', name));
+  for (const name of ['Help me', blocks && 'Show me the building blocks', begin && 'Start it for me', fuller && 'Explain it in more detail', 'Show me a solution']) if (name) await pressOn(button('often-port', name));
   await answer('often-port', true);
   assert.match(await browser.run(`${view('often-port')}.text`), /"Grace"/);
 });
@@ -365,7 +366,7 @@ test('our own code never takes the place of the reader’s, also after a reload'
   const is = (code) => browser.until(`${view(id)}.text === ${JSON.stringify(code)}`, 4000);
   const press = (name) => pressOn(button(id, name));
   const solution = async () => {
-    for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning', 'Show me a solution']) await press(name);
+    for (const name of ['Help me', 'Show me the building blocks', 'Start it for me', 'Show me a solution']) await press(name);
     await answer(id, true);
   };
   for (const reload of [false, true])
@@ -416,7 +417,7 @@ const now = () => browser.run(`${view(ID)}.text`);
 const has = (what) => browser.until(`${view(ID)}.text.includes(${JSON.stringify(what)})`, 4000);
 const pressIt = (name) => pressOn(button(ID, name));
 const toSolution = async () => {
-  for (const name of ['Help me', 'Show me the building blocks', 'Write the beginning']) await pressIt(name);
+  for (const name of ['Help me', 'Show me the building blocks', 'Start it for me']) await pressIt(name);
   await browser.until(`!!${button(ID, 'Show me a solution')} && !${button(ID, 'Show me a solution')}.disabled`, 9000);
 };
 const mineThenOurs = async () => {
@@ -475,7 +476,7 @@ test('our own text with a new name stays ours and never pushes theirs out', { sk
   await comesBack();
 });
 
-test('theirs comes back: “Take the other one” when two tabs are open', { skip, timeout: 60000 }, async () => {
+test('theirs comes back: “Use the other one” when two tabs are open', { skip, timeout: 60000 }, async () => {
   await use(1366);
   await fresh(ID);
   await write(ID, '// your line goes here', MINE);
@@ -486,7 +487,7 @@ test('theirs comes back: “Take the other one” when two tabs are open', { ski
     all.first.project = all.first.project.replace(${JSON.stringify(MINE)}, '// the other tab');
     frame.contentWindow.localStorage.setItem('cinder-course', JSON.stringify(all));
   })()`);
-  await pressIt('Take the other one');
+  await pressIt('Use the other one');
   await has('// the other tab');
   assert.ok(!(await now()).includes(MINE));
   await comesBack();
@@ -556,7 +557,7 @@ test('the last five texts can be brought back, and the page says how many there 
   for (const [n, text] of five.entries()) {
     await pressIt('Bring my code back');
     await browser.until(`${view(ID)}.text === ${JSON.stringify(text)}`, 4000);
-    assert.match(await said(), new RegExp(`^This is number ${n + 1} of the 5 versions`));
+    assert.match(await said(), new RegExp(`^This is version ${n + 1} of the 5`));
   }
   await pressIt('Bring my code back');
   await has('// your line goes here');
@@ -637,7 +638,7 @@ test('an idea gets its place, and starting over asks first', { skip, timeout: 12
   for (const name of ['Help me', 'Show me the building blocks']) await pressOn(button(id, name));
   for (const n of [0, 1]) {
     await pressOn(`${inStep(id, '.block-row button')}[${n}]`);
-    await pressOn(button(id, 'Put it in'));
+    await pressOn(button(id, 'Add it'));
     await wait(100);
   }
   await pressOn(button(id, 'Check'));
@@ -648,7 +649,7 @@ test('an idea gets its place, and starting over asks first', { skip, timeout: 12
     const asked = browser.run('window.confirm = (text) => ((window.askedFor = text), ' + accept + ')');
     await asked;
     await pressOn(`${inStep(id, '.step-bar button')}[0]`);
-    assert.match(await browser.run('window.askedFor'), /will be gone/);
+    assert.match(await browser.run('window.askedFor'), /deletes your code/);
     if (!accept) assert.equal(await text(), mine);
   }
   await browser.until("location.hash === '#some-plan'", 4000);
@@ -888,7 +889,7 @@ test('a known name is explained, a mistake is underlined, and undo stays in its 
   const ours = await browser.run(`${view(id)}.text`);
   await writeOwn(id);
   await browser.run(`${view(id)}.mark(${OWN.indexOf('BeforeMessage')}, ${OWN.indexOf('BeforeMessage')})`);
-  await browser.until(`${inStep(id, '.line-note .code-word')}[0]?.textContent.includes('Runs before a message of yours is sent')`, 4000);
+  await browser.until(`${inStep(id, '.line-note .code-word')}[0]?.textContent.includes('Runs before one of your messages is sent')`, 4000);
   const spot = await browser.run(`(() => {
     const line = ${inStep(id, '.cm-line')}.find((one) => one.textContent.includes('onBefore'));
     line.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -896,7 +897,7 @@ test('a known name is explained, a mistake is underlined, and undo stays in its 
     return { x: left + 80, y: top + height / 2 };
   })()`);
   await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot });
-  await browser.until(`${inStep(id, '.cm-tooltip .code-word')}[0]?.textContent.includes('Runs before a message of yours is sent')`, 4000);
+  await browser.until(`${inStep(id, '.cm-tooltip .code-word')}[0]?.textContent.includes('Runs before one of your messages is sent')`, 4000);
   await browser.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
   await browser.run(`${view(id)}.mark(${HOLE}, ${HOLE})`);
   await letters('message.content = ;');
@@ -918,13 +919,59 @@ test('a known name is explained, a mistake is underlined, and undo stays in its 
   assert.equal(await browser.run(`${view(id)}.text`), ours, 'undo goes on where it was');
 });
 
+// The letter comes after the page has noted where the cursor is, and before React would draw the editor by itself.
+test('a letter typed while the editor takes the place of the text field stays in order', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  const id = 'some-send';
+  await open(id);
+  await browser.run(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionEnd');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'selectionEnd', { configurable: true, get() {
+      const at = get.call(this);
+      if (!window.swapped && document.activeElement === this) {
+        window.swapped = { text: this.value, at };
+        queueMicrotask(() => document.execCommand('insertText', false, 'm'));
+      }
+      return at;
+    } });
+  })()`);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(LOADED);
+  await letters('essage.');
+  const { text, at } = await browser.run('window.swapped');
+  assert.equal(await browser.run(`${view(id)}.text`), `${text.slice(0, at)}message.${text.slice(at)}`);
+});
+
+test('the line with the cursor is explained, also when it moved while the editor takes the place of the text field', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  const id = 'some-send';
+  await open(id);
+  const chosen = `${inStep(id, LINES)}.findIndex((line) => line.classList.contains('chosen'))`;
+  assert.ok((await browser.run(chosen)) > 0);
+  // The page reads the place of the cursor outside of any event only when the editor comes.
+  await browser.run(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionStart');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'selectionStart', { configurable: true, get() {
+      if (!window.event && !window.moved && document.activeElement === this) {
+        window.moved = true;
+        this.setSelectionRange(0, 0);
+      }
+      return get.call(this);
+    } });
+  })()`);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(LOADED);
+  assert.equal(await browser.run('window.moved'), true);
+  await browser.until(`${chosen} === 0`, 4000);
+});
+
 test('the list on a phone', { skip, timeout: 60000 }, async () => {
   await use(390);
   await browser.run('localStorage.clear()');
   const id = 'some-send';
   await open(id);
   await pressOn(button(id, 'Change this line'), true);
-  await browser.until(EDITOR, 4000);
+  await browser.until(LOADED);
   await writeOwn(id);
   await letters('message.');
   await browser.until(`${inStep(id, LIST)}.length === 4`, 4000);

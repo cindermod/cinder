@@ -35,7 +35,7 @@ export const ModalTransitionState = { ENTERING: 0, ENTERED: 1, EXITING: 2, EXITE
 // Discord's newer Modal takes sm/md/lg/xl.
 const WIDTH = { small: 440, medium: 600, large: 800, sm: 440, md: 600, lg: 800, xl: 960 };
 
-const open = new Map();   // key -> { renderer, onCloseCallback, owner }
+const open = new Map();   // key -> { renderer, onCloseCallback, onDrawn, onDropped, runs, next, drawn, closing, owner }
 let nextKey = 1;
 
 function cleanup(key) {
@@ -43,11 +43,22 @@ function cleanup(key) {
     if (!m) return;
     open.delete(key);
     removeSlotRenderer("modal:" + key, m.renderer);
-    try { if (typeof m.onCloseCallback === "function") C.runAs(m.owner, m.onCloseCallback); } catch (e) { C.report?.("modal", e); }
+    // Phoenix dropped it before it was built into a frame (openModalWhenReady tries again), or it was closed.
+    const dropped = m.onDropped && !m.drawn && !m.closing;
+    const fn = dropped ? m.onDropped : m.onCloseCallback;
+    try { if (typeof fn === "function") C.runAs(m.owner, fn); } catch (e) { C.report?.("modal", e); }
+    if (dropped) m.next?.();
 }
 
 // From the native side: Phoenix closed the modal (closeModal, or a click on the backdrop).
 C.modalClosed = key => cleanup(String(key));
+// ... and it was built into a frame for the first time. That can be seconds after Phoenix took it (ui/modal.cpp waits for the workspace).
+C.modalDrawn = key => {
+    const m = open.get(String(key));
+    if (!m || m.drawn) return;
+    m.drawn = true;
+    try { if (typeof m.onDrawn === "function") C.runAs(m.owner, m.onDrawn); } catch (e) { C.report?.("modal", e); }
+};
 
 const noWindows = () => console.warn("[Cinder] openModal: modals are not available on this Phoenix build yet");
 
@@ -56,7 +67,7 @@ function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
     const renderer = () => render(props);
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
-    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, owner });
+    open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
     addSlotRenderer("modal:" + key, renderer);
     renderAll();   // the tree is ready before Phoenix first draws the modal
     if (N.modalOpen?.(key)) return true;
@@ -79,39 +90,64 @@ export function openModal(render, options = {}) {
 // Discord can be connected (CONNECTION_OPEN) before it has drawn anything, and it takes no modal until then. So what
 // opens by itself at the start waits for that: a try every TRY_MS, TRIES more times. Builds without modals never take one.
 const TRY_MS = 250, TRIES = 40;
-const waiting = new Set();   // the keys that wait
-// Phoenix can still drop one that it took: it waits up to 2 s for the workspace (ui/modal.cpp) and then only says "closed",
-// as for a click beside it. So one that closes this early without its own buttons doesn't count as seen.
-const UNSURE_MS = 3000;
+const waiting = new Map();   // key -> whether that wait still counts (its plugin runs)
+// Quitting Discord closes every window too, and Cinder can still hear of that. So one that wasn't closed with its own
+// button counts as seen only when Discord is still there this much later.
+const QUIT_MS = 3000;
 let gaveUp = false;          // waited in vain once: the next ones get one try
 
 /**
  * Cinder's: openModal for one that opens by itself at the start. options, besides openModal's: onOpen() when Phoenix took
- * it; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked before each try: false ends the wait.
- * onCloseCallback(seen): seen is false when it may never have been on the screen (see UNSURE_MS).
+ * it; onDrawn() when it is built into a frame; onUnavailable() when it didn't in time (say it another way); stillWanted(), asked
+ * before each try: false ends the wait.
+ * onSeen(): the user closed it. What is remembered or sent then belongs here, not in onCloseCallback (see QUIT_MS).
+ * Phoenix can drop one that it took: it waits up to 2 s for the workspace (ui/modal.cpp). Then it is opened once more,
+ * and if that one is dropped too, onUnavailable() runs. onCloseCallback doesn't run for a dropped one.
  * One that waits or is open under the same modalKey isn't opened twice. A plugin's wait ends when the plugin is switched off.
  */
 export function openModalWhenReady(render, options = {}) {
     const key = String(options.modalKey ?? `m${nextKey++}`);
-    if (open.has(key) || waiting.has(key)) return key;
-    const owner = C.currentOwner(), start = C.startOf(owner);
-    let left = gaveUp ? 0 : TRIES, seen = false;
-    const content = props => render({ ...props, onClose() { seen = true; props.onClose(); } });
-    const taken = { ...options, onCloseCallback: () => options.onCloseCallback?.(seen) };
+    const old = open.get(key);
+    if (old && old.runs?.() !== false || waiting.get(key)?.()) return key;
+    const owner = C.currentOwner();
+    // The plugin's start that this belongs to. 0 inside start(): the plugin gets its number right after it. Taken then, not
+    // at the next try: by that time the plugin can be switched off and on again.
+    let start = C.startOf(owner);
+    if (!start) queueMicrotask(() => { start = C.startOf(owner); });
+    const runs = () => !!start && C.startOf(owner) === start;
+    let left = gaveUp ? 0 : TRIES, drawn = false, button = false, again = true;
+    const content = props => render({ ...props, onClose() { button = true; props.onClose(); } });   // (its own button)
+    const taken = {
+        ...options,
+        runs,
+        onDrawn() { drawn = true; options.onDrawn?.(); },
+        onCloseCallback() {
+            if (options.onSeen) {
+                if (button) C.runAs(owner, options.onSeen);
+                else if (drawn) setTimeout(() => { if (runs()) C.runAs(owner, options.onSeen); }, QUIT_MS);
+            }
+            options.onCloseCallback?.();
+        },
+        onDropped() {
+            if (!runs()) return;
+            console.info(`[Cinder] Discord dropped a window before it was built into a frame, ${again ? "opened once more" : "said another way"}`);
+            if (again) { again = false; attempt(); }
+            else if (!options.stillWanted || options.stillWanted()) options.onUnavailable?.();
+        },
+    };
     const attempt = () => {
         waiting.delete(key);
         if (options.stillWanted && !C.runAs(owner, options.stillWanted)) return;
         if (open.has(key)) return;
         if (tryOpen(key, content, taken, owner)) {
-            setTimeout(() => { seen = true; }, UNSURE_MS);
             if (left < TRIES && !gaveUp) console.info(`[Cinder] a window had to wait for Discord, opened at try ${TRIES - left + 1}`);
             if (options.onOpen) C.runAs(owner, options.onOpen);
         } else if (left > 0) {
             left--;
-            waiting.add(key);
+            waiting.set(key, runs);
             setTimeout(() => {
-                if (C.startOf(owner) === start) attempt();
-                else waiting.delete(key);
+                if (waiting.get(key) !== runs) return;   // (another took its place: the plugin was switched off and on)
+                if (runs()) attempt(); else waiting.delete(key);
             }, TRY_MS);
         } else {
             gaveUp = true;
@@ -119,7 +155,9 @@ export function openModalWhenReady(render, options = {}) {
             if (options.onUnavailable) C.runAs(owner, options.onUnavailable);
         }
     };
-    attempt();
+    // One of an earlier start of the plugin is still there. If Phoenix drops it, this one comes.
+    if (old) old.next = () => { if (runs()) attempt(); };
+    else attempt();
     return key;
 }
 
@@ -130,7 +168,10 @@ export async function openModalLazy(factory, options) {
 }
 
 export function closeModal(key) {
-    if (open.has(String(key))) N.modalClose?.(String(key));
+    const m = open.get(String(key));
+    if (!m) return;
+    m.closing = true;
+    N.modalClose?.(String(key));
 }
 
 export function closeAllModals() {
@@ -150,7 +191,10 @@ export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     const width = WIDTH[size];
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "column", background: "var(--background-primary)",
+            display: "flex", flexDirection: "column", background: "var(--modal-background)",
+            // In a low window the header and footer stay, and ModalContent gets less room and scrolls, also inside a box
+            // of its own (cinder/ui.js giveWay). Where that isn't enough, or there is none, the whole window scrolls.
+            maxHeight: "100vh", overflowY: "auto",
             color: "var(--text-normal, #dbdee1)", borderRadius: 8, ...(width ? { width } : {}), ...style,
         },
     }, children);
@@ -163,14 +207,14 @@ export function ModalHeader({ children, separator = true, style }) {
 }
 
 export function ModalContent({ children, style }) {
-    // Scrolls past 520 px, as Discord's modal content does (Cinder cannot read the window's height yet).
+    // Scrolls past 520 px, and earlier when Discord's window is too low for that (ModalRoot).
     return C.h("div", { style: { display: "flex", flexDirection: "column", padding: "0 16px 16px 16px", gap: 8, maxHeight: 520, overflowY: "auto", ...style } }, children);
 }
 
 export function ModalFooter({ children, style }) {
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--background-secondary)",
+            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--modal-background)",
             borderRadius: 8, justifyContent: "flex-end", alignItems: "center", ...style,
         },
     }, children);

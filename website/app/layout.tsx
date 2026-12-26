@@ -1,6 +1,6 @@
 import { Site, PageContent } from '../components/Site';
 import Navigation from '../components/Navigation';
-import links from '../components/links.json';
+import Footer from '../components/Footer';
 import { facts, pageMetadata } from '../components/metadata';
 import '../static/night.css';
 
@@ -11,7 +11,7 @@ export const viewport = { themeColor: '#ffb078' };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
         <Site>
           <a className="skip" href="#content">
@@ -21,23 +21,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <main id="content">
             <PageContent>{children}</PageContent>
           </main>
-          <footer>
-            <div className="rail">
-              <a className="brand" href="/">
-                <img width="24" height="24" src="/static/spark.svg" alt="" />
-                Cinder
-              </a>
-              <a href="/project#team">Contributors</a>
-              <a href="/install">Install</a>
-              <a href="/security">Security</a>
-              <a href="/privacy">Privacy</a>
-              <a href={links.discord}>Discord</a>
-              <p>
-                An independent community project based on Vencord. Discord prohibits client
-                modifications. Using one can put your account at risk.
-              </p>
-            </div>
-          </footer>
+          <Footer />
         </Site>
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: facts }} />
       </body>

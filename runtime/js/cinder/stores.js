@@ -6,7 +6,7 @@ import { setTimeout, setInterval, clearInterval } from "cinder/timers";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
-const users = new Map();         // id -> User
+const users = new Map();         // id -> User, the one heard of last at the end (forgetPeople)
 const guilds = new Map();        // id -> Guild
 const channels = new Map();      // id -> Channel
 // The same channels by server (guildId -> Map(id -> Channel)), and the DMs and group DMs: an account
@@ -17,9 +17,8 @@ const relationships = new Map(); // userId -> type (1 friend, 2 blocked, 3 incom
 const ignored = new Set();       // userIds with user_ignored
 const nicknames = new Map();     // userId -> friend nickname
 const presences = new Map();     // userId -> { status, activities, clientStatus }
-const messages = new Map();      // channelId -> Map(id -> Message), insertion ordered
+const messages = new Map();      // channelId -> Map(id -> Message), insertion ordered; the channel used last is the last one
 const raw = new WeakMap();       // Message -> the message as Discord sent it (merged over updates)
-const MAX_PER_CHANNEL = 100, MAX_CHANNELS = 300;
 const readStates = new Map();    // channelId -> last acked message id
 const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
@@ -50,20 +49,67 @@ function putUser(u) {
     const before = prev.id ? userName(prev) : null;
     const user = asUser(Object.assign(prev, u));
     if (before !== null && before !== userName(user)) namesVersion++;
-    users.set(u.id, user);
+    users.delete(u.id); users.set(u.id, user);
+    tooManyPeople();
     return user;
 }
+// What Discord's user, channel and server objects can do. One function for all of them, taken by every
+// object as its own (so a copy made with {...user} has it as well): functions made per object
+// were a third of a user's memory, and tied each object into a cycle that only the garbage collector frees.
+const userMethods = {
+    isBot() { return !!this.bot; },
+    hasAvatarForGuild() { return false; },
+    getAvatarURL(_guild, size = 128) {
+        return this.avatar
+            ? `https://cdn.discordapp.com/avatars/${this.id}/${this.avatar}.${this.avatar.startsWith("a_") ? "gif" : "webp"}?size=${size}`
+            : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(this.id) >> 22n) % 6n)}.png`;
+    },
+};
+const channelMethods = {
+    isDM() { return this.type === 1; },
+    isGroupDM() { return this.type === 3; },
+    isPrivate() { return this.type === 1 || this.type === 3; },
+    isThread() { return this.type === 10 || this.type === 11 || this.type === 12; },
+    // A post in a forum or media channel (a thread whose parent is one).
+    isForumPost() { return channelMethods.isThread.call(this) && [15, 16].includes(channels.get(this.parent_id)?.type); },
+    getGuildId() { return this.guild_id; },
+    getRecipientId() { return this.recipients?.[0]; },
+};
+const guildMethods = {
+    getRole(id) { return this.roles[id]; },
+    isOwner(user) { return this.owner_id === (user?.id ?? user); },
+};
+// Discord's ChannelRecord: the recipients as user objects (RelationshipNotifier names group DMs by them)
+const rawRecipients = {
+    get() { return (this.recipients ?? []).map(id => users.get(id) ?? { id, username: id }); },
+    enumerable: false, configurable: true,
+};
+function giveMethods(to, methods) { for (const name in methods) to[name] ??= methods[name]; }
+
+// Fields of Discord's user objects made from the raw ones when they are read, as few people have them. The setters take
+// what a copy of a user brings along, which says nothing new.
+const withSku = o => o && o.skuId === undefined && o.sku_id !== undefined ? { ...o, skuId: o.sku_id } : o ?? null;
+const lookFields = {
+    displayNameStyles: { get() { return this.display_name_styles ?? null; } },
+    nameplate: { get() { return withSku(this.collectibles?.nameplate); } },
+    primaryGuild: {
+        get() {
+            const g = this.primary_guild ?? this.clan;
+            return g ? { tag: g.tag, badge: g.badge, identityEnabled: g.identity_enabled ?? g.identityEnabled, identityGuildId: g.identity_guild_id ?? g.identityGuildId } : null;
+        },
+    },
+};
+for (const field of Object.values(lookFields)) Object.assign(field, { set() { }, enumerable: true, configurable: true });
+
 // Gives a raw user what Discord's user objects have, without storing it.
 export function asUser(user) {
     if (!user?.id) return undefined;
     user.globalName = user.global_name ?? user.globalName ?? null;
-    user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
+    // (null: they took it off)
+    user.avatarDecorationData = withSku(user.avatar_decoration_data === undefined ? user.avatarDecorationData : user.avatar_decoration_data);
+    if (!Object.getOwnPropertyDescriptor(user, "displayNameStyles")?.get) Object.defineProperties(user, lookFields);
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
-    user.isBot ??= () => !!user.bot;
-    user.hasAvatarForGuild ??= () => false;
-    user.getAvatarURL ??= (_g, size = 128) => user.avatar
-        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${user.avatar.startsWith("a_") ? "gif" : "webp"}?size=${size}`
-        : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
+    giveMethods(user, userMethods);
     return user;
 }
 
@@ -75,25 +121,13 @@ function putChannel(c, guildId) {
     const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
-    ch.isDM ??= () => ch.type === 1;
-    ch.isGroupDM ??= () => ch.type === 3;
-    ch.isPrivate ??= () => ch.type === 1 || ch.type === 3;
-    ch.isThread ??= () => ch.type === 10 || ch.type === 11 || ch.type === 12;
-    // A post in a forum or media channel (a thread whose parent is one).
-    ch.isForumPost ??= () => ch.isThread() && [15, 16].includes(channels.get(ch.parent_id)?.type);
-    ch.getGuildId ??= () => ch.guild_id;
+    giveMethods(ch, channelMethods);
     if (Array.isArray(c.recipients)) {
         ch.recipients = c.recipients.map(r => typeof r === "string" ? r : (putUser(r), r.id));
     } else if (Array.isArray(c.recipient_ids)) {
         ch.recipients = c.recipient_ids;
     }
-    ch.getRecipientId ??= () => ch.recipients?.[0];
-    // Discord's ChannelRecord: the recipients as user objects (RelationshipNotifier names group DMs by them)
-    if (!Object.hasOwn(ch, "rawRecipients"))
-        Object.defineProperty(ch, "rawRecipients", {
-            get: () => (ch.recipients ?? []).map(id => users.get(id) ?? { id, username: id }),
-            enumerable: false, configurable: true
-        });
+    if (!Object.hasOwn(ch, "rawRecipients")) Object.defineProperty(ch, "rawRecipients", rawRecipients);
     channels.set(c.id, ch);
     if (oldGuild && oldGuild !== ch.guild_id) dropFromGuild(oldGuild, c.id);
     if (ch.guild_id) {
@@ -122,6 +156,7 @@ function putMember(guildId, m) {
     if (m.user) putUser(m.user);
     if (!members.has(guildId)) members.set(guildId, new Map());
     const mem = Object.assign(members.get(guildId).get(uid) ?? {}, m, { userId: uid, guildId });
+    if (m.user) mem.user = users.get(uid);   // the one user object, not a second copy that stays as it was
     mem.nick ??= null;
     mem.communicationDisabledUntil = mem.communication_disabled_until ?? null;
     mem.joinedAt = mem.joined_at;
@@ -237,8 +272,7 @@ function* putGuildSteps(g) {
         guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
         if (oldRoles && Object.entries(oldRoles).some(([id, r]) => guild.roles[id]?.name !== r?.name)) namesVersion++;   // renamed or gone
     }
-    guild.getRole ??= id => guild.roles[id];
-    guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
+    giveMethods(guild, guildMethods);
     guilds.set(g.id, guild);
     // (what the server has now: the lists can come in its properties too, or not at all)
     fileItems(emojis, guild, oldEmojis, guild.emojis);
@@ -275,7 +309,7 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        if (C.decorates()) N.decorationsChanged?.();
+        if (C.decorates()) N.decorationsChanged?.(true);   // true: it can wait for a frame of Phoenix's
     }, 300);
 }
 
@@ -285,6 +319,7 @@ function putPresence(p) {
     const names = namesVersion;
     if (p.user?.username) putUser(p.user);
     if (names !== namesVersion) presencesStale = true;
+    tooManyPeople();
     const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
     presences.set(uid, now);
     if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
@@ -292,11 +327,9 @@ function putPresence(p) {
 
 function putMessage(m) {
     if (!m?.id || !m.channel_id) return undefined;
-    if (!messages.has(m.channel_id)) {
-        if (messages.size >= MAX_CHANNELS) messages.delete(messages.keys().next().value);
-        messages.set(m.channel_id, new Map());
-    }
-    const list = messages.get(m.channel_id);
+    const list = messages.get(m.channel_id) ?? new Map();
+    const before = list.size;
+    messages.delete(m.channel_id); messages.set(m.channel_id, list);
     const prev = list.get(m.id);
     const msg = Object.assign(prev ?? {}, m);
     raw.set(msg, Object.assign({}, prev ? raw.get(prev) : undefined, m));
@@ -306,14 +339,105 @@ function putMessage(m) {
     msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
     if (m.member && m.guild_id && m.author) putMember(m.guild_id, { ...m.member, user: m.author });
     list.delete(m.id); list.set(m.id, msg);
-    if (list.size > MAX_PER_CHANNEL) {
+    if (list.size > (isOpen(m.channel_id) ? MAX_OPEN_CHANNEL : MAX_PER_CHANNEL)) {
         // Not insertion order: a REST page arrives newest first, so drop the oldest by id.
         let oldest;
         for (const k of list.keys()) if (oldest === undefined || idOrder(k, oldest) < 0) oldest = k;
         list.delete(oldest);
     }
+    messageCount += list.size - before;
+    dropOldChannels();
     return msg;
 }
+
+// ---- how much is kept ----------------------------------------------------------------------------
+// All of JS has 256 MB (core/js.cpp), and Discord stays open for days, so everything that comes with what other
+// people do has an end here. (Measured in QuickJS: about 0.9 KB for a user, 1.3 KB for a member, 1.5 KB for a
+// presence with an activity, 3.7 KB for a message; test/stores_memory_test.sh.)
+//
+// Messages: the newest 100 of a channel, 10,000 in all and 300 channels, those used longest ago go first. The
+// open channel (and the thread beside it) never goes, and has 500: scrolled up, what is on screen is older than the newest 100. A message
+// that is on screen and isn't here is loaded again (C.wantMessage).
+const MAX_PER_CHANNEL = 100, MAX_OPEN_CHANNEL = 500, MAX_CHANNELS = 300, MAX_MESSAGES = 10_000;
+let messageCount = 0;
+const isOpen = channelId => channelsOnScreen().some(id => String(id) === String(channelId));
+function dropMessages(channelId) {
+    messageCount -= messages.get(channelId)?.size ?? 0;
+    messages.delete(channelId);
+}
+function dropOldChannels() {
+    if (messages.size <= MAX_CHANNELS && messageCount <= MAX_MESSAGES) return;
+    for (const id of messages.keys()) {
+        if (messages.size <= MAX_CHANNELS && messageCount <= MAX_MESSAGES) return;
+        if (!isOpen(id)) dropMessages(id);
+    }
+}
+// Another channel is open: the one before keeps its newest, and the one that opens is used now.
+function openedChannel(before) {
+    const old = messages.get(before);
+    if (old?.size > MAX_PER_CHANNEL && !isOpen(before)) {
+        const ids = [...old.keys()].sort(idOrder);
+        for (const id of ids.slice(0, -MAX_PER_CHANNEL)) old.delete(id);
+        messageCount -= ids.length - MAX_PER_CHANNEL;
+    }
+    for (const id of channelsOnScreen()) {
+        const now = messages.get(id);
+        if (now) { messages.delete(id); messages.set(id, now); }
+    }
+}
+
+// People: a user, what they are in each server, and their presence. Everybody who writes, types, joins or
+// comes by in a member list is stored; above 20,000 those not heard of for longest are forgotten again. Never
+// somebody Cinder may be asked about without Discord sending them again (peopleInUse). READY's people are all
+// among those (you, friends, DMs), so what is forgotten is what every start of Discord begins without.
+const MAX_PEOPLE = 20_000;
+let peopleAt = MAX_PEOPLE * 1.1;   // how many there are before the next look: a tenth more than were left
+let peopleTimer = 0;
+const openedGuilds = new Set();    // the servers opened last, the latest at the end
+function tooManyPeople() {
+    if (!peopleTimer && (users.size > peopleAt || presences.size > peopleAt)) peopleTimer = setTimeout(forgetPeople, 1000);
+}
+function peopleInUse() {
+    const keep = new Set([me?.id, ...relationships.keys(), ...ignored, ...voiceGuild.keys(), ...userAffinities.keys()]);
+    for (const g of guilds.values()) keep.add(g.owner_id);
+    for (const c of privateChannels.values()) for (const id of c.recipients ?? []) keep.add(id);
+    for (const list of typing.values()) for (const id of list.keys()) keep.add(id);
+    for (const list of messages.values()) for (const m of list.values()) {
+        keep.add(m.author?.id);
+        for (const id of m.mentions) keep.add(id);
+    }
+    // The open server's members, all of them, and those of the ones opened before it up to half of the limit, the
+    // latest first: Phoenix may show their lists again without asking Discord.
+    let room = MAX_PEOPLE / 2, open = true;
+    for (const id of [...openedGuilds].reverse()) {
+        const list = members.get(id) ?? new Map();
+        if (!open && (room -= list.size) < 0) break;
+        open = false;
+        for (const uid of list.keys()) keep.add(uid);
+    }
+    return keep;
+}
+// A few hundred at a time: Discord's own threads may be waiting for the JS lock.
+function forgetPeople() {
+    peopleTimer = 0;
+    const keep = peopleInUse(), gone = [];
+    for (const [from, tooMany] of [[users, () => users.size - gone.length > MAX_PEOPLE], [presences, () => presences.size - gone.length > MAX_PEOPLE]])
+        for (const id of from.keys()) {
+            if (gone.length >= 500 || !tooMany()) break;
+            if (!keep.has(id) && (from === users || !users.has(id))) gone.push(id);
+        }
+    for (const id of gone) { users.delete(id); presences.delete(id); }
+    for (const list of members.values()) for (const id of gone) list.delete(id);
+    if (gone.length >= 500) peopleTimer = setTimeout(forgetPeople, 100);
+    else peopleAt = Math.max(MAX_PEOPLE, users.size, presences.size) * 1.1;
+}
+// For core/js_memory.h's report (CINDER_DIAG): how many of what there are.
+C.storeSizes = () => {
+    const inAll = lists => { let n = 0; for (const list of lists.values()) n += list.size; return n; };
+    return `${users.size} users, ${inAll(members)} members, ${presences.size} presences, ${messageCount} messages in ${messages.size} channels, `
+        + `${guilds.size} servers, ${channels.size} channels, ${readStates.size} read states`;
+};
+
 // Snowflakes are decimal strings without leading zeros: shorter is older, then string order.
 function idOrder(a, b) {
     a = String(a); b = String(b);
@@ -391,14 +515,18 @@ const spotifyTracks = new Map();    // track id -> Web API track
 const spotifyLookups = new Map();   // track id -> { gen, answer }: the lookup running now
 let spotifyToken = null;
 // For the account of generation `gen`: null if another is in when an answer lands.
+// None is asked for while Cinder isn't sure whose answers Discord gives (accountCertain(), below): it could be
+// the other account's.
+const unsure = () => !accountCertain();
 async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
+    if (unsure()) return null;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
-    if (gen !== accountGen) return null;
+    if (gen !== accountGen || unsure()) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 // The track, or null. Whoever asks while it is being looked up for the same account waits for that answer.
@@ -421,6 +549,7 @@ async function askSpotifyTrack(id, gen) {
             if (res.status === 401 && !force) continue;
             if (!res.ok) return null;
             const track = await res.json();
+            if (spotifyTracks.size >= 100) spotifyTracks.delete(spotifyTracks.keys().next().value);
             spotifyTracks.set(id, track);
             return track;
         }
@@ -698,6 +827,14 @@ const handlers = {
         }
         dropVoiceStates(d.id);
         onlineCounts.delete(d.id);
+        // You left it, or it is gone: nobody asks about its channels and members any more.
+        for (const id of [...guildChannels.get(d.id)?.keys() ?? []]) {
+            dropChannel({ id });
+            lastMessageIds.delete(id);
+            if (!isOpen(id)) dropMessages(id);
+        }
+        members.delete(d.id);
+        openedGuilds.delete(d.id);
     },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE: dropChannel, THREAD_DELETE: dropChannel,
@@ -756,7 +893,9 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     RESUMED() {
-        if (login || resuming) login = resuming ?? { id: undefined };
+        // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
+        // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
+        if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
@@ -825,12 +964,36 @@ for (const t of Object.keys(handlers)) N.fluxWant(t);
 // Once it has reported, requests Phoenix makes for other channels (a background ack) no longer move
 // the selection; before that (or on a build without it) they are the only clue.
 let paneKnown = false;
+let paneChannelId = undefined;
+// On Linux Phoenix's own record of where you are says it as well (platform/linux/open_channel.cpp), and the selection
+// follows only that: the pane can be a thread's or a forum post's beside the open channel (both report, in turns, as
+// they are drawn), and Friends, a forum or a locked channel have none.
+let openKnown = false;
+let besideChannelId = undefined;   // that thread or post
 // A change is a CHANNEL_SELECT, as Discord's client dispatches one when you open a channel. So is
 // the first report of a channel: Phoenix's own fetches can have moved the selection there already,
 // and nothing dispatched for that.
 C.paneChannel = id => {
-    const first = !paneKnown;
+    const first = !paneKnown, before = [paneChannelId, besideChannelId];
     paneKnown = true;
+    paneChannelId = id;
+    if (!openKnown) { selectOpen(id, first); return; }
+    if (id !== selectedChannelId) besideChannelId = id;
+    for (const was of new Set(before)) if (was !== id) openedChannel(was);
+    C.uiSchedule?.();
+};
+// id "": nothing with an id of its own is open.
+C.openChannel = id => {
+    const first = !paneKnown && !openKnown;
+    openKnown = true;
+    if ((id || undefined) !== selectedChannelId) {
+        const beside = besideChannelId;
+        besideChannelId = undefined;
+        openedChannel(beside);
+    }
+    selectOpen(id || undefined, first);
+};
+const selectOpen = (id, first) => {
     if (id === selectedChannelId && !(first && id)) return;
     C.setSelected(id);
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
@@ -840,18 +1003,38 @@ C.paneChannel = id => {
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
 // isn't known yet.
 const selectFromTraffic = (channelId, guildId) => {
-    if (!paneKnown) C.setSelected(channelId, guildId);
+    if (!paneKnown && !openKnown) C.setSelected(channelId, guildId);
     else if (guildId && !selectedGuildId && String(channelId) === String(selectedChannelId)) { selectedGuildId = guildId; currentGuildId(); }
 };
 // (the core is told as well: what it paints is only for this server)
 let guildTold = "";
 const currentGuildId = () => {
     const id = selectedGuildId ?? channels.get(selectedChannelId)?.guild_id, told = String(id ?? "");
-    if (told !== guildTold) globalThis.__native.guildOpen?.(guildTold = told);
+    if (told !== guildTold) {
+        globalThis.__native.guildOpen?.(guildTold = told);
+        if (id) {
+            openedGuilds.delete(id); openedGuilds.add(id);
+            if (openedGuilds.size > 10) openedGuilds.delete(openedGuilds.keys().next().value);
+        }
+        peopleAt = MAX_PEOPLE * 1.1;   // the server before may have been the one that kept many
+    }
     return id;
 };
-C.setSelected = (channelId, guildId) => { selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; currentGuildId(); };
-C.storeMessages = list => { for (const m of list ?? []) putMessage(m); };
+C.setSelected = (channelId, guildId) => {
+    const before = selectedChannelId;
+    selectedChannelId = channelId; selectedGuildId = guildId ?? channels.get(channelId)?.guild_id; currentGuildId();
+    if (before !== channelId) openedChannel(before);
+};
+// The channel of the chat drawn last: the open one's, or a thread's or post's beside it. Its message box is the one
+// DraftStore reads. (Where only the pane says what is open, that is the selection.)
+export const shownChannelId = () => openKnown && paneKnown ? paneChannelId : selectedChannelId;
+// Every channel whose messages can be on screen, that one first.
+export function channelsOnScreen() {
+    const ids = [];
+    for (const id of [shownChannelId(), selectedChannelId, besideChannelId]) if (id !== undefined && !ids.includes(id)) ids.push(id);
+    return ids;
+}
+C.storeMessages = list => { for (const m of list ?? []) putMessage(m); C.uiSchedule?.(); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
 C.guildOwnerId = id => guilds.get(id)?.owner_id ?? "";
@@ -1193,7 +1376,7 @@ export const DraftType = { ChannelMessage: 0, ThreadSettings: 1, FirstThreadMess
 export const DraftStore = {
     ...listeners(),
     getDraft(channelId, type = DraftType.ChannelMessage) {
-        if (type !== DraftType.ChannelMessage || String(channelId) !== String(selectedChannelId)) return "";
+        if (type !== DraftType.ChannelMessage || String(channelId) !== String(shownChannelId())) return "";
         return globalThis.__native.draftText?.() ?? "";
     },
     getState: () => ({}),
@@ -1238,7 +1421,8 @@ function myVoiceChannelId() {
     const v = voiceStateOf(me.id);
     return v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId) ? v.channelId : undefined;
 }
-export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
+// getShownChannelIds is Cinder's own: a forum has no messages and no message box, the post opened beside it does.
+export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getShownChannelIds: channelsOnScreen, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
@@ -1250,12 +1434,12 @@ C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
-// plugins/showAllMessageButtons/native.cpp) for messages in the selected channel, comma separated:
+// plugins/showAllMessageButtons/native.cpp) for messages in the channel on screen, comma separated:
 // Copy ID, Copy Link, Mark Unread and Reply always; Bookmark; Pin and Thread when allowed, as the
 // web client's Shift extras.
 C.messageExtraKinds = () => {
     const kinds = [0, 1, 3, 4, 7];
-    const ch = channels.get(selectedChannelId);
+    const ch = channels.get(shownChannelId());
     if (ch) {
         const dm = ch.type === 1 || ch.type === 3;
         const can = p => PermissionStore.can(p, ch);
@@ -1325,9 +1509,16 @@ import { addHttpInterceptor } from "@api/Http";
 
 // The login that Discord has confirmed, or null: from when a login or resume is sent, or somebody logs
 // out, until READY or RESUMED. A new object each time, so code can keep it and compare. id: whose it is,
-// undefined after a resume of a session whose READY wasn't seen. For what must not reach the wrong
+// undefined after a resume of a session whose READY wasn't seen, or after one that wasn't seen itself when
+// more than one account has signed in. For what must not reach the wrong
 // account: UserStore.getCurrentUser() is still the last one while the next logs in.
 export const currentLogin = () => login;
+C.currentLogin = currentLogin;
+// Whether what Discord answers now is for the account these stores have (accountGeneration()), as far as
+// Cinder can tell: not while that one or another signs in, and not while two are connected or one has just
+// left (twoAccounts(), cinder/accounts.js). For answers that are kept.
+export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
+C.accountCertain = accountCertain;
 const leaveLogin = next => { login = null; resuming = next; };
 watchGatewayDispatch("send:2", () => leaveLogin(null));
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
@@ -1434,7 +1625,7 @@ addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c
 const fetchedAt = new Map();   // channelId -> time of the last history request
 let wanted = null;
 C.wantMessage = id => {
-    const ch = selectedChannelId;
+    const ch = shownChannelId();
     if (!ch || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     if (wanted) return;
@@ -1475,12 +1666,14 @@ function switchAccount(id) {
     accountId = id;
     accountGen++;
     for (const m of [guilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
-        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, openedGuilds]) m.clear();
+    messageCount = 0;
     readStatesPartial = true;
     mySessionId = null;
     selectedChannelId = selectedGuildId = undefined;
     currentGuildId();
-    paneKnown = false;
+    paneKnown = openKnown = false;
+    paneChannelId = besideChannelId = undefined;
     spotifyActivity = null;
     spotifyToken = null;
     favoriteEmojis = null;

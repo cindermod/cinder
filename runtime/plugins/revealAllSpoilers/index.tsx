@@ -60,12 +60,14 @@ export default definePlugin({
     name: "RevealAllSpoilers",
     description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989 or 2.0.102170.",
     authors: [Devs.whqwert],
+    privacy: [],
+    security: [],
     requires: ["spoilers.reveal"],
     tags: ["Accessibility", "Chat", "Shortcuts", "Utility"],
 
     onMessageClick(message: any, { id }: { id: string; }, event: any) {
         if (!event.ctrlKey || event.cinderKeys?.backspace) return;
-        // The store has a channel's last 100 messages: the clicked one can be older than that.
+        // The store has only a channel's newest messages: the clicked one can be older than those.
         reveal(event.shiftKey ? [...MessageStore.getMessages(id).toArray(), message] : [message]);
     },
 

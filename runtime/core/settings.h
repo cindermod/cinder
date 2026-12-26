@@ -6,7 +6,8 @@
 
 // %LOCALAPPDATA%\Cinder\settings.json:
 // { "plugins": { "<Plugin>": { "enabled": true, "<option>": <value>, ... } } }
-// Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes.
+// Defaults come from the plugin registry (plugins.h). Re-read automatically when the file changes: on Cinder's writer
+// thread, about a second later. After cinder_settings_init nothing that only reads or sets a setting waits for the disk.
 void cinder_settings_init(const std::filesystem::path& path);
 // Whether the plugin is on. def counts only until the plugin is known (cinder_settings_know): then a value that is
 // missing, or neither true nor false, is the plugin's own default.
@@ -14,6 +15,8 @@ bool cinder_plugin_enabled(const char* plugin, bool def);
 // Off for as long as this Discord runs, whatever is saved: cinder_plugin_enabled says no from here
 // on. The saved choice stays (core/broken.h).
 void cinder_plugin_block(const std::string& plugin);
+// The same for every plugin that keep says no to, also for one that is only known later (core/safe_mode.h).
+void cinder_plugin_block_rest(bool (*keep)(const std::string& plugin));
 bool cinder_plugin_blocked(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
 // plugins.<plugin>.<key>, null when unset. One that can't be the option's (text for a switch, a choice that is gone) is

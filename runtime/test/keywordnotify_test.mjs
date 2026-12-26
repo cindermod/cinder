@@ -1,0 +1,115 @@
+// Node test: KeywordNotify, which messages it adds you to the mentions of, and its settings.
+// Run: node runtime/test/keywordnotify_test.mjs (needs tools/npm install).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const slots = new Map();
+let now = 1000, enabled = true;
+let data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [{ regex: "cinder|ph(oe)?nix", ignoreCase: true, whitelist: [], blacklist: ["muted"], listPriority: "BlackList" }] } });
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => enabled, dataLoad: () => data, dataSave: d => { data = d; return true; },
+    uiSet: (slot, json) => slots.set(slot, json),
+});
+const [{ default: P, saveEntries, newEntry }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+C.sync();
+await new Promise(r => setImmediate(r));
+
+C.flux("READY", JSON.stringify({ d: { user: { id: "1", username: "me", global_name: "Me", discriminator: "0", avatar: null }, guilds: [{ id: "g", channels: [{ id: "c", type: 0 }] }] } }));
+const post = (m, type = "MESSAGE_CREATE") => {
+    const r = C.intercept(type, JSON.stringify({ op: 0, t: type, d: { id: "9", channel_id: "c", content: "", author: { id: "2" }, mentions: [], embeds: [], ...m } }));
+    return r ? JSON.parse(r).d.mentions.map(u => u.id) : null;
+};
+check("a keyword: you are mentioned", post({ content: "I like Cinder" }), ["1"]);
+check("no keyword: left alone, byte for byte", post({ content: "I like tea" }), null);
+check("a whole user, as Discord sends them", JSON.parse(C.intercept("MESSAGE_CREATE", JSON.stringify({ d: { id: "9", channel_id: "c", content: "phnix", author: { id: "2" }, mentions: [{ id: "5" }] } }))).d.mentions,
+    [{ id: "5" }, { id: "1", username: "me", discriminator: "0", global_name: "Me", avatar: null, public_flags: 0 }]);
+check("mentioned already: left alone", post({ content: "cinder", mentions: [{ id: "1" }] }), null);
+check("your own message: left alone", post({ content: "cinder", author: { id: "1" } }), null);
+check("in an embed's title, text and fields", [{ title: "cinder" }, { description: "cinder" }, { fields: [{ name: "x", value: "cinder" }] }].map(e => post({ embeds: [e] })), [["1"], ["1"], ["1"]]);
+check("bots, by default", [post({ content: "cinder", author: { id: "3", bot: true } })], [null]);
+check("an edit that brings it in", post({ content: "cinder" }, "MESSAGE_UPDATE"), ["1"]);
+check("an update without author or text", C.intercept("MESSAGE_UPDATE", JSON.stringify({ d: { id: "9", channel_id: "c", embeds: [{ title: "cinder" }] } })), "");
+check("a channel on the never list", post({ content: "cinder", channel_id: "muted" }), null);
+
+const only = part => saveEntries([{ ...newEntry(), regex: "x", ...part }]);
+only({ whitelist: ["g"] });
+check("only in a server: by the message's server, or the channel's", [post({ content: "x", guild_id: "g" }), post({ content: "x" }), post({ content: "x", channel_id: "other" })], [["1"], ["1"], null]);
+only({ whitelist: ["g"], blacklist: ["2"] });
+check("both lists fit: never wins", post({ content: "x" }), null);
+only({ whitelist: ["g"], blacklist: ["2"], listPriority: "Whitelist" });
+check("... unless chosen otherwise", post({ content: "x" }), ["1"]);
+only({ whitelist: ["3"] });
+check("a bot on the only list counts", post({ content: "x", author: { id: "3", bot: true } }), ["1"]);
+only({ regex: "(" });
+check("not a valid expression: matches nothing, nothing thrown", post({ content: "(" }), null);
+only({ regex: "" });
+check("an empty entry matches nothing", post({ content: "anything" }), null);
+only({});
+const history = JSON.parse(C.http("res:GET /channels/:id/messages", "/channels/c/messages", 200, JSON.stringify([{ id: "1", channel_id: "c", author: { id: "2" }, content: "x", mentions: [] }, { id: "2", channel_id: "c", author: { id: "2" }, content: "y", mentions: [] }])));
+check("loaded history", history.map(m => m.mentions.length), [1, 0]);
+
+// ---- the settings ----
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const textOf = t => nodes(t).map(x => x.s ?? "").join("\n");
+const tree = () => JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null");
+const click = label => { const b = nodes(tree()).filter(x => x.click && textOf(x).trim() === label).at(-1); ok("button: " + label, !!b); if (b) C.uiClick(b.click, 0); renderAll(); };
+await saveEntries([]);
+const settle = () => new Promise(r => setImmediate(r));
+const openSettings = async () => { C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll(); };
+await openSettings();
+click("Add Keyword Entry");
+const field = ph => nodes(tree()).find(x => x.t === "input" && x.ph === ph);
+C.uiInput(field("example|regex").id, "("); renderAll();
+ok("says that it isn't a valid expression", textOf(tree()).includes("not a valid regular expression"));
+C.uiInput(field("example|regex").id, "tea"); renderAll();
+ok("... and no more once it is", !textOf(tree()).includes("not a valid regular expression"));
+now += 900; C.tick();
+check("typed in the settings: not yet, more may come", post({ content: "tea" }), null);
+now += 100; C.tick();
+check("... a second after the last key it counts", post({ content: "tea" }), ["1"]);
+for (const typed of ["t", "te", "tea"]) { C.uiInput(field("example|regex").id, typed); now += 400; C.tick(); }
+check("half of a keyword never does", post({ content: "t te" }), null);
+C.uiInput(field("example|regex").id, "coffee");
+C.settingsExpanded("KeywordNotify", "");
+check("the settings close: counts at once", [post({ content: "coffee" }), post({ content: "tea" })], [["1"], null]);
+await openSettings();
+C.uiInput(field("example|regex").id, "tea"); renderAll();
+C.uiInput(field("ID, ID").id, " c,  g ,"); renderAll();
+now += 400; C.tick();
+check("saved, the ids read from what was typed", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, [{ regex: "tea", ignoreCase: false, ignoreBots: true, whitelist: ["c", "g"], blacklist: [], listPriority: "BlackList" }]);
+click("Delete");
+check("deleted", post({ content: "tea" }), null);
+
+// ---- the settings while the plugin is off: the saved keywords are still there ----
+enabled = false; C.sync();
+const kept = { regex: "kept", ignoreCase: false, ignoreBots: true, whitelist: [], blacklist: [], listPriority: "BlackList" };
+data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } });
+{
+    const slots = new Map();
+    const C = bootCinder({ now: () => now, pluginEnabled: () => false, dataLoad: () => data, dataSave: d => { data = d; return true; }, uiSet: (slot, json) => slots.set(slot, json) });
+    const [, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+    C.sync();
+    const all = () => nodes(JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null"));
+    const add = () => all().filter(x => x.click && textOf(x).trim() === "Add Keyword Entry").at(-1);
+    C.settingsExpanded("KeywordNotify", "1"); renderAll();
+    ok("off: nothing can be changed before the saved keywords are there", !add());
+    await settle(); renderAll();
+    ok("... then they are shown", all().some(x => x.t === "input" && x.v === "kept"));
+    C.uiClick(add().click, 0); renderAll();
+    now += 400; C.tick();
+    check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
+    const twice = add().click, first = all().find(x => x.t === "input" && x.v === "kept").id;
+    C.uiInput(first, "changed"); C.uiClick(twice, 0); C.uiClick(twice, 0); renderAll();
+    now += 400; C.tick();
+    check("changes before the next draw all count", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["changed", "", "", ""]);
+    const regexes = () => JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex);
+    const remove = () => all().filter(x => x.click && textOf(x).trim() === "Delete")[0].click;
+    let button = remove();
+    C.uiInput(all().find(x => x.t === "input" && x.v === "changed").id, "typed"); C.uiClick(button, 0); renderAll();
+    now += 400; C.tick();
+    check("typed in and deleted at once: gone", regexes(), ["", "", ""]);
+    button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
+    now += 400; C.tick();
+    check("a double click on Delete removes one", regexes(), ["", ""]);
+}
+ok("off by default", !P.enabledByDefault);
+done();

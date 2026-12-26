@@ -21,6 +21,8 @@ import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Menu, RestAPI } from "@webpack/common";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 interface ConnectedAccount { type: string; id: string; name: string; verified?: boolean; }
 
@@ -62,9 +64,18 @@ const platforms: Record<string, { name: string; url?(c: ConnectedAccount): strin
 };
 const platformOf = (type: string) => platforms[type] ?? { name: type.charAt(0).toUpperCase() + type.slice(1) };
 
-// userId -> connected accounts, from profiles Phoenix (or this plugin) loaded.
+// userId -> connected accounts, from profiles Phoenix (or this plugin) loaded. As the account that is
+// logged in may see them: emptied when another one logs in.
 const connectionsCache = new Map<string, ConnectedAccount[]>();
+let gen = accountGeneration();
+const requests = requestTracker();
+function forgetOthers() {
+    if (gen === accountGeneration()) return;
+    gen = accountGeneration();
+    connectionsCache.clear();
+}
 function remember(userId: string, accounts: any) {
+    forgetOthers();
     if (!userId || !Array.isArray(accounts)) return;
     connectionsCache.delete(userId);
     connectionsCache.set(userId, accounts);
@@ -80,8 +91,13 @@ function openConnection(connection: ConnectedAccount) {
 }
 
 async function loadConnections(userId: string) {
+    const asked = accountGeneration();
     try {
+        // While somebody signs in, or two accounts are connected, it isn't clear whose view this would be.
+        if (!accountCertain()) throw new Error("not sure who is signed in");
         const { body } = await RestAPI.get({ url: `/users/${userId}/profile` });
+        if (asked !== accountGeneration()) return;
+        if (!accountCertain()) throw new Error("not sure who is signed in");
         remember(userId, body?.connected_accounts);
         const accounts = connectionsCache.get(userId) ?? [];
         showNotification({
@@ -89,7 +105,7 @@ async function loadConnections(userId: string) {
             body: accounts.length ? accounts.map(label).join("\n") : "No connected accounts",
         });
     } catch {
-        showNotification({ title: "Connections", body: "Could not load this user's profile" });
+        if (asked === accountGeneration()) showNotification({ title: "Connections", body: "Could not load this user's profile" });
     }
 }
 
@@ -98,14 +114,24 @@ export default definePlugin({
     description: "Show connected accounts in user popouts and the DM sidebar",
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
+    privacy: [],
+    security: [],
 
     stop() {
         connectionsCache.clear();
     },
 
+    flux: {
+        READY: forgetOthers,
+    },
+
+    httpRequest: {
+        "GET /users/:id/profile"(_body: any, { path }: { path: string; }) { requests.sent(path); },
+    },
+
     httpResponse: {
         "GET /users/:id/profile"(body: any, { path, status }: { path: string; status: number; }) {
-            if (status === 200 && body && typeof body === "object")
+            if (requests.answered(path) && accountCertain() && status === 200 && body && typeof body === "object")
                 remember(body.user?.id ?? path.split("/")[2], body.connected_accounts);
         },
     },
@@ -115,6 +141,7 @@ export default definePlugin({
             const user = message?.author;
             if (!user?.id || message.webhook_id) return;
 
+            forgetOthers();
             const connections = connectionsCache.get(user.id);
             if (!connections) {
                 children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" action={() => loadConnections(user.id)} />);

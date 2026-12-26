@@ -4,6 +4,8 @@
 #include "plugins/messageLogger/render.cpp"
 
 #include <chrono>
+#include <cstdlib>
+#include <new>
 #include <cstdarg>
 #include <string>
 
@@ -18,12 +20,24 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     return k == "mention:Ada" || k == "typing:Ada" || k == "roleHeader:Admins" ? 0x00ff00 : -1;
 }
 bool shiki_active() { return g_shiki; }
+static bool g_overlay = false;
+bool msglog_overlay() { return g_overlay; }
 bool shiki_code_color(const float* c, float* out) {
     if (c[0] != 0.25f) return false;
     memcpy(out, c, 16);
     out[0] = 0.75f;
     return true;
 }
+static void* g_deleted_row = nullptr;   // the App while a deleted message's row is drawn
+void* grey_images_painting_all() { return g_deleted_row; }
+static bool g_no_theme = false;
+uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
+    if (g_no_theme || app != g_deleted_row) return fallback;
+    const std::string n = name;
+    return n == "text-default" ? 0xd3d4daff : n == "text-muted" ? 0x7f828eff : n == "text-link" ? 0x2ba2f0ff : fallback;
+}
+std::string themes_header_color(uint32_t) { return {}; }
+void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }   // no allocator: no typing text is split here
 bool cinder_setting_bool(const char*, const char*, bool def) { return def; }
@@ -42,6 +56,15 @@ static void check(bool ok, const char* what) {
     if (!ok) { g_failed++; printf("FAIL %s\n", what); }
 }
 
+static int g_big_blocks = 0;   // blocks of memory as large as a copy of a line with thousands of runs
+__attribute__((noinline)) void* operator new(size_t n) {
+    g_big_blocks += n > 200000;
+    if (void* p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+__attribute__((noinline)) void operator delete(void* p) noexcept { free(p); }
+__attribute__((noinline)) void operator delete(void* p, size_t) noexcept { free(p); }
+
 struct Runs {
     std::vector<uint8_t> b;
     size_t n = 0;
@@ -56,8 +79,9 @@ struct Runs {
         return *this;
     }
 };
-static const uint8_t* draw(const std::string& t, const Runs& r) {
-    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n);
+static const uint8_t* draw(const std::string& t, const Runs& r, float x = 0, float y = 0) {
+    const float origin[2] = {x, y};
+    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n, origin, 16);
 }
 static const float* color(const uint8_t* runs, size_t i, size_t at = kRunColor) { return (const float*)(runs + i * kRunSize + at); }
 static bool red(const float* c) { return c[0] == kRedH && c[1] == kRedS && c[2] == kRedL && c[3] == 1.0f; }
@@ -76,6 +100,10 @@ int main() {
         g_logger_on = false;
         check(!draw(t, plain), "not with MessageLogger off");
         g_logger_on = true;
+        g_overlay = true;
+        check(!draw(t, plain), "nor with the red overlay: its row is red instead");
+        check(draw(marked("hello", Edited), plain) != nullptr, "an old version is dimmed all the same");
+        g_overlay = false;
     }
     {   // an old version in the text: dimmed once, however often it is painted
         std::string t = marked("hello", Edited);
@@ -109,7 +137,7 @@ int main() {
         }
         check(!draw("hello" + mark(Deleted), plain), "one not drawn for long is let go");
     }
-    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0), "no text, no runs");
+    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0, nullptr, 0), "no text, no runs");
 
     {   // names: only asked for while a plugin colours names
         const Runs mention = Runs().add(4, 0.632f, 1.0f, 0.831f);
@@ -125,7 +153,28 @@ int main() {
         check(r && color(r, 0)[1] == 1.0f && color(r, 1)[2] == 0.68f, "a typing name does, the rest does not");
         r = draw("Admins", header);
         check(r && color(r, 0)[1] == 1.0f, "a role header does");
-        check(!draw("@Bob", mention) && !draw("Members", header), "a name without a colour changes nothing");
+        // Discord's own dark theme since 2.0.101989: #a7b2ff.
+        r = draw("@Ada", Runs().add(4, 0.6458f, 1.0f, 0.8275f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "so does one in the newer colour");
+        check(!draw("@Ada", Runs().add(4, 0.5924f, 0.8767f, 0.7137f)), "a link that starts with @ keeps its colour");
+        mention_color::theme(0xe08a3cff);
+        r = draw("@Ada", Runs().add(4, 0.0793f, 0.7257f, 0.5569f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "and one in the colour of the current theme");
+        check(!draw("@Bob", Runs().add(4, 0.0793f, 0.7257f, 0.5569f)) && !draw("Members", header), "a name without a colour changes nothing");
+        const Runs tinted = Runs().add(6, 0.6667f, 0.1626f, 0.6020f);   // #8989aa
+        const Runs chat = Runs().add(6, 0.6667f, 0.04f, 0.95f);
+        check(!draw("Admins", chat, 300, 100) && !draw("\xE2\x80\x94 3", chat, 300, 122) && !draw("Admins", chat, 300, 144),
+              "a message that looks like a count teaches no colour");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color");
+        draw("Admins", tinted, 900, 100);
+        check(!draw(" \xE2\x80\x94 3", tinted, 948, 100), "the count of a header keeps its grey");
+        r = draw("Admins", tinted, 900, 100);
+        check(r && color(r, 0)[1] == 1.0f, "a header in a theme's tinted grey is coloured from then on");
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, once a header was seen");
+        check(!draw("Admins", header) && !draw("Admins", Runs().add(6, 0.6429f, 0.0435f, 0.6843f)) && !draw("Admins", Runs().add(6, 0.6458f, 0.0412f, 0.6157f)) &&
+              !draw("Admins", Runs().add(6, 0, 0, 0.95f)), "then no muted text, channel or message with a role's name");
+        header_color::theme_changed();
+        check(!draw("Admins", tinted, 300, 100), "whole chat line keeps its color, after a change of theme");
         g_names = false;
     }
     {   // code blocks
@@ -142,9 +191,38 @@ int main() {
         size_t hits = 0;
         for (int i = 0; i < 100000; i++) hits += draw(t, plain) != nullptr;
         double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 100000;
+        Runs many;
+        for (int i = 0; i < 4000; i++) many.add(1, 0.1f, 0.1f, 0.9f);
         printf("render_lines_test: an ordinary line takes %.0f ns\n", ns);
+        g_big_blocks = 0;
+        hits += draw(t, many) != nullptr;
         check(!hits, "an ordinary line is left alone");
+        check(!g_big_blocks, "its runs aren't copied when nothing colours text");
+        check(draw(marked("hello", Deleted), many) && g_big_blocks, "(a copy of that many is seen here)");
     }
+    {   // the rest of a deleted message's row: what has no mark, told by the theme's colours
+        auto rgb = [](uint32_t c, float* o) { rgb_to_hsl((int32_t)c, &o[0], &o[1], &o[2]); };
+        float text[3], muted[3], link[3], name[3];
+        rgb(0xd3d4da, text); rgb(0x7f828e, muted); rgb(0x2ba2f0, link); rgb(0xf0a020, name);
+        const Runs row = Runs().add(3, text[0], text[1], text[2]).add(3, link[0], link[1], link[2], 0.5f)
+                               .add(3, muted[0], muted[1], muted[2]).add(3, name[0], name[1], name[2]);
+        check(!draw("one two sixth", row), "a line of a message that is there keeps its colours");
+        int app = 0;
+        g_deleted_row = &app;
+        const uint8_t* r = draw("one two sixth", row);
+        check(r && red(color(r, 0)) && red(color(r, 2)), "a deleted row: text and time are red without a mark");
+        check(r && color(r, 1)[0] == 0 && color(r, 1)[2] < 0.5f && color(r, 1)[3] == 0.5f, "... its links dark red, as faint as they were");
+        check(r && !memcmp(color(r, 1), color(r, 1, 0x04), 16), "... with their underline");
+        check(r && !memcmp(color(r, 3), name, sizeof name), "... the author's name as it was");
+        g_overlay = true;
+        check(!draw("one two sixth", row), "not with the red overlay: the text keeps its colours");
+        g_overlay = false;
+        g_no_theme = true;
+        check(!draw("one two sixth", row), "nor where the theme can't be read");
+        g_no_theme = false;
+        g_deleted_row = nullptr;
+    }
+
     printf("render_lines_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

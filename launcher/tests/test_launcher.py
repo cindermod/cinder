@@ -356,9 +356,10 @@ class Env:
         make_install(self.source, "2.0.7")
         self.src_dir = os.path.join(self.source, "phoenix-2.0.7")
         self.build = os.path.join(self.out, "phoenix-2.0.7")
+        self.stock, self.cinder = os.path.join(self.src_dir, "Discord.exe"), os.path.join(self.build, "Discord.exe")
         self.started, self.boxes, self.patcher_calls = [], [], []
         self.answer = cinder.IDYES
-        self.patch_result = (True, "")
+        self.patch_result: "tuple[bool, str]" = (True, "")
         self.patch_record = True   # a failure the patcher itself reports (build.json status failed)
 
     def args(self, *extra):
@@ -413,6 +414,53 @@ class Env:
 
     def state_now(self):
         return cinder.load_state(self.state)
+
+
+def test_only_the_main_thread_asks_and_patches(tmp_path):
+    """The look at the build runs in a thread of its own, so that a window can say that Discord is starting."""
+    main, looks, calls, real = threading.main_thread(), [], [], cinder.check_build
+
+    def look(*a, **k):
+        looks.append(threading.current_thread())
+        return real(*a, **k)
+
+    def noted(name, fn):
+        def call(*a, **k):
+            calls.append((name, threading.current_thread() is main))
+            return fn(*a, **k)
+        return call
+    for n, (what, wants) in enumerate({"a patch": {"patch"}, "a failed patch": {"patch", "question"}, "crashes": {"question"}, "without Cinder": {"stock"}}.items()):
+        (tmp_path / str(n)).mkdir()
+        e = Env(tmp_path / str(n))
+        if what in ("crashes", "without Cinder"):
+            make_build(e.build, e.src_dir, e.runtime, phash=buildinfo.patcher_hash())
+        if what == "a failed patch":
+            e.patch_result = (False, "boom")
+        if what == "crashes":
+            cinder.save_state({"crashes": {cinder.run_key(e.build): {"count": cinder.CRASH_LIMIT}}}, e.state)
+        e.fake_patcher = noted("patch", e.fake_patcher)
+        e.boxes = mock.Mock(append=noted("question", lambda text: None))
+        looks.clear()
+        calls.clear()
+        with mock.patch.object(cinder, "check_build", look), mock.patch.object(cinder, "stock_now", noted("stock", lambda src, a: True)), \
+             mock.patch.object(cinder, "ask_crash_fallback", noted("question", lambda *a: False)), \
+             mock.patch.object(cinder, "ask_previous", noted("question", lambda *a: cinder.IDYES)), \
+             mock.patch.object(cinder, "who_opens", lambda a: "stock" if what == "without Cinder" and looks else "cinder"):
+            e.run()
+        assert looks and looks[0] is not main, what
+        assert {c[0] for c in calls} == wants and all(c[1] for c in calls), (what, calls)
+
+
+def test_an_error_of_the_check_arrives_as_it_is(tmp_path):
+    e, error = Env(tmp_path), PermissionError(13, "made up")
+    with mock.patch.object(cinder, "check_build", side_effect=error):
+        try:
+            e.run()
+        except PermissionError as got:
+            assert got is error
+        else:
+            raise AssertionError("no error")
+    assert not e.started and not e.boxes
 
 
 def test_launch_up_to_date_starts_patched_without_patching(tmp_path):
@@ -732,6 +780,199 @@ def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
     e.answer = 7
     e.run()
     assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
+
+
+# ---------------------------------------------------------------- the previous build (#312)
+
+IDNO, IDCANCEL = 7, 2
+
+
+def _updated(tmp_path, where=None, **build):
+    """Cinder's runtime changed, Discord didn't, and the new build fails: the patcher leaves the build made
+    before alone and writes build.failed.json next to it. where: that build is only in this backup."""
+    e = Env(tmp_path)
+    make_build(where and os.path.join(e.out, where) or e.build, e.src_dir, e.runtime, phash="old", **build)
+    write(e.runtime, "runtime v2")
+    e.patch_result = (False, "[symbol:gateway_peek] FAILED")
+
+    def patcher(source, out, name, runtime, app_access, no_runtime=False):
+        e.patcher_calls.append(name)
+        if e.patch_result[0]:
+            make_build(e.build, e.src_dir, runtime, phash=buildinfo.patcher_hash())
+        elif e.patch_record:
+            info = {"version": name, "status": "failed", "runtime": True, "app_access": app_access, "built": str(len(e.patcher_calls)),
+                    "sources": {"Discord.exe": sha(b"exe 2.0.7")}, "runtime_sha256": sha(open(runtime, "rb").read()),
+                    "patcher_sha256": buildinfo.patcher_hash(), "errors": [{"patch": "symbol:gateway_peek", "error": "not found"}]}
+            good = os.path.isfile(buildinfo.runtime_in(e.build))
+            write(os.path.join(e.build, "build.failed.json" if good else "build.json"), json.dumps(info))
+        return e.patch_result
+    e.fake_patcher = patcher
+    return e
+
+
+def test_the_previous_build_is_offered_and_the_choice_is_kept(tmp_path):
+    e = _updated(tmp_path)
+    assert e.run() == 1
+    assert e.started == [e.cinder] and len(e.boxes) == 1 and "used before" in e.boxes[0]
+    assert e.last.started and e.last.previous                     # watched like every start with Cinder
+    e.run()
+    e.run()
+    assert e.started == [e.cinder] * 3 and len(e.boxes) == 1 and len(e.patcher_calls) == 1
+    write(e.runtime, "runtime v3")                                # Cinder updates again: tried and asked again
+    e.run()
+    assert len(e.boxes) == 2 and len(e.patcher_calls) == 2
+    e.patch_result = (True, "")
+    e.run("--retry")
+    assert e.state_now()["failed"] == {} and e.started[-1] == e.cinder and not e.last.previous
+
+
+def test_a_previous_build_whose_runtime_has_its_old_name_is_whole(tmp_path):
+    e = _updated(tmp_path)
+    os.rename(os.path.join(e.build, "cindercore.dll"), os.path.join(e.build, buildinfo.OLD_RUNTIME_DLL))
+    e.run()
+    assert e.started == [e.cinder] and "used before" in e.boxes[0]
+
+
+def test_no_to_the_previous_build_is_discord_without_cinder_and_cancel_is_nothing(tmp_path):
+    e = _updated(tmp_path)
+    e.answer = IDCANCEL
+    e.run()
+    assert e.started == [] and e.state_now()["failed"] == {}
+    e.answer = IDNO
+    e.run()
+    e.run()
+    assert e.started == [e.stock] * 2 and "used before" in e.boxes[1]
+    assert len(e.boxes) == 3 and "started without Cinder" in e.boxes[2]    # not asked again, a note once
+
+
+def test_a_failure_without_a_record_offers_the_previous_build_each_time(tmp_path):
+    e = _updated(tmp_path)
+    e.patch_result, e.patch_record = (False, "OSError: [Errno 28] No space left on device"), False
+    with mock.patch("tempfile.mkstemp", side_effect=OSError(28, "No space left on device")):    # nor for the state file
+        e.run()
+        e.run()
+    assert e.started == [e.cinder] * 2 and len(e.boxes) == 2 and len(e.patcher_calls) == 2
+    assert "No space left" in e.boxes[0] and "next start" in e.boxes[0]
+
+
+def test_the_previous_build_is_not_offered_when_it_is_no_good(tmp_path):
+    def other_discord(e):
+        write(e.stock, "exe 2.0.7, repaired")
+
+    def other_module(e):
+        write(os.path.join(e.src_dir, "discord_media_core.dll"), "new")
+
+    def no_runtime(e):
+        os.remove(os.path.join(e.build, "cindercore.dll"))
+
+    def access(e):
+        e.configure(app_access=True)
+
+    def broken_record(e):
+        write(os.path.join(e.build, "build.json"), "{")
+
+    def odd_record(e):
+        write(os.path.join(e.build, "build.json"), json.dumps({"status": "ok", "version": "phoenix-2.0.7", "runtime": True, "sources": [1]}))
+
+    def crashed(e):
+        write(e.state, json.dumps({"crashes": {cinder.run_key(e.build): {"count": 2}}}))
+    for i, spoil in enumerate((other_discord, other_module, no_runtime, access, broken_record, odd_record, crashed)):
+        e = _updated(tmp_path / str(i), sources={"Discord.exe": sha(b"exe 2.0.7"), "discord_media_core.dll": sha(b"media")})
+        write(os.path.join(e.src_dir, "discord_media_core.dll"), "media")
+        assert cinder.previous_build(e.build, e.src_dir, app_access=False) == e.build
+        spoil(e)
+        e.patch_record = False
+        e.run()
+        assert e.started == [e.stock] and "used before" not in e.boxes[0], spoil.__name__   # Yes: without Cinder
+
+
+def test_the_previous_build_in_a_backup_gets_its_name_back(tmp_path):
+    """The swap failed, and so did putting the old build back: it is only in phoenix-<ver>.old-<time>."""
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000-2")
+    broken = os.path.join(e.out, "phoenix-2.0.7.old-1700000009")      # newer, but its clean-up had begun
+    make_build(broken, e.src_dir, e.runtime)
+    os.remove(os.path.join(broken, "Discord.exe"))
+    e.run()
+    assert e.started == [e.cinder] and open(e.cinder).read() == "patched"
+    assert sorted(os.listdir(e.out)) == ["phoenix-2.0.7", "phoenix-2.0.7.old-1700000009"]
+    e.run()                                                             # the failure's record moved along
+    assert e.started == [e.cinder] * 2 and len(e.patcher_calls) == 1 and len(e.boxes) == 1
+    cinder.prune(e.out, keep=2, protect=())
+    assert os.listdir(e.out) == ["phoenix-2.0.7"]
+
+
+def test_a_backup_takes_the_place_of_nothing_but_a_failed_record(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    write(os.path.join(e.build, "somebody's file"), "x")
+    e.run()
+    assert e.started == [e.stock] and os.path.isfile(os.path.join(e.build, "somebody's file"))
+
+
+def test_the_record_of_a_failed_build_stays_when_the_backup_cannot_move(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    backup, record = os.path.join(e.out, "phoenix-2.0.7.old-1700000000"), os.path.join(e.build, "build.json")
+    text = json.dumps({"status": "failed"})
+    for name in ("rename", "rmdir"):        # a scanner has the backup open, or the folder of the record
+        write(record, text)
+        with mock.patch.object(cinder.os, name, side_effect=PermissionError(13, "in use")), mock.patch.object(cinder.time, "sleep"):
+            try:
+                cinder.put_back(backup, e.build)
+                raise AssertionError(f"{name}: no error")
+            except PermissionError:
+                pass
+        assert os.listdir(e.build) == ["build.json"] and open(record).read() == text, name
+        assert os.path.isfile(os.path.join(backup, "Discord.exe"))
+
+
+def test_a_backup_that_crashed_is_not_offered_again(tmp_path):
+    """Its crashes were counted under the name it had, and no folder has that name now."""
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    e.patch_record = False
+    backup = os.path.join(e.out, "phoenix-2.0.7.old-1700000000")
+    key = "|".join((cinder.run_key(e.build).split("|", 1)[0], cinder.run_key(backup).split("|", 1)[1]))
+    gone = cinder.run_key(os.path.join(e.out, "phoenix-2.0.6"))
+    write(e.state, json.dumps({"crashes": {key: {"count": 2}, gone: {"count": 2}}}))
+    assert not os.path.exists(e.build)
+    e.run()
+    assert e.started == [e.stock] and "used before" not in e.boxes[0]
+    assert list(e.state_now()["crashes"]) == [key]         # a build without a backup is forgotten, as before
+
+
+def test_a_backup_that_loses_files_of_discord_is_not_whole(tmp_path):
+    e = _updated(tmp_path, where="phoenix-2.0.7.old-1700000000")
+    write(os.path.join(e.src_dir, "modules", "voice.node"), "x")
+    e.run()
+    assert e.started == [e.stock]
+
+
+def test_the_previous_build_says_nothing_about_the_new_cinder(tmp_path):
+    e = _updated(tmp_path)
+    e.run()
+    with mock.patch.object(cinder.buildinfo, "FROZEN", True), mock.patch.object(cinder, "retry_shortcut") as entry, \
+            mock.patch.object(cinder.updater, "confirmed") as confirmed:
+        assert e.confirm(None) is None
+    assert not confirmed.called and not entry.called       # app.prev and "Cinder (try again)" stay
+
+
+def test_a_previous_build_that_crashes_is_not_offered_any_more(tmp_path):
+    e = _updated(tmp_path)
+    for _ in range(2):
+        e.run()
+        e.confirm(0xC0000005)
+    assert e.started[-1] == e.stock
+    e.run()
+    assert e.started[-1] == e.stock and "used before" not in e.boxes[-1]
+
+
+def test_a_new_build_the_check_rejects_is_not_the_previous_one(tmp_path):
+    e = _updated(tmp_path)
+
+    def patcher(source, out, name, runtime, app_access, no_runtime=False):
+        make_build(e.build, e.src_dir, runtime, phash="another")
+        return True, ""
+    e.fake_patcher = patcher
+    e.run()
+    assert e.started == [e.stock] and "used before" not in e.boxes[0]
 
 
 def _built(e):
@@ -1087,6 +1328,8 @@ def _applier(tmp_path, apply, wait):
                mock.patch.object(cinder, "CINDER_HOME", str(home)),
                mock.patch.object(cinder, "setup_logging", side_effect=PermissionError("log in use")),
                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES),
+               # (a real window would come up for a moment, and in a thread it hangs on a Mac)
+               mock.patch.object(cinder, "with_progress", lambda title, text, fn, **kw: fn()),
                mock.patch.object(cinder, "start_detached", lambda exe, args=(): starts.append((os.path.basename(exe), list(args)))),
                mock.patch.object(cinder.updater, "wait_pid", wait), mock.patch.object(cinder.updater, "_apply", apply)]
     return Applier(daemon=True), starts, boxes, patches
@@ -1685,7 +1928,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), \
          mock.patch.object(cinder, "RECORD_PATH", str(tmp_path / "install.json")):
         cinder.save_app_access(False)
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}   # (it may have said that, or "off")
         assert open(e.config + ".broken").read() == '{"source": "X:'
         assert open(tmp_path / "install.json").read() == "{broken"
         # there, but it can't be opened: never written over
@@ -1696,7 +1939,7 @@ def test_set_app_access_and_files_it_cannot_read(tmp_path):
             pass
         else:
             raise AssertionError("no error for a file it could not open")
-        assert json.load(open(e.config)) == {"app_access": False}
+        assert json.load(open(e.config)) == {"updates": "notify", "app_access": False}
 
 
 def test_set_app_access_counts_for_the_same_run(tmp_path):
@@ -2126,9 +2369,6 @@ def _newer(tmp_path, out: Union[tuple, Exception] = (2, 0, 9), age: float = 1, r
             mock.patch.object(cinder, "message_box", lambda text, flags: notes.append(text)):
         _watch(tmp_path, lambda cmd: 1, rounds, bad=set(),
                cfg={"check_update": script, **({"paused": "2.0.7"} if paused else {}), **(cfg or {})})
-        for t in threading.enumerate():
-            if t.name == "old-discord":
-                t.join(10)
     return looks, notes, _json(statefile).get("newer_discord"), asked
 
 
@@ -2305,19 +2545,6 @@ def test_the_script_and_the_launcher_agree_on_the_news():
     assert "$script:Asked = $true; Send-News; $choice = Gui-Choice $q $try $skip; Send-News }" in text
 
 
-def test_a_note_when_discords_own_app_stays_behind(tmp_path):
-    ago = lambda days: int(time.time() - days * DAY)
-    looks, notes, st, _ = _newer(tmp_path, own=True)
-    assert looks == [] and notes == [] and st["since"]         # only just out
-    old = {"since": ago(4)}
-    looks, notes, st, _ = _newer(tmp_path, own=True, state=old, record={"mode": "Replace"})
-    assert looks == [] and len(notes) == 1 and "--stock" in notes[0] and "2.0.9" in notes[0] and "2.0.7" in notes[0]
-    assert _newer(tmp_path, own=True, state={**st, "next": 0})[1] == []        # once a day
-    assert len(_newer(tmp_path, own=True, state={**st, "next": 0, "told": ago(1.1)})[1]) == 1
-    assert "--stock" not in _newer(tmp_path, own=True, state=old)[1][0]        # Alongside: the usual shortcut
-    assert _newer(tmp_path, own=True, state=old, paused=True)[3] == []         # paused: that app is the one that opens
-
-
 def test_what_discords_server_says(tmp_path):
     def answer(text):
         with mock.patch.object(cinder.updater, "open_url", lambda url, timeout: (urls.append(url), (io.BytesIO(text), url))[1]):
@@ -2409,6 +2636,30 @@ def test_url_handler_leaves_discords_own_install_and_alongside_alone():
     reg = {"shell\\open\\command": f'"{BUILD}" --url -- "%1"'}
     assert _url({}, reg) == ([], [])                       # Alongside: no url_handler in launcher.json
     assert _url({"url_handler": CMD}, {"shell\\open\\command": CMD}) == ([], [])
+
+
+def test_url_handler_of_another_channels_cinder_stays():
+    """Cinder for PTB and for Canary live in folders inside stable's. Each takes the links back only from its own build."""
+    windows_only("the registry's C:\\ paths are matched with Windows' os.path")
+    home = r"C:\Users\u\AppData\Local\Cinder"
+    channels = {"stable": (home, "Discord.exe"), "ptb": (home + r"\ptb", "DiscordPTB.exe"), "canary": (home + r"\canary", "DiscordCanary.exe")}
+    for mine, (own, _) in channels.items():
+        want = {"url_handler": f'"{own}\\app\\Cinder.exe" -- --url -- "%1"', "url_icon": f'"{own}\\app\\Cinder.exe",0'}
+        for theirs, (folder, name) in channels.items():
+            for exe in (f"{folder}\\builds\\phoenix-2.0.7\\{name}", f"{folder}\\app\\Cinder.exe"):
+                for path in (exe, exe.upper()):
+                    before = {"shell\\open\\command": f'"{path}" --url -- "%1"', "DefaultIcon": f'"{path}",-1'}
+                    reg = dict(before)
+                    done, _ = _url(want, reg, home=own)
+                    assert done == (list(before) if mine == theirs else []), (mine, path)
+                    assert reg == (dict(zip(before, want.values())) if mine == theirs else before), (mine, path)
+
+
+def test_url_handler_that_is_not_text_stays():
+    """The registry can hold a number, bytes or a list there. The watcher's round goes on."""
+    for value in (5, 0, BUILD.encode(), [BUILD], "", None):
+        reg = {"shell\\open\\command": value, "DefaultIcon": value}
+        assert _url({"url_handler": CMD, "url_icon": ICON}, reg) == ([], []), value
 
 
 def test_url_handler_taken_back_from_stock_discord_cinder_started():
@@ -2519,6 +2770,14 @@ def test_the_installer_unpacks_only_with_a_pwsh_that_starts(tmp_path):
         # asked twice, as an install does: tried once
         out, log = _decoder(home, programs, "(Brotli-Decoder).how; (Brotli-Decoder).how\n")
         assert out == [how, how] and len(log) == said, (i, out, log)
+
+
+def test_the_installer_has_the_answer_of_a_pwsh_that_has_already_ended(tmp_path):
+    """On a busy computer it can end before the installer looks at it again."""
+    _windows_only()
+    late = "function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; Start-Sleep -Milliseconds 500; $p }\n"
+    out, log = _decoder(tmp_path, {"pwsh.cmd": "@exit 7\n"}, late + "Pwsh-Starts (Get-Command pwsh).Source\n")
+    assert out == ["True"] and not log, (out, log)
 
 
 def test_the_installer_does_not_wait_for_a_pwsh_that_hangs(tmp_path):

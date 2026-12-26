@@ -1,3 +1,4 @@
+#if !defined(_M_ARM64)   // Windows ARM64: platform/win_arm64/rest_arm64.cpp
 // Cinder's own REST requests (Vencord's RestAPI), sent through Phoenix's own HTTP client so they
 // carry Phoenix's headers, TLS, rate-limit gate, captcha handling and retries. No token is read.
 // See docs/rest-client-research.md.
@@ -9,6 +10,9 @@
 //     rest_request(&client, &method, path, opts) and polls the future with its own waker until it
 //     is ready. Polls go through the unhooked poll, so plugin HTTP handlers never see these.
 //   - Nothing here runs on a Phoenix thread except the capture, and nothing blocks one.
+//   - Linux builds have no rest_request, Handle::enter or Handle::try_current to call (inlined into
+//     their callers): platform/linux/rest_request.h builds the future and reads the handle, and
+//     tokio_enter is try_set_current, which enter() wraps.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -31,6 +35,9 @@
 #include "core/symbols.h"
 #include "core/log.h"
 #include "core/log_clean.h"
+#ifdef __linux__
+#include "platform/linux/rest_request.h"
+#endif
 void* cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
@@ -39,7 +46,11 @@ void cinder_rest_future_drop_raw(uint8_t* future);   // rest_future_drop is hook
 void* cinder_bytes_drop_checked(const uint64_t* b);   // core/http.cpp: null unless it is Phoenix's code
 
 namespace {
+#ifdef __linux__
+using linux_rest::Handle;
+#else
 struct Handle { uint64_t tag; void* arc; };   // tokio runtime::Handle (tag 0/1 = flavour, 2 = none)
+#endif
 
 using TryCurrent = Handle* (*)(Handle* out);
 using Enter = void* (*)(void* guard /*24 bytes*/, const Handle* h);
@@ -54,6 +65,18 @@ RestRequest g_request = nullptr;
 FutureDrop g_future_drop = nullptr;
 Dealloc g_dealloc = nullptr;
 uint32_t g_future_size = 0;
+#ifdef __linux__
+int64_t g_tokio_context = 0;              // tokio's thread-local Context, from the thread pointer
+
+Handle* linux_try_current(Handle* out) {
+    linux_rest::current_handle((const uint8_t*)__builtin_thread_pointer() + g_tokio_context, out);
+    return out;
+}
+
+uint8_t* linux_request(void* client, void* method, const char* path, size_t len, void* /*json: none*/, void* opts) {
+    return linux_rest::new_request(g_future_size, client, method, path, len, opts);
+}
+#endif
 
 std::atomic<bool> g_ready{false};         // symbols found
 std::atomic<bool> g_broken{false};        // a request faulted: no more requests this session
@@ -90,11 +113,17 @@ HANDLE g_wake = nullptr;   // set by the waker
 void wake(void*) { SetEvent(g_wake); }
 void drop_waker(void*) {}
 void* g_vtable[4] = {};
-uint8_t* g_clone = nullptr;   // mov rax, rcx; mov rdx, rcx; ret
 void* g_waker[2] = {};
 void* g_cx[3] = {};
+#ifdef __linux__
+struct RawWaker { void *a, *b; };   // 16 bytes: SysV returns it in rax:rdx, as Rust does
+RawWaker g_clone(void* data) { return {data, data}; }
+#else
+uint8_t* g_clone = nullptr;   // mov rax, rcx; mov rdx, rcx; ret
+#endif
 
 bool make_waker() {
+#ifndef __linux__
     g_clone = (uint8_t*)VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!g_clone) return false;
     static const uint8_t code[] = {0x48, 0x89, 0xC8, 0x48, 0x89, 0xCA, 0xC3};
@@ -102,7 +131,8 @@ bool make_waker() {
     DWORD old;
     VirtualProtect(g_clone, 64, PAGE_EXECUTE_READ, &old);
     FlushInstructionCache(GetCurrentProcess(), g_clone, 64);
-    g_vtable[0] = g_clone;
+#endif
+    g_vtable[0] = (void*)g_clone;
     g_vtable[1] = (void*)&wake;
     g_vtable[2] = (void*)&wake;
     g_vtable[3] = (void*)&drop_waker;
@@ -171,7 +201,13 @@ bool safe_free(uint8_t* fut) {
 bool safe_enter(void* guard) {
     SEH_TRY {
         g_enter(guard, &g_handle);
+#ifdef __linux__
+        int64_t depth;   // try_set_current: -1 when the thread's Context is gone (enter() panics)
+        memcpy(&depth, guard, 8);
+        return depth != -1;
+#else
         return true;
+#endif
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -229,7 +265,7 @@ bool finished(Job& j, int status, std::string body, std::string error) {
 }
 
 // False: nothing was done, as an account began to sign in just now.
-bool run(Job& j) {
+bool send(Job& j) {
     if (g_broken) return finished(j, 0, {}, "REST is off after an earlier failure");
     if (!g_client.load()) return finished(j, 0, {}, "Phoenix has not sent a request yet");
     if (g_get_only && j.method != 1) return finished(j, 0, {}, "only GET is allowed (CINDER_REST_GET_ONLY)");
@@ -275,7 +311,7 @@ bool run(Job& j) {
         WaitForSingleObject(g_wake, (DWORD)(deadline - now));
     }
     int status = 0;
-    std::string body, error;
+    std::string body, error, detail;   // detail: numbers for the log. Never the message, which can be about a person
     if (!ok) {
         g_broken = true;
         error = "request faulted";
@@ -288,8 +324,12 @@ bool run(Job& j) {
             status = e.status;
             body = "{\"code\":" + std::to_string(e.code) + ",\"message\":" + json_str(e.msg) + "}";
             error = "HTTP " + std::to_string(status);
+            detail = ", Discord's code " + std::to_string(e.code);
         } else {
-            error = "request failed";   // network error, rate limit, ...: not decoded
+            // network error, rate limit, ...: not decoded, so the log has which kind of error it was. Only a small number:
+            // what else is in there may be an address, and logs get shared.
+            error = "request failed";
+            detail = (uint64_t)out[1] < 256 ? ", kind " + std::to_string(out[1]) : std::string(", kind unknown");
         }
     } else {
         status = *(uint16_t*)((uint8_t*)out + 0x60);
@@ -298,21 +338,32 @@ bool run(Job& j) {
     }
     if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
-           error.empty() ? "" : ", ", error.c_str());
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
+           error.empty() ? "" : ", ", error.c_str(), detail.c_str());
     return finished(j, status, std::move(body), std::move(error));
 }
 
-DWORD WINAPI worker(LPVOID) {
-    // Wait for the runtime handle (captured on Phoenix's first REST poll), then enter it for good.
-    while (!g_client.load()) Sleep(200);
-    uint8_t guard[24] = {};
-    if (!safe_enter(guard)) {
+[[noreturn]] void serve();
+
+bool run(Job& j) {
+#ifdef __linux__
+    // A Rust panic unwinds into this thread as a foreign exception (Windows: the SEH guards take
+    // it). Rust aborts the process if a caught one is ever released, so the handler is never left:
+    // this thread goes on from inside it, refusing requests (g_broken).
+    try {
+        return send(j);
+    } catch (...) {
         g_broken = true;
-        vp_log("rest: entering Phoenix's runtime faulted, REST off");
-    } else {
-        vp_log("rest: ready%s", g_get_only ? " (GET only)" : "");
+        vp_log("rest: Phoenix panicked in a request, REST off");
+        finish(j, 0, {}, "request failed");
+        serve();
     }
+#else
+    return send(j);
+#endif
+}
+
+void serve() {
     for (;;) {
         Job j;
         {
@@ -328,6 +379,19 @@ DWORD WINAPI worker(LPVOID) {
         std::lock_guard<std::mutex> lk(jobq().mu);
         jobq().jobs.push_front(std::move(j));
     }
+}
+
+DWORD WINAPI worker(LPVOID) {
+    // Wait for the runtime handle (captured on Phoenix's first REST poll), then enter it for good.
+    while (!g_client.load()) Sleep(200);
+    uint8_t guard[24] = {};
+    if (!safe_enter(guard)) {
+        g_broken = true;
+        vp_log("rest: entering Phoenix's runtime faulted, REST off");
+    } else {
+        vp_log("rest: ready%s", g_get_only ? " (GET only)" : "");
+    }
+    serve();
 }
 
 void* read_client(const uint8_t* future) {
@@ -379,9 +443,16 @@ void rest_capture(const uint8_t* future) {
 }
 
 void rest_install() {
-    g_try_current = (TryCurrent)cinder_symbol("tokio_try_current");
     g_enter = (Enter)cinder_symbol("tokio_enter");
+#ifdef __linux__
+    g_tokio_context = cinder_field("tokio_context", 0);
+    // the main program's thread-local block lies just below the thread pointer
+    if (g_tokio_context < 0 && g_tokio_context > -0x100000 && !(g_tokio_context & 7)) g_try_current = &linux_try_current;
+    g_request = &linux_request;
+#else
+    g_try_current = (TryCurrent)cinder_symbol("tokio_try_current");
     g_request = (RestRequest)cinder_symbol("rest_request");
+#endif
     g_future_drop = &cinder_rest_future_drop_raw;
     g_dealloc = (Dealloc)cinder_symbol("rust_dealloc");
     g_future_size = cinder_rest_future_size();
@@ -430,3 +501,4 @@ void cinder_rest(int method, const std::string& path, const std::string& body, R
     jobq().jobs.push_back({method, path, body, std::move(done), content_type, may_change, plat::now_ms()});
     jobq().cv.notify_one();
 }
+#endif

@@ -16,7 +16,8 @@ install.sh --window (a question, a progress window, the result), which downloads
 later clicks start Discord with Cinder. An install in alongside mode writes a per-user
 dev.inimi.Cinder.desktop, which takes this entry's place for that user. There are no maintainer
 scripts: dpkg's triggers refresh the menu and icon caches. The package's Depends bring what the
-installer needs (Python, a brotli decoder, a downloader, zenity), so the installer never asks for sudo.
+installer needs (Python, a brotli decoder, a downloader, zenity) and what Discord's app needs to start
+(DISCORD_DEPENDS), so the installer never asks for sudo.
 
 Removing the package removes the entry only; `cinder --uninstall` removes a user's Cinder.
 Built without dpkg (ar + tar written here), byte for byte the same for the same inputs.
@@ -29,6 +30,12 @@ PACKAGE = "cinder-setup"
 # brotli: Discord ships Phoenix brotli-compressed. With a decoder there install.sh never needs a
 # venv (python3-venv), and the scanner is cinder-scan, so Python needs no packages at all.
 DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, openssh-client, tar, zenity"
+# What Discord's app itself needs to start and to draw (patcher/linux_needs.py), so that apt brings it and says
+# before anything is installed when a system is too old; and what its features use.
+DISCORD_DEPENDS = ("libc6 (>= 2.35), libstdc++6 (>= 12), libgcc-s1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1, "
+                   "mesa-vulkan-drivers | vulkan-icd, libwayland-client0")
+DISCORD_RECOMMENDS = ("libfontconfig1, libpulse0, libnss3, libnspr4, libatk-bridge2.0-0, libcups2, libgbm1, libva2, libva-drm2, "
+                      "libpipewire-0.3-0, libegl1, xdg-utils")
 MTIME = 0   # fixed, so the same inputs give the same .deb
 
 
@@ -38,7 +45,8 @@ def control(version, installed_kb):
             "Architecture: all\n"
             "Maintainer: Cinder <git@inimi.dev>\n"
             f"Installed-Size: {installed_kb}\n"
-            f"Depends: {DEPENDS}\n"
+            f"Depends: {DEPENDS}, {DISCORD_DEPENDS}\n"
+            f"Recommends: {DISCORD_RECOMMENDS}\n"
             "Section: net\n"
             "Priority: optional\n"
             "Description: installer for Cinder, plugins for Discord's new desktop app\n"

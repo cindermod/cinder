@@ -4,7 +4,9 @@ After each failure all of the user's own files still exist whole, at their place
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, os, re, stat, sys
+import harmless  # noqa: E402
+harmless.linux_code_only()     # before anything else of this file
+import contextlib, io, json, os, re, stat, subprocess, sys
 from unittest import mock
 
 import pytest
@@ -39,7 +41,9 @@ def install(h):
     # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
     t.write(os.path.join(h.root, "app.prev", "cinder-modules.txt"), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
-    conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
+    conf = {"python": "p", "cli": os.path.join(h.root, "app", "patcher", "linux.py"), "phoenix": "x",
+            "runtime": os.path.join(h.root, "app", "libcinder.so"), "version": "1", "source": "s",
+            "icon": linux.linux_desktop.put_icon(linux.put_file)}
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
     cmd = os.path.join(h.home, ".local", "bin", "discord")
@@ -152,6 +156,29 @@ def test_every_step_of_an_uninstall():
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
 
 
+def test_every_step_of_an_uninstall_that_keeps_the_settings():
+    """A later --purge finishes it. Only when the proof could not be written does it ask first."""
+    def before(h):
+        users_files(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+
+    def after(h, where, got):
+        check(h, where)
+        settings = os.path.join(h.root, "settings.json")
+        assert os.path.isfile(settings), where
+        for _ in range(2):
+            rc, said = uninstall(h)
+        if rc:
+            assert "touch -- " in said and os.path.isfile(settings), (where, rc, said)
+            linux.mark(h.root)
+            for _ in range(2):
+                rc, said = uninstall(h)
+        assert rc == 0, (where, said)
+        check(h, where + ", purged", done=True, clean=True)
+    every_step(before, lambda h: uninstall(h, purge=False), after)
+
+
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
           "app/patcher/__pycache__/keep.cpython-notes.pyc", "app/patcher/__pycache__/keep.pyc",
           "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/say.hello", "runtime/more/b.txt",
@@ -162,6 +189,25 @@ def test_the_known_modules_are_the_ones_shipped():
     assert linux.MODULE_LIST == "cinder-modules.txt"
     here = {n[:-3] for n in os.listdir(t.PATCHER) if n.endswith(".py")} | {"updater"}
     assert here <= linux.MODULES, sorted(here - linux.MODULES)
+
+
+def test_what_is_deleted_last_starts_on_its_own():
+    """An uninstall that stopped halfway leaves linux.py with the modules it needs for the second try."""
+    with t.temp_home() as h:
+        for name in linux.APP_LAST:
+            if name.endswith(".py"):
+                with open(os.path.join(t.PATCHER, os.path.basename(name)), encoding="utf-8") as f:
+                    t.write(os.path.join(h.home, "x", name), f.read().encode())
+        r = subprocess.run([sys.executable, os.path.join(h.home, "x", "patcher", "linux.py"), "--help"], capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "--uninstall" in r.stdout, r.stderr
+
+
+def test_install_sh_knows_what_is_deleted_last():
+    """By these files it knows a folder of Cinder's, and it deletes them itself once linux.py is gone."""
+    with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        lists = [set(m.split()) for m in re.findall(r"for \w+ in (patcher/[^;]*); do", f.read())]
+    want = set(linux.APP_LAST) - {"patcher/linux.py", "libcinder.so"}
+    assert len(lists) == 2 and all(want <= names for names in lists), lists
 
 
 def test_the_app_lists_its_modules():
@@ -208,16 +254,21 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
             "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9",
             "linux.json.ab_d3fgh.tmp", "launcher.json.tmp.aB3xY9", "update-request.json.tmp.aB3xY9")
     data = ("settings.json", "settings.json.tmp", "settings.json.damaged-1700000000123-0", "settings.json.damaged-1700000000123-12",
-            "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "notification-log.json.tmp",
+            "settings.json.last-good.json", "settings.json.last-good.json.tmp", "user-plugins.json", "user-plugins.json.tmp", "user-plugins.json.tmp.aB3xY9", "datastore.json.tmp", "datastore.json.bad-1700000000", "msglog.jsonl", "msglog.jsonl.old", "notification-log.json.tmp",
             "health.json.tmp", "settings.json.tmp.aB3xY9", "datastore.json.tmp.aB3xY9", "notification-log.json.tmp.aB3xY9",
-            "health.json.tmp.aB3xY9", "cindercore.log.1", "vpcore.log.1", "launcher.log.1", "install.log.1")
+            "health.json.tmp.aB3xY9", "cindercore.log.1", "vpcore.log.1", "launcher.log.1", "install.log.1",
+            "import-vencord.read.json", "cinder-settings-before-import-1700000000.json", "cinder-settings-before-import-1700000000-12.json",
+            "cinder-settings-before-import-1700000000.json.tmp", "cinder-settings-before-import-1700000000.json.tmp.aB3xY9", "cinder-settings-before-import-1700000000-12.json.tmp.aB3xY9")
     theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.bak", "update.json.old copy.tmp",
               "update-request.json.mine.taking", f"update-request.json.170000000.{hexes}.taking", "symbols-cache.json.old",
               ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
               ".update-request.json.my-own", "user-plugins.json.bak", "user-plugins.json.mine", "settings.json.bak", "settings.json.tmp.mine", "linux.json.mine.tmp", "settings.json.mine", "settings.json.damaged-mine",
               "settings.json.damaged-1700000000-0", "settings.json.damaged-1700000000123-100", "settings.json.last-good.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
-              "datastore.json.bad-17000000001", "msglog.jsonl.mine", "notification-log.json.mine", "vpcore.log.mine", "vpcore.log.10", "cindercore.log.user", "cindercore.log.10",
-              "launcher.log.mine", "install.log.mine")
+              "datastore.json.bad-17000000001", "msglog.jsonl.mine", "msglog.jsonl.old.mine", "notification-log.json.mine", "cindercore.log.user", "cindercore.log.10", "vpcore.log.mine", "vpcore.log.10",
+              "launcher.log.mine", "install.log.mine", "cinder-settings-before-import-mine.json",
+              "cinder-settings-before-import-1700000000.json.bak", "cinder-settings-before-import-1700000000-100.json",
+              "cinder-settings-before-import-mine.json.tmp.aB3xY9", "cinder-settings-before-import-1700000000.json.tmp.bak",
+              "cinder-settings-before-import-1700000000.json.tmp.my-own", "cinder-settings-before-import-1700000000-100.json.tmp.aB3xY9")
     for purge in (False, True):
         with t.temp_home() as h:
             users_files(h)
@@ -305,19 +356,20 @@ def test_the_marks_of_a_first_start_that_failed_go_too():
             for installed in (True, False):
                 with t.temp_home() as h:
                     if installed:
-                        linux.save_conf(h.root, {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"})
+                        linux.save_conf(h.root, {**json.loads(t.record(h.root)), "version": "1", "source": "s"})
                     for n in (*marks, *theirs):
                         t.write(os.path.join(h.root, "runtime", n), "x")
                     rc, said = uninstall(h, purge=False)
                     d = os.path.join(h.root, "runtime")
                     left = sorted(os.listdir(d)) if os.path.isdir(d) else None
                     want = sorted(theirs) or None if installed else sorted((*marks, *theirs))
-                    assert rc == 0 and left == want, (marks, theirs, installed, left, said)
+                    assert rc == (0 if installed else 1) and left == want, (marks, theirs, installed, left, said)
 
 
 @needs_proc
 def test_a_file_of_the_users_in_app_or_runtime_stays():
-    """In its place, under the folder's own name, whatever step fails; and the log names it."""
+    """In its place, under the folder's own name, whatever step fails; and the log names it. However often it is repeated, the
+    uninstall finishes: the folder stays known as Cinder's as long as a file is left in it."""
     def before(h):
         users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
@@ -338,7 +390,7 @@ def test_a_file_of_the_users_in_app_or_runtime_stays():
         assert sum(os.path.join(*n.split("/")) in said for n in named) >= min(10, len(named)), (where, said)
         left = sorted(os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, files in os.walk(h.root)
                       for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
-        assert left == sorted([*THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
+        assert left == sorted([linux.MARKER, *THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
     every_step(before, lambda h: uninstall(h), after)
 
 

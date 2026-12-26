@@ -140,11 +140,11 @@ def patcher_data():
 # Packages PyInstaller would freeze although Cinder never uses them: only optional imports
 # inside numpy (yaml in numpy.__config__.show, charset_normalizer in numpy.f2py) and the standard
 # library and numpy.testing (pywin32: logging.handlers' NTEventLogHandler, which falls back without
-# it, and numpy.testing's memory helper) lead there.
+# it, and numpy.testing's memory helper; psutil: the same helper) lead there.
 # requests is not frozen today; it is listed so a future optional import cannot pull it in. tkinter
 # stays: the launcher's dialogs use it.
 EXCLUDED = ("yaml", "requests", "urllib3", "charset_normalizer", "pywintypes", "pythoncom", "win32api",
-            "win32con", "win32evtlog", "win32evtlogutil", "win32pdh", "winerror")
+            "win32con", "win32evtlog", "win32evtlogutil", "win32pdh", "winerror", "psutil")
 
 
 def excluded():
@@ -172,7 +172,7 @@ def freeze(icon, ver):
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
-                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
+                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors", "--hidden-import", "look_elements",
                     "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519", "--hidden-import", "net", "--hidden-import", "truststore",
                     *patcher_data(), *excluded(),
                     "--icon", icon, "--version-file", details, os.path.join(REPO, "launcher", "cinder.py")], check=True, env=env)

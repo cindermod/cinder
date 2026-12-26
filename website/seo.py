@@ -19,7 +19,12 @@ SYSTEMS = {'windows': 'Windows', 'mac': 'macOS', 'linux': 'Linux'}
 def release():
     # Comes with the new home page. Without it nothing is released.
     file = HERE / 'components/release.json'
-    return json.loads(file.read_text(encoding='utf-8')) if file.is_file() else {'released': False}
+    if not file.is_file():
+        return {'released': False}
+    state = json.loads(file.read_text(encoding='utf-8'))
+    if not isinstance(state['systems'], list) or not set(state['systems']) <= SYSTEMS.keys():
+        raise ValueError(f'release.json: systems has to be a list with some of {", ".join(SYSTEMS)}')
+    return state
 
 
 def pages(out):
@@ -46,7 +51,8 @@ def facts(home, systems, state):
     if state['released']:
         app['softwareVersion'] = state['version']
     return {'@context': 'https://schema.org', '@graph': [
-        {'@type': 'WebSite', '@id': SITE + '/#site', 'name': 'Cinder', 'url': SITE + '/', 'inLanguage': 'en',
+        {'@type': 'WebSite', '@id': SITE + '/#site', 'name': 'Cinder',
+         'alternateName': 'Cinder for Discord Phoenix', 'url': SITE + '/', 'inLanguage': 'en',
          'about': {'@id': SITE + '/#app'}},
         app,
         {'@type': 'SoftwareSourceCode', 'name': 'Cinder', 'codeRepository': repository, 'license': licence,
@@ -62,7 +68,8 @@ def write(public, generated, systems):
     (generated / 'pages.json').write_text(json.dumps(data, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # One address on each line. Search engines read this too, and the web server doesn't take .xml files.
     (public / 'sitemap.txt').write_text(''.join(f'{SITE}{address}\n' for address in listed), encoding='utf-8', newline='\n')
-    (public / 'robots.txt').write_text(f'User-agent: *\nDisallow: /admin\nDisallow: /api/\n\nSitemap: {SITE}/sitemap.txt\n',
+    # /admin is not in here: a search engine has to read that page to see that it should not be listed.
+    (public / 'robots.txt').write_text(f'User-agent: *\nDisallow: /api/\n\nSitemap: {SITE}/sitemap.txt\n',
                                        encoding='utf-8', newline='\n')
 
 
@@ -74,6 +81,7 @@ class Head(HTMLParser):
         self.found = {}   # name of the tag or its property -> every value
         self.no_alt = []
         self.lang = self.into = None
+        self.in_h1 = False
         self.svg = 0
         self.feed(text)
         self.close()
@@ -93,6 +101,7 @@ class Head(HTMLParser):
             self.add('canonical', values.get('href'))
         elif tag == 'h1':
             self.add('h1', '')
+            self.in_h1 = True
         elif tag == 'img' and 'alt' not in values:
             self.no_alt.append(values.get('src'))
         elif tag == 'title' and not self.svg or tag == 'script' and values.get('type') == 'application/ld+json':
@@ -102,8 +111,11 @@ class Head(HTMLParser):
     def handle_endtag(self, tag):
         self.svg -= tag == 'svg'
         self.into = None
+        self.in_h1 &= tag != 'h1'
 
     def handle_data(self, data):
+        if self.in_h1:
+            self.found['h1'][-1] += data
         if self.into:
             self.found[self.into][-1] += data
 
@@ -137,8 +149,7 @@ def check_page(name, text, output):
         if extra:
             raise ValueError(f'{name}: has the {min(extra)} of another page')
         return None
-    page.found['h1'] = [str(n) for n, _ in enumerate(page.found.get('h1', []), 1)]
-    one('h1')
+    one('h1')   # as text: a picture alone isn't enough
     if 'robots' in page.found:
         raise ValueError(f'{name}: search engines may not list it')
     address = '/' if name == 'index.html' else '/' + name.removesuffix('.html')
@@ -181,6 +192,8 @@ def check(output):
     if wrong or len(listed) != len(set(listed)):
         raise ValueError(f'sitemap.txt and the exported pages differ: {sorted(wrong) or "an address is there twice"}')
     robots = (output / 'robots.txt').read_text(encoding='utf-8')
-    for line in ('Disallow: /admin', 'Disallow: /api/', f'Sitemap: {SITE}/sitemap.txt'):
+    if '/admin' in robots:
+        raise ValueError('robots.txt: names /admin, so nobody can read its noindex')
+    for line in ('Disallow: /api/', f'Sitemap: {SITE}/sitemap.txt'):
         if not re.search(f'^{re.escape(line)}$', robots, re.M):
             raise ValueError(f'robots.txt: missing "{line}"')

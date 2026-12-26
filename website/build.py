@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import build_coverage
+import changelog
 import handbook
 import milestones
 import seo
@@ -55,6 +56,35 @@ def plugin_key(folder):
     return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
+def in_release(state):
+    """The plugin folders of the version that people can get, or None for all of them.
+
+    The site can be built from newer code. A plugin that isn't out must not be on it. While a release is being
+    prepared, its tag doesn't exist yet: then this code is what comes out.
+    """
+    if not state['released']:
+        return None
+    listed = subprocess.run(['git', '-C', REPO, 'ls-tree', '--name-only', f"v{state['version']}:runtime/plugins"],
+                            capture_output=True, text=True)
+    if listed.returncode:
+        print(f"No tag v{state['version']} here: the plugin list has everything in this code")
+        return None
+    return set(listed.stdout.split())
+
+
+def folders():
+    released = in_release(seo.release())
+    return [folder for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower())
+            if any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx'))
+            and (released is None or folder.name in released)]
+
+
+def missing():
+    """Vencord's plugins that Cinder doesn't have, with the reason in PROGRESS.md: not possible, or waiting."""
+    return [(name, NOTES.get(name, clean(description).rstrip('.') + '.'))
+            for name, mark, description, _ in table('Plugins') if mark in ('❌', '⌛')]
+
+
 def always_on():
     """The plugins that nobody can turn off."""
     return {plugin_key(file.parent) for file in SOURCE.glob('*/index.*')
@@ -64,9 +94,7 @@ def always_on():
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
-    for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
-        if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
-            continue
+    for folder in folders():
         row = rows.get(plugin_key(folder))
         if row:
             name, mark, description, note = row
@@ -86,7 +114,7 @@ def systems():
     details = [
         ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
         ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
-        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+        ('Linux (x86-64)', 'Settings, themes and plugin items in right-click menus work. Slash commands and message decorations are still missing.')
     ]
     labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
     return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'
@@ -157,7 +185,7 @@ def plugin_authors(records):
     authors = {}
     credited = {}
     seen = set()
-    for path in sorted(SOURCE.glob('*/index.*')):
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
         plugin = names[plugin_key(path.parent)]
@@ -167,7 +195,8 @@ def plugin_authors(records):
         if not match:
             raise ValueError(f'No author list in {path.name} for {plugin}')
         items = match[1].strip().rstrip(',')
-        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        # An author's Discord id is optional and stays out of everything made here: only the name goes on.
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)"(?:,\s*id:\s*(?:\d+n|"\d*"))?\s*,?\s*\}'
         credits = re.findall(pattern, items)
         if not credits or re.sub(pattern, '', items).replace(',', '').strip():
             raise ValueError(f'Check plugin authors for {plugin}')
@@ -181,6 +210,21 @@ def plugin_authors(records):
     if seen != set(names.values()):
         raise ValueError('Some plugins are missing credits')
     return authors, credited
+
+
+def discord_ids():
+    # The ids that authors gave with their names. check_export.py makes sure that no page has them.
+    files = [*SOURCE.glob('*/index.*'), SOURCE.parent / 'js/@utils/constants.js']
+    ids = set()
+    for path in files:
+        for authors in re.findall(r'^\s*authors:\s*\[(.*?)\]|^const known = \{(.*?)^\};', path.read_text(encoding='utf-8'), re.M | re.S):
+            ids.update(re.findall(r'\bid:\s*"?(\d{17,20})[n"]', ''.join(authors)))
+    return ids
+
+
+def plugin_folders(records):
+    names = {name.lower(): name for name, _, _ in records}
+    return {names[plugin_key(folder)]: folder.name for folder in folders()}
 
 
 RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
@@ -200,13 +244,49 @@ def for_agents(output):
         return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
     text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
     (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
+    mcp = json.loads((HERE / 'mcp/tools.json').read_text(encoding='utf-8'))
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
-             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)',
+             '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)',
+             '- [Changelog: what is new in each version, and what is planned](https://cinder.inimi.dev/changelog)', '',
+             '## MCP server', '', f"{mcp['address']} lets AI tools read these docs. It is read-only and doesn't need a login.",
+             f"Before you write a plugin, call `{mcp['tools'][0]['name']}`.", '',
+             *(f"- `{tool['name']}`: {tool['short']}" for tool in mcp['tools']), '',
+             '## Write a plugin', '', 'In this order:', '',
+             f'1. [The plugin guide]({RAW}docs/writing-plugins.md)',
+             '2. [Everything a plugin can use](https://cinder.inimi.dev/docs): every field, event, menu and import',
+             f'3. [A small complete plugin]({RAW}website/examples/plugins/wave/index.ts) and [its test]({RAW}website/examples/test/wave_test.mjs)',
+             f'4. [The rules for privacy and security notes]({RAW}docs/writing-plugins.md#privacy-and-security-notes)',
+             '5. [How to test it](https://cinder.inimi.dev/docs-testing)', '',
+             '## Make a theme', '', f'- [Themes]({RAW}docs/themes.md): a theme is one file with colours, without code', '',
+             '## Documentation', '']
     for file in linked:
         title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
         lines.append(f'- [{title[1] if title else file}]({RAW}{file})')
     (output / 'llms.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+
+
+def plugin_notes(records):
+    # What each plugin says about privacy and security (docs/writing-plugins.md), in its own words. Only the texts: the
+    # hosts in `contacts` are for the tests. Fail on anything unfamiliar instead of leaving a note out.
+    names = {name.lower(): name for name, _, _ in records}
+    pattern = r'\{\s*text:\s*("(?:[^"\\\n]|\\.)*")\s*(?:,\s*contacts:\s*\[[^\]]*\]\s*)?,?\s*\}'
+    said = {}
+    for path in (file for folder in folders() for file in sorted(folder.glob('index.*'))):
+        if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
+            continue
+        plugin = names[plugin_key(path.parent)]
+        source = path.read_text(encoding='utf-8')
+        said[plugin] = {}
+        for field in ('privacy', 'security'):
+            lists = re.findall(rf'^ {{4}}{field}: \[(.*?)\],?$', source, re.M | re.S)
+            if len(lists) != 1 or re.sub(pattern, '', lists[0]).replace(',', '').strip():
+                raise ValueError(f'Check the {field} notes of {plugin}')
+            said[plugin][field] = [json.loads(text) for text in re.findall(pattern, lists[0])]
+    if set(said) != set(names.values()):
+        raise ValueError('Some plugins are missing their notes')
+    return said
 
 
 def build():
@@ -236,9 +316,12 @@ def build():
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
     for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
+                     ('notes', plugin_notes(plugins)), ('missing', missing()), ('folders', plugin_folders(plugins)),
+                     ('changelog', changelog.changelog(REPO, seo.release())),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
+    subprocess.run(['node', HERE / 'mcp/build.mjs', dest, OUTPUT], check=True)   # the same for AI tools: static/mcp.txt and llms-full.txt
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
 

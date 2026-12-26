@@ -1,0 +1,50 @@
+{
+  "address": "https://cinder.inimi.dev/mcp",
+  "tools": [
+    {
+      "name": "start_here",
+      "title": "Start here",
+      "short": "walks you from an empty folder to a tested plugin, with a complete example. Read it before you write a plugin.",
+      "description": "Walks you from an empty folder to a tested Cinder plugin: the steps, a complete example with its test, and the rules. Read this before you write a plugin or a theme for Cinder.",
+      "input": {}
+    },
+    {
+      "name": "search_docs",
+      "title": "Search the docs",
+      "short": "searches all of Cinder's docs for your words.",
+      "description": "Searches Cinder's docs and returns the best matches, each with the page and section names to use in read_doc. Search for a few words, not a whole sentence. The changelog and the plans for the next version are included.",
+      "input": { "query": { "description": "One to eight words, for example: message menu item", "required": true } }
+    },
+    {
+      "name": "read_doc",
+      "title": "Read a doc",
+      "short": "returns a page of the docs, or one section of it.",
+      "description": "Returns a page of Cinder's docs as Markdown. For a long page you get the beginning and a list of its sections, so you can ask for one of them. For an unknown name you get a list of all pages. The page \"changelog\" has what is new in each version and what is planned.",
+      "input": {
+        "name": { "description": "The name of the page, for example: docs-fields, writing-plugins, themes or changelog", "required": true },
+        "section": { "description": "The title of one section of that page", "required": false }
+      }
+    },
+    {
+      "name": "get_api",
+      "title": "Look up the plugin API",
+      "short": "describes one export, field or module that a plugin can use. If it isn't listed, Cinder doesn't have it.",
+      "description": "Describes one thing that a Cinder plugin can use: an export such as sendBotMessage, a field of definePlugin such as flux, or a whole module such as @api/Commands. Use it instead of guessing from Vencord: if it isn't listed, Cinder doesn't have it.",
+      "input": { "name": { "description": "The name, for example: sendBotMessage, flux or @api/Commands", "required": true } }
+    },
+    {
+      "name": "list_plugins",
+      "title": "List the plugins",
+      "short": "lists the plugins that come with Cinder and how well each one works on every system.",
+      "description": "Lists the plugins that come with Cinder and their state on Windows, macOS and Linux. With a query, it lists only the plugins whose name or description contains all of its words.",
+      "input": { "query": { "description": "Words to look for, for example: message", "required": false } }
+    },
+    {
+      "name": "get_plugin",
+      "title": "Look up a plugin",
+      "short": "tells you what a plugin does, what it says about privacy and security, and where to find its source.",
+      "description": "Tells you what one of Cinder's plugins does, how well it works on each system, what it says about privacy and security, and where to find its source. For a Vencord plugin that Cinder doesn't have, it tells you why.",
+      "input": { "name": { "description": "The name of the plugin, for example: MessageLogger", "required": true } }
+    }
+  ]
+}

@@ -28,6 +28,12 @@ The addresses come from `patcher/phxpatch.py`:
   `modal_close`, `context_menu_open` through Phoenix's workspace hook table;
   `modal_opts_vtable_lea`; `chat_pane_type_id`; `theme_tokens_json`).
 - **A check only** `client_mods_false`: not used by the runtime. update.py prints a WARNING if it isn't found.
+- **Discord's own elements for people** (`patcher/look_elements.py`: `look_*`, Windows): the avatar and the display name that
+  `runtime/ui/user_look.cpp` puts into Cinder's trees. The runtime writes fields into them, so an address alone isn't enough: the
+  whole constructor, the setters and what the render reads have to be those of one known layout. The map gets the size of the struct
+  (`look_avatar_size`, `look_name_size`), and `runtime/ui/user_look_layout.h` has the offsets for each size. After an update that changed
+  one of them the finder refuses it, people stand still in Cinder's windows, and nothing else is lost. For a new layout, add its
+  constructor and offsets to both files (`patcher/tests/test_look_elements.py` compares them).
 
 ## Adding a symbol
 
@@ -516,3 +522,11 @@ fn 0x18c61fa0 (0x2824 bytes)
    learning), then let that subsystem start on the new build.
 6. Check the runtime log after a start: `... off: its struct offsets are checked on ...`,
    `field ...: not found`, `bytes ... do not match this build` name what is still off.
+7. Linux: make the build the pin, so that new installs download it. A build stops connecting 14 days
+   after it was made, so this cannot wait for the next Cinder feature.
+   - `install/compat.json`, "linux-x86_64": an entry with the package's `url`, `size` and `sha256`,
+     a status and a note for users, then `pin`. `python3 patcher/linux_discord.py <discord-phoenix>`
+     prints when the binary was made (`built`) and its `release`. Keep the older builds while
+     Discord still lets them in: for people who have one, it then still counts as tested.
+   - `scanner/tests/golden/`: the build's map and its row in the README.
+   - The docs that name the build. `python3 install/tests/test_linux_pin.py` says what is left.

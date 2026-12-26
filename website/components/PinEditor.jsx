@@ -1,6 +1,6 @@
 import StatusPin from './StatusPin';
 import release from './release.json';
-import { automaticPin, pinFor, pinIsOld, releaseNow } from './pin.mjs';
+import { automaticPin, pinFor, pinIsOld, releaseNow } from '../admin/pin.mjs';
 import { defaults, pinLimits, pinProblem, pinTones } from '../admin/settings.mjs';
 
 // True while the text can't be published.

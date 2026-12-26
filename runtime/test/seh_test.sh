@@ -1,6 +1,6 @@
 #!/bin/sh
 # core/seh.h's fault guard on Linux (test/seh_test.cpp): real faults inside SEH_TRY, caught. Built
-# at -O2 with -Werror=clobbered, as the guards in the runtime must build. Run from runtime/:
+# at -O2 with -Werror=clobbered, as build.sh does the runtime. Run from runtime/:
 #   sh test/seh_test.sh
 set -e
 cd "$(dirname "$0")/.."

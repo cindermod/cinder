@@ -48,6 +48,23 @@ int main() {
     check("answer: category off", settings_visible_answer(true, false, true, false), false);
     check("answer: another page", settings_visible_answer(false, true, true, false), false);
     check("answer: another page, yes", settings_visible_answer(false, true, false, true), true);
+
+    // The entries under a page in the sidebar: none under Cinder's, Discord's own under the others.
+    check("sub-entries: none under Cinder's page", settings_subnav_page(true, 24) == 0, true);
+    check("sub-entries: Discord's under its own", settings_subnav_page(false, 24) == 24 && settings_subnav_page(false, 2) == 2, true);
+    // The dispatcher's jump table: pages with page 1's case are drawn somewhere else.
+    const uint8_t staff[] = {22, 23, 24}, shared[] = {1, 2, 3, 27, 29};
+    int32_t stable[31], canary[31];
+    for (int p = 0; p < 31; p++) stable[p] = canary[p] = 0x100 + p;
+    for (int p : shared) stable[p] = canary[p] = 0x40;
+    for (int p : staff) canary[p] = 0x40;
+    check("borrowed pages: own cases (2.0.102170)", settings_pages_drawn(stable, staff, 3), true);
+    check("borrowed pages: the empty case (Canary 2.0.102220)", settings_pages_drawn(canary, staff, 3), false);
+    for (int p : staff) {
+        stable[p] = 0x40;
+        check("borrowed pages: one in the empty case", settings_pages_drawn(stable, staff, 3), false);
+        stable[p] = 0x100 + p;
+    }
     printf("%d failed\n", fails);
     return fails != 0;
 }

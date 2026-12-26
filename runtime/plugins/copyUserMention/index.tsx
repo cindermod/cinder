@@ -34,6 +34,8 @@ export default definePlugin({
         { name: "Cortex", id: 913205935319691335n },
         { name: "castdrian", id: 224617799434108928n }
     ],
+    privacy: [],
+    security: [],
     requires: ["clipboard"],
     description: "Adds a button to copy user's mention on the user context menu, works best with ValidUser.",
     tags: ["Chat", "Utility"],

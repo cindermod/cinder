@@ -53,7 +53,7 @@ python tools/mappipeline.py sign --all <root>/maps
 They belong to the [must-haves](patch-maps.md#must-haves).
 
 - **An exception** is an entry in `tools/map_exceptions.json`, for one map and one feature, with the reason: `{"<channel>-<platform>-<arch>-<build>.json": {"toasts": "why this map may go without them"}}`. Every report shows it. An entry that isn't right allows nothing, and stops no other map.
-- **A value that only a newer runtime takes** is in `SINCE` with the first Cinder that takes it. A map with that value needs that version or a later one as its `cinder_min`, so no older Cinder uses it. While the version is `None`, no map with the value is signed. After the change is on main, `python tools/version.py` at that commit has to say the number that is there.
+- **A value that only a newer runtime takes** is in `SINCE` with the first Cinder that takes it. A map with that value needs that version or a later one as its `cinder_min`, so no older Cinder uses it. While the version is `None`, no map with the value is signed. `SINCE_SYMBOL` is the same for a function in a form that only a newer runtime hooks: it has a name of its own, so an older Cinder finds nothing there. After the change is on main, `python tools/version.py` at that commit has to say the number that is there.
 
 ### The live launch gate (`verified`)
 
@@ -102,7 +102,7 @@ The check before a release (`tools/mapbehind.py`) says when a published Mac map 
 
 A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
 
-1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
+1. Make the maps again from the release's commit, for the builds below: `python tools/allmaps.py --root <a new folder>`, which puts them into `maps/` there, or `mappipeline.py build` or `fetch`. Linux maps need a `cinder-scan` built from the same commit: `python tools/allmaps.py doctor` says whether it is there, and `doctor --install` builds it. `finders.txt` beside the maps says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same. A map with an AI's fix in it ([ai-maps.md](ai-maps.md)) doesn't count either: the fix has to be in the release's finders first.
 2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <the folder with the maps>` compares them with the published ones. This is a dry run that reads the maps from that server. It says what would stop a draft, and ends with exit code 0 also then. `--maps` can name another address or a folder to try something out. `--draft` doesn't take it: a draft always looks at the maps users get.
 3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
 
@@ -140,7 +140,8 @@ https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT re
 the draft and the `/dl` upload are published by hand.
 
 1. **Build** every payload from the same commit on main (the version comes from the commit
-   titles, so builds of different commits carry different versions). On each machine,
+   titles, so builds of different commits carry different versions). First run `python tools/version.py` there: the
+   number has to be higher than every test build that was handed out ([why, and how to set it](#setting-the-version)). On each machine,
    `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
      `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
@@ -152,10 +153,15 @@ the draft and the `/dl` upload are published by hand.
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
    - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
+     floor and without debug data; `--collect` refuses any other `libcinder.so`, and one that needs a library
+     which Discord doesn't need itself) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. GitHub's `before-release` workflow does the same when it is started by hand
-     on main (Actions, before-release, Run workflow) and keeps the file for one day:
+     Build both from the commit you are on: `--collect` compares what they say they were built from.
+     Gives `cinder-linux-x86_64.tar.gz` and `libcinder.so.debug`, which is needed to read the addresses in
+     crash reports of this release ([how](building.md#the-release-build-and-reading-an-address-in-a-crash-report)). Nobody
+     installs it, but copy it along: `release.py` puts it on the GitHub release, and a draft stops without it.
+     GitHub's `before-release` workflow does the same when it is started by hand
+     on main (Actions, before-release, Run workflow) and keeps the files for one day:
      `gh run download <run id> -n unsigned-linux` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
@@ -180,7 +186,7 @@ the draft and the `/dl` upload are published by hand.
 
    It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
    and a MISSING line for each one not given; the `/dl` tree; warnings; the release notes. It writes
-   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, and their `SHA256SUMS`),
+   `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, with `libcinder.so.debug` and `SHA256SUMS`),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
    `v*` tag, grouped into New, Plugins and Fixed; the first release lists everything; or your own text, see below) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
@@ -193,19 +199,27 @@ the draft and the `/dl` upload are published by hand.
    `--notes FILE` replaces both with one text of your own: the notice and the release page then say exactly the same. It has
    to be plain text in UTF-8, at most 4000 characters, without Markdown (only headings such as `# New` work), control
    characters, `TODO` or `(draft)`. Otherwise release.py stops and says why; it never cuts anything off. The text is
-   signed with the manifest, so it can't be changed afterwards. Keep the file outside the checkout.
+   signed with the manifest, so it can't be changed afterwards. Commit it before as `docs/releases/<version>.txt` and use
+   that file. The website's changelog shows it as soon as `website/components/release.json` has the version, or
+   `docs/releases/<version>.md` when that is there: the same words with bold, code and links (website/README.md).
+   [release-notes-linux.txt](release-notes-linux.txt) is the Linux part for the first Linux release in that form: check it
+   against the release and copy it into your file.
 
    Before the first release, `python install/dl_page.py --none ../rel/none` makes a page that says there is no
    download yet.
 4. **Check** before the draft:
    - no MISSING line and no Warnings. Every asset that records its build must say
      `<version>+<this commit>`, not `-dirty`: `VERSION` in the Windows zip (written by `--collect`) and
-     in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
-     installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
+     in the Linux bundle, the text inside the bundle's `libcinder.so`, `version.txt` (RCDATA 2) in
+     `CinderInstaller-windows-x86_64.exe`, and the installer app's `CFBundleShortVersionString` on macOS. The bundle's
+     `cinder-scan` must be built from this commit's `scanner/`. A build from another commit or with
      uncommitted changes has to be built again;
    - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](#before-a-release)). Stop when one is behind: it has to be signed and published
      before the release;
+   - the bundle's own `cinder-scan` finds everything in a real Discord. On Linux, with the `bin/discord-phoenix` of each build in
+     `scanner/tests/golden/` that you have (the tests on GitHub can't do this, because Discord's files never go there):
+     `sh scanner/tests/golden.sh <the unpacked bundle>/cinder-scan <discord-phoenix>...` says `same` for each;
    - the notes read well. The signing fixes those in the update notice. The ones on the draft can still be edited;
    - the `/dl` tree installs: `CINDER_BASE_URL=$(cd ../rel/dl && pwd) sh ../rel/dl/install.sh --dry-run`
      (and `..\rel\dl\install.ps1 -DryRun` with `$env:CINDER_BASE_URL`), and on a test machine a real install from
@@ -257,12 +271,23 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
+     (the page and the scripts at the root, files under `<version>/`). Never add `--delete`: the website offers the
+     installer of the version before, with its checksum, until it is updated too. HTTPS only. The folder has to be signed
+     first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
-   - Then the website's download button: put the new version into `version` and `installer` in
-     `website/components/release.json` and publish the site ([website/README.md](../website/README.md#a-new-cinder-release)).
+   - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
+     run `python website/release_day.py ../rel/dl/manifest.json`. It writes the version and the installer's address, size and
+     checksum into `website/components/release.json`. Set `systems` there too (only systems this release has files for), and
+     read the install page. With the first Linux release, also take out that there is none yet:
+     - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
+       come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
+     - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
+     - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
+     - The website's install page (`website/app/install/page.tsx`): what it says about Linux.
+
+     Then publish the site
+     ([website/README.md](../website/README.md#a-new-cinder-release)).
 
 `make_manifest.py --flat` puts every file at the top of `out/`, each `url` its bare name. Cinder's releases don't
 use it: that list would be another one than `/dl`'s, with a signature of its own. `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
@@ -308,15 +333,17 @@ well; the other, the settings window's, needs somebody to look at it.
 GitHub has a workflow for it, beside those in [building.md](building.md#tests):
 
 - **before-release**, by hand: builds the unsigned files for Windows and Linux, installs, updates and uninstalls on a fresh
-  Windows with stand-ins for Discord, and scans the files with Windows Defender.
+  Windows and on the Linux distributions of `install/tests/distros`, with stand-ins for Discord, and scans the files with Windows Defender.
 
 Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the container images, their packages and the Rust version of the
-Linux build.
+hash: the packages in `installer/requirements-build.txt`, and the packages that the Linux build installs in its containers. The
+images themselves, and with them Rust, are pinned in `runtime/tools/build_linux_release.sh` and `scanner/build_release.sh`, which
+say how to get a newer one.
 
 ## Milestones and the version
 
-A pull request can be merged when `checks` is green.
+A pull request can be merged when `checks` is green. After a change of only its description, a small run repeats the answer
+of the full run, once: when failed jobs of the full run are run again, run the small run again too, after they have passed.
 
 ### Milestones
 
@@ -331,11 +358,16 @@ X-Milestone: Themes work on Linux.
 
 - **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
 - **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
-- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **It shows up** once it is on `main` and the website is published again. The page always has the newest
+  seven and the very first one. Older ones fold out.
 - **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Setting the version
 
 [CONTRIBUTING.md](../CONTRIBUTING.md#versions) says how the version comes from the titles.
 
-- **Setting the version outright:** add a `Release-As: 1.0.0` footer.
+- **Setting the version outright:** add a `Release-As: 1.0.0` footer. It goes at the end of the message of the merge into `main`, with
+  the number you want. No commit that the merge brings in may have another one.
+- **Never lower than a test build:** a Cinder never updates itself to the same or a lower number. Test builds from `develop` can have a
+  higher one than `main`, because every merge into `develop` counts there, but on `main` all of `develop` is one step. So before a release,
+  compare `python tools/version.py` with the highest number that anybody got, and set a higher one when needed.

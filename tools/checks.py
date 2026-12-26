@@ -11,7 +11,7 @@ A test counts as affected when the changed file is one it reaches: it imports it
 imports does. When that can't be told, more is picked:
 - a file that all tests stand on (ALL) picks everything, and so does any deleted or renamed one, also a text;
 - a changed file that no test reaches picks every test of its part (PARTS), and everything when it has no part;
-- a test that goes through a folder of the repository by itself always runs.
+- a test that goes through folders by itself runs with any change to a part of the repository that it lies in or names.
 
 A test that can't run here is "not run" with the reason, never "passed". Two things are red as well: a Python file in which
 every test was skipped (SYSTEM says which files are only for one system), and a picked test that no job of
@@ -24,6 +24,7 @@ import functools
 import io
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -45,30 +46,53 @@ WEBSITE = re.compile(r"(website|runtime/plugins|runtime/js|runtime/tools)/|(runt
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
+START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
 # What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
 INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
-ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_install linux_steps url_handler linux_scan mapapply".split()} | \
+ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_found linux_install linux_replace linux_steps linux_discord linux_official linux_data_folder linux_launcher_starts url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "uninstall_last uninstall_app updater updater_stage updater_steps way_back".split()} | \
-    {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release".split()} | {"runtime/test/private_check_cli_test.mjs"}
+    {"tools/test_" + n + ".py" for n in "unpack_limits mapsign allmaps release own_cinder".split()} | {"runtime/test/private_check_cli_test.mjs"}
 DISCORDS = "it needs Discord's own files, which never go to GitHub"
 # These run in no job of checks.yml. A new entry needs a reason that says where the test runs instead.
 ELSEWHERE = {"patcher/tests/test_build_scans.py": DISCORDS, "patcher/tests/test_entry_loader_record.py": DISCORDS,
+             "scanner/tests/check_golden.rs": DISCORDS + ": a step before a release (docs/maintaining.md)",
+             "scanner/tests/rust_only.rs": DISCORDS + ": golden.sh compares the same symbols, in the same step",
              "install/tests/run_sh.sh": "it needs the folder from install/tests/make_fixtures.py: a step of its own in the checks",
              "runtime/test/build_settings_ui_test.cmd": "it opens a window and waits for a person",
              **{"installer/mac/tests/uninstall_" + n + ".sh": "it needs a Mac, by hand" for n in ("keeps", "names")}}
 NIGHTLY = {"runtime/test/fetch_mac_test.sh": "only the nightly run has a Mac"}
-# Python files that are only for one system as a whole. Any other one in which every test is skipped is red.
-SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
-          **{"install/tests/test_" + n + ".py": "unix" for n in "no_terminal ready_message real_wget update_channel".split()},
-          "patcher/tests/test_linux_launcher_recovery.py": "unix"}
-# The jobs of checks.yml that run tests: (system, kinds, only the Python tests that differ on Windows). test_checks.py compares.
-JOBS = {"linux": ("linux", "js,py,sh,cargo", False), "windows-python": ("windows", "py", True), "windows-native": ("windows", "native,ps1", False),
-        "website": ("linux", "website", False)}
-WINDOWS_WORDS = re.compile(r"win32|os\.name|winreg|powershell|only_vm")
+# Tests that are only for one system as a whole (unix: Linux and the Mac). Any other Python file in which every test is skipped is red.
+SYSTEM = {**{"launcher/tests/test_" + n + ".py": "windows" for n in "app_swap icon_after_update inherited installer_swap second_start uninstall_app uninstall_last uninstall_matching watcher_life".split()},
+          **{"install/tests/test_" + n + ".py": "unix" for n in "distros found_discord no_terminal ready_message real_wget update_channel".split()},
+          "tools/test_own_cinder.py": "unix",
+          **{"patcher/tests/test_" + n + ".py": "linux" for n in ("linux_data_folder linux_desktop linux_discord linux_found linux_install linux_launcher_recovery linux_launcher_starts linux_needs linux_official linux_replace "
+                                                                  "linux_start_lock linux_steps sanitize_preload url_handler").split()},
+          "patcher/tests/test_linux_stale_map.py": "unix",
+          "runtime/test/sehlint_test.mjs": "linux"}   # clang reads the sources there as for Linux, with Linux's headers
+RUNS_ON = {"windows": (("windows",), "for Windows"), "unix": (("linux", "mac"), "for Linux and the Mac"), "linux": (("linux",), "for Linux")}
+# The jobs of checks.yml that run tests: (system, kinds, which of the Python tests that differ on Windows, --windows-py: "" is
+# every Python test). test_checks.py compares.
+JOBS = {"linux": ("linux", "js,sh", ""), "linux-python": ("linux", "py", ""), "scanner": ("linux", "cargo", ""),
+        "windows-launcher": ("windows", "py", "launcher"), "windows-longest": ("windows", "py", "longest"),
+        "windows-python": ("windows", "py", "rest"), "windows-native": ("windows", "native,ps1", ""),
+        "website": ("linux", "website", "")}
+# Minutes for a file that needs more than the others on Windows on ARM. What it waits for itself stays as short as elsewhere.
+LONGER_ON_ARM = {"launcher/tests/test_uninstall_last.py": 40}
+# What the checks run of the Python tests on Windows: those that name something of Windows, all of the launcher's (its updater and the way
+# it puts files in place are above all for Windows), and these, whose code reads and writes files or starts servers there. The rest
+# looks for bytes in memory, or is about Linux and the Mac: it counts as the same on every system, and the log names it.
+WINDOWS_WORDS = re.compile(r"win32|sys\.platform|os\.name|winreg|powershell|only_vm")
+WINDOWS_TOO = {"install/tests/test_make_manifest.py", "runtime/tools/test_cl_build.py", "runtime/tools/test_qjs_stamp.py"} | {"patcher/tests/test_" + n + ".py" for n in (
+    "app_access_arm64 app_exe arm_discord check hosted_maps pe_arm64 progress_text runtime_dll stale_maps support_report update_failure winarm64_patch").split()}
+# The Python tests there take about 25 minutes, so three jobs share them. The two longest files have one, and one of the launcher's
+# runs with the others: the three then need about the same time.
+LONGEST = {"launcher/tests/test_second_start.py", "launcher/tests/test_uninstall_last.py"}
+WITH_THE_REST = {"launcher/tests/test_app_swap.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
+WALKS_ALL = re.compile(r"(walk|glob|listdir|scandir|readdir(Sync)?)\((REPO|ROOT)\s*[,)]|(REPO|ROOT)\.(r?glob|iterdir)\(|ls-files")   # the whole repository
 FAMILIES = {"py": (".py",), "js": (".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"), "c": (".cpp", ".h", ".mm", ".c", ".inc"), "rs": (".rs",)}
 CODE = (".py", ".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".cpp", ".h", ".mm", ".c", ".inc", ".rs")
 
@@ -138,7 +162,32 @@ def tests():
 
 def base_ok(path):
     # test_https_only.ps1 is started by test_https_only.py; test_uninstall_names.ps1 by settings_test.cmd, with its folders
-    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1", "scanner/tests/check_golden.rs")
+    return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1")
+
+
+def meant(found, lines):
+    """Of several files with one name, those whose folder these lines name: with installer/ on its path, a test that imports
+    build doesn't mean the website's. All of them when a line names none."""
+    out = set()
+    for line in lines if len(found) > 1 else ():
+        named = [f for f in found if re.search(r"""["'/\\]""" + re.escape(os.path.basename(os.path.dirname(f))) + r"""["'/\\]""", line)]
+        if not named:
+            return found
+        out.update(named)
+    return out or found
+
+
+@functools.lru_cache(None)
+def imports(path):
+    """The files that a Python file imports."""
+    out, body, here = set(), text(path), os.path.dirname(path)
+    looks_in = " ".join(line for line in body.splitlines() if "sys.path" in line)
+    for a, b in IMPORT.findall(body):
+        for n in [a] if a else re.split(r"\s*,\s*", b):
+            found = names()[1].get(n.split(" as ")[0].strip().split(".")[-1] + ".py", ())
+            near = [f for f in found if os.path.dirname(f) == here]
+            out.update(near or meant(found, [looks_in]))
+    return frozenset(out)
 
 
 @functools.lru_cache(None)
@@ -147,12 +196,12 @@ def reaches(path, mentions):
     known, by_name, by_folder = names()
     out, body, here = set(), text(path), os.path.dirname(path)
     if path.endswith(".py"):
-        for a, b in IMPORT.findall(body):
-            for n in [a] if a else re.split(r"\s*,\s*", b):
-                last = n.split(" as ")[0].strip().split(".")[-1]
-                found = by_name.get(last + ".py", ())
-                near = [f for f in found if os.path.dirname(f) == here]
-                out.update(near or found)
+        out.update(imports(path))
+    lang = family(path)
+    if lang == "js":        # "./sync" means sync.ts beside it
+        for word in re.findall(r"""["'](\.{1,2}/[^"'\s]+)["']""", body):
+            full = os.path.normpath(os.path.join(here, word)).replace(os.sep, "/")
+            out.update(f for f in (full + end for end in ("", *FAMILIES["js"], "/index.ts", "/index.tsx", "/index.js")) if f in known)
     for word in set(MENTION.findall(body)):
         word = re.sub(r"[/\\]+", "/", word).strip("./") if not word.startswith("..") else re.sub(r"[/\\]+", "/", word)
         base = word.rsplit("/", 1)[-1]
@@ -170,8 +219,16 @@ def reaches(path, mentions):
                 break
         if not hits and len(by_name.get(base, ())) <= 3 and (mentions or not code or re.search(r"(include|import|from|require)\b[^\n]*" + re.escape(base), body)):
             hits = by_name.get(base, [])
-        # in code, a comment often names another source file: only an import or include counts there
-        if hits and code and not mentions and not re.search(r"(#\s*include|#import|import|from|require|mod)\b[^\n]*" + re.escape(base.split(".")[0]), body):
+            if not is_path:
+                hits = meant(hits, [line for line in body.splitlines() if base in line])
+        # In code, a comment or a message often names a page or another source file, also behind a word like "import" or "from".
+        # A page or a stylesheet counts there only as a string of its own (a path that is opened or imported). So does a source
+        # file in Python and JS, or as ../name in a command; Python's imports, which have no quotes, were found above.
+        if hits and not mentions and (code and lang in ("js", "py") or base.endswith((".md", ".css"))) and not word.startswith("..") and not \
+                re.search(r"""["'`][^"'`\s]*""" + re.escape(base) + r"""["'`]""", body):
+            continue
+        # in C++ and Rust: a line with an include or the like that has its name (or its header's)
+        if hits and code and not mentions and lang not in ("js", "py") and not re.search(r"(#\s*include|#import|import|from|require|mod)\b[^\n]*" + re.escape(base.split(".")[0]), body):
             continue
         out.update(hits)
     for f in list(out):                       # a header stands for the source beside it, and a plugin for all of its folder
@@ -193,20 +250,29 @@ def family(path):
 @functools.lru_cache(None)
 def closure(test):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
-    language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers."""
+    language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
+    A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
+    can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
+    A Python test can take its helpers from another one that it imports, and stands on what that one uses too. A tool that only
+    has the name of a test in a list doesn't run it."""
     # test_checks.py names files only as examples; a test of the scanner's crate runs all of it
     seen, followed, todo = {test}, {test}, [(f, None) for f in reaches(test, test != "tools/test_checks.py")]
     if test in UNREAD:
         return frozenset(files())
+    near = {test, *reaches(test, test != "tools/test_checks.py")}
     if kind_of(test) == "cargo":
         seen.update(f for f in files() if f.startswith("scanner/"))
     while todo:
         f, by = todo.pop()
         seen.add(f)
         mine = family(f)
-        if f not in followed and mine and by in (None, mine) and not kind_of(f):
+        if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            todo += [(g, mine) for g in reaches(f, False)]
+            for g in reaches(f, False):
+                if f != test and kind_of(g) == "py" and g not in imports(f):
+                    seen.add(g)
+                elif f in near or not g.endswith(".md"):
+                    todo += [(g, mine)]
     return frozenset(seen)
 
 
@@ -221,6 +287,14 @@ def changed(base):
     for state, name in zip(fields[::2], fields[1::2]):
         (gone if state == "D" else now).add(name)
     return sorted(now), sorted(gone)
+
+
+def comes_past(test, path):
+    """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
+    made. One that looks into the repository's own lies in that part, or has its name in a path."""
+    top, said = path.split("/")[0], text(test)
+    known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
+    return not known or test.startswith(top + "/") or bool(re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) or WALKS_ALL.search(said))
 
 
 def pick(now, gone):
@@ -249,14 +323,19 @@ def pick(now, gone):
         for t, k in every.items():
             if k == "website":
                 out.setdefault(t, made_of)
+    built = next((f for f in now if goes_into_build(f, "linux")), None)
+    if built and START in every:
+        out.setdefault(START, built)
     # what puts the plugins together counts for every JS test, whether or not a test names it
     if any(f.startswith("runtime/tools/") and not PROSE.search(f) and not kind_of(f) for f in now):
         for t, k in every.items():
             if k == "js":
                 out.setdefault(t, "runtime/tools")
-    if any(not PROSE.search(f) for f in now):
+    code = [f for f in now if not PROSE.search(f)]
+    if code:
         for t, k in every.items():
-            if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)):
+            if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)) and \
+                    any(comes_past(t, f) for f in code):
                 out.setdefault(t, "goes through the sources by itself")
     return out, notes
 
@@ -283,8 +362,8 @@ def why_not(test, kind, on=None):
     windows, mac = on == "windows", on == "mac"
     if test in ELSEWHERE:
         return ELSEWHERE[test]
-    if test in SYSTEM and (SYSTEM[test] == "windows") != windows:
-        return "for Windows" if SYSTEM[test] == "windows" else "for Linux and the Mac"
+    if test in SYSTEM and on not in RUNS_ON[SYSTEM[test]][0]:
+        return RUNS_ON[SYSTEM[test]][1]
     if kind == "native" and not there and (test.startswith("installer/") or os.path.basename(test)[:-4] in vm_only() or test.endswith("messageLogger/test/build.cmd")):
         return THERE
     if not there and (test in ONLY_THERE or test.startswith("install/tests/")):
@@ -300,10 +379,30 @@ def why_not(test, kind, on=None):
     return None
 
 
+def differs_on_windows(test):
+    """Whether a Python test can say something else there than on Linux."""
+    return test.startswith("launcher/tests/") or test in WINDOWS_TOO or SYSTEM.get(test) == "windows" or bool(WINDOWS_WORDS.search(text(test))) or test in UNREAD
+
+
+def part(test):
+    """Which of the three jobs for Python tests on Windows has this one."""
+    return "longest" if test in LONGEST else "launcher" if test.startswith("launcher/tests/") and test not in WITH_THE_REST else "rest"
+
+
 def wanted(test, only, windows_py):
+    """windows_py: "" for every Python test, "all" for those that differ on Windows, or one part() of those."""
     kind = tests()[test]
-    differs = kind != "py" or WINDOWS_WORDS.search(text(test)) or test in UNREAD or SYSTEM.get(test) == "windows"
-    return kind in only and (not windows_py or bool(differs))
+    return kind in only and (not windows_py or kind != "py" or differs_on_windows(test) and windows_py in ("all", part(test)))
+
+
+def the_same(picked):
+    """Lines for the log: the picked Python tests that a run with --windows-py doesn't take."""
+    by_folder = collections.defaultdict(list)
+    for t in sorted(t for t in picked if tests()[t] == "py" and not differs_on_windows(t)):
+        by_folder[os.path.dirname(t)].append(os.path.basename(t))
+    count = sum(map(len, by_folder.values()))
+    return [f"{count} picked Python test files are not for this run: they count as the same on every system (differs_on_windows)."] + \
+        [f"  the same everywhere, {folder}: {', '.join(names)}" for folder, names in by_folder.items()] if count else []
 
 
 def nobody_runs(picked):
@@ -312,11 +411,16 @@ def nobody_runs(picked):
             not any(wanted(t, only.split(","), windows_py) and not why_not(t, tests()[t], on) for on, only, windows_py in JOBS.values())]
 
 
+def goes_into_build(f, on):
+    """Whether a system's runtime is built from this file."""
+    other = NOT_FOR.get(on)
+    return bool(BUILT_FROM.match(f)) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f))
+
+
 def needs_build(picked, files):
-    """Whether this system's runtime has to be built: something it is built from has changed, or a test links what was built."""
-    other = NOT_FOR.get(system())
-    return any(BUILT_FROM.match(f) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f)) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]qjs\b", text(t)) for t in picked)
+    """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
+    return any(goes_into_build(f, system()) for f in files) or \
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]((?:qjs|obj)\b|libcinder\.so)", text(t)) for t in picked)
 
 
 def needs_dry_runs(picked, files):
@@ -330,7 +434,8 @@ def commands(kind, picked):
     if kind == "js":
         return [("js tests", ["node", "runtime/test/run_all.mjs", *(["-v"] if len(picked) == 1 else []), *(os.path.basename(t) for t in picked)], REPO)]
     if kind == "py":
-        return [(t, [py, "-B", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", t], REPO) for t in picked]
+        return [(t, [py, "-B", "-m", "pytest", "-q", "-rfEs", "--failures-at-once", "--durations=5", "--durations-min=5",
+                     "-p", "no:cacheprovider", t], REPO) for t in picked]
     if kind == "sh":
         return [(t, ["sh", t], REPO) for t in picked]
     if kind == "native":
@@ -360,6 +465,21 @@ def start(command, folder, seconds):
         return code, out.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def shortened(said):
+    """The end, where most programs say what is wrong, and the beginning, where pytest's first failure is."""
+    return said if len(said) <= 40000 else f"{said[:20000]}\n[... {len(said) - 40000} characters left out ...]\n{said[-20000:]}"
+
+
+def slowest(said):
+    """pytest's lines about the slowest tests of a file: at most 5, and only those that took 5 s or longer (commands)."""
+    return re.findall(r"^\d+\.\d+s (?:call|setup|teardown) .*", said, flags=re.M)[-5:]
+
+
+def limit(what, minutes):
+    """Minutes for this command."""
+    return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
+
+
 def run(picked, minutes, within=None):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
     left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
@@ -379,16 +499,21 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(minutes * 60, end - began))
-            last = (said.strip().splitlines() or [""])[-1][:120]
+            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
+            # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
+            result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
+            last = (result or said.strip().splitlines() or [""])[-1][:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
+            if kind == "py" and state == "ok":      # (else they are in what it said, below)
+                for line in slowest(said):
+                    print(f"{'':<8}{line}", flush=True)
             if skipped:
                 bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
             if skipped or code != 0:
                 bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{said[-20000:]}", flush=True)
+                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
     return bad, not_run
 
 
@@ -399,14 +524,17 @@ def main(argv=None):
     ap.add_argument("--files", nargs="+", help="as if these files had changed")
     ap.add_argument("--all", action="store_true", help="every test")
     ap.add_argument("--only", default=",".join(KINDS), help="only these kinds: " + ", ".join(KINDS))
-    ap.add_argument("--windows-py", action="store_true", help="of the Python tests, only those that differ on Windows")
+    ap.add_argument("--windows-py", choices=("all", "launcher", "longest", "rest"), default="",
+                    help="of the Python tests, only those that differ on Windows: all of them, the launcher's, the two longest files, or the rest")
     ap.add_argument("--json", help="write the choice to this file")
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
     a = ap.parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(line_buffering=True)     # a log that is watched shows each line at once
+        # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
+        # said must not stop the others, nor the list of what failed.
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:
@@ -428,6 +556,10 @@ def main(argv=None):
     count = collections.Counter(tests()[t] for t in picked)
     print(f"{len(now)} changed files. Picked {len(picked)} of {len(tests())} test files: "
           + (", ".join(f"{count[k]} {k}" for k in KINDS if count[k]) or "none") + f". Left out: {len(left)}.")
+    if a.windows_py and "py" in only:
+        other = [t for t in picked if wanted(t, ["py"], "all") and t not in mine]
+        for line in ([f"{len(other)} picked Python test files that differ on Windows are in the other parts, not in \"{a.windows_py}\"."] if other else []) + the_same(picked):
+            print(line)
     if a.list:
         for t in left:
             print("left out:", t)

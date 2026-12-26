@@ -1,7 +1,7 @@
 //! `cinder-scan check` on real Phoenix builds, the ones with a map in tests/golden. The binaries are
-//! not in the repo (each is ~450 MB): give them in $CINDER_GOLDEN_BINS (space-separated paths). Unset,
-//! each test says so and passes without checking anything.
-//!   CINDER_GOLDEN_BINS="/path/to/discord-phoenix ..." cargo test --release --test check_golden
+//! not in the repo (each is ~450 MB): give them in $CINDER_GOLDEN_BINS (space-separated paths). A plain
+//! `cargo test` lists the two tests that need them as ignored.
+//!   CINDER_GOLDEN_BINS="/path/to/discord-phoenix ..." cargo test --release --test check_golden -- --include-ignored
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::process::Command;
 fn bins() -> Vec<PathBuf> {
     match std::env::var("CINDER_GOLDEN_BINS") {
         Ok(v) if !v.trim().is_empty() => v.split_whitespace().map(PathBuf::from).collect(),
-        _ => { eprintln!("CINDER_GOLDEN_BINS is not set: no Phoenix binary to check (skipped)"); Vec::new() }
+        _ => panic!("CINDER_GOLDEN_BINS is not set: no Phoenix binary to check"),
     }
 }
 
@@ -31,6 +31,7 @@ fn check(args: &[&str]) -> (i32, String, String) {
 /// A clean build: exit 0, every required symbol found, nothing moved against its own golden map,
 /// and the map --out writes is the golden map byte for byte (the one `scan` writes).
 #[test]
+#[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
 fn a_clean_build_exits_0_and_matches_its_map() {
     for bin in bins() {
         let (b, map) = (bin.to_str().unwrap(), golden(&bin));
@@ -60,6 +61,7 @@ fn a_clean_build_exits_0_and_matches_its_map() {
 /// A copy with `"READY"` overwritten (as tests/mutate.py does): the gateway finders, required,
 /// miss. Exit 1, and the report names them.
 #[test]
+#[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
 fn a_build_missing_a_required_symbol_exits_1() {
     for bin in bins().into_iter().take(1) {
         let mut data = std::fs::read(&bin).unwrap();

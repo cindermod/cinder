@@ -12,11 +12,14 @@ export default function Security() {
       <Enhancements />
       <article className="inner rail handbook">
         <h1>
-          <SiteText field="">Security</SiteText>
+          <SiteText field="">Is Cinder safe?</SiteText>
         </h1>
         <p className="lead">
           Cinder runs inside Discord alongside your signed-in account. Read what changes on your
           computer, what Cinder checks and what access you give plugins.
+        </p>
+        <p>
+          No client mod is without risk. Discord’s terms don’t allow them, so Discord can ban your account for using one.
         </p>
         <div className="notice">
           <strong>Found a problem?</strong> <a href="#report">Report it privately</a> before sharing
@@ -47,8 +50,8 @@ export default function Security() {
                   certificate. Cinder also adds shortcuts and an entry in Windows’ list of installed apps.
                 </li>
                 <li>
-                  <strong>Windows, in the background.</strong> Nothing of Cinder starts with Windows. A small
-                  part of it runs while Discord is open and looks for updates. It ends about two minutes after
+                  <strong>Windows, in the background.</strong> No part of Cinder starts with Windows. A small part of it
+                  runs while Discord is open and checks for updates. It ends about two minutes after
                   you close Discord.
                 </li>
                 <li>
@@ -71,17 +74,18 @@ export default function Security() {
               </p>
               <p>
                 A Phoenix copy downloaded by the scripts is managed separately and may be removed during
-                uninstall. See <a href="/install#remove">what to keep</a>.
+                uninstall. To see what you can keep, read <a href="/install#remove">Return to regular Discord or
+                uninstall Cinder</a>.
               </p>
             </section>
             <section id="plugins">
               <h2>Your account and plugins</h2>
               <p>
                 Cinder doesn’t read your login token. The most it does is hide it from plugins and pass it on to
-                Discord unread. Discord’s client signs in with that token, so it is in some of the messages Cinder
-                handles. On Windows, Linux and macOS, Cinder’s JavaScript and the plugins get these messages
-                without it. No code of Cinder’s writes the token to its log or to a file on purpose, or sends
-                it to anyone but Discord.{' '}
+                Discord unread. Discord’s client signs in with that token, so some of the messages Cinder handles
+                contain it. On Windows, Linux and macOS, Cinder’s JavaScript and the plugins get these messages
+                without it. None of Cinder’s code writes the token to a log or file on purpose, or sends it to anyone
+                but Discord.{' '}
                 <a href="https://github.com/cindermod/cinder/blob/main/SECURITY.md">SECURITY.md</a> has the
                 details.
               </p>
@@ -129,7 +133,7 @@ export default function Security() {
               <h2>Signed patch maps</h2>
               <p>
                 A patch map records information for a particular Discord build so Cinder can avoid
-                repeating a local scan. A map’s presence alone never qualifies it for use.
+                repeating a local scan. Cinder never uses a map just because it’s there.
               </p>
               <ol>
                 <li>
@@ -176,8 +180,8 @@ export default function Security() {
             <section id="support">
               <h2>Supported versions</h2>
               <p>
-                Only the latest public release receives security fixes. Older releases and test builds
-                are outside support.{' '}
+                Only the latest public release receives security fixes. Older releases and test builds aren’t
+                supported.{' '}
                 {release.released
                   ? 'Update first and check whether the problem still occurs before reporting it.'
                   : 'There’s no supported public release during this preview. Once releases begin, update and check whether the problem still occurs before reporting it.'}
@@ -197,8 +201,8 @@ export default function Security() {
                 user account. The loss of the original signature on a modified copy is expected.
               </p>
               <p>
-                Using a client mod violates Discord’s terms. Account enforcement is a risk you take when
-                using Cinder, outside the project’s security reporting scope.
+                Using a client mod violates Discord’s terms. The risk of Discord acting against your account is yours
+                when you use Cinder, so please don’t report it as a security problem.
               </p>
             </section>
             <section id="report">

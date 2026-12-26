@@ -1,6 +1,6 @@
 # All imports
 
-Every module that a plugin can import, with everything in it. Vencord's names work here where Cinder has the same thing.
+Every module a plugin can import, with everything in it. Vencord's names work here if Cinder has the same thing.
 
 ```ts
 import { definePluginSettings } from "@api/Settings";
@@ -11,21 +11,21 @@ import { showToast, UserStore } from "@webpack/common";
 
 [modules]
 
-A module that isn't in this list doesn't exist in Cinder. A plugin that imports it doesn't load, and the log says which one it was. [Vencord plugins](/docs-vencord#modules-that-don-t-exist-here) has the names that Vencord knows and Cinder doesn't.
+If a module isn't in this list, it doesn't exist in Cinder. A plugin that imports it won't load, and the log will say which module it was. [Vencord plugins](/docs-vencord#modules-that-don-t-exist-here) lists the names that Vencord has and Cinder doesn't.
 
 ## Without an import
 
 These are always there: `console`, `fetch`, `Headers`, `Response`, `URL`, `URLSearchParams`, `FormData`, `Blob`, `File`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` and `open` for links.
 
-There is no `document`, no `localStorage` and no `navigator`. Of `Intl` there is only `Intl.Collator`, so format dates and numbers yourself.
+There is no `document`, no `localStorage` and no `navigator`. The only part of `Intl` is `Intl.Collator`, so format dates and numbers yourself.
 
 ## `@utils/types`
 
 - `default`: `definePlugin`, usually written as `import definePlugin from "@utils/types"`.
-- `definePlugin`: makes a plugin from its [fields](/docs-fields).
+- `definePlugin`: creates a plugin from its [fields](/docs-fields).
 - `OptionType`: the [types of settings](/docs-settings#types-of-settings).
 - `makeRange(start, end, step)`: a list of steps for a slider. `makeRange(0, 10, 5)` is `[0, 5, 10]`.
-- `defineDefault(value)`: gives the value back. Vencord uses it for its types.
+- `defineDefault(value)`: returns the value. Vencord uses it for its types.
 - `StartAt` {stub}: when a Vencord plugin starts. Here they all start once Discord has loaded.
 - `ReporterTestable` {stub}: for Vencord's own tests.
 
@@ -43,14 +43,14 @@ await sendMessage(channelId, { content: "Hello!" });
 
 ### `confirmAction` {on: Not on macOS}
 
-Asks the user in a window, and gives you `true` or `false`. Where Cinder can't open a window, the answer is `false`.
+Asks the user in a window, and gives you `true` or `false`. If Cinder can't open a window, the answer is `false`.
 
 ```ts
 import { confirmAction } from "@utils/discord";
 
 const yes = await confirmAction({
     title: "Delete your notes?",
-    subtitle: "They can't be brought back.",
+    subtitle: "You can't undo this.",
     confirmText: "Delete"
 });
 ```
@@ -63,39 +63,39 @@ Shows a picture in a window, with a link to open it in the browser. It takes an 
 
 - `getCurrentChannel`: the channel that is open.
 - `getCurrentGuild`: the server that is open.
-- `getUniqueUsername(user)`: the name that only this person has.
+- `getUniqueUsername(user)`: the person's unique username.
 - `getGuildAcronym(guild)`: the letters Discord shows for a server without a picture.
-- `hasGuildFeature(guild, feature)`: says if a server has a feature.
-- `insertTextIntoChatInputBox(text)`: puts text at the end of the message box, or on the clipboard where that isn't possible.
+- `hasGuildFeature(guild, feature)`: tells you whether a server has a feature.
+- `insertTextIntoChatInputBox(text)`: puts text at the end of the message box, or on the clipboard if that isn't possible.
 - `copyWithToast`: copies text and says so.
-- `openUserProfile(id)`: opens a profile. On a computer it opens in the browser.
+- `openUserProfile(id)`: opens a profile. On a computer, it opens in the browser.
 - `openPrivateChannel(userId)`: does the same as `openUserProfile`.
 - `openInviteModal(code)`: opens an invite in the browser.
+- `fetchUserProfile(id)` {since: 1.0.1}: asks Discord for someone's profile, with pronouns, bio and badges. Discord often refuses if you have nothing in common with that person, and then you get `undefined`. The [limits for looking people up](#webpack-common-fetchuserlook) apply here too.
 - `Theme`: the names `Dark` and `Light`.
 - `getTheme` {stub}: always says dark.
-- `getIntlMessage` {stub}: gives you the key back, because Discord's texts can't be read.
-- `fetchUserProfile` {stub}: always gives `undefined`.
+- `getIntlMessage` {stub}: returns the key, because Discord's texts can't be read.
 
 ## `@utils/misc`
 
 ### `redrawChannelNames` {since: 1.0.1}
 
-Asks for the names in the list of channels again. Call it when your [channelListName](/docs-fields#channellistname) would answer something else now.
+Asks for the names in the channel list again. Call it when your [channelListName](/docs-fields#channellistname) would now return something different.
 
 ### More of `@utils/misc`
 
 - `sleep(ms)`: waits, as in `await sleep(500)`.
-- `openUrl(url)`: opens a link in the browser, or in Discord when it leads to a channel.
-- `requestRedraw`: draws Discord's windows again. That is slow, so only call it when something changed.
+- `openUrl(url)`: opens a link in the browser, or in Discord if it leads to a channel.
+- `requestRedraw`: redraws Discord's windows. That's slow, so only call it when something has changed.
 - `pluralise(amount, singular, plural)`: `pluralise(2, "message")` is "2 messages".
 - `classes`: puts class names together. Cinder has no CSS classes, so you rarely need it.
-- `isObject`: says if a value is an object, and not a list.
-- `isNonNullish`: says if a value is neither `null` nor `undefined`.
+- `isObject`: tells you whether a value is an object and not a list.
+- `isNonNullish`: tells you whether a value is neither `null` nor `undefined`.
 
 ## `@utils/clipboard`
 
 - `copyWithToast`: copies text and shows a short message.
-- `copyToClipboard(text)`: only copies. The answer says if it worked, and can be a promise.
+- `copyToClipboard(text)`: only copies. The result tells you whether it worked, and can be a promise.
 
 ## `@utils/Logger`
 
@@ -113,8 +113,8 @@ logger.info("Ready");
 ## `@utils/react`
 
 - `useAwaiter`: loads something for a component. You get `[value, error, pending]`.
-- `useForceUpdater`: gives you a function that draws the component again.
-- `areStatesTheSame`: compares two objects by their direct values.
+- `useForceUpdater`: gives you a function that redraws the component.
+- `areStatesTheSame`: compares two objects by their top-level values.
 
 ## `@utils/constants`
 
@@ -122,13 +122,13 @@ logger.info("Ready");
 - `IS_MAC`: true on a Mac.
 - `IS_LINUX`: true on Linux.
 - `IS_MOBILE`: true on a phone.
-- `Devs`: authors by name, so that Vencord plugins keep theirs. In a new plugin, write `{ name: "Alice" }` instead.
+- `Devs`: authors by name, so Vencord plugins keep theirs. In a new plugin, write `{ name: "Alice" }` instead.
 - `EquicordDevs`: the same list, for plugins from Equicord.
 - `SUPPORT_CHANNEL_ID` {stub}: Vencord's support channel. It's "0" here.
 
 ## `@webpack/common`
 
-Vencord finds these inside Discord's web client. Cinder makes them itself, so some can do less than you know from Vencord.
+Vencord finds these inside Discord's web client. Cinder provides its own versions, so some of them can do less than in Vencord.
 
 ### Short messages and the clipboard
 
@@ -140,14 +140,14 @@ Vencord finds these inside Discord's web client. Cinder makes them itself, so so
 ### Moving around and messages
 
 - `NavigationRouter`: opens a server, a channel or a message. `back` and `forward` do nothing.
-- `MessageActions`: deletes a message, jumps to one or starts an edit. Starting an edit only works in a click on a message or in `onKeyDown`.
-- `ContextMenuApi`: `openContextMenu(event, render)` opens your own menu at the mouse. Use it in `onContextMenu` of an element.
+- `MessageActions`: deletes a message, jumps to one or starts an edit. You can only start an edit when a message is clicked or in `onKeyDown`.
+- `ContextMenuApi`: `openContextMenu(event, render)` opens your own menu at the mouse pointer. Use it in an element's `onContextMenu`.
 - `Menu`: the parts of a [menu](/docs-interface#menus).
 - `FluxDispatcher`: listens to [events](/docs-data#listen-only-sometimes). `dispatch` shows Discord an event that never happened.
 - `RestAPI`: asks [Discord's server](/docs-data#ask-discord) for something.
-- `UploadManager`: uploads files as Vencord plugins do. In a new plugin, use [@api/Upload](/docs-data#api-upload).
+- `UploadManager`: uploads files the way Vencord plugins do. In a new plugin, use [@api/Upload](/docs-data#api-upload).
 - `Parser`: turns Discord's formatting into elements.
-- `MessageTypeSets`: `REPLYABLE` has the types of messages that can be replied to.
+- `MessageTypeSets`: `REPLYABLE` has the message types you can reply to.
 
 ### Hooks
 
@@ -157,14 +157,14 @@ Vencord finds these inside Discord's web client. Cinder makes them itself, so so
 - `useLayoutEffect`: the same as `useEffect` here.
 - `useMemo`: remembers a result.
 - `useCallback`: remembers a function.
-- `useRef`: keeps a value without drawing again.
-- `useReducer`: a `useState` with rules for the changes.
+- `useRef`: keeps a value without redrawing.
+- `useReducer`: like `useState`, but with rules for the changes.
 - `useStateFromStores(stores, getState)`: gives you what `getState` returns.
-- `useStatusFillColor(status)`: the colour of online, idle and so on.
+- `useStatusFillColor(status)`: the colour for online, idle and so on.
 
 ### Stores
 
-A store knows what Discord has loaded: people, servers, messages. Asking one costs nothing and sends no request. You only get what this account has seen since the start.
+A store knows what Discord has loaded: people, servers, messages. Reading from one is free and doesn't send a request. You only get what this account has seen since Discord started.
 
 ```ts
 import { ChannelStore, UserStore } from "@webpack/common";
@@ -173,7 +173,7 @@ const me = UserStore.getCurrentUser();
 const channel = ChannelStore.getChannel("100000000000000001");
 ```
 
-- `UserStore`: people, and yourself.
+- `UserStore`: people, including yourself.
 - `ChannelStore`: channels, threads and private chats.
 - `GuildStore`: servers.
 - `GuildMemberStore`: members of servers, with their nicknames and roles.
@@ -182,17 +182,18 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `MessageStore`: messages that were loaded.
 - `SelectedChannelStore`: the channel that is open, and the voice channel you are in.
 - `SelectedGuildStore`: the server that is open.
+- `UserProfileStore` {since: 1.0.1}: the profiles that `fetchUserProfile` got in the last 10 minutes, and no others. It never asks Discord, and it doesn't tell you about changes.
 - `RelationshipStore`: friends, blocked and ignored people.
 - `PresenceStore`: who is online, and what they are doing.
-- `PermissionStore`: what somebody may do in a server or channel.
+- `PermissionStore`: what someone is allowed to do in a server or channel.
 - `VoiceStateStore`: who is in which voice channel, muted or with a camera.
 - `ApplicationStreamingStore`: who is streaming.
-- `ApplicationStreamPreviewStore`: the small picture of a stream. This one does send a request.
+- `ApplicationStreamPreviewStore`: the preview picture of a stream. This one does send a request.
 - `ReadStateStore`: what is unread.
 - `TypingStore`: who is typing.
 - `UserGuildSettingsStore`: what you muted, and which messages notify you.
-- `UserAffinitiesStore`: the people you write with most.
-- `SessionsStore`: where you are signed in at the moment.
+- `UserAffinitiesStore`: the people you talk to most.
+- `SessionsStore`: where you're currently signed in.
 - `AuthenticationStore`: your own ID and the ID of this session. It has no token.
 - `SpotifyStore`: the song you are listening to.
 - `EmojiStore`: emojis of servers, and your favourites.
@@ -200,51 +201,69 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `UploadAttachmentStore`: files that a command asked for.
 - `PendingReplyStore` {stub}: always says that no reply was started.
 - `EditMessageStore` {stub}: always says that nothing is being edited.
-- `WindowStore` {stub}: always says that the window is in front.
+- `WindowStore` {stub}: always says that the window is active.
+
+### `fetchUserLook(id, { profile, size })` {since: 1.0.1; guide: How a person looks}
+
+Gives you what everyone can see about a person: names, avatar, decoration, name colours, banner and server tag. They don't have to be a friend or in one of your servers. Anything they don't have is `null`.
+
+```ts
+import { fetchUserLook } from "@webpack/common";
+
+const look = await fetchUserLook("100000000000000001");
+if (look) console.log(look.displayName, look.avatarURL);
+```
+
+- **It can send a request.** It only asks Discord for what isn't known yet, and remembers an answer for 10 minutes. With `profile: true`, it also asks for the profile, which will be in `look.profile` or stay `undefined`.
+- **It can take a moment.** People are looked up one at a time, for all plugins together. If Discord refuses, nobody is looked up for a minute or longer.
+- **It can return `undefined`.** That means Discord doesn't know the ID or can't be asked right now. It never throws an error.
+
+To show the person, use [@components/UserLook](/docs-interface#components-userlook).
 
 ### Helpers for the stores
 
-- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren't known yet.
-- `UsernameUtils`: the names of a person, as Discord shows them.
-- `SnowflakeUtils`: turns an ID into the time it was made, and back.
+- `UserUtils`: `getUser(id)` gives you a person, and asks Discord if they aren't known yet. It throws an error if Discord doesn't know them or can't be asked right now.
+- `IconUtils` {since: 1.0.1}: creates the addresses of pictures, such as avatars, banners and server icons. It doesn't send a request.
+- `UsernameUtils`: a person's names, as Discord shows them.
+- `SnowflakeUtils`: turns an ID into the time it was created, and back.
 - `PermissionsBits`: the names of all permissions, for `PermissionStore.can`.
 - `DraftType`: which text box a draft belongs to.
 
 ### Elements
 
 - `TextInput`: a text field. `onChange` gets the text itself.
-- `TextArea`: the same here, with a single line.
+- `TextArea`: the same as `TextInput` here, with a single line.
 - `Select`: a list to choose from.
 - `SearchableSelect`: a list with a search field.
 - `Checkbox`: a box to tick.
 - `Switch`: the one from [@components/Switch](/docs-interface#components-switch).
 - `Button`: the one from [@components/Button](/docs-interface#components-button).
-- `Text`: a text with Discord's `variant`, such as `"text-md/normal"`.
+- `Text`: text with Discord's `variant`, such as `"text-md/normal"`.
 - `Heading`: the same as `Text`.
 - `TabBar`: tabs. Each one is a `TabBar.Item` with an `id`.
-- `Timestamp`: a date as Discord writes it.
+- `Timestamp`: a date in Discord's format.
 - `Tooltip`: shows `text` while the mouse is over its child. The child is a function that gets props.
 - `TooltipContainer`: the same, but with normal children.
-- `Modal`: a whole window with `title` and `actions`, as newer Vencord plugins use it.
+- `Modal`: a complete window with `title` and `actions`, the way newer Vencord plugins use it.
 - `Forms`: the next five in one object.
 - `FormTitle`: a small title.
-- `FormText`: a small grey text.
+- `FormText`: small grey text.
 - `FormSection`: a part with a title.
 - `FormDivider`: a line.
-- `FormSwitch`: a switch with a text.
+- `FormSwitch`: a switch with text.
 
 ### Also here
 
 - `openModal` {on: Not on macOS; short}: the one from [@utils/modal](/docs-interface#utils-modal).
 - `openModalLazy` {on: Not on macOS; short}: the same for a window that still has to load.
 - `closeModal`: closes a window.
-- `closeAllModals`: closes all windows of plugins.
+- `closeAllModals`: closes all windows opened by plugins.
 - `openMediaModal` {stub}: use [openImageModal](#utils-discord-openimagemodal).
 - `moment` {stub}: `undefined`, because the library isn't included.
 
 ## `@webpack`
 
-In Vencord, these search Discord's web code. Discord's native app has none, so they can't find anything. They only exist so that a Vencord plugin loads.
+In Vencord, these search Discord's web code. Discord's native app has none, so they can't find anything. They only exist so Vencord plugins can load.
 
 ### Two that find something
 
@@ -257,7 +276,7 @@ In Vencord, these search Discord's web code. Discord's native app has none, so t
 - `findByPropsLazy`: the same as `findByProps`.
 - `mapMangledModule`: gives you what Cinder has under the names you ask for.
 - `mapMangledModuleLazy`: the same.
-- `proxyLazyWebpack(factory)`: runs `factory` at once and gives you the result.
+- `proxyLazyWebpack(factory)`: runs `factory` right away and gives you the result.
 
 ### The rest
 
@@ -284,17 +303,17 @@ In Vencord, these search Discord's web code. Discord's native app has none, so t
 
 ## `@vencord/discord-types/enums`
 
-Names for Discord's numbers, so that you can write `ChannelType.GUILD_TEXT` instead of `0`. In TypeScript, the types come from `@vencord/discord-types`.
+Names for Discord's numbers, so you can write `ChannelType.GUILD_TEXT` instead of `0`. In TypeScript, the types come from `@vencord/discord-types`.
 
 ### The names
 
-- `ActivityFlags`: what somebody can do with an activity, for example join it.
+- `ActivityFlags`: what someone can do with an activity, for example join it.
 - `ActivityGameMode`: the mode of a game in an activity.
 - `ActivityLabelType`: the kinds of labels on an activity.
 - `ActivityLayout`: how an activity is laid out.
 - `ActivityStatusDisplayType`: which line of an activity is shown next to a name.
 - `ActivityType`: playing, streaming, listening, watching and so on.
-- `ApplicationCommandHandlerType`: who answers a command of an app.
+- `ApplicationCommandHandlerType`: who answers an app's command.
 - `ApplicationCommandInputType`: how a command answers.
 - `ApplicationCommandOptionType`: the kinds of options of a command.
 - `ApplicationCommandPermissionType`: who a permission for a command is about.
@@ -318,15 +337,15 @@ Names for Discord's numbers, so that you can write `ChannelType.GUILD_TEXT` inst
 - `GoLiveQualityMode`: the quality of a stream.
 - `GuildDefaultMessageNotifications`: all messages or only mentions.
 - `GuildExplicitContentFilter`: whose pictures a server checks.
-- `GuildMFALevel`: if moderators need two-factor login.
-- `GuildMemberFlags`: properties of a member, for example if they came back.
+- `GuildMFALevel`: whether moderators need two-factor login.
+- `GuildMemberFlags`: properties of a member, for example whether they rejoined.
 - `GuildNSFWLevel`: the age rating of a server.
 - `GuildPremiumTier`: the boost level of a server.
 - `GuildScheduledEventEntityType`: where an event of a server takes place.
 - `GuildScheduledEventPrivacyLevel`: who can see an event.
 - `GuildScheduledEventStatus`: planned, running, over or cancelled.
 - `GuildSettingsFlags`: your own settings for a server.
-- `GuildVerificationLevel`: what new members need before they can write.
+- `GuildVerificationLevel`: what new members need before they can send messages.
 - `InteractionContextType`: server, chat with an app or other private chats.
 - `InteractionType`: the kinds of actions with an app.
 - `InviteTargetType`: what an invite leads to.
@@ -350,12 +369,12 @@ Names for Discord's numbers, so that you can write `ChannelType.GUILD_TEXT` inst
 - `RelationshipType`: friend, blocked, request and so on.
 - `RoleFlags`: properties of a role.
 - `SafetyWarningType`: the kinds of safety warnings in a chat.
-- `SpeakingFlags`: how somebody is speaking.
+- `SpeakingFlags`: how someone is speaking.
 - `StandingState`: the state of an account.
 - `StickerAnimationSetting`: when stickers move.
 - `StickerFormatType`: the file formats of stickers.
 - `StickerType`: Discord's own or a server's.
-- `SystemChannelFlags`: which system messages a server switched off.
+- `SystemChannelFlags`: which system messages a server has turned off.
 - `Theme`: the colour schemes.
 - `ToastPosition`: where a short message is shown.
 - `UIDensity`: how close things are to each other.
@@ -370,18 +389,18 @@ Names for Discord's numbers, so that you can write `ChannelType.GUILD_TEXT` inst
 What this system can do. Most plugins don't need it, because a missing function does nothing.
 
 - `hostPlatform`: `windows`, `macos`, `linux`, `ios` or `android`.
-- `hostHas(feature)`: says if something works here, for example `hostHas("clipboard")`. The names are at [requires](/docs-fields#requires).
+- `hostHas(feature)`: tells you whether something works here, for example `hostHas("clipboard")`. The names are listed under [requires](/docs-fields#requires).
 - `hostState(feature)`: the same in more detail: `yes`, `starting`, `no` or `missing`.
 - `hostInfo`: everything Cinder knows about this system.
 
 ## `cinder/keys`
 
-- `primaryKey(e)`: says if Ctrl is held, or Cmd on a Mac.
+- `primaryKey(e)`: tells you whether Ctrl is held, or Cmd on a Mac.
 - `PRIMARY_KEY`: its name, for a description: "Ctrl" or "Cmd".
 
 ## `cinder/canvas` {on: Windows and Linux}
 
-Draws pictures, for example for a GIF. There is no `<canvas>`, but this has the parts you need for one picture.
+Draws pictures, for example for a GIF. There is no `<canvas>`, but this has what you need to draw a single picture.
 
 - `loadImage(source)`: loads a picture from an address or a file.
 - `decodeImage(bytes)`: turns the bytes of a picture into its pixels.
@@ -389,12 +408,12 @@ Draws pictures, for example for a GIF. There is no `<canvas>`, but this has the 
 
 ## `cinder/accounts`
 
-For plugins that do something later for the account that is signed in.
+For plugins that do something later for the account that's signed in.
 
-- `twoAccounts`: true while two accounts are connected, or one is just leaving.
-- `isConnected(id)`: says if this account is connected.
+- `twoAccounts`: true while two accounts are connected, or while one is disconnecting.
+- `isConnected(id)`: tells you whether this account is connected.
 - `onAccountsChange(fn)`: runs `fn` when that changes. It gives you a function that stops it.
-- `requestTracker` {since: 1.0.1}: tells which account an answer belongs to, when two ask for the same.
+- `requestTracker` {since: 1.0.1}: tells you which account an answer belongs to if two ask for the same thing.
 - `tellRefused` {inner}: tells the user that something wasn't done.
 
 ## `cinder/version`
@@ -404,20 +423,24 @@ For plugins that do something later for the account that is signed in.
 
 ## Inner parts {group: inner}
 
-These modules can be imported as well, but they are Cinder's own. They can change with every version, so use what is next to them.
+These modules can be imported as well, but they are Cinder's own. They can change with every version, so use the alternatives listed next to them.
 
 - `cinder/stores`: the stores themselves. Import them from `@webpack/common`.
 - `cinder/ui`: draws the elements. For a menu on the account panel, it has `addElementContextMenu("account-panel", fn)` and `removeElementContextMenu`.
 - `cinder/rest`: `RestAPI` itself. Import it from `@webpack/common`.
+- `cinder/lookups` {since: 1.0.1}: limits how fast people are looked up. `RestAPI` uses it automatically.
+- `cinder/userLook` {since: 1.0.1}: `fetchUserLook` and `UserProfileStore` themselves. Import them from `@webpack/common`.
+- `cinder/credits` {since: 1.0.1}: the people in the window that opens from a name on Cinder's page. It has nothing to import.
+- `cinder/iconUtils` {since: 1.0.1}: `IconUtils` itself. Import it from `@webpack/common`.
 - `cinder/markdown`: `Parser` itself. Import it from `@webpack/common`.
 - `cinder/timers`: timers that don't belong to a plugin. Use the normal `setTimeout`.
 - `cinder/url`: `URL` and `URLSearchParams`, which are there without an import.
 - `cinder/collate`: `Intl.Collator`, which is there without an import.
 - `cinder/activities`: what you share about your activity.
 - `cinder/fallbackNames`: names for people whose name isn't known yet.
-- `cinder/fileTypes`: the endings of files.
-- `cinder/offNotice`: the text when a plugin had to be switched off.
-- `cinder/safeMode` {since: 1.0.1}: the text of safe mode.
+- `cinder/fileTypes`: file extensions.
+- `cinder/offNotice`: the text shown when a plugin had to be turned off.
+- `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
 - `cinder/userplugins`: the question about new user plugins.
 - `cinder/vencordImport` {since: 1.0.1}: brings settings over from Vencord.
 - `cinder/welcome`: the first start.

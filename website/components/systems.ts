@@ -10,4 +10,4 @@ export const out = (system: string) => release.released && release.systems.inclu
 const later = Object.keys(names).filter((system) => !release.systems.includes(system));
 export const outFor = list(release.systems);
 export const comesLater =
-  later.length > 0 && `${list(later)} ${later.length > 1 ? 'come' : 'comes'} after ${release.systems.length > 1 ? 'them' : 'it'}.`;
+  later.length > 0 && `${list(later)} will follow.`;

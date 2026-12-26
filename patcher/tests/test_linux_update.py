@@ -6,14 +6,17 @@ list is read. On Linux the launcher script's two calls are run too, with a stand
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import base64, contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+from typing import Any
 from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import linux_maps  # noqa: E402
 import linux_update as LU  # noqa: E402
+import mapapply  # noqa: E402
 U = LU.U
 sys.path.insert(0, os.path.join(REPO, "install"))
 import sign_release  # noqa: E402
@@ -107,7 +110,7 @@ class Home:
         write(os.path.join(self.root, "install.conf"),
               f"version={OLD}\nmode=replace\nbase_url={BASE}\ndiscord_build={DISCORD}\nchannel=stable\n")
         U.write_json(self.paths.config, {"updates": mode})
-        self.told, self.runs = [], []
+        self.told, self.runs, self.wrote = [], [], []   # (wrote: take_back)
         self.install_rc = 0
 
     def lx(self, running=False):
@@ -341,6 +344,47 @@ def test_a_rollback_makes_the_next_start_scan_again():
     assert not os.path.exists(os.path.join(h.root, "runtime", "stamp"))
 
 
+def test_a_rollback_takes_the_failed_installs_menu_entry_along():
+    """The new release named its menu entry differently (that of Discord's own package) and then failed. The old one's
+    record doesn't know that name, so nothing would remove the entry later."""
+    h = staged_home(desktop_id=None)
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+        lx, install, launcher = h.lx(), h.install, h.conf["launcher"]
+        apps = lx.apps_dir()
+        lx.write_desktop(h.root, launcher, h.conf)
+        before = sorted(os.listdir(apps))
+        mine = write(os.path.join(apps, "discord.desktop"), "[Desktop Entry]\nName=Mine\n")
+
+        def fails(cmd, env):
+            install(cmd, env)
+            conf = dict(lx.load_conf(h.root), menu_entry="discord.desktop", menu_icon="discord")
+            lx.save_conf(h.root, conf)
+            lx.remove_desktop(h.root, [n for n in before if n not in lx.desktop_files(conf)])
+            lx.write_desktop(h.root, launcher, conf)
+            assert linux.MARK in open(mine).read()
+            return 1
+        h.install = fails
+        h.apply(now=2000)
+        assert "Name=Mine" in open(mine).read()
+        assert sorted(os.listdir(apps)) == sorted([*before, "discord.desktop"])
+
+
+def test_a_rollback_keeps_who_had_the_links():
+    """The failed release gave Cinder the links that the user had moved to another app. That is noted in the record it
+    leaves, and an uninstall of the one before it gives them back."""
+    h = staged_home(desktop_id=None)
+    with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+        install = h.install
+
+        def fails(cmd, env):
+            install(cmd, env)
+            linux.save_conf(h.root, dict(linux.load_conf(h.root), links_before="other.desktop"))
+            return 1
+        h.install = fails
+        h.apply(now=2000)
+        assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["links_before"] == "other.desktop"
+
+
 def test_apply_lifts_a_pause_the_new_release_supports():
     h = staged_home()
     write(os.path.join(h.root, "paused"), f"{DISCORD}\n1 2 3\n")
@@ -353,6 +397,37 @@ def test_apply_lifts_a_pause_the_new_release_supports():
     h.tick(Web(builds=("2.0.5", DISCORD), unlisted="pause"), now=1001)
     h.apply(now=2000)
     assert os.path.exists(os.path.join(h.root, "paused"))
+
+
+def test_a_bad_build_and_the_id_of_a_discord_cinder_did_not_download():
+    rid = "2.0.20270101000000.5"                 # (what install.sh writes down for such a copy)
+    for status, stays in (("ok", False), ("bad", True)):
+        for name in ("2.0.5", rid):
+            web = Web(builds=("2.0.5",), unlisted="try")
+            web.manifest["discord"]["linux-x86_64"]["builds"]["2.0.5"] = {"status": status, "release": rid}
+            h = Home("auto")
+            h.tick(web, now=1000)
+            assert h.state()["discord"] == web.manifest["discord"]["linux-x86_64"]     # (for linux_discord.py)
+            write(os.path.join(h.root, "paused"), f"{name}\n1 2 3\n")
+            h.apply(now=2000)
+            assert os.path.exists(os.path.join(h.root, "paused")) == stays, (status, name)
+        # a release isn't offered for the Discord it calls bad
+        LU.set_install_conf(h.root, discord_build=rid)
+        web.manifest["version"], web.manifest["build"] = "0.16.0", "0.16.0+x"
+        h.tick(web, now=10**6)
+        assert ("does not list" in (h.state().get("error") or "")) == stays
+
+
+def test_the_first_check_after_an_older_cinder_asks_which_discords_work():
+    web, h = Web(), Home("auto")
+    h.tick(web, now=1000)
+    U.write_json(h.paths.state, {k: v for k, v in h.state().items() if k != "discord"})      # (as an older Cinder left it)
+    n = len(web.asked)
+    h.tick(web, now=1060)
+    assert h.state()["discord"] and len(web.asked) > n
+    n = len(web.asked)
+    h.tick(web, now=1120)
+    assert len(web.asked) == n
 
 
 def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
@@ -553,7 +628,7 @@ def test_a_short_look_at_the_lock_does_not_cost_the_install():
             held.set()
             time.sleep(0.5)
     t = threading.Thread(target=look)
-    with mock.patch.object(LU, "_installing_elsewhere", return_value=False):    # (it had looked before that)
+    with mock.patch.object(LU, "installing_elsewhere", return_value=False):    # (it had looked before that)
         t.start()
         assert held.wait(20)
         assert h.apply(now=2000) == LU.EXIT_RELAUNCH and len(h.runs) == 1
@@ -777,6 +852,74 @@ def test_update_now_is_for_the_newest_release():
     assert h.apply(now=time.time()) == LU.EXIT_RELAUNCH
 
 
+def test_a_file_of_the_users_in_app_survives_updates():
+    h = staged_home()
+    write(os.path.join(h.app, "notes.txt"), "mine")                      # goes aside with the old app
+    write(os.path.join(h.root, "app.prev", "older.txt"), "mine too")     # kept back by the update before
+    write(os.path.join(h.root, "app.prev", "libcinder.so"), b"\x7fELF older")
+    with contextlib.redirect_stderr(io.StringIO()):
+        assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+    assert h.read("app.prev", "notes.txt") == "mine" and h.read("app.kept", "older.txt") == "mine too"
+    assert os.listdir(os.path.join(h.root, "app.kept")) == ["older.txt"]
+
+
+def test_a_file_of_the_users_in_app_survives_a_failed_update():
+    h = staged_home()
+    h.install_rc = 1
+    write(os.path.join(h.app, "notes.txt"), "mine")
+    write(os.path.join(h.root, "app.failed", "older.txt"), "mine too")
+    write(os.path.join(h.root, "app.failed", "libcinder.so"), b"\x7fELF older")
+    with contextlib.redirect_stderr(io.StringIO()):
+        h.apply(now=3000)
+    assert h.read("app", "VERSION").strip() == OLD and h.read("app", "notes.txt") == "mine"
+    assert h.read("app.kept", "older.txt") == "mine too" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
+def test_a_folder_called_app_failed_does_not_stop_a_rollback():
+    for taken in (("app.failed",), ("app.failed", "app.old", "app.new")):
+        h = staged_home()
+        h.install_rc = 1
+        for d in taken:
+            write(os.path.join(h.root, d, "photo.jpg"), "mine")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            h.apply(now=3000)
+        assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.prev")), taken
+        assert all(h.read(d, "photo.jpg") == "mine" for d in taken)
+        apps = {n for n in os.listdir(h.root) if n.startswith("app")}
+        assert apps == {"app", *taken, *(["app.kept"] if len(taken) == 3 else [])}, apps
+        if len(taken) == 3:
+            assert h.read("app.kept", "VERSION").strip() == NEW and "app.kept" in err.getvalue()
+
+
+def test_a_download_deletes_nothing_through_a_link_or_a_mount():
+    h, away = Home("auto"), tempfile.mkdtemp()
+    theirs = write(os.path.join(away, "0.9.0", "x"), "mine")
+    os.symlink(away, h.paths.updates)
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert "is a link" in h.state()["error"] and h.state()["state"] == "failed", h.state()
+    assert os.path.isfile(theirs) and os.listdir(away) == ["0.9.0"]
+    from unittest import mock
+    h = Home("auto")
+    theirs = write(os.path.join(h.paths.updates, "0.9.0", "usb", "x"), "mine")
+    with mock.patch.object(U, "_mounted_in", lambda p: p.endswith("0.9.0")), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and os.path.isfile(theirs), h.state()
+
+
+def test_an_update_stops_at_a_folder_that_is_not_cinders():
+    h = staged_home()
+    write(os.path.join(h.root, "app.prev", "VERSION"), "my own file")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+        assert h.apply(now=3000) == 0
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD and h.read("app.prev", "VERSION") == "my own file"
+    st: dict = h.state()
+    assert st["state"] != "applying" and "in the way" in st["last"]["why"], st
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in
@@ -795,6 +938,176 @@ def test_an_install_cut_short_is_put_back():
     assert LU.finish_interrupted(h.root, h.lx(), now=3000) and h.read("app", "VERSION").strip() == OLD
     # nothing under way: nothing done
     assert not LU.finish_interrupted(h.root, h.lx(), now=3001)
+
+
+# ---------------------------------------------------------------- a release that crashes at its first starts
+
+WHY = "Discord closed 2 times right after starting with it"
+
+
+def updated_home(**kw):
+    """0.15.0 went in by itself over OLD."""
+    h = staged_home(**kw)
+    assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+    h.told.clear()
+    return h
+
+
+def trial_of(h) -> Any:
+    return linux.load_state(h.root).get("trial")
+
+
+def take_back(h, trial=None, rc=0):
+    def run(cmd, env):   # the old release's own linux.py --write-launcher
+        assert cmd == [sys.executable, os.path.join(h.app, "patcher", "linux.py"), "--write-launcher"], cmd
+        assert env["CINDER_DATA_DIR"] == h.root and "LD_PRELOAD" not in env
+        h.wrote.append(h.read("app", "patcher", "linux.py"))
+        return rc
+    return LU.take_back(h.root, h.lx(), trial or trial_of(h), WHY, now=3000, tell=lambda *a: h.told.append(a), run=run)
+
+
+def assert_revoked_maps_stay_away(h):
+    """The release before may not know them: they are among the maps it doesn't take, each once."""
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert mapapply.REVOKED_MAPS and sorted(lines) == sorted(mapapply.REVOKED_MAPS), lines
+
+
+def test_revoked_maps_are_added_to_those_refused_before():
+    h = updated_home()
+    write(os.path.join(h.root, "runtime", linux_maps.REFUSED), "f" * 64 + "\n" + min(mapapply.REVOKED_MAPS) + "\n")
+    assert take_back(h) == OLD
+    lines = h.read("runtime", linux_maps.REFUSED).split()
+    assert sorted(lines) == sorted({"f" * 64, *mapapply.REVOKED_MAPS})
+
+
+def test_an_installed_release_is_on_trial():
+    h = updated_home()
+    conf = linux.load_conf(h.root)
+    assert trial_of(h) == {"key": linux.stamp(conf["phoenix"], conf["runtime"]), "version": "0.15.0", "build": NEW, "from": OLD}
+
+
+def test_no_trial_when_the_old_release_was_no_better():
+    for case in ("stock", "crashes", "paused", "one crash"):
+        h = staged_home()
+        key = linux.stamp(h.conf["phoenix"], h.conf["runtime"])
+        if case == "stock":
+            linux.write_stock(h.root, key, "Discord closed 3 times right after starting with Cinder")
+        elif case == "paused":
+            write(os.path.join(h.root, "paused"), DISCORD + "\n1 2 3\n")
+        else:
+            linux.save_state(h.root, {"crashes": {key: {"count": 1 if case == "one crash" else 2}}})
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+        assert bool(trial_of(h)) == (case == "one crash"), case
+
+
+def test_a_release_that_crashes_is_taken_back_once_and_skipped():
+    h = updated_home()
+    linux.save_conf(h.root, dict(linux.load_conf(h.root), version=NEW))
+    assert take_back(h) == OLD
+    assert h.read("app", "VERSION").strip() == OLD and h.wrote == ["# old linux.py"]
+    assert not os.path.exists(os.path.join(h.root, "app.prev")) and not os.path.exists(os.path.join(h.root, "app.failed"))
+    assert linux.load_conf(h.root)["version"] == OLD and f"version={OLD}" in h.read("install.conf").splitlines()
+    assert linux.load_conf(h.root)["phoenix"] == h.conf["phoenix"] and "base_url=" + BASE in h.read("install.conf")
+    assert_revoked_maps_stay_away(h)
+    st = h.state()
+    assert st["state"] == "idle" and "applying" not in st and st["current"] == OLD and "0.15.0 was taken back: " + WHY in st["error"], st
+    assert h.told == [("Cinder 0.15.0 was taken back", WHY + ". Cinder 0.14.0 is back and waits for a newer release.")]
+    # not offered again, also when asked for; a newer release is
+    h.told.clear()
+    h.tick(Web(), now=10**6)
+    st = h.state()
+    assert st["state"] == "idle" and "0.15.0 was taken back: " + WHY in st["error"] and h.apply(now=10**6) == 0 and not h.told, st
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi", tar=bundle_tar("0.16.0+ghi")), now=2 * 10**6)
+    assert h.state()["state"] == "staged" and h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and trial_of(h)["from"] == OLD
+
+
+def test_a_newer_release_stays_ready_when_one_is_taken_back():
+    h = updated_home()
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi", tar=bundle_tar("0.16.0+ghi")), now=2 * 10**6)
+    assert h.state()["state"] == "staged" and take_back(h) == OLD
+    st: Any = h.state()
+    assert st["state"] == "staged" and st["latest"] == "0.16.0" and st["last"]["version"] == "0.15.0"
+    assert h.apply(now=2 * 10**6) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+ghi"
+
+
+def test_nothing_is_taken_back_when_the_old_release_is_not_there():
+    for case in ("gone", "another", "installed by hand", "locked", "an install under way"):
+        h = updated_home()
+        trial, lock = trial_of(h), contextlib.nullcontext()
+        if case == "gone":
+            shutil.rmtree(os.path.join(h.root, "app.prev"))
+        elif case == "another":
+            write(os.path.join(h.root, "app.prev", "VERSION"), "0.13.0+x\n")
+        elif case == "installed by hand":
+            write(os.path.join(h.app, "VERSION"), "0.17.0+x\n")
+        elif case == "locked":
+            lock = U.file_lock(h.paths.lock)
+        else:
+            U.update_state(h.paths, lambda st: st.update(state="applying"))
+        before = (h.read("app", "VERSION"), h.read("update.json"), h.read("linux.json"))
+        with lock, mock.patch.object(LU, "_update_lock", lambda p, timeout=0, real=LU._update_lock: real(p)):   # (no 10 s here)
+            assert take_back(h, trial) is None and not h.told, case
+        assert before == (h.read("app", "VERSION"), h.read("update.json"), h.read("linux.json")), case
+
+
+def test_an_undo_cut_short_is_finished_at_the_next_start():
+    for cut in ("before", "between", "after"):
+        h = updated_home()
+        prev = os.path.join(h.root, "app.prev")
+        U.update_state(h.paths, lambda st: st.update(state="rollback-pending", applying={
+            "version": "0.15.0", "build": NEW, "from": OLD, "swapped": True, "crashed": WHY, "was": "idle"}))
+        if cut != "before":
+            os.replace(h.app, os.path.join(h.root, "app.failed"))
+        if cut == "after":
+            os.replace(prev, h.app)
+        with mock.patch.object(LU, "_run", lambda cmd, env: 0):
+            assert h.apply(now=4000) == 0
+        assert h.read("app", "VERSION").strip() == OLD and linux.load_conf(h.root)["version"] == OLD, cut
+        assert_revoked_maps_stay_away(h)
+        st: Any = h.state()
+        assert st["state"] == "idle" and st["last"]["why"] == WHY and U.given_up(st, "0.15.0", DISCORD), (cut, st)
+
+
+def test_the_old_release_without_the_command_still_gets_a_launcher():
+    h = updated_home()
+    os.remove(h.conf["launcher"])
+    with contextlib.redirect_stderr(io.StringIO()) as err:
+        assert take_back(h, rc=2) == OLD
+    assert "did not write its own launcher" in err.getvalue() and "linux.py --install" in open(h.conf["launcher"]).read()
+
+
+def test_an_older_release_takes_its_own_entries():
+    """It may not know the names that the newer one used: none of those stays, for nobody would remove them."""
+    for rc in (0, 2):
+        h = updated_home(desktop_id=None)
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(h.t, "share"), "XDG_CONFIG_HOME": os.path.join(h.t, "config")}):
+            conf = dict(linux.load_conf(h.root), menu_entry="discord.desktop", menu_icon="discord")
+            linux.save_conf(h.root, conf)
+            linux.write_desktop(h.root, h.conf["launcher"], conf)
+            both = sorted(linux.desktop_files(conf))
+
+            def entries():
+                return sorted(n for n in os.listdir(linux.apps_dir()) if n.endswith(".desktop"))
+            assert entries() == both and "discord.desktop" in both
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert take_back(h, rc=rc) == OLD
+            # (rc 2: too old to write them by itself, so this release does)
+            assert entries() == (both if rc else []), rc
+
+
+def test_status_names_a_release_that_was_taken_back():
+    h = updated_home()
+    take_back(h)
+    saved = linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem, linux.folder_problem
+    linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired = (lambda p, r: "0" * 64), (lambda p: DISCORD), (lambda p: False)
+    linux.discord_running, linux.runtime_load_problem, linux.folder_problem = (lambda p: False), (lambda p: None), (lambda r: None)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            linux.status(h.root)
+    finally:
+        (linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running, linux.runtime_load_problem,
+         linux.folder_problem) = saved
+    assert "Cinder 0.15.0 was taken back: " + WHY in out.getvalue(), out.getvalue()
 
 
 def test_update_now_during_a_background_download_does_not_replace_the_active_stage():
@@ -854,6 +1167,188 @@ def test_update_now_and_the_mode_from_the_command_line():
         raise AssertionError("a checkout install was offered a release")
 
 
+def test_one_round_at_a_time():
+    h = Home("auto")
+    w = Web()
+    with U.file_lock(h.paths.lock):
+        assert h.tick(w, now=1000) == 0 and not w.asked   # another round runs
+    h.tick(w, now=1000)
+    assert w.asked and h.state()["state"] == "staged"
+
+
+SHOWN = {"version": "0.15.0", "build": NEW}   # what the Updater page sends with Update now and Restart
+
+
+def test_install_clicked_while_busy_finishes_without_another_start():
+    for request, build in ((SHOWN, NEW), (SHOWN, REPLACEMENT), ({}, NEW)):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        click = Web(build=build)
+
+        def install():
+            U.write_json(h.paths.request, {"action": "install", **request})
+            h.tick(click, now=1001 + LU.CHECK_EVERY)   # the check started by the Updater page
+            assert not click.asked and os.path.isfile(h.paths.request)
+
+        w = Racing(install, build=build)
+        h.tick(w, now=1000 + LU.CHECK_EVERY)
+        assert not os.path.exists(h.paths.request)
+        st = h.state()
+        if request == SHOWN and build == NEW:
+            assert st["state"] == "staged" and st["wanted_for"] == SHOWN
+            assert staged_build(h) == NEW
+        else:
+            assert st["state"] == "available" and not st.get("wanted") and not st.get("wanted_for")
+            assert not os.path.exists(h.paths.stage("0.15.0"))
+            assert h.apply(now=1002 + LU.CHECK_EVERY) == 0 and not h.runs
+
+
+def test_a_repeated_click_during_the_follow_up_does_not_start_a_third_check():
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+
+    class DoubleClick(Web):
+        def open(self, url, timeout=60):
+            if url == BASE + "/manifest.json" and self.asked.count(url) < 2:
+                U.write_json(h.paths.request, {"action": "install", **SHOWN})
+            return super().open(url, timeout)
+
+    w = DoubleClick()
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert w.asked.count(BASE + "/manifest.json") == 2 and not os.path.exists(h.paths.request)
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == SHOWN
+
+
+def test_restart_marks_the_release_without_a_check():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged"
+    w = Web()
+    U.write_json(h.paths.request, {"action": "restart", **SHOWN})
+    h.tick(w, now=1060)   # (the Updater page's Restart: Discord is closing to install it)
+    assert not w.asked and h.state()["state"] == "staged" and not os.path.exists(h.paths.request)
+    assert h.state().get("wanted_for") == SHOWN
+
+
+def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    # the page was drawn for +replacement (a check saw it), and update.json went back to +def
+    U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": REPLACEMENT})
+    h.tick(Web(), now=1060)
+    assert not h.state().get("wanted") and h.state()["state"] == "staged"
+    assert h.apply(now=1070) == 0 and not h.runs
+
+
+def helper_line(start):
+    """A /bin/sh line of updater_native.cpp: what comes before each, then the one that begins with start."""
+    with open(os.path.join(REPO, "runtime", "core", "updater_native.cpp"), encoding="utf-8") as f:
+        native = f.read()
+    line = ""
+    for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
+        text = re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)
+        assert text, start
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', text[0])).replace('\\"', '"')
+    return line
+
+
+SAYS = ("import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
+        "print('from https://site.example/SECRET in /home/SECRET/x', file=sys.stderr)\n"  # private-check: ok, made up
+        "open(__file__ + '.ran', 'w').close()\n")
+
+
+def run_helpers(t):
+    """Runs both lines in the folder t, with a stand-in for linux.py. Returns what linux.py was started with."""
+    if not shutil.which("sh"):
+        raise unittest.SkipTest("no sh")
+    with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
+        p.wait()
+    data, app = os.path.join(t, "da ta"), os.path.join(t, "a b")
+    os.makedirs(data, exist_ok=True)
+    cli = write(os.path.join(app, "linux.py"), SAYS)
+    shutil.copy(os.path.join(REPO, "patcher", "buildinfo.py"), app)
+    launcher = write(os.path.join(app, "cinder"), b"#!/bin/sh\n: >\"$0.ran\"\n")
+    os.chmod(launcher, 0o755)
+    for start, more in (('"run --update-check', []), ('"while kill -0', [str(p.pid), launcher, "0.15.0", NEW])):
+        said = subprocess.run(["sh", "-c", helper_line(start), sys.executable, cli.replace(os.sep, "/"), data, *more],
+                              capture_output=True, text=True, timeout=60)
+        assert said.returncode == 0 and "SECRET" not in said.stdout + said.stderr, said
+        assert os.path.exists(cli + ".ran"), start     # whatever happens to the log
+        os.remove(cli + ".ran")
+    assert os.path.exists(launcher + ".ran")           # and Discord comes back
+    return ["--update-check"], ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
+
+
+def test_the_helpers_of_the_updater_page_write_a_clean_log():
+    with tempfile.TemporaryDirectory() as t:
+        want = run_helpers(t)
+        with open(os.path.join(t, "da ta", "launcher.log"), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.replace("\r", "").splitlines(keepends=True)
+        assert lines[0] == linux.buildinfo.LOG_FIRST and "SECRET" not in text, text
+        assert [json.loads(line) for line in lines if line.startswith("[")] == list(want), text
+        assert text.count("https://site.example in /home/~/x") == 2, text  # private-check: ok, made up
+        assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_the_helpers_of_the_updater_page_never_write_through_a_link():
+    for link in (os.link, os.symlink):
+        with tempfile.TemporaryDirectory() as t:
+            mine = write(os.path.join(t, "mine.txt"), "my own letter\n")
+            os.makedirs(os.path.join(t, "da ta"))
+            try:
+                link(mine, os.path.join(t, "da ta", "launcher.log"))
+            except OSError:
+                continue       # (Windows without the right to make one)
+            run_helpers(t)
+            with open(mine, encoding="utf-8") as f:
+                assert f.read() == "my own letter\n"
+            assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_an_update_from_the_page_goes_on_without_a_log():
+    for blocked in ("launcher.log/x", "runtime"):      # a folder where the log should be; no folder for what is said
+        with tempfile.TemporaryDirectory() as t:
+            write(os.path.join(t, "da ta", *blocked.split("/")), "in the way\n")
+            run_helpers(t)
+            with open(os.path.join(t, "da ta", *blocked.split("/")), encoding="utf-8") as f:
+                assert f.read() == "in the way\n"
+            assert os.path.isdir(os.path.join(t, "da ta", "launcher.log")) == (blocked != "runtime")
+
+
+def test_restart_waits_for_the_rest_of_discord():
+    h = staged_home()
+    seen = iter([True, True, False])
+    lx = h.lx()
+    lx.discord_running = lambda p: next(seen, False)
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        assert LU.apply_staged(h.root, lx, run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == LU.EXIT_RELAUNCH
+    finally:
+        LU.wait_exit = saved
+    assert len(h.runs) == 1 and h.read("app", "VERSION").strip() == NEW
+
+
+def test_restart_installs_no_stage_of_another_build():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW}
+    saved = LU.wait_exit
+
+    def closing(pid, **k):   # while Discord closes, a check finds the release under another build
+        U.update_state(h.paths, lambda st: st.update(latest_build=REPLACEMENT))
+    LU.wait_exit = closing
+    try:
+        assert LU.apply_staged(h.root, h.lx(), run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == 0
+    finally:
+        LU.wait_exit = saved
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD
+
+
 # ---------------------------------------------------------------- linux.py around it
 
 def test_launcher_text():
@@ -865,7 +1360,7 @@ def test_launcher_text():
     apply = text[text.index("--apply-staged"):].splitlines()
     assert [line.strip() for line in apply[1:3]] == ["rc=$?", 'say "$said"'] and apply[3].strip().startswith(f"[ $rc = {LU.EXIT_RELAUNCH} ] ")
     assert linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
-    assert f"-mmin -{LU.CHECK_EVERY // 60}" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
+    assert f"$age -lt {LU.CHECK_EVERY} ]" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
     assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
@@ -873,23 +1368,23 @@ def test_launcher_text():
 
 def test_the_bundle_carries_the_shared_updater():
     sys.path.insert(0, os.path.join(REPO, "install"))
+    sys.path.insert(0, os.path.join(REPO, "install", "tests"))
     import make_manifest
+    from make_fixtures import ELF_X64, linux_elf, version_js
     with tempfile.TemporaryDirectory() as t:
-        for rel, data in (("runtime/out/libcinder.so", b"\x7fELF\x02\x01" + b"\0" * 58), ("scanner/out/cinder-scan",
+        for rel, data in (("runtime/out/libcinder.so", linux_elf(ELF_X64 + version_js("0.9.0+test"), library=True)),
+                          ("runtime/out/libcinder.so.debug", linux_elf(library=True, debug=True)), ("scanner/out/cinder-scan",
                           b"\x7fELF\x02\x01" + b"\0" * 10 + b"\x02\x00\x3e\x00" + b"\0" * 44), ("LICENSE", b"l"),
                           ("THIRD_PARTY_NOTICES.md", b"n"), ("patcher/linux.py", b"#"), ("patcher/linux_update.py", b"#"),
                           ("launcher/updater.py", b"# shared")):
             write(os.path.join(t, rel), data)
-        saved = make_manifest.REPO, make_manifest.cinder_version, sys.modules.get("check_linux_abi")
+        saved = make_manifest.REPO, make_manifest.cinder_version
         make_manifest.REPO, make_manifest.cinder_version = t, (lambda: ("0.9.0", "0.9.0+test"))
-        sys.modules["check_linux_abi"] = types.SimpleNamespace(too_new=lambda so: [])
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 make_manifest.collect(os.path.join(t, "dist"))
         finally:
-            make_manifest.REPO, make_manifest.cinder_version = saved[:2]
-            if saved[2] is None:
-                sys.modules.pop("check_linux_abi", None)
+            make_manifest.REPO, make_manifest.cinder_version = saved
         with tarfile.open(os.path.join(t, "dist", "cinder-linux-x86_64.tar.gz")) as tf:
             names = tf.getnames()
             assert "patcher/updater.py" in names and "patcher/linux_update.py" in names, names
@@ -898,11 +1393,16 @@ def test_the_bundle_carries_the_shared_updater():
 
 def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
-    for keep in (False, True):
+    import linux_home as T
+    # (older: a Cinder from before the self-update, installed over a newer one and uninstalled, knew app and not these. No app.prev
+    # either, once an update's old app was gone)
+    for keep, older in ((False, False), (False, True), (True, False)):
         with T.temp_home() as th:
-            for d in ("app.prev", "updates"):
-                os.makedirs(os.path.join(th.root, d, "x"))
+            if not older:
+                write(os.path.join(th.root, "app.prev", "libcinder.so"), b"\x7fELF old")
+                write(os.path.join(th.root, "app.prev", "patcher", "linux.py"), "# old")
+            write(os.path.join(th.root, "updates", "0.15.0", "staged.json"), "{}")
+            write(os.path.join(th.root, "updates", "0.15.0", "bundle", "patcher", "linux.py"), "# staged")
             for f in ("update.json", "update-request.json", "linux.json.prev"):
                 write(os.path.join(th.root, f), "{}")
             if keep:
@@ -912,13 +1412,27 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
             there = [n for n in ("app.prev", "updates", "update.json", "update-request.json", "linux.json.prev")
                      if os.path.exists(os.path.join(th.root, n))]
             assert there == ([] if not keep else ["app.prev", "updates", "update.json", "update-request.json", "linux.json.prev"]), (keep, there)
+            assert not os.path.exists(os.path.join(th.root, "app.kept"))
             # the installed app can import linux_update's shared half
             assert os.path.isfile(os.path.join(th.root, "app", "patcher", "updater.py"))
 
 
+def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
+    sys.path.insert(0, os.path.join(PATCHER, "tests"))
+    import linux_home as T
+    with T.temp_home() as th:
+        theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
+        linux.mark(th.root)   # (Cinder's folder, with files of the user's in it; without a proof nothing is installed there)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            T.fake_install(th, checkout=False)
+        assert all(os.path.isfile(p) for p in theirs) and os.path.isfile(os.path.join(th.root, "app", "VERSION"))
+        assert os.path.join(th.root, "app.prev") in err.getvalue(), err.getvalue()
+
+
 def test_uninstall_removes_the_self_update_files():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
-    import test_linux_install as T
+    import linux_home as T
     with T.temp_home() as th:
         with contextlib.redirect_stderr(io.StringIO()):
             T.fake_install(th, checkout=True)
@@ -984,6 +1498,263 @@ def _updates(h):
     return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
 
 
+def test_a_failed_download_leaves_no_folder():
+    # the bundle checks out, install.sh (downloaded after it) doesn't: nothing of either is left
+    for broken in ("size", "sha"):
+        h = Home("auto")
+        w = Web()
+        good = w.files["install.sh"]
+        w.files["install.sh"] = good + b"x" if broken == "size" else b"X" * len(good)
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed", st
+        assert _updates(h) == [], (broken, _updates(h))
+
+
+def test_a_failed_download_leaves_the_staged_release_alone():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    assert LU.staged(h.paths, "0.15.0") and _updates(h) == ["0.15.0"]
+    w = Web(version="0.16.0")
+    w.files["install.sh"] = b"X"
+    try:
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bad download was staged")
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable():
+    # the old stage cannot be moved aside, or the new one cannot take its place
+    for stuck in ("0.15.0", ".new-0.15.0"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        rename = U._rename
+
+        def blocked(src, dst, *a, **k):
+            if os.path.basename(src) == stuck:
+                raise PermissionError("in use")
+            return rename(src, dst, *a, **k)
+        U._rename = blocked
+        try:
+            h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+        finally:
+            U._rename = rename
+        assert h.state()["state"] == "failed" and "in use" in h.state()["error"], (stuck, h.state())
+        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), stuck   # as it was
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) is None
+        h.tick(Web(build=REPLACEMENT), now=1000 + 2 * LU.CHECK_EVERY)
+        assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, stuck
+        assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
+
+
+def next_start(paths):
+    U.clean_stages(paths, validate=LU.staged_latest, intact=LU._intact)
+
+
+def test_a_record_that_fails_leaves_one_download_that_is_ready():
+    # the write of the new receipt or of "staged" fails, is lost, or update.json can't be opened from then on
+    for what in ("receipt", "staged"):
+        for how in ("full disk", "lost", "unreadable"):
+            h = Home("auto")
+            h.tick(Web(), now=1000)
+            U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+            before, write_json, hit, where = h.state(), U.write_json, [], (what, how)
+
+            def write_(path, obj):
+                if path == h.paths.state and not hit and (obj["state"] == "staged" if what == "staged" else
+                                                          obj["stage_sha256"] != before["stage_sha256"]):
+                    hit.append(how)
+                    if how == "full disk":
+                        raise OSError(28, "No space left on device")
+                    if how == "lost":
+                        return None
+                return write_json(path, obj)
+
+            def opened(path, *a, **k):
+                if hit and how == "unreadable" and path == h.paths.state:
+                    raise PermissionError("in use")
+                return open(path, *a, **k)
+            w = Web(build=REPLACEMENT)
+            with mock.patch.object(U, "write_json", write_), mock.patch.object(U, "open", opened, create=True):
+                try:
+                    LU.stage(h.paths, w.manifest, BASE, w.open)
+                except OSError as e:
+                    assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
+            assert hit, where
+            next_start(h.paths)
+            assert _updates(h) == ["0.15.0"], (where, _updates(h))
+            assert LU.staged(h.paths, "0.15.0", REPLACEMENT if what == "staged" else NEW), where
+            assert h.state()["latest_build"] == REPLACEMENT, where      # nothing else in it is lost
+            h.tick(w, now=1001)
+            h.tick(w, now=1000 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, (where, h.state())
+            assert h.apply(now=2000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH, where
+
+
+def power_cuts(home, action, after):
+    """Runs action, and copies home before and after every step of it that changes a file, also with a deletion
+    half done: what is there when the computer goes off at that moment. (An exception would not do: new_stage
+    cleans up after one.) Then after(copy, step) for each copy. Returns the steps."""
+    copies, base, depth = [], tempfile.mkdtemp(), []
+
+    def copy(step):
+        to = os.path.join(base, str(len(copies)))
+        copytree(home, to, ignore=shutil.ignore_patterns("*.lock"))     # (Windows doesn't let anybody read those)
+        copies.append((to, step))
+        return to
+
+    def watched(name, f):
+        def call(*a, **k):
+            if depth or not str(a[0]).startswith(home):
+                return f(*a, **k)
+            depth.append(name)
+            try:
+                step = f"{name} {' '.join(os.path.basename(str(x)) for x in a[:2] if isinstance(x, str))}"
+                copy("before " + step)
+                if name == "rmtree" and os.path.isdir(a[0]):
+                    for half in ("staged.json", "app", "bundle"):       # (in whatever order the names come)
+                        part = os.path.join(copy(f"in {step}, without {half}"), os.path.relpath(a[0], home), half)
+                        if os.path.isdir(part):
+                            rmtree(part)
+                        elif os.path.exists(part):
+                            os.remove(part)
+                try:
+                    return f(*a, **k)
+                finally:
+                    copy("after " + step)
+            finally:
+                depth.pop()
+        return call
+    copytree, rmtree = shutil.copytree, shutil.rmtree
+    spots = [(shutil, "rmtree"), (os, "makedirs"), (os, "replace"), (U, "write_json")]
+    saved = [getattr(o, n) for o, n in spots]
+    for (o, n), f in zip(spots, saved):
+        setattr(o, n, watched(n, f))
+    try:
+        with contextlib.suppress(OSError):
+            action()
+    finally:
+        for (o, n), f in zip(spots, saved):
+            setattr(o, n, f)
+    for to, step in copies:
+        after(to, step)
+    rmtree(base)
+    return [step for _, step in copies]
+
+
+def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+    w, ends = Web(build=REPLACEMENT), []
+
+    def one(root, step):
+        paths = U.Paths(root)
+        next_start(paths)
+        assert os.listdir(paths.updates) == ["0.15.0"], (step, os.listdir(paths.updates))
+        s = LU.staged(paths, "0.15.0")      # (checks the receipt and every file)
+        assert s, step
+        return s["build"]
+
+    def again(root, step):
+        made = tempfile.mkdtemp()
+        copy = os.path.join(made, "data")
+        shutil.copytree(root, copy)
+        build = one(copy, step)
+        ends.append(build)
+        power_cuts(root, lambda: next_start(U.Paths(root)),
+                   lambda inner, at: check(one(inner, (step, at)) == build, (step, at)))
+        shutil.rmtree(made)
+
+    def check(ok, what):
+        assert ok, what
+    steps = power_cuts(h.root, lambda: LU.stage(h.paths, w.manifest, BASE, w.open), again)
+    assert "after replace 0.15.0 .old-0.15.0" in steps and "after replace .new-0.15.0 0.15.0" in steps, steps
+    assert ends == sorted(ends, key=[NEW, REPLACEMENT].index) and set(ends) == {NEW, REPLACEMENT}
+
+
+CUT = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+import test_linux_update as T
+T.setUpModule()     # (this process signs and trusts with the made-up key too)
+paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
+
+def counted(src, dst, *a):
+    global cut
+    if not cut:
+        os._exit(9)
+    cut -= 1
+    rename(src, dst, *a)
+    if not cut:
+        os._exit(9)
+T.U._rename = counted
+w = T.Web(build=T.REPLACEMENT)
+T.LU.stage(paths, w.manifest, T.BASE, w.open)
+"""
+
+
+def test_a_killed_process_leaves_the_new_download_ready():
+    # really killed after its receipt is recorded: before, between and after the two renames
+    here = os.path.dirname(os.path.abspath(__file__))
+    for n, left in enumerate(([".new-0.15.0", "0.15.0"], [".new-0.15.0", ".old-0.15.0"], [".old-0.15.0", "0.15.0"])):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+        h.tick(Web(), now=1001)
+        assert h.state()["state"] == "staged", h.state()
+        # the release came out again, and the user asked for that one
+        U.save_state(h.paths, dict(h.state(), state="available", latest_build=REPLACEMENT, wanted=True,
+                                   wanted_for={"version": "0.15.0", "build": REPLACEMENT}))
+        r = subprocess.run([sys.executable, "-c", CUT, here, PATCHER, h.root, str(n)], timeout=120)
+        assert r.returncode == 9 and _updates(h) == left, (n, r.returncode, _updates(h))
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        assert not w.asked and _updates(h) == ["0.15.0"], (n, _updates(h))       # nothing is downloaded again
+        assert h.state()["state"] == "staged" and LU.staged(h.paths, "0.15.0", REPLACEMENT), (n, h.state())
+        assert h.apply(now=1003) == LU.EXIT_RELAUNCH, n       # as the user asked
+
+
+def test_the_next_start_cleans_a_download_cut_short():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    for name in ("0.16.0.new", "0.14.0"):
+        os.makedirs(os.path.join(h.paths.updates, name, "files"))
+    h.tick(Web(), now=1001)
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_interrupted_check_keeps_only_the_complete_current_build():
+    for damage in (None, "different build", "incomplete"):
+        h = staged_home()
+
+        def stop(url, timeout=60):
+            assert h.state()["state"] == "checking"
+            raise SystemExit("check interrupted")
+
+        try:
+            LU.check(h.paths, h.root, h.lx(), LU.config(h.paths), DISCORD, opener=stop, now=2000)
+        except SystemExit as exc:
+            assert str(exc) == "check interrupted"
+        assert h.state()["state"] == "checking"
+        if damage == "different build":
+            U.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
+        elif damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
+        w = Web()
+        h.tick(w, now=2001)
+        assert not w.asked and not h.runs and h.state()["state"] == "checking"
+        assert _updates(h) == ([] if damage else ["0.15.0"]), damage
+        if not damage:
+            assert LU.staged_latest(h.paths, h.state())
+            h.tick(w, now=2001 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and w.asked == [BASE + "/manifest.json"]
+
+
 @contextlib.contextmanager
 def unreadable(h, nth):
     """Only the nth open of update.json fails, as after a moment of wrong permissions. Yields the count of opens."""
@@ -1027,6 +1798,7 @@ READERS = {   # name: (what comes before, the run whose opens fail one after the
     "check not due": (None, lambda h: h.tick(Web(), now=2000)),
     "check": (None, lambda h: h.tick(Web(), now=1000 + LU.CHECK_EVERY)),
     "yes": (_yes, lambda h: h.tick(Web(), now=2000)),
+    "other build": (None, lambda h: h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)),
     "start": (None, lambda h: h.apply(now=2000)),
     "failed install": (_fails, lambda h: h.apply(now=2000)),
     "start after a cut": (_cut_short, lambda h: h.apply(now=2000)),
@@ -1036,7 +1808,7 @@ READERS = {   # name: (what comes before, the run whose opens fail one after the
 
 def _ready(h):
     """Whether the download is complete, and what is installed."""
-    return LU.staged(h.paths, "0.15.0") is not None, LU.installed_build(h.root)
+    return [n for n in _updates(h) if LU._intact(os.path.join(h.paths.updates, n), n)] == ["0.15.0"], LU.installed_build(h.root)
 
 
 def test_an_update_record_that_cannot_be_read_never_costs_the_download():
@@ -1158,6 +1930,21 @@ def test_a_newer_click_is_not_replaced_by_the_one_given_back():
         h.tick(w, now=1002)
         wanted = newer["action"] == "install"
         assert h.state()["state"] == ("staged" if wanted else "available") and _downloads(w) == wanted, h.state()
+
+
+def test_another_check_leaves_an_active_download_alone():
+    h = Home("auto")
+
+    class Delayed(Web):
+        def open(self, url, timeout=60):
+            if url.endswith("/install.sh"):
+                assert h.state()["state"] == "downloading"
+                h.tick(Web(), now=1001)
+            return super().open(url, timeout)
+
+    h.tick(Delayed(), now=1000)
+    assert h.state()["state"] == "staged", h.state()
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
 def test_a_click_given_back_without_links_never_replaces_a_newer_one():

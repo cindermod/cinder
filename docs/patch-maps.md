@@ -34,7 +34,8 @@ python tools/allmaps.py --channels canary --platforms win --arches x64
 ```
 
 - `doctor` says what your computer lacks and installs nothing. `doctor --install` offers to get it, one question each. An AI
-  tells its person what is missing first, and runs `doctor --install --yes` only after a yes.
+  tells its person what is missing first, and runs `doctor --install --yes` only after a yes. Linux maps need `cinder-scan`, which
+  it builds here when [Rust](https://rustup.rs) and a C compiler are there. For the other maps you can say no to it.
 - `check` says which builds have no map yet. It downloads no build and writes nothing.
 - The last one downloads one build (up to 360 MB), scans it and checks the map. A Windows scan takes minutes and about 2.5 GB of
   memory. Everything goes into the folder `cinder-maps` in your home folder, or `--root DIR`. [all-maps.md](all-maps.md) has
@@ -220,7 +221,13 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 To make the maps of every build at once, with one table at the end, use [`tools/allmaps.py`](all-maps.md). It is built on this script.
 
-Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli` 1.2 or newer.
+Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. What the host needs depends on the maps:
+
+| Maps for | The host needs |
+| --- | --- |
+| Windows, macOS, iOS, Android | the packages in `patcher/requirements-scan.txt` |
+| Linux | `cinder-scan`, built from the same checkout ([below](#the-linux-adapter)). No Python packages |
+| any of them, with `fetch` | `brotli` 1.2 or newer, too |
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.96.0 --out maps/
@@ -258,7 +265,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **When `patcher/phxpatch.py` changes what it edits**, `tools/mapshape.py` has to change with it: it knows exactly which bytes a map for Windows x64 may change.
 - **Platforms** are adapters in `tools/mapplatforms.py`, one per OS. Each adapter has:
   - `arches` and `check(arch)`, which raises `NotScannable` with the reason for an arch it can't scan;
-  - `available()`, which says whether this host has what its scan needs (Python packages, a native helper such as `cinder-scan`) and why not;
+  - `available()`, which says whether this host has what its scan needs (Python packages, or `cinder-scan`), and what to do when it doesn't;
   - `unpack(distro, dest)` with `wants(rel)`. Only the files it needs are written: regular files only, so links are skipped, and nothing outside the folder;
   - `exe(stock)`, the main executable, relative to the stock folder;
   - `read_sections(path)`, which defaults to PE or ELF;
@@ -278,7 +285,7 @@ A map can pass every check of its bytes and still leave Cinder's settings pages 
 
 - **See what is missing:** `python tools/mapneeds.py MAP.json`.
 - **When the runtime asks for a new symbol or field** in one of these features, `tools/test_mapneeds.py` fails until it is in the list.
-- **A value that only a newer runtime takes** goes into `SINCE` there, with `None` for the version. The team fills in the version.
+- **A value that only a newer runtime takes** goes into `SINCE` there, with `None` for the version. `SINCE_SYMBOL` is the same for a function in a form that only a newer runtime hooks. The team fills in the version.
 - **After a start on a real machine:** `python3 tools/startcheck.py LOG` says for each feature whether it came up (`LOG`: `cindercore.log` in Cinder's folder, `cinder.log` on a Mac). Make it the last step of every test build: it exits 1 when a feature is off, and 2 when there is no start in the log or the build is too old for this check. It is one file, so it can be copied to a Mac or a VM. Then look at the three things it names: a log can't show how it looks.
 
 ### The osx and ios adapters
@@ -334,15 +341,15 @@ Android's Phoenix is the same Rust core, built as an arm64 ELF: `lib/arm64-v8a/l
 Linux never patches the Phoenix binary (the runtime is preloaded), so a linux map is symbols and fields only: `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
 
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
-- **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
+- **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress`. Nothing else can make a Linux map. The older Linux finders in `patcher/phxpatch.py` don't look for all symbols (`cinder_symbols.LINUX_RUST_ONLY` lists the ones they don't know), and Cinder passes over a map from finders that didn't look for some ([stale maps](#stale-maps-on-linux)).
+  - Without a `cinder-scan` that fits, no Linux map is made. `fetch` and `allmaps.py` go on with the other targets, and say what to do.
   - `cinder-scan` is looked for in `$CINDER_SCAN`, then on `PATH` (`cinder-scan`, or `cinder-scan.exe` on Windows), then in `scanner/target/release`. As in `linux.py`, a `$CINDER_SCAN` that isn't a file is passed over; `checks.scanner` shows what ran.
   - A `cinder-scan` that was built from other source than this checkout's is passed over too, because it has other finders. The program carries a checksum of its source (`cinder-scan --version`; `scanner/build.rs`), and one from before it did counts as other source. `allmaps.py doctor` says so, and `doctor --install` builds it again.
-  - `checks.scanner` says which one ran: `cinder-scan sha256:<the helper's sha256>`, or `python phxpatch patcher:<hash of patcher/*.py>`, the hash `linux.py` keys its scan cache by.
+  - `checks.scanner` says which one ran: `cinder-scan sha256:<its sha256>`. A map from before says `python phxpatch patcher:<hash>` when the old finders made it. Make such a map again.
   - A required symbol (`cinder_symbols.required("l")`) that isn't found, or a field finder that fails, fails the scan and makes no map, as a required symbol does on Windows. An optional symbol that isn't found goes into `missing`.
-- **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
+- **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as `cinder-scan` reads it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
-- **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
-- **The Python fallback goes away** once `cinder-scan` is confirmed on Windows. Until then a Windows map machine without a Rust build can still make linux maps.
+- **Building `cinder-scan`** on any host: `python tools/allmaps.py doctor --install`, or `cargo build --release --locked` in `scanner/`. Both write `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs [Rust](https://rustup.rs) and a C compiler (the capstone crate builds capstone's C sources). Build it again when `scanner/` changed. `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
 
 ## Installing from a map
 
@@ -367,7 +374,7 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
   - It writes `build.json` with `"patch_map": {...}`, which the launcher takes as a current build.
   - Maps are made without the app-access patch, and a map that has it is refused: `check_map` accepts the patch names in `mapapply.MAP_PATCHES` alone, spelled exactly so, and refuses that patch's 3 bytes under those names too, also when several edits make the change together. It knows those bytes, not every other way to get the same effect: that is what the signature is for. Only the user's own setting turns it on. With the setting on, `update.access_edits` looks for that patch alone in Discord's program (mapped, a few seconds) and `build` makes those edits after the map's own files passed their hashes. They are in `build.json`'s `edits` too, with `gate_open: true`. Where the patch isn't possible, or looking for it fails in any other way, the build is the map's alone (`gate_open: false`); with `--app-access` it fails instead.
   - A build without the runtime always scans.
-- **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan.
+- **Linux** (`linux.py`): maps have no edits (the binary is never patched). A map whose file entry for the Phoenix binary has the binary's sha256 as `stock_sha256` gives the symbols and fields, and the result is cached like a scan. A map that was made before this Cinder looked for some functions only stands in when the scan fails ([below](#stale-maps-on-linux)).
 - **Mac** (`cinder_mac.signed_map`): maps have no edits here either, and the file they name must be Discord's program, with its sha256. A map that fits means no scan. It must also come from exactly the finders this Cinder has: `checks.scanner` of an osx map ends in `finders:<hash>`, `buildinfo.mac_finders_hash` over `buildinfo.MAC_FINDERS` (line endings don't count). A scan takes seconds on a Mac, so a map made by other finders, which could lack something, is passed over and Cinder scans. That includes every osx map from before this hash. `launcher.log` says whether a map (with its file's SHA-256) or a scan was used, and why a map was passed over. **Changing one of those four files puts every Mac back to scanning until there are new maps** ([discord-updates.md](discord-updates.md#changing-the-mac-finders)).
 - **On Windows a map that fits is also the permission to patch.** A Discord version that the release's list (`install/compat.json`) doesn't have is patched without a question when a signed map fits it exactly. `install.ps1 -CheckUpdate` asks `Cinder.exe --map-check <version>` (`update.map_fits`, `mapapply.check_fit`): the map passes every check above, all its files hash to `stock_sha256`, each symbol's first bytes are at its place in the program, and nothing Cinder can't do without is missing. Without such a map it asks what to do, and trying it with a scan is one of the answers. A version the list calls `bad` stays off, whatever maps there are. A build that is allowed only because of a map is never scanned: when no map applies any more as it is built, Cinder is paused for that version until a map does, or until the user picks another answer ([install.md](install.md#discord-update-gate---check-update)). Linux tries every version, and a Mac still needs the list.
 - **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
@@ -375,22 +382,53 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
   - "Cinder used the signed patch map for this Discord build";
   - or "Cinder scanned this Discord build itself (experimental: no signed patch map for it)".
 
-  On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
+  On Linux that line comes from `<data dir>/runtime/patch-source.txt`, and `cinder --status` and `cinder --doctor` show it too. It also says when a map was passed over for a scan because it is older than Cinder, or used although it is, with what kept Cinder from scanning.
 
 ## Stale maps
 
 A map is a snapshot of what the finders knew when it was made. When a later Cinder adds a plugin that needs a new symbol, the map has no word about it: the symbol is in none of `symbols`, `missing` and `not_in_this_build`. `mapapply.not_looked_for(map)` lists these names (`cinder_symbols.declared` for the platform, less the map's `symbols`, `missing` and `not_in_this_build`), and a map with any is **stale**. A symbol in one of the last two was looked for and isn't in the build, so it doesn't make a map stale. This needs nothing new in the map, so it also holds for the maps made before this check.
 
-- **A stale map is used at once** (not on a Mac, where only a map from this Cinder's own finders is used). Everything the map does have works, and only what needs the new symbols is off. Cinder doesn't scan for them: a scan takes minutes and several GB of RAM on every user's PC, and gives one optional feature a few hours earlier than the one rebuild that serves everybody. The exception on Windows is a symbol Cinder can't do without (`cinder_symbols.required`): a map whose finders never looked for one is refused, and the scan runs.
+- **On Windows a stale map is used at once.** (On a Mac only a map from this Cinder's own finders is used, and Linux scans: [below](#stale-maps-on-linux).) Everything the map does have works, and only what needs the new symbols is off. Cinder doesn't scan for them: a scan takes minutes and several GB of RAM on every user's PC, and gives one optional feature a few hours earlier than the one rebuild that serves everybody. The exception on Windows is a symbol Cinder can't do without (`cinder_symbols.required`): a map whose finders never looked for one is refused, and the scan runs.
 - **It says so.** The patcher's log (`launcher.log`) names each symbol and what it is for, and says why the feature is off. `build.json` has them in `patch_map.not_looked_for`; on Linux `cinder --status` lists them. The plugin settings page doesn't show it, and `cindercore.log` still says "not in symbol map".
 - **A newer map is picked up**:
   - when Cinder builds or prepares for any reason (a Cinder or Discord update), by comparing with the hosted map as above;
-  - on Windows by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background, whether the map in use is stale or not, and also when the build came from Cinder's own scan. The watcher does it while Discord is open, and the launcher once Discord has started. On Linux only while the map in use is stale: the launcher runs `linux.py --refresh-map`. Not on a Mac. It works from Discord's next start on.
+  - on Windows by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background, whether the map in use is stale or not, and also when the build came from Cinder's own scan. The watcher does it while Discord is open, and the launcher once Discord has started. On Linux as often: the launcher runs `linux.py --refresh-map` ([below](#a-wrong-map-on-linux)). Not on a Mac. It works from Discord's next start on.
   - On Windows only `vp-symbols.json` and `build.json` are rewritten (`mapapply.refresh_build`), so Discord may be running. The new map must have every symbol and field the build has, but for the ones it names in `removed`. One that also changes the byte edits waits in the cache for the next full build. A build from a scan takes a map that is at most 7 days older than the scan (`mapapply.OLDER_THAN_SCAN`). A build from a map of the user's own (`own_map` in `build.json`) is left alone.
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
   - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so on Linux nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, but a rebuilt map is newer and is taken all the same.
+
+### A wrong map on Linux
+
+A map can be wrong although its finders looked for everything. So `patcher/linux_maps.py` compares the checksum of the map in use with the one `index.json` lists for the same Discord binary:
+
+- **The same:** nothing more is asked for.
+- **Another one:** that map is downloaded and checked as at a start, and is there for Discord's next start if it supersedes the one in use. A new `made` time or more symbols looked for is what counts, so a corrected map has to be made again, not only signed again. A map that isn't taken is not downloaded again. If the download fails, the next look tries again.
+- **None any more,** while the index still lists other Linux maps: the map was withdrawn. Cinder scans Discord itself and deletes the map. If that scan fails, the map stays in use: a map with a mistake is better than no Cinder. An empty or broken index changes nothing.
+- **Discord crashes twice in a row at its first starts with the new map:** Cinder scans Discord itself, and doesn't take that map again (`runtime/map-refused`).
+
+No request goes out with updates off (`cinder --updates off`), with `CINDER_MAP_URL=off`, or with a map or a folder given in `CINDER_MAP_URL`. The index isn't signed: whoever controls it can make Cinder scan, but can't bring in an older or unsigned map.
+
+### Stale maps on Linux
+
+A scan takes seconds there (`cinder-scan`), so Cinder doesn't go without the new functions. It scans when the map is stale and uses the scan. What is used when:
+
+| | Used |
+| --- | --- |
+| The map lacks nothing | the map, no scan |
+| The map is stale, the scan works | the scan |
+| The map is stale, the scan fails, hangs, is killed or can't run | the map; what it lacks is off |
+| The scan misses a symbol Cinder can't do without (`cinder_symbols.required("l")`), and the map has it | the map |
+| `CINDER_MAP_URL` names a map or a folder of maps | that map, as it is |
+
+- **One source, never a mix.** Nobody has checked the answers of two versions of the finders together. For an optional symbol that only the map has, the scan counts: its finders are newer, and give no answer when they aren't sure.
+- **What the map says about scans still counts.** Symbols and fields in its `removed` are taken out of the scan, except those Cinder can't do without. A revoked map is refused before all this, so it isn't there when the scan fails either.
+- **A failed scan is tried once more,** at Discord's next start. After two failures in a row the map stays until Cinder, its scanner or Discord changes, or until you run `cinder --rescan`. The second try uses the map saved before and needs no network.
+- **A scanner that can run again** is used at the next start that has something to prepare, or by the look in the background every 6 hours, for the start after it.
+- **A saved scan stays.** No map takes its place while Cinder and Discord are the same: this Cinder's finders made it from this very file, so a map has nothing to add. Only what a map says about scans counts: the look every 6 hours takes the symbols and fields in the `removed` of a newer map out of the saved scan, for Discord's next start. After an update of Cinder, and with `cinder --rescan`, maps are looked at again, and one that lacks nothing saves the scan.
+
+Tests: `patcher/tests/test_linux_stale_map.py`.
 
 ## Hosted maps
 

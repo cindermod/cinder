@@ -19,10 +19,17 @@ folder counts and never the current one, and when it can't be found out, the cha
 A link in the folder may lead out of it. Deleting or renaming the link is fine, that touches only the link. What
 goes through it (writing, chmod, utime and so on, unless called with follow_symlinks=False) counts for its target.
 
-Not covered: what other programs do that a test starts. They get the same folders in their environment.
+Programs that a test starts are other processes, out of the guard's sight. They get the same folders in their
+environment, and on Linux and macOS a program is not started at all with an environment that leads somewhere else: a
+home or XDG folder outside the run's, or a PATH with one of the person's own folders. Why: linux.py's uninstall looks for
+`cinder` on PATH, and on a PC with Cinder installed that was the real one. So PATH loses the folders in the person's home
+and any other with a Cinder in it. TOOLS from there stay in reach by links. The Cinder that was in reach before may not be
+opened or started, and has to be the same at the end of the run. A decoy is always there too, first in the PATH this
+starts from, so a way to it shows on every PC.
 """
 import atexit
 import functools
+import hashlib
 import os
 import shutil
 import site
@@ -30,13 +37,21 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 
 PREFIX = "cinder-tests-"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAUNCHER = "linux.py --install"      # in every `cinder` that Cinder writes (is_our_launcher in patcher/linux.py)
+# What the tests start that a person can have in the home folder only. The same list as in install/tests/own_home.sh.
+TOOLS = ("node npm npx python3 python brotli unzip zstd curl wget openssl git ssh-keygen cc gcc c++ g++ clang clang++ "
+         "cargo rustc flock pwsh powershell").split()
+_FOLDERS = ("HOME", "CINDER_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
 ROOT = None        # the run's folder, once start() ran
 refused = []       # what was refused, for conftest.py
 _cleaning = False
 _made_here = False
+_off_path = set()  # the folders PATH lost
+_theirs = {}       # the person's own `cinder`, and the decoy: the real path, and what is in it
 
 _WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 # audit event: which of its arguments are paths that get changed, each with the argument that holds its dir_fd
@@ -61,8 +76,11 @@ def _plain(path):
     path = os.fsdecode(path)
     if path.startswith("\\\\.\\"):        # a device: os.path.abspath("nul") on Windows
         return path[4:]
-    if path.startswith("\\\\?\\") and not path.startswith("\\\\?\\UNC\\"):
-        path = path[4:]
+    # \\?\C:\x is C:\x, and \\?\UNC\pc\x is \\pc\x. (Any other, \\?\Volume{...} say, stays: without the prefix it would look relative.)
+    if path[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\") and path[5:7] == ":\\":
+        return path[4:]
     return path
 
 
@@ -90,9 +108,9 @@ def _inside(full):
     """Is the entry itself, not what it may link to, below the run's folder (or a cache of Python's)?"""
     parent, name = os.path.split(full.rstrip("/") if os.name != "nt" else full)
     if name in ("", ".", ".."):
-        entry = os.path.normcase(os.path.realpath(full))
+        entry = _real(full)
     else:
-        entry = os.path.join(os.path.normcase(os.path.realpath(parent)), os.path.normcase(name))
+        entry = os.path.join(_real(parent), os.path.normcase(name))
     if entry.startswith(_root + os.sep) or _cleaning and entry == _root:
         return True
     if not entry.startswith(_repo + os.sep):
@@ -109,7 +127,7 @@ def _check(event, path, dir_fd=None, through=False):
         _refuse(event, f"{os.fsdecode(path)} (the folder it is in can't be found out: {e})")
     if event == "os.mkdir" and os.path.isdir(full):
         return          # makes nothing: makedirs(exist_ok=True) on a folder that is there
-    if not _inside(full):
+    if not _inside(full) or _is_theirs(full):
         _refuse(event, full)
     if through or full.endswith("/"):       # (link/ is the folder it leads to)
         target = os.path.realpath(full)
@@ -179,11 +197,57 @@ def _refuse(event, what):
     raise PermissionError(13, f"the tests may only change files in their own folder ({ROOT}), not this: {event}", str(what))
 
 
+def _real(path):
+    # (Windows' realpath can answer with \\?\ in front, for a file that another thread replaces at that moment)
+    return os.path.normcase(_plain(os.path.realpath(path)))
+
+
+def _content(path):
+    """A checksum, or None when it can't be read (or is gone)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _is_theirs(path):
+    """Is it the `cinder` of the person who runs the tests? (Asked for every file that is opened: the name first.)"""
+    try:
+        path = os.fsdecode(path)
+        return bool(_theirs) and not _cleaning and os.path.basename(path) == "cinder" and _real(path) in _theirs
+    except (TypeError, ValueError):
+        return False
+
+
+def _check_program(event, argv, env):
+    """A program about to be started: it finds the run's folders, and nothing of the person's Cinder."""
+    for arg in argv or ():
+        if _is_theirs(arg):
+            _refuse(event, f"{os.fsdecode(arg)} (the Cinder installed here)")
+    if os.name == "nt":
+        return
+    env = os.environ if env is None else {os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}
+    if argv and os.path.basename(os.fsdecode(argv[0])) == "ldconfig":
+        return          # (Python's own ctypes.util.find_library, with nearly no environment)
+    if not os.path.isabs(env.get("HOME", "")):       # (many programs then ask the system for the real one)
+        _refuse(event, "a program without HOME, so it can find the real one")
+    for name in _FOLDERS:
+        # (a relative one is taken from the program's own current folder)
+        if os.path.isabs(env.get(name, "")) and not _inside(os.path.realpath(env[name])):
+            _refuse(event, f"a program with {name}={env[name]}")
+    for folder in env.get("PATH", "").split(os.pathsep):
+        if folder and (_real(folder) in _off_path or _is_theirs(os.path.join(folder, "cinder"))):
+            _refuse(event, f"a program with {folder} in its PATH")
+
+
 def _hook(event, args):
     if event == "open":
         path, mode, flags = args
         if isinstance(path, int) or path is None:
             return
+        if _is_theirs(path):
+            _refuse(event, f"{os.fsdecode(path)} (the Cinder installed here)")
         if not (set(mode or "") & set("wax+") or (flags or 0) & _WRITES):
             return
         if os.path.normcase(_plain(path)) in _DEVICES:
@@ -209,6 +273,11 @@ def _hook(event, args):
         lnk = (args[3] or os.environ).get("CINDER_LNK")
         if lnk and not _inside(_full(lnk)):
             _refuse("shortcut", lnk)
+        _check_program(event, args[1] if not isinstance(args[1], (str, bytes)) else (), args[3])
+    elif event in ("os.exec", "os.posix_spawn"):
+        _check_program(event, (args[0], *args[1]), args[2])
+    elif event == "os.system":
+        _check_program(event, (), None)
 
 
 def _writable_then_again(func, path, error):
@@ -219,7 +288,7 @@ def _writable_then_again(func, path, error):
 
 
 def _clean_up():
-    if not _made_here:
+    if not _made_here or ROOT is None:
         return          # shared: it belongs to the process that made it
     if os.environ.get("CINDER_KEEP_TEST_DIR"):
         sys.stderr.write(f"kept the tests' folder: {ROOT}\n")
@@ -227,10 +296,88 @@ def _clean_up():
     global _cleaning
     _cleaning = True        # only now may the folder itself go, not just what is in it
     os.chdir(REPO)
+    for more in range(30)[::-1]:    # (Windows can hold a program's file for a moment after that has ended)
+        try:
+            shutil.rmtree(ROOT, onerror=_writable_then_again)
+            return
+        except OSError as e:
+            if not os.path.lexists(ROOT):
+                return
+            if not more:
+                sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+        if more:
+            time.sleep(0.1)
+
+
+DECOY = f"""#!/bin/sh
+# Discord (Phoenix) with Cinder 0.0.0. Written by `{LAUNCHER}`. A decoy: tools/testguard.py.
+echo "$*" >>"$0.started"
+"""
+
+
+def _decoy(root):
+    """A `cinder` as an installed one, in a folder of its own. Returns the folder."""
+    path = os.path.join(root, "decoy", "cinder")
+    if not os.path.lexists(path):       # (else another process of this run made it)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            f.write(DECOY)
+        os.chmod(path, 0o755)
+    return os.path.dirname(path)
+
+
+def _own_programs(root):
+    """Takes the person's own folders off PATH (Linux, macOS): the ones in the home folder, and any with a Cinder in it.
+    What is needed from there is linked in a folder of the run. A virtual environment stays, it is no such folder."""
+    import pwd
+    homes = [os.environ.get("HOME")]
     try:
-        shutil.rmtree(ROOT, onerror=_writable_then_again)
-    except OSError as e:
-        sys.stderr.write(f"could not delete the tests' folder {ROOT}: {e}\n")
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        pass                # a user without an entry, as in some containers
+    homes = {_real(h) for h in homes if h and os.path.isabs(h)} - {os.sep}
+    homes = {h for h in homes if not (h + os.sep).startswith(_root + os.sep)}       # (a test process of this run: its PATH is clean)
+    os.environ["PATH"] = _decoy(root) + os.pathsep + os.environ.get("PATH", os.defpath)
+    folders = [f for f in os.environ["PATH"].split(os.pathsep) if os.path.isabs(f)]
+    for path in {os.path.join(f, "cinder") for f in (*folders, *(os.path.join(h, ".local", "bin") for h in homes))}:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if LAUNCHER in f.read():
+                    _theirs[_real(path)] = _content(path)
+        except OSError:
+            pass
+    kept = []
+    for folder in folders:
+        real = _real(folder)
+        inside = (real + os.sep).startswith(_root + os.sep)
+        at_home = not inside and any((real + os.sep).startswith(h + os.sep) for h in homes)
+        cinder = _is_theirs(os.path.join(folder, "cinder"))
+        if not cinder and (not at_home or os.path.isfile(os.path.join(os.path.dirname(real), "pyvenv.cfg"))):
+            kept.append(folder)
+            continue
+        if real in _off_path or not os.path.isdir(folder):
+            continue
+        _off_path.add(real)
+        programs = [os.path.join(folder, n) for n in (TOOLS if at_home else os.listdir(folder)) if n != "cinder"]
+        programs = [p for p in programs if os.path.isfile(p) and os.access(p, os.X_OK)]
+        if programs:
+            links = tempfile.mkdtemp(prefix="bin-", dir=root)
+            for program in programs:
+                os.symlink(program, os.path.join(links, os.path.basename(program)))
+            kept.append(links)
+    os.environ["PATH"] = os.pathsep.join(kept)
+
+
+def changed():
+    """What the run did to the person's own Cinder, a line for each: empty, or something got past everything above."""
+    global _cleaning
+    before, _cleaning = _cleaning, True         # (to look at it)
+    try:
+        return [f"{path} was {'removed' if not os.path.lexists(path) else 'changed'} during the run"
+                for path, was in _theirs.items() if _content(path) != was] + [
+                    f"{path} was started during the run" for path in _theirs if os.path.exists(path + ".started")]
+    finally:
+        _cleaning = before
 
 
 def _environment(root):
@@ -244,8 +391,13 @@ def _environment(root):
         os.makedirs(folder, exist_ok=True)
     # packages installed for this user only are found through the home folder: keep that place
     os.environ.setdefault("PYTHONUSERBASE", site.getuserbase())
-    for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CINDER_DATA_DIR", "CINDER_PHOENIX", "HOMEDRIVE", "HOMEPATH"):
+    # (without the XDG ones a program takes its folders from HOME; without the last three it finds no desktop to show a message on)
+    for name in [n for n in os.environ if n.startswith("XDG_")] + [
+            "CINDER_DATA_DIR", "CINDER_PHOENIX", "HOMEDRIVE", "HOMEPATH", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY"]:
         os.environ.pop(name, None)
+    if os.name != "nt":
+        folders["XDG_RUNTIME_DIR"] = os.path.join(root, "runtime")
+        os.makedirs(folders["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
     os.environ.update(folders, PYTHONDONTWRITEBYTECODE="1")
     sys.dont_write_bytecode = True
     tempfile.tempdir = folders["TEMP"]
@@ -264,7 +416,9 @@ def start():
         _made_here = True
         os.environ["CINDER_TEST_DIR"] = ROOT
         atexit.register(_clean_up)
-    _root, _repo = os.path.normcase(os.path.realpath(ROOT)), os.path.normcase(os.path.realpath(REPO))
+    _root, _repo = _real(ROOT), _real(REPO)
+    if os.name != "nt":
+        _own_programs(ROOT)     # (before the next line, which moves HOME)
     _environment(ROOT)
     if os.open in os.supports_dir_fd:
         _replace("open", _open)
@@ -282,8 +436,9 @@ def start_alone():
         return          # conftest.py reports there
 
     def verdict():
-        if refused:
-            sys.stderr.write("refused, outside the tests' folder:\n  " + "\n  ".join(refused) + "\n")
+        found = refused + changed()
+        if found:
+            sys.stderr.write("refused, outside the tests' folder:\n  " + "\n  ".join(found) + "\n")
             sys.stdout.flush()
             sys.stderr.flush()
             _clean_up()

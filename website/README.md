@@ -22,11 +22,15 @@ Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and Developers links
 to the source and docs. The Discord invite is in the header, the footer and on a few
-pages; its address is in `components/links.json`. External links contact a third party only when followed.
+pages; its address is in `components/links.json`. So is `board`, the address of the todo board for
+`/contributing`. While that is empty, the page mentions the board without a link. External links contact a third party only when followed.
 Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.
 Pause scenery freezes the landscape. Reduced motion keeps the scene still.
+`app/not-found.tsx` becomes `404.html`. The server sends it for every address that doesn't exist, at any depth, so it
+only has absolute paths and works without scripts. check_export.py makes sure. `static/camp.svg` is its picture, and
+the layers in `static/embers.svg` lie on top of it and move.
 
 ## Search engines and link previews
 
@@ -36,6 +40,12 @@ metadata. Pages that nobody should find use `hiddenMetadata()`. The words under
 `released` replace the others when `components/release.json` says so.
 `seo.py` makes sitemap.txt, robots.txt and the structured data from it, and
 check_export.py compares them with the finished pages.
+
+The main heading of a page needs text, a picture alone isn't enough. `/library` is the one page about the plugins,
+with a section for each. Google calls many similar pages made for searches
+[doorway abuse](https://developers.google.com/search/docs/essentials/spam-policies), so improve that page
+instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
+missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
 
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows
@@ -85,6 +95,30 @@ Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code
 that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends
 the worker. `tests/course-sandbox.test.mjs` tries to break out of it in Chrome or Edge, and is skipped without one.
 
+## Maintaining the MCP server
+
+`mcp/server.mjs` answers at /mcp on the origin, so that AI tools can read the docs. It is plain Node without
+packages and speaks the [current protocol](https://modelcontextprotocol.io/specification/2026-07-28) and the older ones.
+
+`mcp/build.mjs`, the last step of `build.py`, makes `static/mcp.txt` out of the finished pages, the plugin list and the
+files that llms.txt links to. The server reloads that file after each deployment, so it always matches the
+site. `llms-full.txt` comes from the same data. `docs/plugin-status.md` stays out: it can name plugins that aren't released.
+
+- `mcp/tools.json` is the one list of tools. llms.txt is made from it, and a test compares every other place that names them.
+- `mcp/clients.mjs` has the steps for each AI tool on /developers, each with the official page that they come from.
+- `mcp/start.md` is the text of `start_here`. Its example is Wave from the developer guide.
+- `mcp/text.mjs` turns the pages into Markdown. The build fails at a tag that it doesn't know.
+- What the owner hides, describes or plans at /admin applies here too: the server asks /api/site once a minute. The guides from
+  the repository, static/mcp.txt and llms-full.txt can still name a hidden plugin.
+- It logs when it starts and when it loads new data, but never what somebody asks.
+
+```sh
+MCP_DATA=public/static/mcp.txt MCP_PORT=8790 node mcp/server.mjs
+node --test tests/mcp.test.mjs
+```
+
+The program only changes when somebody installs it on the origin. Its data is published with the site.
+
 ## Live build coverage
 
 The server reads Discord’s 18 desktop manifest feeds every 15 minutes. It
@@ -109,33 +143,58 @@ choose Anonymous or Hidden. **Plugins** can give one plugin its own author list.
 `build.py` gives each author an id made from the name in the source, so saved
 choices survive a new build. The pages show no authors until the settings have
 loaded, and check_export.py makes sure that the exported pages contain no names.
+Discord ids that authors gave with their names never reach the site; check_export.py checks that too.
 The names are still in the public source, the app and the site's scripts.
 Going back to an admin service without these fields needs an older history.json.
 
+The plugin directory shows the `privacy` and `security` notes that each plugin
+declares in its own source, word for word. “Show privacy notes” hides the
+privacy ones, and the browser remembers it. Security notes always show. Change
+a note in the plugin, never here.
+
 **Overview** also has the status pin of the home page. It is automatic at first:
-`components/pin.mjs` writes it from `components/release.json`, "In testing" before
+`admin/pin.mjs` writes it from `components/release.json`, "In testing" before
 the release and "Out now" with the version after it. A text of your own replaces it
 until you press Back to automatic. If a release came out after you wrote the text,
 the editor asks whether it is still true, and the home page shows the automatic
-text until you press Keep it. An empty text means no pin. Without scripts and until
-the settings have loaded, visitors see the automatic pin.
+text until you press Keep it. An empty text means no pin.
 
-Publish changes together or restore a revision in History. An owner review
+**Planned** is the box on top of /changelog. At first it shows the list from `docs/releases/next.txt`. You can write
+your own list instead, or show no plans. Your own starts with the words of that file. It has a version and up to 12
+points, each with a bold start and at most 200 characters. `**bold**`, `` `code` `` and `[text](https://...)` work in
+the text, and everything else is plain text. The box goes away by itself once its version is out.
+
+Publish changes together or restore one of the last 50 revisions in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
 Display settings cannot change map files, signing or executable releases.
 Only the single Discord ID configured on the origin can open the editor.
 Deploy the admin service before publishing an export that uses new settings.
 
-For the status pin, two files change on the origin: `admin/settings.mjs` and
-`admin/server.mjs`. They belong together.
+### What people see first
 
-1. Copy `history.json` and both files to a backup.
-2. Replace both files and restart the service. Saved revisions keep working, and
+The pages are built with the default settings. nginx puts the current ones in while it sends a page, with its
+`ssi` module. `admin/parts.mjs` makes the places in the page and also what the service puts there: the settings as
+data and the announcement on every page, the pin on the home page and the plans on /changelog. So they are right in the first picture. The
+menu, the hidden plugins, the colour and the scenery follow from the data before anything is visible
+(`components/paint.mjs`). Names, notes and texts of your own change as soon as the page's scripts run.
+
+If the service doesn't answer in time, people get the page as it was built, and it asks /api/site by itself. The same
+happens without nginx, for example in `npm run dev`. A changed setting reaches open pages within a minute.
+
+nginx needs `ssi on` for the pages and a location `/page/` that only it can use, with short time limits. It must
+not pass on anything from the visitor. check_export.py makes sure that the pages have exactly these places.
+
+The service needs five files on the origin: `server.mjs`, `settings.mjs`, `pin.mjs`, `planned.mjs` and `parts.mjs` from
+`admin/`. They belong together. The check of a new site on the origin has a list of the places that nginx fills in. A new
+place has to be on it before the export.
+
+1. Copy `history.json` and the present files to a backup.
+2. Replace all of them and restart the service. Saved revisions keep working, and
    so does an editor from before the change.
-3. Publish the export. If it is published first, the pin stays automatic and the
-   editor says that the service needs the update. Everything else can be saved.
+3. Publish the export. If it is published first, the pin stays automatic, /changelog
+   shows the list from the file, and the editor says that the service needs the update. Everything else can be saved.
 
-To go back, stop the service, restore both files and start it again. If something
+To go back, stop the service, restore the files and start it again. If something
 was published in the meantime, restore the copied `history.json` too: the older
 service doesn't start with fields it doesn't know. Publications made since the
 copy are lost then. The export can stay, its pin is automatic again.
@@ -156,16 +215,41 @@ page, install guide, styles, script and map index before accepting a release.
 
 ## A new Cinder release
 
-`components/release.json` says what the site offers. Change `version` and the
-version in `installer` together with every release: the file is at
-`/dl/<version>/CinderInstaller-windows-x86_64.exe`. `released` switches every
+`components/release.json` says what the site offers. Write the installer of a new
+release into it with one command, from the `manifest.json` of the `/dl` tree:
+
+```sh
+python3 website/release_day.py path/to/dl/manifest.json
+```
+
+It changes `version`, `installer`, `installerSize` and `installerSha256` together. If the
+installer is in that tree, it has to be the file that the manifest describes. With `--check` the
+command only compares. The Website workflow does that with the manifest of the GitHub release and
+publishes nothing if a value is different. The file is at
+`/dl/<version>/CinderInstaller-windows-x86_64.exe`, so the page and its checksum still fit
+together while the new release is online and the site isn't updated yet. Keep the folders of
+older versions for that. `released` switches every
 sentence about Cinder not being out yet, on all pages. `systems` lists the
 systems people can install it on; the steps for a system show up on /install by
 themselves then. For the others, `components/NotOut.tsx` has the words for both
 the home page and /install, and `check_export.py` refuses steps or commands.
 Upload the `/dl` tree first, then merge the change and publish the site.
-`check_export.py` refuses a version that doesn't match, a download before the
-release and an old "in testing" sentence after it.
+On Windows the home page and /install ask first whether people have Discord's new app, because the installer needs it and
+the PowerShell command gets it. The question is only in `components/HaveApp.tsx`. "Not sure" has to lead to the way that
+works for everybody. Some ad blockers stop pages from copying such commands, and the page can’t see that. `PowerShellCommand.tsx` says so below the
+command. Don’t change how the button copies to get around that.
+
+`check_export.py` refuses an address, size or checksum that is missing or has the wrong
+form, a download before the release and an old "in testing" sentence after it.
+
+## Changelog
+
+`/changelog` shows the text of every version that is out, from `docs/releases`. `<version>.txt` is the plain text for
+`tools/release.py --notes`. `<version>.md` has the same words with marks for the page: `**bold**`, `` `code` `` and
+`[text](/page)`, nothing else. The build stops when the words differ. Start every point with its key words in bold.
+Without the .md the page shows the plain text. Both can be there before the release: `release.json` decides, and the
+date is the one of the tag. The box on top is `docs/releases/next.txt`, unless the owner chose something else at /admin: a heading with the version and a short list,
+without dates. Once that version is out, the box is gone until the file has new plans.
 
 ## Version history and announcements
 

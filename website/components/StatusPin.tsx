@@ -1,17 +1,14 @@
 'use client';
 import { useSite } from './Site';
-import { pinFor } from './pin.mjs';
+import { pinFor } from '../admin/pin.mjs';
+import { pinHTML, pinInclude } from '../admin/parts.mjs';
 import release from './release.json';
 
-// Without scripts and until the settings are there, this is the automatic pin. `site` is the editor's draft.
+// The page is built with the automatic pin, and nginx puts the current one there. So React has to accept what is there.
+// `site` is the editor's draft.
 export default function StatusPin({ site }: { site?: object }) {
   const settings = useSite();
-  const pin = pinFor(site || settings, release);
-  // An empty line keeps the buttons below where they are when the owner switched the pin off.
-  if (!pin) return <span className="status-pin none" aria-hidden="true" />;
-  return (
-    <span className="status-pin" data-notice={pin.tone}>
-      {pin.word && <strong>{pin.word}</strong>} {pin.text}
-    </span>
-  );
+  const html = pinHTML(pinFor(site || settings, release));
+  const built = typeof window === 'undefined' && !site;
+  return <span suppressHydrationWarning dangerouslySetInnerHTML={{ __html: built ? pinInclude(html, release) : html }} />;
 }

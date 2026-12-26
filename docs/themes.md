@@ -1,8 +1,17 @@
 # Themes
 
-Cinder themes recolour Phoenix. Put theme files in `%LOCALAPPDATA%\Cinder\themes` and turn them
-on in Settings > Cinder > Themes (the list is saved as `Cinder.enabledThemes` in settings.json;
-later themes win where two set the same colour). "Reload themes" re-reads the folder.
+Cinder themes recolour Phoenix. This file is the short version. For a step-by-step guide with a live preview, examples
+and the most useful names, see [Make a theme](https://cinder.inimi.dev/docs-themes).
+
+To add a theme, open **Cinder Settings → Themes**:
+
+1. Choose **Open Themes Folder** (on Windows `%LOCALAPPDATA%\Cinder\themes`) and put the theme file there.
+2. Choose **Reload Themes**, which reads the folder again.
+3. Turn the theme on. The list is saved as `Cinder.enabledThemes` in settings.json, in the order you turned them on.
+   If two themes set the same colour, the one you turned on last wins.
+
+A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
+JSON", "2 colours that could not be read"). Files of more than 4 MB aren't read, and neither is anything that isn't a plain file.
 
 Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.0.101321, e.g.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
@@ -11,18 +20,23 @@ works inside: [themes-research.md](themes-research.md).
 ## Phoenix theme files (.json)
 
 Phoenix's own format. `base` is `dark`, `light`, `midnight` or `darker`; `dark` (or no base) also
-covers midnight and darker. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()`.
+covers midnight and darker. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `white`,
+`black` and `transparent`. No other names of colours, and no newer forms such as `oklch()`.
 
 ```json
 {
   "name": "My theme", "author": "me", "description": "...",
   "themes": [
-    { "base": "dark", "colors": { "chat-background": "#1e1e2e", "text-default": "#cdd6f4" } }
+    { "base": "dark", "colors": { "chat-background": "#142737", "text-default": "#dbe7ee" } }
   ]
 }
 ```
 
-`"brand"` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
+With only one part, `base` and `colors` can stand at the top, without `themes`. Comments (`//` and `/* */`) are fine, a comma
+after the last entry isn't. The names in `colors` are used from a to z and not in the order of the file, so where two of them
+set the same token (an older name and the new one, `brand` and `background-brand`), the later one in the alphabet wins.
+
+`"brand"` in `colors` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
 token whose default is blurple or one of its shades (hover, active, lighter text) gets the new
 colour in the same shade, with its own transparency.
 
@@ -35,5 +49,7 @@ Only custom-property declarations (`--name: colour;`) are used. `:root`, `html`,
 `.visual-refresh` apply to every base, `.theme-dark` / `.theme-darker` / `.theme-midnight` /
 `.theme-light` to theirs. `var()` works between variables of the same file. A variable is used
 when its name is a Phoenix token or one of the older Discord names Cinder maps (e.g.
-`--background-primary`, `--text-normal`, `--brand-experiment`; list in `runtime/ui/themes.cpp`).
+`--background-primary`, `--text-normal`, `--brand-experiment`; all of them are on
+[the page](https://cinder.inimi.dev/docs-themes#older-names)). The older names work in .json files too. Where two lines set the
+same token, the later one wins. What is inside `@media` always counts, whatever its condition says.
 Selectors, layout rules and `@import` do nothing; the Themes page says how many were skipped.

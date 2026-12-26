@@ -38,6 +38,14 @@ jobs:
           npm test
           npm run build
           python3 check_export.py
+      - name: Compare the installer on the page with its GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd website
+          version=$(jq -r .version components/release.json)
+          gh release download "v$version" --pattern manifest.json --dir "$RUNNER_TEMP/release"
+          python3 release_day.py --check "$RUNNER_TEMP/release/manifest.json"
       - name: Publish changed files to site-dist
         env:
           GH_TOKEN: ${{ github.token }}

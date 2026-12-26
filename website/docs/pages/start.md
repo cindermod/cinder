@@ -14,6 +14,7 @@ Everything a Cinder plugin can use, with a short example for each part. New to t
 - **Can I use C++?** See [native C++](/docs-native).
 - **How do I test it?** See [tests](/docs-testing).
 - **How do I bring a Vencord plugin over?** See [Vencord plugins](/docs-vencord).
+- **How do I make a theme?** See [Make a theme](/docs-themes). You don't need to write code.
 
 ## A whole plugin
 
@@ -49,13 +50,13 @@ export default definePlugin({
 - **A user plugin** is a file in a folder on your computer. It has to be plain JavaScript, and it's only for you and the people you give it to.
 - **A built-in plugin** is part of Cinder's source. It can be TypeScript with JSX, and it can have C++ next to it.
 
-Both use the same fields and imports. The examples here are TypeScript, and [files and logs](/docs-files) says what to change for a user plugin.
+Both use the same fields and imports. The examples here are TypeScript, and [files and logs](/docs-files) tells you what to change for a user plugin.
 
 ## How to read an entry
 
-- A mark such as `Windows only` says where something is limited. Without a mark, the code and the plugin guide name no limit.
-- **From the next version** means that it isn't in the version you can download yet. It is on the `develop` branch.
-- **Does nothing here** means that the name only exists so that a Vencord plugin loads.
+- A label such as `Windows only` tells you where something is limited. If there's no label, the code and the plugin guide don't mention a limit.
+- **From the next version** means that it isn't in the version you can download yet. You can find it on the `develop` branch.
+- **Does nothing here** means that the name only exists so Vencord plugins can load.
 - **All details** opens the full text of the [plugin guide on GitHub](https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md).
 
-Cinder is out for Windows. Marks for other systems describe what the source can do there today.
+Cinder is out for Windows. Labels for other systems describe what the source can do there today.

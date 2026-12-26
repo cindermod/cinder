@@ -103,7 +103,7 @@ function remember(key: string, message: any) {
 // A message as it is now: the one that was drawn or queued can be older.
 const current = (m: any) => MessageStore.getMessage(m.channel_id, m.id) ?? m;
 
-// For a deleted message nothing is asked. The store marks only those it still has (the newest 100 of a chat), so
+// For a deleted message nothing is asked. The store marks only those it still has (the newest of a chat), so
 // they are counted here as well.
 function messagesDeleted(ids: string[]) {
     for (const id of ids) {
@@ -132,11 +132,11 @@ function schedule() {
 
 async function ask() {
     // In a chat that the user has left, its links are wanted again when it is next open.
-    const chat = SelectedChannelStore.getChannelId();
+    const chats = SelectedChannelStore.getShownChannelIds();
     let w: Wanted | undefined;
     while ((w = queue.shift())) {
         if (known(w.key, w.channelId, w.messageId)) { redraw(); continue; }
-        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
+        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => chats.includes(m.channel_id)))) break;
     }
     if (!w) return;
     asking = w;
@@ -364,6 +364,9 @@ export default definePlugin({
     name: "MessageLinkEmbeds",
     description: "Adds a preview to messages that link another message",
     authors: [Devs.TheSun, Devs.Ven, Devs.RyanCaoDev],
+    uses: ["image.paint"],
+    privacy: [],
+    security: [],
     settings,
 
     flux: {
