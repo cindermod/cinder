@@ -2,6 +2,7 @@
 #include "core/health.h"
 #include "core/features.h"
 #include "core/platform.h"
+#include "core/safe_mode.h"
 #include "core/symbols.h"
 #include "core/thread_name.h"
 #include "json.hpp"
@@ -44,6 +45,7 @@ std::string report_locked(State& s) {
         }
     }
     if (!s.plugins.is_null()) j["plugins"] = s.plugins;
+    if (cinder_safe_start()) j["safe"] = true;
     return j.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 

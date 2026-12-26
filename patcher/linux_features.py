@@ -6,6 +6,7 @@ The runtime writes it to health.json at every start, once its hooks are in (runt
 import textwrap
 
 LATER = ". It starts by itself once this works"   # js/cinder.js absentLine: said once, below
+SAFE = "Discord was last started with plugins off. Start it normally, then this shows which plugins work."
 
 
 def _plugins(health):
@@ -38,6 +39,8 @@ def status_lines(health):
     plugins = _plugins(health)
     if plugins is None:
         return None
+    if health.get("safe"):   # (the list is another one then: core/health.h)
+        return [SAFE]
     lines = []
     off, part = [p for p in plugins if p.get("off")], [p for p in plugins if not p.get("off")]
     on_off, on_part = [p for p in off if p.get("on") is True], [p for p in part if p.get("on") is True]
