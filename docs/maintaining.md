@@ -221,15 +221,13 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    X.Y.Z, which must not install this release by themselves (it changes update.json, update-request.json
    or `--apply-update`): they only say a release is out and the user runs the installer
    (docs/updater.md). Take over the `min_updater` of the release that is online at the same address, or a higher one; the first
-   Linux release needs none. Without it, an older
+   Linux release had none, so there it is left out until one is needed. Without it, an older
    Cinder that skipped the last release would install this one by itself.
 3. **Dry run** (the default, reads only the patch maps from the server). Copy the tree that is online first
    (`rsync -av --delete --exclude=/linux <server>:<folder behind https://cinder.inimi.dev/dl>/ ../rel/online/`): it is also the way back.
    **For Linux** copy both. `/dl` goes into `../rel/online-windows` with the same command, in case the upload lands one folder too high.
    The folder `linux` in there goes into `../rel/online`, without the `--exclude`. The two never go into one folder: a page
-   would then list files that aren't at its address, and release.py stops. The first Linux release has no folder `linux` to copy: leave out `--older`.
-   `curl -sI https://cinder.inimi.dev/dl/linux/manifest.json | head -n 1` has to say 404 before it. With any other answer the signing and
-   the draft can't tell that nothing is there, and stop: then sign with `--online ../rel/dl`, and upload the signed folder before the draft.
+   would then list files that aren't at its address, and release.py stops.
    Write the notes into a file outside the checkout, and capture the UTC timestamp once for a new candidate.
    Keep the same `--released` value for retries and the draft so the manifest and checksums match.
 
@@ -253,8 +251,7 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    and a MISSING line for each one not given; files in `--dist` that belong to the other release, which it leaves out; the `/dl` tree; warnings; the release notes; and what would stop a draft. It writes
    `dry/assets/` (the GitHub assets, the same bytes as in the `/dl` tree, with `libcinder.so.debug` and `SHA256SUMS`),
    `dry/dl/` (make_manifest.py's release folder), `dry/notes.md` (commit titles since the previous
-   tag of the same kind, grouped into New, Plugins and Fixed; or your own text, see below. The first release for Linux lists every commit there is, which is
-   longer than the 125,000 characters GitHub takes: it needs `--notes`) and, with
+   tag of the same kind, grouped into New, Plugins and Fixed; or your own text, see below.) and, with
    `--dl-out`, a copy of the `/dl` tree in `../rel/dl`, ready for rsync. It never rsyncs anything.
    The tree's `index.html` is the page people see at https://cinder.inimi.dev/dl/. `install/dl_page.py` makes it from
    `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand.
@@ -268,11 +265,8 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    signed with the manifest, so it can't be changed afterwards. Commit it before as `docs/releases/<version>.txt`
    (`docs/releases/<version>-linux.txt` for Linux) and use that file. The website's changelog shows it as soon as
    `website/components/release.json` has the version, or the `.md` beside it when that is there: the same words with bold, code and
-   links (website/README.md). [release-notes-linux.txt](release-notes-linux.txt) is the text for the first Linux release in that form: check it
-   against the release and copy it into that file.
-
-   A Windows release links to `/dl/linux/` on its page. Before the first Linux release, `python install/dl_page.py --none ../rel/none`
-   makes a page to put there that says there is no download yet.
+   links (website/README.md). [release-notes-linux.txt](release-notes-linux.txt) was the text of the first Linux release. Its count of
+   plugins is kept up to date, so its lists of what works and what is missing are a start for the next one.
 4. **Check** before the draft:
    - no Warnings, nothing that says STOPS A DRAFT, and no MISSING line except the ones below;
    - **which files are missing.** A release takes the place of the one at its address, so it needs the files of every system that
@@ -365,28 +359,10 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
      which is harmless. With it, `/dl/linux` would go too. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, the same line for the other address still shows its old one, and a one-line install on a test machine goes through.
-   - **With the first Linux release, renew the page at `/dl/`.** The one from Cinder 1.0.0 says "Not available yet" for Linux, until the
-     next Windows release. This makes the same page with a link to `/dl/linux/`. `../rel/windows` is a copy of `/dl` without the folder `linux`:
-
-     ```
-     rm ../rel/windows/*.sig        # only in the copy: a signed folder gets no new page
-     python install/dl_page.py ../rel/windows
-     ```
-
-     Upload only its `index.html` and `SHA256SUMS`. The signed lists and the files stay as they are. `/dl/install.sh` stays too: on Linux
-     it says "has no build for linux-x86_64 yet" until the next Windows release brings the new script.
-     (If a Windows release with the new script is out before the first Linux release, that script can only say on Linux that it
-     couldn't download the manifest from `/dl/linux`: nothing is there yet.)
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
      set `version` and `installer`, or for Linux `linuxVersion`, and `systems` (only systems with a release) in
-     `website/components/release.json`, and read the install page. With the first Linux release, also take out that there is none yet:
-     - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
-       come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
-     - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
-     - [PROGRESS.md](../PROGRESS.md): the "Public release" row.
-
-     The website's install page needs no change for that: its Linux steps show once `systems` lists `linux`. Read them all the
-     same. Then publish the site
+     `website/components/release.json`, and the number in the "Public release" row of [PROGRESS.md](../PROGRESS.md). Read the
+     install page. Then publish the site
      ([website/README.md](../website/README.md#a-new-cinder-release)).
    - Clean up: `git worktree remove ../cinder-release` in the everyday checkout, or step 6 stops at the next release. Keep `../rel/dist`,
      `../rel/maps` and `../rel/dl`: [a new Discord](#a-new-discord-for-a-released-cinder) needs them.

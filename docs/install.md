@@ -10,11 +10,11 @@ curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh           # macOS
 irm https://cinder.inimi.dev/dl/install.ps1 | iex                # Windows
 ```
 
-**The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
-It also downloads Discord's new app if you don't have it. Only if you already have that app and opened it once, you can
-use [the installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) instead.
+**Cinder is out for Windows**, 64-bit (x64), **and for Linux**, 64-bit (x86-64). Both commands also download Discord's new app if
+you don't have it. Only on Windows, and if you already have that app and opened it once, you can use
+[the installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) instead.
 
-**Linux and macOS come later.** Everything about them on this page is for then. Until then you can
+**macOS comes later.** Everything about it on this page is for then. Until then you can
 [build Cinder from source](development.md).
 
 The releases for Windows and macOS are at `https://cinder.inimi.dev/dl`, those for Linux at
@@ -54,8 +54,6 @@ On Linux, the installer chooses a mode based on the Discord app it finds and nam
 open at the end. See [Modes](#modes) to override that choice.
 
 ## Linux, step by step
-
-**Not yet.** There is no release for Linux, so these steps don't work for now. [Build from source](development.md#linux) instead.
 
 ### What you need
 
@@ -103,7 +101,7 @@ instead when Python is missing too, and on Ubuntu and Debian unless `python3-ven
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
    `wget -qO- https://cinder.inimi.dev/dl/linux/install.sh | sh`. On Ubuntu and Debian you can use
-   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead. Both are **not released yet**.
+   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead.
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
 
@@ -282,7 +280,7 @@ See [Cinder updates](updater.md) for automatic update settings and
 
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
-**Not released yet.** The package comes with the first release for Linux.
+Get the package at https://cinder.inimi.dev/dl/linux/.
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
 can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
@@ -342,7 +340,7 @@ exists yet.
 
 ## What each system gets today
 
-The first release has the Windows x64 files only. The rows for Linux and macOS show what a release for them will have.
+There is no release for macOS yet. Its row shows what one will have.
 
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|

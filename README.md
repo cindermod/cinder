@@ -18,19 +18,22 @@
 
 ## Get Cinder
 
-**The first release is out for Windows.** Linux and Mac come later. Until then you can build Cinder there from source,
+**Cinder is out for Windows and Linux.** The Mac comes later. Until then you can build Cinder there from source,
 if you have access to Phoenix.
 
 **[Install on Windows](https://cinder.inimi.dev/install#windows-primary)** · Windows 11, 64-bit (x64) ·
 [What’s in it and what doesn’t work yet](https://github.com/cindermod/cinder/releases/latest)
 
-The guide shows every step. It uses [the PowerShell command below](#install-with-powershell), which also gets Phoenix,
-Discord’s new desktop app, if you don’t have it.
+**[Install on Linux](https://cinder.inimi.dev/install#linux-primary)** · 64-bit (x86-64), such as Ubuntu 22.04, Debian 12, Fedora 36 or newer ·
+[Which plugins work there](docs/linux-plugins.md)
+
+The guide shows every step. It uses [the PowerShell command](#install-with-powershell) or [the one for Linux](#install-on-linux)
+below. Both also get Phoenix, Discord’s new desktop app, if you don’t have it.
 
 | System | Release | What works today |
 | --- | --- | --- |
 | Windows x64 | [Install](https://cinder.inimi.dev/install#windows-primary) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
-| Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
+| Linux x86-64 | [Install](https://cinder.inimi.dev/install#linux-primary) or [build from source](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
 | Mac · Apple silicon | Not yet. [Build from source](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no release and no installable builds yet.
@@ -49,6 +52,21 @@ The command downloads and runs an installer, and gets Phoenix from Discord if it
 
 Only if you already have Phoenix and opened it once: there’s also [an installer with a window](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe). It doesn’t
 download Phoenix.
+
+### Install on Linux
+
+Open a terminal and run this as your normal user, without `sudo`:
+
+```sh
+curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh
+```
+
+It asks before it changes anything. You can read [the script](install/install.sh) first. On Ubuntu and Debian there’s also
+[a package](https://cinder.inimi.dev/install#linux-other) that needs no terminal.
+
+Discord stops each version of Phoenix 14 days after it was made. If Cinder downloaded yours, it also gets the newer ones by
+itself: about 340 MB each, usually every one to two weeks. To be asked first, run `~/.local/bin/cinder --updates notify`.
+Discord opens Phoenix to some accounts only, and on Linux Cinder doesn’t change that.
 
 Cinder is an independent client mod based on [Vencord](https://github.com/Vendicated/Vencord).
 Discord didn’t make or endorse it. Using a modified client is against

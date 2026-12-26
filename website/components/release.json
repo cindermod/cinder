@@ -1,8 +1,8 @@
 {
   "released": true,
   "version": "1.0.0",
-  "linuxVersion": "",
-  "systems": ["windows"],
+  "linuxVersion": "FILL-IN-VERSION",
+  "systems": ["windows", "linux"],
   "installer": "https://cinder.inimi.dev/dl/1.0.0/CinderInstaller-windows-x86_64.exe",
   "github": "https://github.com/cindermod/cinder/releases",
   "powershell": "irm https://cinder.inimi.dev/dl/install.ps1 | iex",

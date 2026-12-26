@@ -335,7 +335,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Updating Cinder on Linux | ✅ | By itself: downloads a new release in the background and puts it in the next time Discord starts, and renews the Discord it downloaded the same way. `cinder --updates notify` makes it ask first. Also the Updater page and `cinder --update`. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
 | Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
-| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
+| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64, and since FILL-IN-DATE [FILL-IN-VERSION](https://github.com/cindermod/cinder/releases/tag/vFILL-IN-VERSION-linux) for Linux x86-64. Mac comes later; until then, build from source ([docs/development.md](docs/development.md)) |
 
 ## Known issues
 

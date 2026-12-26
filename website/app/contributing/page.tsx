@@ -94,7 +94,7 @@ export default function Contributing() {
           <li>
             <h3>Help with other systems</h3>
             <p>
-              {release.released && `Cinder is out for ${outFor}. `}We’re working on Linux, Mac and Windows on ARM. If you have
+              {release.released && `Cinder is out for ${outFor}. `}We’re working on Mac and Windows on ARM. If you have
               one of those, you can help by testing or writing code.
             </p>
             <p className="go">

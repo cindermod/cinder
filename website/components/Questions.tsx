@@ -23,7 +23,7 @@ export default function Questions() {
           shows you how to switch.
         </p>
         <p>
-          On Windows, Cinder’s installer can download the app from Discord for you. If your account doesn’t have access
+          On Windows and Linux, Cinder’s installer can download the app from Discord for you. If your account doesn’t have access
           yet, read <a href="#access">Do I need access to Discord’s new app?</a>
         </p>
       </details>
@@ -97,6 +97,10 @@ export default function Questions() {
         <p>
           On Windows, open Settings, then Apps, then Installed apps, and uninstall Cinder there. You can also
           choose Uninstall in the installer. Your settings are kept unless you choose to delete them too.
+        </p>
+        <p>
+          On Linux, quit Discord, open a terminal and run <code>~/.local/bin/cinder --uninstall</code>. It keeps your
+          settings too.
         </p>
         <a className="textlink" href="/install#remove">
           All ways to remove it
