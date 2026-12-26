@@ -104,7 +104,8 @@ packages and speaks the [current protocol](https://modelcontextprotocol.io/speci
 files that llms.txt links to. The server reloads that file after each deployment, so it always matches the
 site. `llms-full.txt` comes from the same data. `docs/plugin-status.md` stays out: it can name plugins that aren't released.
 
-- `mcp/tools.json` is the one list of tools.
+- `mcp/tools.json` is the one list of tools. llms.txt is made from it, and a test compares every other place that names them.
+- `mcp/clients.mjs` has the steps for each AI tool on /developers, each with the official page that they come from.
 - `mcp/start.md` is the text of `start_here`. Its example is Wave from the developer guide.
 - `mcp/text.mjs` turns the pages into Markdown. The build fails at a tag that it doesn't know.
 - What the owner hides or describes at /admin applies here too: the server asks /api/site once a minute. The guides from

@@ -243,10 +243,14 @@ def for_agents(output):
         return f'[{match[1]}]({RAW}{file}{match[3] or ""})'
     text = re.sub(r'\[([^\]]+)\]\((?!https?:)([^)#]+)(#[^)]*)?\)', full, text)
     (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
+    mcp = json.loads((HERE / 'mcp/tools.json').read_text(encoding='utf-8'))
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
              '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)',
              '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)', '',
+             '## MCP server', '', f"{mcp['address']} lets AI tools read these docs. It is read-only and doesn't need a login.",
+             f"Before you write a plugin, call `{mcp['tools'][0]['name']}`.", '',
+             *(f"- `{tool['name']}`: {tool['short']}" for tool in mcp['tools']), '',
              '## Write a plugin', '', 'In this order:', '',
              f'1. [The plugin guide]({RAW}docs/writing-plugins.md)',
              '2. [Everything a plugin can use](https://cinder.inimi.dev/docs): every field, event, menu and import',

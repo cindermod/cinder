@@ -742,6 +742,12 @@ ul.points { list-style:disc }
   background:#ffb467; border-radius:11px; color:#28182a; padding:10px 19px; box-shadow:0 3px #ab4b39;
 }
 .course-start a:first-child:hover,.chapter-links a:last-child:hover { background:#ffcf93 }
+.ai-tools { max-width:680px; margin:20px 0 }
+.ai-tools label { display:block; max-width:360px; font-weight:650 }
+.ai-tools select { margin-top:6px; font-weight:400 }
+.ai-tools h3 { margin:22px 0 8px }
+.ai-tools ol { margin:0 0 14px; padding-left:1.4em }
+.ai-tools .command { margin:12px 0 }
 .chapters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; padding:0; list-style:none }
 .chapters a {
   display:block; height:100%; padding:22px; background:var(--panel); color:var(--text); text-decoration:none;

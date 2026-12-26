@@ -16,6 +16,12 @@ over a text when they disagree.
 
 Not the same thing: Vencord and other mods for Discord's web-based app. Their plugin ideas often carry over, their patches don't.
 
+## Look things up
+
+`https://cinder.inimi.dev/mcp` is a remote MCP server with these docs and the plugin API. It is read-only and doesn't need a login.
+Its tools: `start_here` (call it before you write a plugin), `search_docs`, `read_doc`, `get_api`, `list_plugins` and `get_plugin`.
+How to add it: [docs/mcp.md](docs/mcp.md).
+
 ## In scope
 
 - Plugins, new or ported, that change how Discord looks or works for the person who turned them on.
