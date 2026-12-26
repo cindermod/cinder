@@ -61,6 +61,10 @@ std::list<std::string> g_order;             // front = newest
 // The few cached messages that are deleted, have an edit history or keep an attachment: they are asked for several times a
 // second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
 std::unordered_set<std::string> g_with_history;
+// Goes up with everything that can change what msglog_entries_json gives: whoever draws the histories reads them
+// again only then. touched(id) is called wherever a cached message changes or goes, for those that have a history.
+unsigned g_history_version = 1;
+void touched(const std::string& id) { if (g_with_history.count(id)) g_history_version++; }
 std::filesystem::path g_log_path;
 // msglog.jsonl at this size becomes msglog.jsonl.old, in place of the one before it: the newest
 // records are kept, in at most about twice this. A purge removes both by their exact names.
@@ -234,6 +238,7 @@ void note_gone(const std::string& id, const json& full) {
 void put(const std::string& id, json full) {
     set_red(id, false);
     note_gone(id, full);
+    touched(id);
     if (Cached* c = find(id)) {
         g_order.erase(c->lru);
         g_cache.erase(id);
@@ -242,6 +247,7 @@ void put(const std::string& id, json full) {
     std::string original = str(full, "content");
     g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
     while (g_cache.size() > kMaxCached) {
+        touched(g_order.back());
         g_with_history.erase(g_order.back());
         g_cache.erase(g_order.back());
         g_order.pop_back();
@@ -537,6 +543,7 @@ json deleted_message(const std::string& id, Cached* c, bool can_mark = true) {
     g_with_history.insert(id);
     set_red(id, !c->full.value("_cinder_hl_off", false));
     c->full["_cinder_marked"] = can_mark && g_styled && mark_lines(c->original, kMarkDeleted) != c->original;
+    touched(id);
     json d = clean(c->full);
     d["content"] = content_for(id, c, can_mark);
     return d;
@@ -755,12 +762,14 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
             // embed unfurl etc.: merge so the cached copy stays current
             for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
             note_gone(id, c->full);
+            touched(id);
             return pass(d, kept);
         }
         std::string before = c->original, after = d["content"].get<std::string>();
         json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
         for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
         note_gone(id, c->full);
+        touched(id);
         if (before == after) return pass(d, kept);
         c->original = after;
         // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
@@ -782,6 +791,7 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
         c->full["_cinder_history"] = hist;
         g_with_history.insert(id);
+        touched(id);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
         // edit box starts from the stored content, so history there would be sent to Discord with
         // the next edit. The editsInContent fallback (off by default) writes it into other people's
@@ -1031,6 +1041,7 @@ std::string msglog_toggle_highlight(const std::string& id) {
     if (!c || !c->full.value("_cinder_deleted", false)) return {};
     bool off = !c->full.value("_cinder_hl_off", false);
     c->full["_cinder_hl_off"] = off;
+    touched(id);
     set_red(id, !off);
     // Without the paint hook the red is index.tsx's label, which reads the flag: nothing to send.
     if (!c->full.value("_cinder_marked", false)) return {};
@@ -1043,6 +1054,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
     std::lock_guard<std::mutex> lk(g_mu);
     Cached* c = find(id);
     if (!c) return {};
+    touched(id);
     if (c->full.value("_cinder_deleted", false) && can_remove) {
         // Vencord: a deleted message leaves the chat. Forgotten here at once (its label and history
         // go on the next draw); the MESSAGE_DELETE removes the row.
@@ -1084,10 +1096,21 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
     return dump_frame("MESSAGE_UPDATE", d);
 }
 
-std::string msglog_entries_json(const std::string& channel_id) {
+// What the entries say apart from the messages.
+struct Drawn {
+    bool grey = g_can_grey && g_can_grey();
     // The row is red, or all of its text is: no label, as in Vencord.
-    const bool grey = g_can_grey && g_can_grey();
-    const bool shown = msglog_overlay() || (g_styled && g_can_red_row && g_can_red_row());
+    bool shown = msglog_overlay() || (g_styled && g_can_red_row && g_can_red_row());
+};
+
+std::string msglog_entries_version() {
+    const Drawn drawn{};
+    std::lock_guard<std::mutex> lk(g_mu);
+    return std::to_string(g_history_version) + (drawn.grey ? "g" : "") + (drawn.shown ? "s" : "");
+}
+
+std::string msglog_entries_json(const std::string& channel_id) {
+    const Drawn drawn{};
     std::lock_guard<std::mutex> lk(g_mu);
     json out = json::object();
     with_history(channel_id, [&](const std::string& id, const Cached& c, bool deleted, const json& hist) {
@@ -1102,8 +1125,8 @@ std::string msglog_entries_json(const std::string& channel_id) {
         e["timestamp"] = c.full.value("timestamp", json());
         e["firstEditTimestamp"] = c.full.value("_cinder_first_edit", c.full.value("timestamp", json()));
         e["deleted"] = deleted;
-        e["deletedAttachments"] = grey ? kept_files(c.full) : gone;   // the line under the message: what isn't grey
-        e["label"] = deleted && !shown && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
+        e["deletedAttachments"] = drawn.grey ? kept_files(c.full) : gone;   // the line under the message: what isn't grey
+        e["label"] = deleted && !drawn.shown && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
         out[id] = e;
     });
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -1208,6 +1231,8 @@ json h_clear(const json& args) { send(msglog_clear_history(arg_id(args), can_inj
 json h_ids(const json& args) { return msglog_history_ids(arg_id(args)); }
 // entries(channelId): {id: {edits: [{content, timestamp}], deleted, label}} for drawing.
 json h_entries(const json& args) { return json::parse(msglog_entries_json(arg_id(args)), nullptr, false); }
+// entriesVersion(): another one when entries() may give something else, for any channel.
+json h_version(const json&) { return msglog_entries_version(); }
 // remember(messages): channel history Phoenix loaded over REST.
 json h_remember(const json& args) { if (args.is_array() && !args.empty()) msglog_remember(args[0]); return nullptr; }
 // ownDelete(messageId): the user is deleting the message (index.tsx's httpRequest).
@@ -1224,6 +1249,7 @@ NativeHelper h1{"MessageLogger", "toggleHighlight", h_toggle, true};
 NativeHelper h2{"MessageLogger", "clearHistory", h_clear, true};
 NativeHelper h3{"MessageLogger", "historyIds", h_ids, true};
 NativeHelper h4{"MessageLogger", "entries", h_entries, true};
+NativeHelper h8{"MessageLogger", "entriesVersion", h_version, true};
 NativeHelper h5{"MessageLogger", "remember", h_remember, true};
 NativeHelper h6{"MessageLogger", "ownDelete", h_own_delete, true};
 NativeHelper h7{"MessageLogger", "guardOutgoing", h_guard, true};

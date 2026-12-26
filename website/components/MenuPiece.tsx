@@ -53,7 +53,7 @@ export default function MenuPiece() {
             Morning! Did you sleep well?
           </Message>
           <Message who="Sam" time="09:31">
-            Like a stone. What’s the plan?
+            Like a log. What’s the plan?
           </Message>
           <Message who="Ada" time="09:41">
             {translate ? (
@@ -70,7 +70,7 @@ export default function MenuPiece() {
             )}
           </Message>
           <Message who="Sam" time="09:42" className="asked">
-            Yes! I bring the tea.
+            Yes! I’ll bring the tea.
             <i className="spot"></i>
             {menu()}
           </Message>

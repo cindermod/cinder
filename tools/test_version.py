@@ -1,6 +1,8 @@
 """Tests for tools/version.py: python -m pytest tools/test_version.py (or python tools/test_version.py)"""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -70,6 +72,23 @@ def test_history(tmp_path):
         _commit(repo, "chore: release", "Release-As: 1.0.0")        # 1.0.0
         _commit(repo, "plugin(NoTrack): five")                      # 1.0.1
         assert v.compute() == "1.0.1"
+        # a number that is out already: nobody who has it would get this build
+        assert "no v* tag is here" in v.release_problem()
+        git("tag", "v1.0.0")
+        git("tag", "v1.0.0-test")                                   # (no release)
+        assert v.release_problem() == ""
+        git("tag", "v1.0.1")
+        assert v.release_problem().startswith("1.0.1 is out already, and this would be 1.0.1.")
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            assert v.main(["--release"]) == 1 and v.main([]) == 0
+        assert out.getvalue() == "1.0.1\n" * 2 and "Setting the version" in err.getvalue()
+        git("tag", "v1.0.10")                                       # numbers, not text
+        _commit(repo, "chore: merge", "Release-As: 1.0.9")
+        assert "1.0.10 is out already, and this would be 1.0.9." in v.release_problem()
+        _commit(repo, "chore: merge", "Release-As: 1.1.0")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            assert v.release_problem() == "" and v.main(["--release"]) == 0
+        assert out.getvalue() == "1.1.0\n"
         os.environ["CINDER_VERSION"] = "9.9.9"
         assert v.version() == "9.9.9"
     finally:

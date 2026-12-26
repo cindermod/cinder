@@ -17,6 +17,7 @@
 #include <mutex>
 #include <system_error>
 #include <thread>
+#include "core/thread_name.h"
 
 class FrameWake {
 public:
@@ -54,6 +55,7 @@ private:
         return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     void run() {
+        cinder_thread_name("cinder-frames");
         std::unique_lock<std::mutex> lk(mu_);
         for (;;) {
             if (!at_) { cv_.wait(lk); continue; }

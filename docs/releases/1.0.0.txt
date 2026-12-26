@@ -1,0 +1,13 @@
+The first release. Cinder adds plugins and themes to Discord's new desktop app on Windows 11, on 64-bit PCs (x64).
+
+# New
+- Plugins. Pin chats, hide that you are typing, translate messages and much more. You choose which ones are on. See all plugins
+- Themes. Change Discord's colors with a small file. How to add a theme
+- Plugins of your own. Cinder asks before it runs one. Make your first plugin
+- Two ways to install. Use the installer with a window, or one PowerShell command that also gets Discord's new app if you don't have it. How to install
+- Updates. A banner in Discord tells you about a new Cinder. You can also look in Cinder Settings → Plugins → Updater. How to update
+
+# Good to know
+- Client mods are against Discord's Terms of Service and can put your account at risk. Is Cinder safe?
+- Not everything is tested. Some plugins aren't fully tested yet or have parts missing. The plugin list says which.
+- Discord Canary isn't supported.

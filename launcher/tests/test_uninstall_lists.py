@@ -1,7 +1,7 @@
 """install.ps1 -Uninstall and CinderInstaller.exe remove the same files, and every file the launcher
 keeps is among them. Read from the sources, so nothing runs. `python -m pytest launcher/tests`.
 """
-import fnmatch, os, re, sys
+import ast, fnmatch, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -527,6 +527,68 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
               example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20
     assert [n for n in sorted(names) if not gone(n)] == ["launcher.log", "phoenix"]   # kept without "purge"; phoenix is Discord's copy
+
+
+def launcher_files(source):
+    """What a file of the launcher names in Cinder's folder, and which of these it writes with updater.write_json."""
+    tree = ast.parse(source)
+
+    def text(e, env):
+        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+            return {e.value}
+        if isinstance(e, ast.Call) and ast.unparse(e.func) == "os.path.join" and len(e.args) == 2:
+            return text(e.args[1], env) if ast.unparse(e.args[0]) in ("home", "paths.home", "CINDER_HOME", "os.path.dirname(STATE_PATH)") else set()
+        return env.get(getattr(e, "id", None) or getattr(e, "attr", None), set())
+
+    def names_in(nodes, env):
+        env = {**env}
+        for n in nodes:
+            for t in n.targets if isinstance(n, ast.Assign) else ():
+                pairs = zip(t.elts, n.value.elts) if isinstance(t, ast.Tuple) and isinstance(n.value, ast.Tuple) else [(t, n.value)]
+                for to, value in pairs:
+                    if key := getattr(to, "id", None) or getattr(to, "attr", None):
+                        env[key] = text(value, env)
+        return env
+
+    top = names_in(tree.body, {k: {os.path.basename(v)} for k, v in vars(updater.Paths("home")).items() if k != "home"})
+    named, written = set(), set()
+    for part in tree.body:
+        env = names_in(ast.walk(part), top)
+        for n in ast.walk(part):
+            if isinstance(n, ast.Call):
+                named |= text(n, env)
+                if ast.unparse(n.func) in ("write_json", "updater.write_json"):
+                    written |= text(n.args[0], env)
+    return named, written
+
+
+def test_every_file_cinder_names_in_its_folder_is_in_a_list():
+    """Taken from the code of the launcher and the runtime, so a new file there needs its place in both uninstallers."""
+    named, written = set(), set()
+    for f in [*(ROOT / "launcher").glob("*.py"), ROOT / "patcher/keep.py"]:
+        if f.name not in ("cinder_mac.py", "mac_takeover.py"):
+            found = launcher_files(f.read_text(encoding="utf-8"))
+            named, written = named | found[0], written | found[1]
+    assert named >= {"discord-end.json", "discord-request.json", "launcher-state.json", "watch.lock", "update-stage.lock", "progress.txt"}
+    assert written >= {"discord-end.json", "launcher.json", "install.json", "update.json", "update-request.json"}
+    names = named | {n + ".ab_d3fgh.tmp" for n in written}   # (updater.write_json: tempfile's name beside the file)
+    assert 'tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp"' in (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
+
+    src = "".join(f.read_text(encoding="utf-8") for d in ("core", "ui", "plugins") for f in sorted((ROOT / "runtime" / d).rglob("*")) if f.suffix in (".cpp", ".h"))
+    runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
+    puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
+    assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
+    assert 'path.wstring() + L".tmp"' in (ROOT / "runtime/core/platform_win.cpp").read_text(encoding="utf-8")
+    not_written = {"linux.json", "install.sh", "index.js", "blocked.json"}   # Linux's, a plugin's, and one that is only read
+    assert not_written <= runtime - puts
+    names |= runtime - not_written | {n + ".tmp" for n in puts}
+    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
+
+
+def test_what_cinder_says_about_the_end_of_a_discord_goes_with_and_without_the_data():
+    for n in ("discord-end.json", "discord-end.json.ab_d3fgh.tmp", "discord-request.json", "discord-request.json.tmp"):
+        assert gone(n) and n not in DATA, n
+    assert [n for n in ("discord-end.json.bak", "discord-request.json.mine.tmp", "my discord-end.json") if gone(n, purge=True)] == []
 
 
 def test_a_log_that_was_not_put_in_its_place_is_removed():

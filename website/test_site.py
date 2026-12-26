@@ -11,7 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_ids, check_names, check_release, check_systems, is_docs_link
+from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_release,
+                          check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -58,7 +59,7 @@ class SiteTests(unittest.TestCase):
             for text in both + only['mac'] + only['linux']:
                 with self.assertRaisesRegex(ValueError, 'not out', msg=text):
                     check_systems(page, text, plan)
-            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>After Windows</p><code>-Uninstall</code>', plan)
+            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>Coming after Windows</p><code>-Uninstall</code>', plan)
         check_systems('dev-platforms.html', ''.join(both), plan)   # building it from source
         for system in only:
             plan['systems'] = ['windows', system]
@@ -97,12 +98,43 @@ class SiteTests(unittest.TestCase):
         self.assertIn(re.findall(r'^PHOENIX_GLIBC=(.+)$', script, re.M)[0] + ' or higher', page)
         self.assertTrue(release['shell'].startswith('curl -fsSL '))   # the page makes the command for wget from it
 
+    def test_docs_belong_to_developers(self):
+        def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
+            return f'<nav><a href="/developers"{current}>Developers</a>{menu}</nav>{more}<footer>{footer}</footer>'
+        here, entry = ' aria-current="true"', '<a href="/docs">Open</a>'
+        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html'):
+            check_menu(page, html(here))
+            with self.assertRaisesRegex(ValueError, 'not marked'):
+                check_menu(page, html())
+        check_menu('index.html', html())
+        check_menu('developers.html', html(here, more=entry))
+        for page, text, message in [('index.html', html(here), 'is marked'), ('index.html', html(menu=entry), 'no entry'),
+                                    ('index.html', html(footer=''), 'no link'), ('developers.html', html(here), 'no link')]:
+            with self.assertRaisesRegex(ValueError, message):
+                check_menu(page, text)
+
     def test_links_of_the_plugin_reference(self):
         blob = 'https://github.com/cindermod/cinder/blob/main/'
         for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
             self.assertTrue(is_docs_link(link), link)
         for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
             self.assertFalse(is_docs_link(link), link)
+
+    def test_page_not_found_works_at_any_depth(self):
+        links = ''.join(f'<a href="{link}">x</a>' for link in ('/', '/install', '/library', '/docs', DISCORD))
+        good = ('<head><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/_next/a.css"></head>'
+                f'<body><a href="#content">x</a><main id="content"><img src="/static/404.svg" alt="404">{links}</main></body>')
+        check_not_found(good)
+        for old, new in [('"/static/404.svg"', '"static/404.svg"'), ('"/_next/a.css"', '"./_next/a.css"'), ('"/docs"', '"docs"'),
+                         ('src="/static/404.svg"', 'src="/a.svg" srcset="/a.svg 1x, b.svg 2x"'), ('"/install"', '"//install"'),
+                         ('alt="404"', 'alt="404" style="background:url(a.svg)"')]:
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, 'absolute path'):
+                check_not_found(good.replace(old, new))
+        for old, new, message in [('href="/library"', 'href="/"', 'no link to /library'), ('no-referrer', 'origin', 'where the visitor was'),
+                                  ('<body>', '<body><form action="/search"></form>', 'a form'),
+                                  ('<main id="content">', f'{links}<main id="content"></main>', 'no link to /, /install')]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check_not_found(good.replace(old, new))
 
     def test_unfinished_parts_are_counted(self):
         page = PreviewCheck()
@@ -141,7 +173,8 @@ class SiteTests(unittest.TestCase):
             constants = Path(tmp) / 'js/@utils/constants.js'
             constants.parent.mkdir(parents=True)
             constants.write_text('const known = {\n    Dave: { name: "Dave", id: 100000000000000004n },\n};\n')
-            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
+            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'in_release', return_value=None), \
+                    mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
                 authors, credited = build.plugin_authors([(name, '', {}) for name in forms])
                 ids = build.discord_ids()
         self.assertEqual(set(authors.values()), {'Alice', 'Bob', 'Carol', 'Dave', 'Eve'})
@@ -198,7 +231,8 @@ class SiteTests(unittest.TestCase):
 
     def test_unfamiliar_notes(self):
         good = 'definePlugin({\n    privacy: [\n        { text: "Sends it.", contacts: ["a.example"] },\n    ],\n    security: [],\n});\n'
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)), \
+                mock.patch.object(build, 'in_release', return_value=None):
             (Path(tmp) / 'one').mkdir()
             file = Path(tmp) / 'one' / 'index.ts'
             file.write_text(good, encoding='utf-8')
@@ -208,6 +242,22 @@ class SiteTests(unittest.TestCase):
                 file.write_text(good.replace(old, new), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'notes of One'):
                     build.plugin_notes(records)
+
+    def test_only_released_plugins(self):
+        # Without a tag this code is what comes out next. A plugin that came after the release is not in the list.
+        self.assertIsNone(build.in_release({'released': False, 'version': '1.0.0'}))
+        with mock.patch('builtins.print'):
+            self.assertIsNone(build.in_release({'released': True, 'version': '0.0.0-none'}))
+        with mock.patch.object(build, 'in_release', return_value={'messageLogger', 'secretRingTone'}):
+            plugins = build.catalog()
+            self.assertEqual([name for name, *_ in plugins], ['MessageLogger', 'SecretRingToneEnabler'])
+            self.assertEqual(set(build.plugin_authors(plugins)[1]), {'MessageLogger', 'SecretRingToneEnabler'})
+
+    def test_missing_plugins(self):
+        missing = build.missing()
+        self.assertGreater(len(missing), 5)
+        self.assertFalse({name for name, _ in missing} & {name for name, *_ in build.catalog()})
+        self.assertTrue(all(re.fullmatch(r'\w+', name) and text.endswith('.') for name, text in missing), missing)
 
     def test_plugin_name_differs_from_folder(self):
         # secretRingTone ships under its longer display name in the progress table.
@@ -242,7 +292,11 @@ class SiteTests(unittest.TestCase):
             self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
         # Every link works away from the repository, and the index names each document once.
         self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
-        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        index, listed = index.split('\n## Documentation\n')
+        self.assertIn(build.RAW + 'website/examples/plugins/wave/index.ts', index)
+        for file in re.findall(re.escape(build.RAW) + r'([^)#]+)', index):
+            self.assertTrue((build.REPO / file).is_file(), file)
+        links = re.findall(r'\((https://raw[^)]+)\)', listed)
         self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
         self.assertEqual(len(links), len(set(links)))
         self.assertIn('## Out of scope', guide)

@@ -97,6 +97,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/log.h"
 #include "core/log_clean.h"
 #include "core/no_throw.h"
+#include "core/thread_name.h"
 #include "core/js_native.h"
 
 using json = nlohmann::json;
@@ -284,7 +285,11 @@ void reset_if_interrupted() {
 
 // While Discord paints: a call does its lookup and nothing that other JS left behind. Promise jobs stay for the JS
 // thread, and no garbage is collected, which goes through everything there is (a big server's members).
-enum class JsWork { all, paint };
+// task: the call is on one of Discord's background tasks (a request, a gateway frame), so no window waits for its answer. On
+// Linux it has its budget as time that it really ran, up to three times as long (core/js_budget.h): cut off, a message is
+// refused, or an event goes on without the plugins' changes, only because other programs keep the computer busy. Not for
+// READY: its budget is long enough, and what it adds up to with its waits is counted (core/js_lock.h).
+enum class JsWork { all, paint, task };
 // How often JS ran, those calls left out: what a plugin knows can only have changed when this did (core/js_message_menu.h).
 std::atomic<uint64_t> g_js_runs{0};
 
@@ -300,7 +305,7 @@ struct JsScope {
         if (paint) { gc_at = JS_GetGCThreshold(g_rt); JS_SetGCThreshold(g_rt, SIZE_MAX); }
         else g_js_runs.fetch_add(1, std::memory_order_relaxed);
         saved = g_deadline;
-        g_deadline = JsDeadline::in(budget_ms);
+        g_deadline = JsDeadline::in(budget_ms, work == JsWork::task ? 0 : kJsLongBudgetMs);
         reset_if_interrupted();
     }
     ~JsScope() {
@@ -416,6 +421,15 @@ std::string arg_str(JSContext* ctx, JSValueConst v) {
 }
 // An argument made by JSON.stringify: its text, with half a surrogate pair repaired, and parsed.
 std::string arg_json_text(JSContext* ctx, JSValueConst v) { return json_from_js(arg_str(ctx, v)); }
+// An event or an answer that a plugin made up or changed, as Phoenix gets it. Before anything looks at it (core/token_guard.h):
+// "REA\u0000DY" would be a READY afterwards.
+std::string json_for_phoenix(std::string s) {
+#ifdef __linux__
+    return json_without_nul(std::move(s));
+#else
+    return s;
+#endif
+}
 json arg_json(JSContext* ctx, JSValueConst v) { return json::parse(arg_json_text(ctx, v), nullptr, false); }
 
 JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -481,7 +495,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
     if (ms < 0) ms = 0;
     if (ms > 1000) ms = 1000;
-    g_deadline.at_least(ms + 100);
+    g_deadline.wait(ms, 100);
     std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
@@ -852,7 +866,7 @@ JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
-    std::string frame = arg_str(ctx, argv[0]);
+    std::string frame = json_for_phoenix(arg_str(ctx, argv[0]));
     if (!token_guard::dispatch_ok(frame)) {
         vp_log("js: an event a plugin made up was refused (no dispatch, or one that starts a connection)");
         return JS_FALSE;
@@ -1817,6 +1831,7 @@ void look_at_memory() {
 // hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
 // run in the next one, after the plugin sync and the timers.
 void js_thread() {
+    cinder_thread_name("cinder-js");
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
     for (;;) {
@@ -2584,7 +2599,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         auto tell = [key] { call_cinder("http", {key, "/auth/logout", "0", "{}", ""}); };
         if (!g_mu.lock_for(kHttpStartupWaitMs)) { post(tell); return {}; }   // (JS still starting)
         std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-        JsScope js(150);
+        JsScope js(kJsRequestBudgetMs, JsWork::task);
         tell();
         return {};
     }
@@ -2614,7 +2629,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         held = true;
     }
     struct Release { bool on; ~Release() { if (on) g_mu.unlock(); } } release{held};   // (JsScope holds it once more)
-    JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
+    JsScope js(kJsRequestBudgetMs, JsWork::task);   // runs on Phoenix's HTTP task: keep it short
     // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
     // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
     // never the body as it came once a protecting plugin changed it. Under the JS lock.
@@ -2635,7 +2650,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         else if (!dead && fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;
     }
-    return out;
+    return key.rfind("res:", 0) == 0 ? json_for_phoenix(std::move(out)) : out;
 }
 
 // Whether a protecting plugin that is on looks at this type (under g_flux_mu).
@@ -2711,9 +2726,10 @@ void cinder_js_notice_scope(uint64_t a, uint64_t b) {
     if (!line.empty()) vp_log("%s", line.c_str());
 }
 
-// How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
-// task, so nothing here waits longer, at a login neither.
-constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
+// How long an outgoing command waits for the JS lock, and may then take in JS (core/js_budget.h: longer on a busy Linux
+// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, at a login neither.
+constexpr uint32_t kGatewaySendBudgetMs = 100;
+static JsFrameWait g_frame_wait;   // (core/js_lock.h)
 
 // The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
 // that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
@@ -2764,10 +2780,10 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!token_guard::hide_command(op, &shown, &secret)) {
         why = "it isn't as expected";
         if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: it isn't as expected");
-    } else if (g_mu.lock_for(kGatewaySendWaitMs)) {
+    } else if (g_frame_wait.lock_for(g_mu)) {
         std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
         unchecked = false;
-        JsScope js(kGatewaySendBudgetMs);
+        JsScope js(kGatewaySendBudgetMs, JsWork::task);
         res = call_cinder("intercept", {type, shown}, &unchecked);
     }
     if (res.compare(0, 4, "HOLD") == 0) { unchecked = true; why = "a plugin wasn't ready or failed"; res.erase(0, 4); }
@@ -2796,16 +2812,17 @@ std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len) {
     return full.empty() ? res : full;
 }
 
-// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
+// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms; less after a wait
+// in vain, JsFrameWait):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
 // unchanged. READY waits for the plugins' startup first, and for the lock, all within
 // kReadyStartupWaitMs (js_lock_after_startup; the startup part is not in the reported wait).
 // CINDER_DIAG reports the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
-static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
+static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready, bool rewrites = false) {
     uint32_t us = 0;
-    bool got = g_mu.lock_for(wait_ms, &us);
+    bool got = rewrites && !ready ? g_frame_wait.lock_for(g_mu, &us) : g_mu.lock_for(wait_ms, &us);
     if (got && us == 0) return true;   // free at once
     g_gw_waits.fetch_add(1, std::memory_order_relaxed);
     std::atomic<uint32_t>& max = ready ? g_gw_ready_wait_max_us : g_gw_wait_max_us;
@@ -2875,11 +2892,11 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             cinder_health("startup", type.c_str(), true);
         }
         if (held && !wanted_now(type)) { g_mu.unlock(); return {}; }
-    } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false)) return {};
+    } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false, rewrites)) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
     js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {
-        JsScope js(kGatewayRewriteBudgetMs);
+        JsScope js(kGatewayRewriteBudgetMs, JsWork::task);
         feed();
     });
     std::string text((const char*)frame, len), secret, res;
@@ -2889,9 +2906,10 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
+        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
         res = call_cinder("intercept", {type, text});
     }
+    res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};
     if (res != "DROP") {
         if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;
