@@ -31,7 +31,7 @@ export default function About() {
           <h2>Meet the team</h2>
           <ul className="team" dangerouslySetInnerHTML={{ __html: content.team }} />
         </section>
-        <section className="beginnings">
+        <section className="beginnings" id="beginnings">
           <div>
             <h2>From plugin to port</h2>
             <p>
@@ -45,6 +45,9 @@ export default function About() {
             </p>
             <a className="textlink" href="/#try">
               Try the counter example
+            </a>{' '}
+            <a className="textlink" href="/changelog">
+              What’s new in each version
             </a>
           </div>
           <ol className="milestones" aria-label="Project milestones">

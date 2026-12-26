@@ -219,7 +219,7 @@ test('a plugin of their own, with help in stages and values that stay', { skip, 
     await type(`${inStep(id, '.wanted input')}[0]`, 'grüß "dich"');
     await type(`${inStep(id, '.wanted input')}[1]`, 'moin $& 👋🏽');
     await pressOn(button(id, 'Check'), touch);
-    await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('still empty')`, 45000);
+    await browser.until(`${inStep(id, '.answer:not(.good)')}[0]?.textContent.includes('added your line yet')`, 45000);
     await pressOn(button(id, 'Help me'), touch);
     await pressOn(button(id, 'Show me the building blocks'), touch);
     for (const n of [0, 1, 0, 2]) {

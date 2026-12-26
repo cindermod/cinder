@@ -199,7 +199,9 @@ the draft and the `/dl` upload are published by hand.
    `--notes FILE` replaces both with one text of your own: the notice and the release page then say exactly the same. It has
    to be plain text in UTF-8, at most 4000 characters, without Markdown (only headings such as `# New` work), control
    characters, `TODO` or `(draft)`. Otherwise release.py stops and says why; it never cuts anything off. The text is
-   signed with the manifest, so it can't be changed afterwards. Keep the file outside the checkout.
+   signed with the manifest, so it can't be changed afterwards. Commit it before as `docs/releases/<version>.txt` and use
+   that file. The website's changelog shows it as soon as `website/components/release.json` has the version, or
+   `docs/releases/<version>.md` when that is there: the same words with bold, code and links (website/README.md).
    [release-notes-linux.txt](release-notes-linux.txt) is the Linux part for the first Linux release in that form: check it
    against the release and copy it into your file.
 

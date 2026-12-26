@@ -224,6 +224,15 @@ command. Don’t change how the button copies to get around that.
 `check_export.py` refuses an address, size or checksum that is missing or has the wrong
 form, a download before the release and an old "in testing" sentence after it.
 
+## Changelog
+
+`/changelog` shows the text of every version that is out, from `docs/releases`. `<version>.txt` is the plain text for
+`tools/release.py --notes`. `<version>.md` has the same words with marks for the page: `**bold**`, `` `code` `` and
+`[text](/page)`, nothing else. The build stops when the words differ. Start every point with its key words in bold.
+Without the .md the page shows the plain text. Both can be there before the release: `release.json` decides, and the
+date is the one of the tag. The box on top is `docs/releases/next.txt`: a heading with the version and a short list,
+without dates. Once that version is out, the box is gone until the file has new plans.
+
 ## Version history and announcements
 
 The Builds page and the Builds tab in admin group versions by OS, architecture

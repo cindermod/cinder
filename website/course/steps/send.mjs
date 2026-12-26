@@ -123,7 +123,7 @@ export default {
         [GUARD, 'If there’s a backtick in the text, the function ends here and the message is sent as it is.'],
         [`message.content = message.content${swap(words)}`, 'Makes the change everywhere and puts the new text back into the message.'],
       ],
-      begin: [GUARD, 'That takes care of messages with code. Now you just need the change itself.'],
+      begin: [GUARD, 'That takes care of messages with code. Now add the change itself.'],
       show: {
         code: (code, words) => fill(code, PLACE, `${GUARD}\nmessage.content = message.content${swap(words)}`),
         text: 'The condition comes first and ends the function for messages with a backtick.',

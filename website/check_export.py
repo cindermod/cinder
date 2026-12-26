@@ -8,6 +8,7 @@ from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
 import build
+import changelog
 import release_day
 import seo
 
@@ -230,7 +231,7 @@ def check_preview(preview=False):
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
                 'contributing.html','vencord.html','security.html','privacy.html','guide.html',
-                'builds.html','docs.html','learn.html'}
+                'builds.html','docs.html','learn.html','changelog.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     for page in ('index.html', 'install.html'):
@@ -243,6 +244,7 @@ def check_preview(preview=False):
         if not {system} | steps <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
     check_not_found((OUTPUT / '404.html').read_text(encoding='utf-8'))
+    changelog.check((OUTPUT / 'changelog.html').read_text(encoding='utf-8'), RELEASE)
     seo.check(OUTPUT)
     for name, page in pages.items():
         # The header and the footer each have one.
@@ -259,6 +261,8 @@ def check_preview(preview=False):
                     continue
                 if RELEASE['released'] and name in ('index.html', 'install.html') and link in (
                         RELEASE['installer'], release_page(RELEASE)):
+                    continue
+                if name == 'changelog.html' and re.fullmatch(re.escape(RELEASE['github']) + r'/tag/v\d+\.\d+\.\d+', link):
                     continue
                 if RELEASE['released'] and name in ('index.html', 'install.html', 'privacy.html') and link == RELEASE['powershell'].split()[1]:
                     continue   # the script, to read it first
