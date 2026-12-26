@@ -39,12 +39,12 @@ https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--n
 short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
 update notice; older installers ignore them.
 """
-import argparse, datetime, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
+import argparse, datetime, hashlib, io, json, os, re, shutil, struct, subprocess, sys, tarfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "patcher"))
-from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
+from buildinfo import OLD_RUNTIME_DLL, RUNTIME_DLL, app_content_id, sha256_file  # noqa: E402  (the one copy; make_fixtures.py uses it from here)
 from linux import app_modules  # noqa: E402  (what linux.py --install copies)
 sys.path.insert(0, HERE)
 import dl_page  # noqa: E402
@@ -184,6 +184,30 @@ def app_list(names):
     return "".join(n + "\n" for n in sorted(names - {APP_LIST}))
 
 
+def windows_content(path):
+    """Optional fingerprints of the app files, independent of ZIP dates and the build stamp."""
+    if not zipfile.is_zipfile(path):
+        return {}
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if APP_LIST not in names or "Cinder.exe" not in names or len(set(names)) != len(names):
+            return {}
+        packed = set(names) - {APP_LIST, "VERSION"}
+        if RUNTIME_DLL in packed or archive.getinfo(APP_LIST).file_size > 1 << 20:
+            return {}
+        data = archive.read(APP_LIST)
+        if data != app_list(packed).encode("utf-8"):
+            return {}
+        hashes = {}
+        for name in packed:
+            digest = hashlib.sha256()
+            with archive.open(name) as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    digest.update(chunk)
+            hashes[name] = digest.hexdigest()
+        return {"list_sha256": hashlib.sha256(data).hexdigest(), "content_sha256": app_content_id(hashes)}
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -311,6 +335,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         shutil.copy2(os.path.join(dist, name), dst)
         files.append({"name": name, "os": os_, "arch": arch, "role": role, "size": os.path.getsize(dst),
                       "sha256": sha256_file(dst), "url": f"{sub}/{name}" if sub else name})
+        if os_ == "windows" and role == "app":
+            files[-1].update(windows_content(dst))
     for name in SCRIPTS:
         dst = os.path.join(out, name)
         write_script(os.path.join(HERE, name), dst)

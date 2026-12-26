@@ -43,6 +43,10 @@ What works on main:
   cannot patch Discord. Modes auto (the default), notify and off; `update-request.json` for "check
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
+  Before offering a newer Windows build, the watcher compares the installed runtime, install script,
+  launcher and libraries with the signed manifest. If only the ZIP timestamps, version stamps or
+  standalone installer changed, the page says Cinder is up to date and keeps the installed version.
+  Older manifests lack the optional list and content fingerprints, so they follow the usual update path.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
   on Windows and Linux.
 - Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
