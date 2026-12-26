@@ -77,17 +77,17 @@ test('a mistake is named, and the last good picture stays', { skip }, async () =
   await browser.until(`getComputedStyle(document.querySelector('.pd .pd-main')).backgroundColor === 'rgb(16, 32, 48)'`);
   await type('{\n  "colors": {\n    "chat-background": "#ff0000",\n  }\n}');
   await browser.until(`document.querySelector('#lab-notes').innerText.includes('Line 3')`);
-  assert.match(await notes(), /Take this comma away[^]*what worked last/);
+  assert.match(await notes(), /Remove this comma[^]*the last version that worked/);
   assert.equal(await look('.pd-main'), 'rgb(16, 32, 48)');
   await type(theme({ 'chat-background': 'red', 'no-such-name': '#fff' }));
-  await browser.until(`document.querySelector('#lab-notes').innerText.includes('no colour that Cinder can read')`);
+  await browser.until(`document.querySelector('#lab-notes').innerText.includes('a colour Cinder can read')`);
   assert.match(await notes(), /doesn’t know no-such-name/);
 });
 
 test('only colours get out of the text', { skip }, async () => {
   const bad = '#fff; background: url(/caught)';
   await type(theme({ name: '<img src=/caught onerror=alert(1)>', 'chat-background': bad, 'text-default': 'url(/caught)', 'text-link': 'rgb(1, 2, 3); url(/caught' }));
-  await browser.until(`document.querySelector('#lab-notes').innerText.includes('no colour')`);
+  await browser.until(`document.querySelector('#lab-notes').innerText.includes('a colour Cinder can read')`);
   assert.equal(await look('.pd-link', 'color'), 'rgb(1, 2, 3)');
   assert.equal(await browser.run(`document.querySelectorAll('#theme-lab img').length`), 0);
   assert.ok(!/caught/.test(await browser.run(`document.querySelector('.pd').getAttribute('style')`)));

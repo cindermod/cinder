@@ -127,7 +127,7 @@
   },
   "/docs-themes": {
     "title": "Make a theme for Discord Phoenix",
-    "description": "Make your own Discord Phoenix theme for Cinder: try colours in a live preview, start from examples and bring a Vencord theme over.",
+    "description": "Make your own Discord Phoenix theme for Cinder. Try out colours in a live preview, start from an example or convert a Vencord theme.",
     "picture": "og-developers"
   },
   "/contributing": {

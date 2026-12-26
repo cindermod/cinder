@@ -36,7 +36,7 @@ const table = (head, rows) => md.html([{ type: 'table', rows: [head, ...rows] }]
 export function fillThemes(page, search, { aliases, groups, examples }) {
   const parts = {
     // ThemeLab.jsx draws the preview in here.
-    lab: '<div id="theme-lab"><p class="theme-wait">The preview needs JavaScript. Without it, you can still copy <a href="#the-examples">the examples</a>.</p></div>',
+    lab: '<div id="theme-lab"><p class="theme-wait">The preview needs JavaScript. You can still copy <a href="#the-examples">the examples</a> without it.</p></div>',
     aliases: table(['Older name', 'What it changes in Cinder'], Object.entries(aliases).map(([old, now]) => [`\`${old}\``, now.map((one) => `\`${one}\``).join(', ')])),
     names: groups
       .map(({ title, names }) => `<h3>${title}</h3>` + table(['Name', 'What it colours'], names.map(({ name, what, checked }) => [`\`${name}\``, `${what}${checked ? ' **Checked.**' : ''}`])))
@@ -50,5 +50,5 @@ export function fillThemes(page, search, { aliases, groups, examples }) {
     page.html = page.html.replace(`<p>[${name}]</p>`, () => html);
   }
   for (const { names } of groups)
-    for (const { name, what } of names) search.push([name, page.title, `${page.address}#which-name-colours-what`, md.plain(what)]);
+    for (const { name, what } of names) search.push([name, page.title, `${page.address}#what-each-name-colours`, md.plain(what)]);
 }

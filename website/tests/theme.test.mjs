@@ -126,15 +126,15 @@ test('a colour field changes one value and leaves the rest', () => {
 
 test('mistakes in JSON are named with their line', () => {
   for (const [text, words] of [
-    ['{\n  "name": "A"\n  "colors": {}\n}', /^Line 2: A comma or a } is missing/],
-    ['{\n  "colors": {\n    "brand": "#fff",\n  }\n}', /^Line 3: .*Take this comma away/],
-    ['{\n  name: "A"\n}', /^Line 2: A name is missing here. It has to stand in double quotes/],
+    ['{\n  "name": "A"\n  "colors": {}\n}', /^Line 2: There’s a comma or a } missing/],
+    ['{\n  "colors": {\n    "brand": "#fff",\n  }\n}', /^Line 3: .*Remove this comma/],
+    ['{\n  name: "A"\n}', /^Line 2: A name is missing here. Put it in double quotes/],
     ["{\n  'name': 'A'\n}", /^Line 2: Use straight double quotes/],
     ['{\n  “name”: "A"\n}', /^Line 2: Use straight double quotes/],
-    ['{\n  "name": "A\n}', /^Line 2: A text starts here/],
-    ['{\n  "name" "A"\n}', /^Line 2: A colon is missing/],
-    ['{\n  "name": "A"', /^Line 1: The { of this line has no }/],
-    ['{} x', /^Line 1: The theme has ended already/],
+    ['{\n  "name": "A\n}', /^Line 2: The text that starts here/],
+    ['{\n  "name" "A"\n}', /^Line 2: There’s a colon missing/],
+    ['{\n  "name": "A"', /^Line 1: The { on this line has no matching }/],
+    ['{} x', /^Line 1: The theme ends before this/],
     ['', /^Line 1: The file has to start with a {/],
     ['[]', /^Line 1: The file has to start with a {/],
     ['/* x', /^A comment starts/],

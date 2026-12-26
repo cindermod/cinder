@@ -1,7 +1,7 @@
 {
   "name": "Ember Line",
   "author": "Cinder",
-  "description": "Only one colour: a warm red instead of Discord's blue.",
+  "description": "A warm red instead of Discord's blue.",
   "colors": {
     "brand": "#c4472b"
   }

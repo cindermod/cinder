@@ -71,7 +71,7 @@ export default function Contributing() {
                 <b>Make a new one.</b> If you’ve never written code before, <a href="/learn">our course</a> teaches you from scratch, right in your browser.
               </li>
               <li>
-                <b>Make a theme.</b> <a href="/docs-themes">Try your colours in a live preview</a>, without programming.
+                <b>Make a theme.</b> Try out your colours in our <a href="/docs-themes">theme guide</a>. You don’t need to write code.
               </li>
             </ul>
             <p>

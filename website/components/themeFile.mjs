@@ -291,16 +291,16 @@ export function jsonTrouble(text) {
   };
   const string = (what) => {
     const from = at;
-    if (clean[at] !== '"') fail(/['‘’“”]/.test(clean[at] ?? '') ? 'Use straight double quotes: "' : `${what} is missing here. It has to stand in double quotes.`);
+    if (clean[at] !== '"') fail(/['‘’“”]/.test(clean[at] ?? '') ? 'Use straight double quotes: "' : `${what} is missing here. Put it in double quotes.`);
     for (at++; clean[at] !== '"'; at++) {
-      if (at >= clean.length || clean[at] === '\n') fail('A text starts here and has no " at its end.', from);
+      if (at >= clean.length || clean[at] === '\n') fail('The text that starts here has no " at the end.', from);
       if (clean[at] === '\\') at++;
     }
     at++;
     try {
       JSON.parse(clean.slice(from, at));
     } catch {
-      fail('This text has a \\ in it that JSON doesn’t know.', from);
+      fail('There’s a \\ in this text that JSON doesn’t understand.', from);
     }
   };
   // The end of what stood before the space: a comma that is missing belongs there.
@@ -313,11 +313,11 @@ export function jsonTrouble(text) {
       one();
       skip();
       if (clean[at] === close) return void at++;
-      if (at >= clean.length) fail(`The ${clean[from]} of this line has no ${close}.`, from);
-      if (clean[at] !== ',') fail(`A comma or a ${close} is missing at the end of this line.`, before());
+      if (at >= clean.length) fail(`The ${clean[from]} on this line has no matching ${close}.`, from);
+      if (clean[at] !== ',') fail(`There’s a comma or a ${close} missing at the end of this line.`, before());
       const comma = at++;
       skip();
-      if (clean[at] === close) fail(`The last one before a ${close} has no comma behind it. Take this comma away.`, comma);
+      if (clean[at] === close) fail(`The last entry before a ${close} can’t have a comma after it. Remove this comma.`, comma);
     }
   };
   const value = () => {
@@ -326,7 +326,7 @@ export function jsonTrouble(text) {
       return inside('}', () => {
         string('A name');
         skip();
-        if (clean[at] !== ':') fail('A colon is missing behind the name.', before());
+        if (clean[at] !== ':') fail('There’s a colon missing after the name.', before());
         at++;
         value();
       });
@@ -340,10 +340,10 @@ export function jsonTrouble(text) {
     if (clean[at] !== '{') fail('The file has to start with a {.');
     value();
     skip();
-    if (at < clean.length) fail('The theme has ended already, and there is more behind it.');
+    if (at < clean.length) fail('The theme ends before this, but there’s more text after it.');
   } catch (e) {
-    if (!e.line) return 'There are too many brackets in each other.';
+    if (!e.line) return 'There are too many brackets inside each other.';
     return `Line ${e.line}: ${e.message}`;
   }
-  return 'A number or a sign in it is one that Cinder can’t read.';
+  return 'There’s a number or character in here that Cinder can’t read.';
 }

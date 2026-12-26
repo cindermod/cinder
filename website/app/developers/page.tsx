@@ -27,9 +27,9 @@ export default function Developers() {
         </section>
         <section id="themes">
           <h2>Make a theme</h2>
-          <p>Give Discord your own colours. Try them in a live preview, start from an example and download your theme.</p>
+          <p>Give Discord your own colours. Start from an example, try it in the live preview and download your theme.</p>
           <div className="course-start">
-            <a href="/docs-themes">Make a theme</a>
+            <a href="/docs-themes">Open the theme guide</a>
           </div>
         </section>
       </ShownPage>

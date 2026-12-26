@@ -19,10 +19,10 @@ const FIELDS = [
   ['app-frame-background', 'Servers'],
   ['background-base-lowest', 'Channels'],
   ['chat-background', 'Chat'],
-  ['channeltextarea-background', 'Where you write'],
+  ['channeltextarea-background', 'Message box'],
   ['text-default', 'Text'],
   ['text-strong', 'Names'],
-  ['text-muted', 'Quiet text'],
+  ['text-muted', 'Faint text'],
   ['text-link', 'Links'],
   ['mention-foreground', 'Mentions'],
 ];
@@ -40,7 +40,7 @@ const some = (all) => (all.length > 4 ? `${all.slice(0, 4).join(', ')} and ${all
 
 // What is wrong, in words. The first part is what Cinder's Themes page would say.
 function notesOf(theme, text, kind) {
-  if (!theme) return ['The text is larger than 4 MB, and Cinder doesn’t read such files.'];
+  if (!theme) return ['This text is larger than 4 MB, and Cinder can’t read files that big.'];
   const notes = [];
   if (kind === 'json') {
     const trouble = jsonTrouble(text);
@@ -49,13 +49,13 @@ function notesOf(theme, text, kind) {
   const { wrong, unknown } = theme;
   if (wrong.length) {
     const [name, value] = wrong[0];
-    notes.push(`${name}: ${typeof value === 'string' ? `“${value.slice(0, 40)}”` : 'this'} is no colour that Cinder can read.${wrong.length > 1 ? ` The same for ${some(wrong.slice(1).map(([one]) => one))}.` : ''}`);
+    notes.push(`${name}: ${typeof value === 'string' ? `“${value.slice(0, 40)}”` : 'this'} isn’t a colour Cinder can read.${wrong.length > 1 ? ` The same goes for ${some(wrong.slice(1).map(([one]) => one))}.` : ''}`);
   }
   const strange = [...new Set(unknown)];
-  if (strange.length) notes.push(`This page doesn’t know ${some(strange)}. Discord has many more names, and Cinder’s Themes page says if it knows ${strange.length > 1 ? 'them' : 'it'}.`);
+  if (strange.length) notes.push(`This page doesn’t know ${some(strange)}. Discord has many more names, and Cinder’s Themes page will tell you if it knows ${strange.length > 1 ? 'them' : 'it'}.`);
   const rules = theme.notes.find((note) => note.includes('CSS rule'));
-  if (rules) notes.push(`${rules}. Cinder only takes the colours.`);
-  if (theme.notes.includes('@import is not supported')) notes.push('@import does nothing. Copy the variables you need into your file.');
+  if (rules) notes.push(`${rules}. Cinder only uses the colours.`);
+  if (theme.notes.includes('@import is not supported')) notes.push('@import does nothing. Copy the variables you need into your own file.');
   return notes;
 }
 
@@ -170,18 +170,18 @@ export default function ThemeLab() {
     const now = read(next.text, next.kind);
     if (now && !now.notes.includes('not valid JSON')) setBase(baseOf(now, base));
   }
-  const use = (example) => put({ kind: kindOf(example.file), text: example.text }, `${example.name} is in the field now.`);
+  const use = (example) => put({ kind: kindOf(example.file), text: example.text }, `${example.name} is now in the text box.`);
   function change(to) {
     if (to === kind) return;
     // Back to the text that was there, if nothing has changed since.
-    if (before?.kind === to && before.made === text) return put(before, `This is your .${to} text again.`);
+    if (before?.kind === to && before.made === text) return put(before, `Your earlier .${to} text is back.`);
     const { text: made, whole } = convert(theme, to, data);
-    put({ kind: to, text: made }, whole ? `The same theme as a .${to} file.` : `This is your theme as a .${to} file, but not all of it could come along. Please check it.`);
+    put({ kind: to, text: made }, whole ? `This is the same theme as a .${to} file.` : `This is your theme as a .${to} file, but some of it couldn’t be converted. Please check it.`);
     setBefore({ kind, text, made });
   }
   function colour(name, hex) {
     const next = withColour(text, kind, BASES.indexOf(base), name, parseInt(`${hex.slice(1)}ff`, 16), data);
-    if (next === null) return setSaid(`Please change ${name} in the text. This field can’t find its place there.`);
+    if (next === null) return setSaid(`Please change ${name} in the text yourself. The colour field can’t find it there.`);
     setText(next);
     setSaid('');
   }
@@ -197,7 +197,7 @@ export default function ThemeLab() {
   const copy = () =>
     (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
       () => setSaid('Copied.'),
-      () => (field.current.select(), setSaid('Your browser didn’t allow it. The text is selected now, so copy it yourself.')),
+      () => (field.current.select(), setSaid('Your browser didn’t allow copying. The text is selected, so you can copy it yourself.')),
     );
 
   return (
@@ -212,7 +212,7 @@ export default function ThemeLab() {
       </div>
       {asked && (
         <div className="lab-ask" role="alert">
-          <p>{asked.name} replaces the text you have changed.</p>
+          <p>{asked.name} will replace the text you’ve changed.</p>
           <button type="button" onClick={() => use(asked)}>
             Replace it
           </button>
@@ -230,7 +230,7 @@ export default function ThemeLab() {
             </button>
           ))}
         </div>
-        <p>{count ? 'Close to Discord, but not the same. Midnight and Darker start with our dark colours here.' : `Your theme has no colours for ${LABELS[base]}.`}</p>
+        <p>{count ? 'This is close to Discord, but not exactly the same. Midnight and Darker start from our dark colours here.' : `Your theme has no colours for ${LABELS[base]}.`}</p>
       </div>
       <p className="lab-picked" role="status">
         {picked ? (
@@ -238,7 +238,7 @@ export default function ThemeLab() {
             <code>{picked}</code> {WHAT[picked].replaceAll('`', '')}
           </>
         ) : (
-          'Click a part of the picture to see which name colours it.'
+          'Click any part of the preview to see which name colours it.'
         )}
       </p>
       <div className="lab-fields" role="group" aria-label={`Colours for ${LABELS[base]}`}>
@@ -287,7 +287,7 @@ export default function ThemeLab() {
         />
         <div id="lab-notes" className="lab-notes" role="status" data-bad={notes.length > 0}>
           {notes.length ? notes.map((note) => <p key={note}>{note}</p>) : <p>Cinder can read this. It sets {theme.colours === 1 ? '1 colour' : `${theme.colours} colours`}.</p>}
-          {!works && <p>The preview still shows what worked last.</p>}
+          {!works && <p>The preview still shows the last version that worked.</p>}
         </div>
       </div>
       <p className="lab-said" role="status">
@@ -299,7 +299,7 @@ export default function ThemeLab() {
         )}
       </p>
       <p className="lab-promise">
-        This all stays in your browser. Your theme is gone when you close the page, so copy or download it first.
+        Everything stays in your browser. Your theme will be lost when you close the page, so copy or download it first.
       </p>
     </>
   );

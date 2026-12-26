@@ -1,14 +1,14 @@
 # Themes
 
-Cinder themes recolour Phoenix. [Make a theme](https://cinder.inimi.dev/docs-themes) explains it step by step, with a live
-preview, examples and a list of the most useful names. This file is the short version.
+Cinder themes recolour Phoenix. This file is the short version. For a step-by-step guide with a live preview, examples
+and the most useful names, see [Make a theme](https://cinder.inimi.dev/docs-themes).
 
 To add a theme, open **Cinder Settings → Themes**:
 
 1. Choose **Open Themes Folder** (on Windows `%LOCALAPPDATA%\Cinder\themes`) and put the theme file there.
 2. Choose **Reload Themes**, which reads the folder again.
-3. Switch the theme on. The list is saved as `Cinder.enabledThemes` in settings.json, in the order in which they
-   were switched on. Where two set the same colour, the one switched on last wins.
+3. Turn the theme on. The list is saved as `Cinder.enabledThemes` in settings.json, in the order you turned them on.
+   If two themes set the same colour, the one you turned on last wins.
 
 A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
 JSON", "2 colours that could not be read"). Files of more than 4 MB aren't read, and neither is anything that isn't a plain file.
