@@ -23,15 +23,15 @@ export default function Questions() {
           shows how to switch.
         </p>
         <p>
-          On Windows, Cinder’s installer also downloads the app from Discord if you don’t have it. What happens with an
-          account that has no access is in <a href="#access">the next question</a>.
+          On Windows, Cinder’s installer can download the app from Discord for you. If your account doesn’t have access
+          yet, read <a href="#access">Do I need access to Discord’s new app?</a>
         </p>
       </details>
       <details>
         <summary>Is Cinder safe, or can I get banned?</summary>
         <p>
-          A ban is possible, with every client mod. Discord’s Terms of Service don’t allow modified clients, so your
-          account is at risk. If you can’t afford to lose it, don’t use Cinder with it.
+          You could get banned, as with any client mod. Discord’s Terms of Service don’t allow modified clients, so
+          using Cinder puts your account at risk. If you can’t afford to lose your account, don’t use Cinder with it.
         </p>
         <a className="textlink" href="/security">
           What Cinder and its plugins can do
