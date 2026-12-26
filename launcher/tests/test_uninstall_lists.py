@@ -121,7 +121,7 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed")
     assert all(n in DATA for n in folders)
     assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
     assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP

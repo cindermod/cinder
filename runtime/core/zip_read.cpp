@@ -139,6 +139,12 @@ std::string Zip::open() {
     return "there is no index.tsx at the top of it (or .ts, .jsx, .js).";
 }
 
+std::vector<std::string> Zip::names() const {
+    std::vector<std::string> out;
+    for (const auto& [path, e] : files_) if (path.compare(0, root_.size(), root_) == 0) out.push_back(path.substr(root_.size()));
+    return out;
+}
+
 bool Zip::read(const std::string& path, std::string& out) {
     if (!problem_.empty()) return false;
     const auto it = files_.find(root_ + lower(path));

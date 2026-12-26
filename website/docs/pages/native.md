@@ -1,6 +1,37 @@
-# Native C++
+# Native code
 
-Some plugins that come with Cinder are partly written in C++. This page explains when that makes sense, who can do it and how it works.
+A plugin can have a part that does more than show things and answer events: `native.ts`, as in Vencord, or C++.
+
+## native.ts {since: 1.0.2}
+
+A Vencord plugin can have a `native.ts` beside its `index.tsx`. Cinder runs it too, in the `userplugins` folder and in Cinder's source:
+
+```ts native.ts
+import { readText, writeFile } from "cinder/native";
+
+export async function addNote(_event: unknown, text: string) {
+    const notes = JSON.parse(await readText("notes.json") ?? "[]");
+    notes.push(text);
+    await writeFile("notes.json", JSON.stringify(notes));
+    return notes.length;
+}
+```
+
+```ts In index.tsx
+import type { PluginNative } from "@utils/types";
+
+const Native = VencordNative.pluginHelpers.MyPlugin as PluginNative<typeof import("./native")>;
+const count = await Native.addNote("Hello");
+```
+
+- The first argument of each function is an event, as in Vencord. It's empty here.
+- [cinder/native](/docs-imports#cinder-native) has what it can use, and `fetch` works as everywhere.
+- It can't start programs, read other files or read the clipboard. Cinder then doesn't load the plugin, and its page says why.
+- Your plugin's own files are in `plugin-data`, beside the `userplugins` folder. They stay when the plugin is removed.
+
+## Native C++
+
+Some plugins that come with Cinder are partly written in C++. The rest of this page explains when that makes sense, who can do it and how it works.
 
 ## Who can use it
 

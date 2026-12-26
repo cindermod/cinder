@@ -113,3 +113,11 @@ void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std
         [task resume];
     }
 }
+
+// (NSURLSession gives the whole answer at once here, so it is measured when it is there)
+void cinder_fetch_limited(std::string url, size_t most, std::function<void(FetchResult)> done) {
+    cinder_fetch("GET", std::move(url), {}, "", [most, done = std::move(done)](FetchResult r) {
+        if (r.body.size() > most) { r = {}; r.error = "response too large"; }
+        done(std::move(r));
+    });
+}

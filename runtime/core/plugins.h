@@ -76,6 +76,11 @@ struct PluginDef {
     // Set: a plugin of the user's own, and the line that says nobody at Cinder checked it (core/plugin_notes.h). It
     // stands above the description, where nothing the plugin says can push it away.
     const char* unchecked = nullptr;
+    // The plugin of a file that isn't in the plugins folder any more. It keeps its place in the list and is shown nowhere.
+    bool gone = false;
+    const char* link = nullptr;   // ... the server that it was downloaded from
+    const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
+    int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
 };
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
@@ -136,11 +141,29 @@ struct NativeHelper {
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);
 std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 
-const std::vector<PluginDef>& cinder_plugins();
-// Adds a plugin defined at runtime (JS plugins). Only before the settings window starts.
+// Every plugin, in places that stay: a change while Discord runs (cinder_plugin_put) puts another PluginDef in one place, and
+// the one from before is never freed, so whoever draws the page can go on with it. No lock.
+class PluginList {
+public:
+    struct Iterator {
+        size_t i;
+        const PluginDef& operator*() const { return PluginList()[i]; }
+        Iterator& operator++() { i++; return *this; }
+        bool operator!=(const Iterator& o) const { return i != o.i; }
+    };
+    size_t size() const;
+    const PluginDef& operator[](size_t i) const;
+    const PluginDef& back() const { return (*this)[size() - 1]; }
+    Iterator begin() const { return {0}; }
+    Iterator end() const { return {size()}; }
+};
+inline PluginList cinder_plugins() { return {}; }
+// The plugin of that name is this one from now on, or it is new.
+void cinder_plugin_put(const PluginDef& def);
+// Adds a plugin defined at runtime (JS plugins).
 void cinder_register_plugin(const PluginDef& def);
 // What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its part and note.
-// Before the settings can be open. The texts must stay.
+// The texts must stay.
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note);
 // { "plugins": { "<name>": { "enabled": ..., "<key>": <default>, ... } } }
 nlohmann::json cinder_default_settings();

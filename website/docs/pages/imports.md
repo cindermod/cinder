@@ -399,6 +399,25 @@ What this system can do. Most plugins don't need it, because a missing function 
 - `primaryKey(e)`: tells you whether Ctrl is held, or Cmd on a Mac.
 - `PRIMARY_KEY`: its name, for a description: "Ctrl" or "Cmd".
 
+## `cinder/native` {since: 1.0.2}
+
+For a plugin's [native.ts](/docs-native#native-ts), instead of the modules of Node and Electron. Every function gives you a promise.
+
+- `readText(name)`, `readBytes(name)`: read one of your plugin's own files. You get `null` if it isn't there.
+- `writeFile(name, data)`: writes one. Your plugin can keep up to 50 MB, with up to 10 MB in a file.
+- `listFiles()`: tells you what is there, as `{ name, size }`.
+- `deleteFile(name)`: deletes one.
+- `openFile`, `saveFile`: let the user choose a file, or where to save one.
+- `copyText(text)`: puts a text on the clipboard. A plugin can't read what's on it.
+- `openLink(url)`: opens a link in the browser.
+
+## `cinder/electron` {since: 1.0.2}
+
+What `native.ts` gets for `import { shell } from "electron"`: `clipboard.writeText`, `shell.openExternal` and `net.fetch`.
+
+- `clipboard`, `shell`, `net`: only have those functions.
+- `dialog`, `app`, `session`, `webContents`, `BrowserWindow`, `ipcMain`, `nativeImage`, `desktopCapturer`: using one gives an error that says what isn't allowed.
+
 ## `cinder/canvas` {on: Windows and Linux}
 
 Draws pictures, for example for a GIF. There is no `<canvas>`, but this has what you need to draw a single picture.
@@ -442,6 +461,6 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/fileTypes`: file extensions.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
 - `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
-- `cinder/userplugins`: the question about new user plugins.
+- `cinder/userplugins`: what the page of one of the user's own plugins does.
 - `cinder/vencordImport` {since: 1.0.1}: brings settings over from Vencord.
 - `cinder/welcome`: the first start.

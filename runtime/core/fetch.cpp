@@ -24,8 +24,9 @@ std::string narrow(const std::wstring& w) {
 bool set_option(HINTERNET h, DWORD option, DWORD value) { return WinHttpSetOption(h, option, &value, sizeof(value)); }
 
 FetchResult run(const std::string& method, const std::string& url,
-                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
+                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow, size_t most) {
     FetchResult r;
+    r.most = most;
     std::wstring wurl = widen(url);
     URL_COMPONENTS uc{sizeof(uc)};
     wchar_t host[256], path[4096];
@@ -99,7 +100,7 @@ FetchResult run(const std::string& method, const std::string& url,
                 DWORD got = 0;
                 if (!WinHttpReadData(q, r.body.data() + at, avail, &got)) { r.body.resize(at); break; }
                 r.body.resize(at + got);
-                if (r.body.size() > (64u << 20)) { r.error = "response too large"; r.status = 0; break; }
+                if (r.body.size() > r.most) { r.error = "response too large"; r.status = 0; break; }
             }
         } else {
             r.error = "request failed (" + std::to_string(GetLastError()) + ")";
@@ -118,19 +119,20 @@ struct Job {
     std::vector<std::pair<std::string, std::string>> headers;
     std::function<void(FetchResult)> done;
     bool follow;
+    size_t most;
 };
 
 DWORD WINAPI worker(void* p) {
     cinder_thread_name("cinder-fetch");
     Job* j = (Job*)p;
-    j->done(run(j->method, j->url, j->headers, j->body, j->follow));
+    j->done(run(j->method, j->url, j->headers, j->body, j->follow, j->most));
     delete j;
     return 0;
 }
 
 void start(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
-           std::string body, std::function<void(FetchResult)> done, bool follow) {
-    Job* j = new Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow};
+           std::string body, std::function<void(FetchResult)> done, bool follow, size_t most = 64u << 20) {
+    Job* j = new Job{std::move(method), std::move(url), std::move(body), std::move(headers), std::move(done), follow, most};
     if (HANDLE t = CreateThread(nullptr, 256 * 1024, worker, j, 0, nullptr)) CloseHandle(t);
     else { FetchResult r; r.error = "no thread"; j->done(r); delete j; }
 }
@@ -140,6 +142,9 @@ void start(std::string method, std::string url, std::vector<std::pair<std::strin
 void cinder_fetch(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                   std::string body, std::function<void(FetchResult)> done) {
     start(std::move(method), std::move(url), std::move(headers), std::move(body), std::move(done), true);
+}
+void cinder_fetch_limited(std::string url, size_t most, std::function<void(FetchResult)> done) {
+    start("GET", std::move(url), {}, "", std::move(done), true, most);
 }
 void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<std::pair<std::string, std::string>> headers,
                               std::string body, std::function<void(FetchResult)> done) {

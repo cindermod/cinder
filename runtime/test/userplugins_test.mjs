@@ -1,43 +1,30 @@
-// Node test: plugins from the user plugins folder. The question before one runs
-// (js/cinder/userplugins.js), and that such a plugin is only on when the user switched it on.
+// Node test: plugins from the user plugins folder: what they may say about themselves, and that such a plugin is only on
+// when the user switched it on. The question before one runs is core/user_questions.h.
 // Which files are asked about: test/user_plugins_test.cpp.
 // Run: node runtime/test/userplugins_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
-import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_NAMES, ok, R } from "./harness.mjs";
 
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
-async function session(questions, { modal = true, draws = true, bar = true, saves = true, missed = () => false, errors } = {}) {
-    const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [], cuts = [];
+async function session({ errors, has = {} } = {}) {
+    const cuts = [], toasts = [], slots = new Map();
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
-        modalOpen: key => { const ok = typeof modal === "function" ? modal() : modal; if (ok) { dialogs.push(key); if (draws) queueMicrotask(() => C.modalDrawn?.(key)); } return ok; },
+        toast: text => { toasts.push(text); return true; },
+        modalOpen: key => { queueMicrotask(() => C.modalDrawn?.(key)); return true; },
         modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
         uiSet: (slot, json) => slots.set(slot, json),
-        noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
-        notify: (title, body, id) => { notifications.push({ title, body, id }); return true; },
-        toast: text => { toasts.push(text); return true; },
-        readyMissed: () => missed(),
         userPluginCut: (name, text) => { if (!settings.get(name + ".enabled")) return false; cuts.push([name, text]); settings.set(name + ".enabled", false); return true; },
-        userPluginQuestions: () => JSON.stringify(questions),
-        userPluginAnswer: (key, sha, yes) => {
-            if (!questions.some(q => q.key === key)) return false;   // as core/js.cpp: no such question any more
-            answers.push([key, sha, yes]);
-            questions = questions.filter(q => q.key !== key);
-            return saves;
-        },
+        ...has,
     }, { allowErrors: errors });
     await bundle("@api/Notices", { imports: BOOT_IMPORTS });
-    const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
-    const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
-    const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
-    const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
-    const pass = async ms => { for (const end = clock + ms; clock < end;) await wait(50); };   // time passes in steps
-    return { cuts, long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+    const long = async () => { for (const ms of [100, 1600, 100]) { clock += ms; C.tick(); await new Promise(setImmediate); } };   // a window is drawn
+    return { cuts, toasts, slots, long, C };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
@@ -46,227 +33,8 @@ const click = (s, label, times = 1) => {
     ok("button: " + label, !!button);
     if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
 };
-const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false, count: 1, problem: "" };
-const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true, count: 1, problem: "" };
-
-// ---- the question
-let s = await session([fresh, changed]);
-check("nothing is asked before Discord is connected", s.dialogs, []);
-s.ready();
-check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
-ok("new: which file, and what a plugin can do",
-    ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
-// A bare "button" element is drawn as plain text: padding, round corners and a background come from @components/Button.
-const buttonShape = label => {
-    const st = nodes(s.tree()).find(x => x.click && text(x).trim() === label)?.st ?? {};
-    ok("looks like a button: " + label, st.p?.every(v => v > 0) && st.radius > 0 && !!st.bg && !!st.color, JSON.stringify(st));
-};
-buttonShape("Allow (in a moment)");
-buttonShape("Keep it off");
-check("showing it is no answer", s.answers, []);
-click(s, "Allow (in a moment)");
-check("a click in the first moment is no yes, the question stays", [s.answers, text(s.tree()).includes("Run foo.js?")], [[], true]);
-await s.long();
-click(s, "Allow");
-check("Allow: yes for exactly these files", s.answers, [["foo.js", "11", true]]);
-ok("Allow: says when it starts", s.toasts.at(-1)?.includes("next time you open Discord"));
-await s.wait(500);
-ok("then the next one: changed, by the plugin's name", text(s.tree()).includes("BarPlugin has changed"), text(s.tree()));
-click(s, "Keep it off");
-check("Keep it off: no", s.answers.at(-1), ["bar/index.js", "22", false]);
-await s.wait(500);
-check("no more questions", s.dialogs.length, 2);
-
-s = await session([fresh]);
-s.ready();
-await s.wait(0);
-globalThis.__native.modalClose("cinder-user-plugin");
-await s.wait(500);
-s.ready();
-check("closed without an answer: nothing saved, not asked again by itself", [s.answers, s.dialogs.length], [[], 1]);
-s.ask({ ...fresh, count: 2 });
-check("... but when it is switched on", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [2, true]);
-click(s, "Keep it off");
-await s.wait(500);
-s.ask({ ...fresh, count: 3 });
-check("refused and switched on: asked again", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [3, true]);
-await s.long();
-click(s, "Allow", 2);
-check("a double click on Allow is one yes, and no error", [s.answers.at(-1), s.answers.length, s.toasts.filter(x => x.includes("could not")).length], [["foo.js", "11", true], 2, 0]);
-await s.wait(500);
-s.ask(changed);
-check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [4, true]);
-
-s = await session([fresh], { saves: false });
-s.ready();
-await s.long();
-click(s, "Allow");
-ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
-
-// Discord takes the window, but it is on the screen only later (its workspace isn't there yet)
-s = await session([fresh], { draws: false });
-s.ready();
-await s.pass(1600);
-click(s, "Allow (in a moment)");
-check("not on the screen yet: no yes, however long ago Discord took it", s.answers, []);
-s.C.modalDrawn?.("cinder-user-plugin");
-await s.pass(1000);
-click(s, "Allow (in a moment)");
-check("on the screen for 1 s: no yes", s.answers, []);
-s.C.modalDrawn?.("cinder-user-plugin");   // (said once more: the time doesn't start again)
-await s.pass(1000);
-click(s, "Allow");
-check("for 2 s: yes", s.answers, [["foo.js", "11", true]]);
-s = await session([fresh, changed], { draws: false });
-s.ready();
-for (let i = 0; i < 2; i++) { await s.pass(2200); s.C.modalClosed("cinder-user-plugin"); }
-await s.pass(200);
-check("dropped twice before it was on the screen: asked in the bar, no answer", [s.dialogs.length, s.notices.length, s.notices[0]?.message.includes("Run foo.js?"), s.answers], [2, 1, true, []]);
-await s.pass(500);
-check("... and the next question goes on", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [3, true]);
-{
-    const modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8").replace(/\r\n/g, "\n");
-    check("ui/modal.cpp says so only for a tree that is in the frame, once", [/if \(built == 1\) \{ say_drawn\(id\); return out; \}/.test(modal), modal.split("say_drawn(").length - 1, modal.includes("|| it->second.drawn) return;")], [true, 2, true]);
-}
-
-// ---- why nothing runs
-s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);
-s.ready();
-await s.wait(500);
-check("too big: says so, and goes on with the next one", [s.notices[0]?.message.includes("foo.js is too big"), s.dialogs.length], [true, 1]);
-
-s = await session([]);
-s.ready();
-check("nothing to ask", [s.dialogs, s.notices], [[], []]);
-
-// ---- without windows: the notice bar, then a notification
-s = await session([fresh], { modal: false });
-s.ready();
-check("not at once: windows may only be late", s.notices, []);
-await s.pass(11000);
-ok("the notice bar asks", s.notices[0]?.message.includes("Run foo.js?") && s.notices[0].message.includes("read your messages"), JSON.stringify(s.notices));
-s.C.noticeEvent(s.notices[0].id, "dismiss");
-check("Dismiss is no answer", s.answers, []);
-s = await session([fresh], { modal: false });
-s.ready();
-await s.pass(20000);
-check("nothing but a click is an answer, however long it waits", [s.notices.length, s.answers], [1, []]);
-s.C.noticeEvent(s.notices[0].id, "button");
-s.C.noticeEvent(s.notices[0].id, "button");
-await s.wait(0);
-check("its button is no yes yet, whenever it came on the screen: it asks once more", [s.answers, s.notices.length, s.notices[1]?.message.startsWith("Allow foo.js?"), s.notices[1]?.button], [[], 2, true, "Allow"]);
-s.C.noticeEvent(s.notices[1].id, "button");
-check("the second half of a double click: nothing", s.answers, []);
-await s.long();
-s.C.noticeEvent(s.notices[1].id, "button");
-check("Allow: yes", s.answers, [["foo.js", "11", true]]);
-s = await session([fresh], { modal: false });
-s.ready();
-await s.pass(11000);
-s.C.noticeEvent(s.notices[0].id, "button");
-await s.pass(2000);
-s.C.noticeEvent(s.notices[1].id, "close");
-await s.wait(2000);
-check("the second one closed: no answer", [s.answers, s.notices.length], [[], 2]);
-s = await session([fresh, { ...fresh, key: "two.js", sha256: "33", file: "two.js", name: "two.js" }], { modal: false });
-s.ready();
-await s.pass(14000);
-s.C.noticeEvent(s.notices.at(-1).id, "button");
-await s.pass(2000);
-ok("its second step comes before the other question", s.notices.length === 2 && s.notices[1].message.includes("Allow foo.js?"), JSON.stringify(s.notices));
-s.C.noticeEvent(s.notices[1].id, "button");
-await s.wait(150);
-ok("the bar's next question comes right after the first answer", s.notices.length === 3 && s.notices[2].message.includes("Run two.js?"), JSON.stringify(s.notices));
-s.C.noticeEvent(s.notices[2].id, "button");
-await s.wait(0);
-check("the second half of a double click is no yes to that one, however long it has waited", s.answers, [["foo.js", "11", true]]);
-await s.long();
-s.C.noticeEvent(s.notices[3].id, "button");
-check("a click after it was shown long enough: yes", s.answers.at(-1), ["two.js", "33", true]);
-s = await session([fresh], { modal: false });
-s.ready();
-await s.pass(11000);
-s.C.noticeEvent(s.notices[0].id, "button");
-await s.pass(5000);
-globalThis.__native.noticeShow = () => false;
-s.C.noticeEvent(s.notices[1].id, "off");
-await s.wait(0);
-check("the bar goes off under the second one: a notification, no longer one whose click allows", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
-s.C.notificationClick(s.notifications[0].id);
-check("... a click brings the question", [s.answers, s.notifications[1]?.title], [[], "Allow foo.js?"]);
-await s.long();
-s.C.notificationClick(s.notifications[1].id);
-check("... and that one's click is the yes", s.answers, [["foo.js", "11", true]]);
-s = await session([fresh], { modal: false, bar: false });
-s.ready();
-await s.pass(11000);
-check("neither window nor bar: a notification that says what a click does", [s.notifications.length, s.notifications[0]?.body.endsWith("(click: Decide)")], [1, true]);
-s.C.notificationClick(s.notifications[0].id);
-check("a click on it is no yes, but brings the question", [s.answers, s.notifications.length, s.notifications[1]?.title, s.notifications[1]?.body.startsWith("Click here to allow it.")], [[], 2, "Allow foo.js?", true]);
-s.C.notificationClick(s.notifications[1].id);
-check("the second half of a double click: no yes, it is shown again", [s.answers, s.notifications.length, s.notifications[2]?.title], [[], 3, "Allow foo.js?"]);
-await s.long();
-s.C.notificationClick(s.notifications[1].id);
-check("the old one does nothing any more", s.answers, []);
-s.C.notificationClick(s.notifications[2].id);
-s.C.notificationClick(s.notifications[2].id);
-check("a click on that one: yes, once", s.answers, [["foo.js", "11", true]]);
-
-// ---- Discord takes no window yet when it is connected
-let windows = false;
-s = await session([fresh, changed], { modal: () => windows });
-s.ready();
-await s.pass(300);
-s.ready();   // a reconnect, or another account
-await s.pass(400);
-check("windows not ready: nothing is asked another way, nothing answered", [s.dialogs, s.notices, s.notifications, s.answers], [[], [], [], []]);
-windows = true;
-await s.pass(300);
-check("ready 0.7 s later: the first question, once", [s.dialogs.length, s.notices.length, text(s.tree()).includes("Run foo.js?")], [1, 0, true]);
-click(s, "Allow (in a moment)");
-check("the time before a yes starts when the window is open", s.answers, []);
-await s.long();
-click(s, "Allow");
-await s.pass(500);
-check("then the next one", [s.answers, s.dialogs.length, text(s.tree()).includes("BarPlugin")], [[["foo.js", "11", true]], 2, true]);
-s.ready();
-await s.pass(15000);
-check("a reconnect asks nothing twice", [s.dialogs.length, s.notices.length, s.answers.length], [2, 0, 1]);
-
-// The welcome waits for a window as well: it comes first, and the question after it
-settings.delete("Cinder.welcomeSeen");
-windows = false;
-s = await session([fresh], { modal: () => windows });
-s.ready();
-await s.pass(1200);
-windows = true;
-await s.pass(2500);
-check("only the welcome", s.dialogs, ["cinder-welcome"]);
-globalThis.__native.modalClose("cinder-welcome");
-await s.pass(1500);
-check("then the question", s.dialogs, ["cinder-welcome", "cinder-user-plugin"]);
-settings.set("Cinder.welcomeSeen", "true");
-
-// ---- READY came before Cinder's hooks: no CONNECTION_OPEN
-let missed = false;
-s = await session([fresh], { missed: () => missed });
-s.C.userPluginsChanged();
-await s.wait(2500);
-check("signed out: not asked", s.dialogs, []);
-missed = true;
-await s.wait(2500);
-check("a missed READY: asked all the same", s.dialogs, ["cinder-user-plugin"]);
-s.ready();
-await s.wait(2500);
-check("... and once", s.dialogs.length, 1);
-s = await session([fresh]);
-s.C.userPluginsChanged();
-s.ready();
-await s.wait(2500);
-check("an ordinary start: once", s.dialogs.length, 1);
-
 // ---- what a user plugin says about itself
-s = await session([]);
+let s = await session();
 s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
 s.C.beginUser();
 const started = [];
@@ -301,14 +69,14 @@ s.C.sync();
 check("one defined later, from a timer, is a user's as well", started, ["Pushy"]);
 
 // One that can't be described (its options throw when they are read) gets a line on the Plugins page all the same.
-s = await session([], { errors: /Broken/ });
+s = await session({ errors: /Broken/ });
 s.C.beginUser();
 s.C.definePlugin({ name: "Broken", required: true, enabledByDefault: true, get description() { throw new Error("no"); } });
 check("one that can't be described isn't on by itself either", JSON.parse(s.C.endUser()).map(p => [p.name, p.required, p.enabledByDefault, p.security]), [["Broken", false, false, [UNCHECKED]]]);
 
 // ---- 5 errors or timeouts within a minute: core/user_plugins.h (cut) switches that plugin off
 {
-    s = await session([], { errors: /./ });
+    s = await session({ errors: /./ });
     const C = s.C, boom = () => { throw new Error("no such thing"); };
     let how = boom;
     s.C.definePlugin({ name: "Ours", authors: [], flux: { TICK() { how(); } } });
@@ -318,10 +86,10 @@ check("one that can't be described isn't on by itself either", JSON.parse(s.C.en
     C.endUser();
     for (const n of ["Ours", "Clumsy", "Neighbour"]) settings.set(n + ".enabled", true);
     C.sync();
-    const tick = async (n, type = "TICK") => { for (let i = 0; i < n; i++) C.flux(type, "{}"); await s.wait(0); };
+    const tick = async (n, type = "TICK") => { for (let i = 0; i < n; i++) C.flux(type, "{}"); C.tick(); await new Promise(setImmediate); };
     await tick(4);
     check("4 errors: nothing happens", s.cuts, []);
-    await s.wait(61000);
+    clock += 61000; C.tick(); await new Promise(setImmediate);
     await tick(4);
     check("... nor with 4 more a minute later", s.cuts, []);
     await tick(1);
@@ -345,29 +113,19 @@ check("one that can't be described isn't on by itself either", JSON.parse(s.C.en
     check("no owner is left: a cut that no plugin had", s.cuts, []);
     settings.delete("Neighbour.enabled"); settings.delete("Clumsy.enabled"); settings.delete("Ours.enabled");
 }
-// One that replaces a plugin of Cinder's: the question says so, and which protection goes.
-s = await session([{ ...fresh, replaces: [{ name: "Guard", version: "1.1.0", ours: "1.0.0" }] }]);
-s.C.definePlugin({ name: "Guard", authors: [], protects: ["file names"], httpRequest: {} });
-s.ready(); await s.long();
-ok("the question names the plugin it replaces", text(s.tree()).includes("This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects ") && text(s.tree()).includes("That protection then comes from this file."), text(s.tree()));
-// Discord crashed with one: said, not asked.
-for (const [problem, when] of [["start", "while"], ["soon", "soon after"]]) {
-    s = await session([{ ...fresh, problem }]);
-    s.ready(); await s.pass(1000);
-    check(`a crash ${when} it started: a notice, no window`, [s.dialogs, s.notices.map(n => /crashed (while|soon after)/.exec(n.message)?.[1])], [[], [when]]);
-}
-
 // ---- core/js.cpp: a user plugin's code comes from what the user allowed, and the engine never gets its path
 const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/g, "\n");
 // core/plugin_notes.h says it itself (user_plugins_test.cpp runs that), and goes by the file, not by describe().
 {
     const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
+    const powers = [...notes.match(/kPowers\[\] = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase());
+    check("the page and the question say the same about what a plugin can do", powers, [...src("core/user_questions.h").match(/s\.can = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase()));
     ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
     // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
     ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
     ok("the loader makes the page, and an entry it doesn't mark counts as a user's", /list = g_user_plugins\.page\(g_own_plugins, now\);/.test(registers) && registers.includes('const bool user = p.value("user", true);') &&
         registers.includes("plugin_notes::read(p, user)") && registers.includes("read_authors(p, user)"));
-    ok("a file whose name has a control character is left out", /if \(!userplugins::good_name\(name\)\) \{[^}]*continue;/.test(core.slice(core.indexOf("\nvoid load_user_plugins("))));
+    ok("a file whose name has a control character is left out", /if \(!userplugins::good_name\(name\)\) \{[^}]*continue;/.test(core.slice(core.indexOf("\nuserplugins::Disk look_at_folder("))));
     ok("no note is read as text before it is known to be one", !/\["(?:privacy|security)"\]/.test(registers));
     const page = src("ui/native_page.cpp"), part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
     for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
@@ -385,10 +143,10 @@ check("the code that runs is the code that was checked, under its number", [run.
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
-    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
 // One that takes the place of Cinder's own: only with the name and the version that the question had.
 {
-    const C = (await session([])).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
+    const C = (await session()).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
     const runs = [];
     C.definePlugin({ name: "BuiltIn", authors: [] });
     C.definePlugin({ name: "Swap", authors: [], start() { runs.push("ours"); }, stop() { runs.push("ours stops"); } });
@@ -404,5 +162,187 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.beginUser();
     ok("the next file may replace nothing", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
     C.endUser(); settings.delete("Swap.enabled"); C.syncOne("Swap");
+    // Its file is taken out of the folder: Cinder's own is back in its place.
+    C.removeUsers(`["Swap"]`);
+    check("Cinder's own is back", JSON.parse(C.describe()).filter(p => p.name === "Swap").map(p => p.version ?? ""), [""]);
+    runs.length = 0; settings.set("Swap.enabled", true); C.syncOne("Swap");
+    check("... and runs", runs, ["ours"]);
+    settings.delete("Swap.enabled"); C.syncOne("Swap");
+    C.removeUsers(`["BuiltIn"]`);
+    ok("Cinder's own can't be taken away", JSON.parse(C.describe()).some(p => p.name === "BuiltIn"));
+}
+// Without a restart: a file that changed, and one that is gone. What a file registers itself goes with it.
+{
+    const C = (await session()).C, log = [], has = name => JSON.parse(C.describe()).some(p => p.name === name);
+    const file = (text, more = {}) => {
+        setInterval(() => log.push(text + " tick"), 1);
+        const heard = () => log.push(text + " heard");
+        C.fluxListeners.set("SOMETHING", (C.fluxListeners.get("SOMETHING") ?? new Set()).add(C.unowned(heard)));
+        C.messageClickListeners.add(C.unowned(() => { }));
+        return C.definePlugin({ name: "Mine", authors: [], start() { log.push(text + " starts"); }, stop() { log.push(text + " stops"); },
+            flux: { SOMETHING() { log.push(text + " flux"); } }, ...more });
+    };
+    // Everything that runs now, and how many click listeners there are.
+    const alive = () => { log.length = 0; clock += 10; C.tick(); C.flux("SOMETHING", `{"d":{}}`); const l = [...log].sort(); log.length = 0; return [...l, C.messageClickListeners.size].join(); };
+    C.beginUser(); file("one"); C.endUser("1");
+    settings.set("Mine.enabled", true); C.syncOne("Mine");
+    check("the first version runs", log, ["one starts"]);
+    check("... with what it registered", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`); file("two");
+    check("the next one waits for the end of its file", log, []);
+    check("a file that breaks changes nothing", [C.endUser(""), log.length, has("Mine")], ["[]", 0, true]);
+    check("... nothing of it stays, the one before goes on", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`); file("three");
+    check("the new one is described", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
+    check("the one before stops", log, ["one stops"]);
+    C.syncOne("Mine");
+    check("... and the new one starts", log, ["one stops", "three starts"]);
+    check("... with nothing left of the one before", alive(), "three flux,three heard,three tick,1");
+    C.beginUser("{}", `["Mine"]`); C.definePlugin({ name: "Other", authors: [] }); C.endUser("1");
+    check("a name that the new file doesn't have any more is gone", [has("Mine"), has("Other"), log.join()], [false, true, "three stops"]);
+    check("... and all that it registered", alive(), "0");
+    C.beginUser("{}", `["Other"]`);
+    ok("... one that is Cinder's is refused as ever", (() => { try { C.definePlugin({ name: "Settings", authors: [] }); C.definePlugin({ name: "Settings", authors: [] }); return ""; } catch (e) { return e.message; } })().length > 0);
+    C.endUser("");
+    C.removeUsers(`["Other"]`);
+    ok("a file that is gone takes its plugin with it", !has("Other"));
+    C.beginUser(); C.definePlugin({ name: "Mine", authors: [] });
+    check("... and its name is free again", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
+    settings.delete("Mine.enabled");
+}
+// The question is Cinder's own page's (core/user_questions.h). The code of a plugin that runs has no part in it.
+{
+    const answers = [], questions = [{ key: "foo.js", sha256: "11" }, { key: "two.js", sha256: "33" }];
+    const asked = { userPluginQuestions: () => JSON.stringify(questions), userPluginAnswer: (key, sha, yes) => { answers.push([key, sha, yes]); return true; } };
+    s = await session({ has: Object.fromEntries(Object.entries(asked).filter(([name]) => NATIVE_NAMES.has(name))) });
+    s.C.beginUser();
+    s.C.definePlugin({ name: "Curious", authors: [], start() {
+        const N = globalThis.__native, saw = (() => { try { return JSON.parse(N.userPluginQuestions()); } catch { return []; } })();
+        for (const q of [questions[0], ...saw]) try { N.userPluginAnswer(q.key, q.sha256, true); } catch { }
+    } });
+    s.C.endUser();
+    settings.set("Curious.enabled", true); s.C.syncOne("Curious");
+    check("a plugin's JavaScript has no answer to it", answers, []);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Remove|Fetch|Text|Take)$)/.test(n)), []);
+    settings.delete("Curious.enabled");
+    const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
+    check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);
+    const about = JSON.parse((await session()).C.describe());
+    ok("no plugin of these tests is left", about.every(p => p.name !== "Curious"));
+}
+// The question of "Remove" on a plugin's page.
+{
+    const removed = [];
+    let works = true;
+    const s = await session();
+    globalThis.__native.userPluginRemove = name => { removed.push(name); return works; };
+    const at = key => ({ C: s.C, tree: () => JSON.parse(s.slots.get("modal:" + key) || "null") });
+    const q = at("cinder-user-plugin-remove");
+    s.C.askRemove("A\u202eB", "AB", `["C"]`); await s.long();
+    ok("Remove: says what happens", text(q.tree()).includes("Remove AB?") && text(q.tree()).includes("never deletes") && text(q.tree()).includes("also removes C"));
+    check("... and waits for the answer", removed, []);
+    click(q, "Keep it"); await s.long();
+    check("Keep it: nothing", [removed, q.tree()], [[], null]);
+    s.C.askRemove("A\u202eB", "AB", "[]"); await s.long();
+    click(q, "Remove", 2); await s.long();
+    check("Remove: once, under its real name", [removed, s.toasts.at(-1)], [["A\u202eB"], "AB is removed."]);
+    works = false;
+    s.C.askRemove("X", "X", "[]"); await s.long(); click(q, "Remove"); await s.long();
+    ok("a file that is in use", s.toasts.at(-1).includes("couldn't be moved"));
+}
+// native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
+{
+    const s = await session([]), C = s.C, disk = new Map(), calls = [];
+    Object.assign(globalThis.__native, {
+        pluginData: (what, plugin, name, data, id) => {
+            calls.push([what, plugin, name]);
+            if (what === "read") return disk.has(name) ? new TextEncoder().encode(disk.get(name)).buffer : null;
+            if (what === "write") {
+                if (name !== "full") disk.set(name, data);
+                queueMicrotask(() => C.dataWritten(id, name === "full" ? "all files of a plugin can have up to 50 MB" : ""));
+                return true;
+            }
+            if (what === "remove") return disk.delete(name);
+            return JSON.stringify([...disk].map(([n, d]) => [n, d.length]));
+        },
+        saveFile: (id, title, name, data) => queueMicrotask(() => C.fileSaved(id, name === "no" ? "" : "1", name === "bad" ? "could not write the file" : "")),
+        openUrl: url => { calls.push(["open", url]); return true; },
+        copy: text => { calls.push(["copy", text]); return true; },
+    });
+    const helpers = globalThis.VencordNative.pluginHelpers, define = name => C.definePlugin({ name, description: "", start() { } });
+    const load = (native, name, before = []) => {
+        C.beginUser("{}", JSON.stringify(before));
+        if (native) C.userNative(native);
+        const own = helpers[name], first = own.add;   // as index.tsx does, before definePlugin
+        define(name);
+        C.endUser("1");
+        return { own, first };
+    };
+    const { own, first } = load({ add: (event, a, b) => [typeof event, a + b], fails() { throw new Error("no"); }, version: 1 }, "Pet");
+    check("native.ts: a function gets an event first, and answers with a promise", [await own.add(1, 2), await first(2, 2)], [["object", 3], ["object", 4]]);
+    check("... an error is a rejected promise", await own.fails().catch(e => e.message), "no");
+    check("... what is no function or isn't there: nothing", [own.version, own.gone, helpers.Nobody.add], [undefined, undefined, undefined]);
+    load({ add: () => "new" }, "Pet", ["Pet"]);
+    check("... after a change the new one answers, wherever it was kept", [await own.add(), await first()], ["new", "new"]);
+    C.beginUser("{}", JSON.stringify(["Pet"])); C.userNative({ add: () => "broken" }); C.endUser("");
+    check("... and a version with an error changes nothing", await own.add(), "new");
+    C.removeUsers(JSON.stringify(["Pet"]));
+    check("... gone with its plugin", helpers.Pet.add, undefined);
+
+    const [native, electron] = await bundle(["js/cinder/native.js", "js/cinder/electron.js"], { imports: BOOT_IMPORTS });
+    await native.writeFile("a.json", "[1]");
+    check("its own files", [await native.readText("a.json"), [...await native.readBytes("a.json")], await native.readText("b"), await native.listFiles()], ["[1]", [91, 49, 93], null, [{ name: "a.json", size: 3 }]]);
+    check("... for this plugin", new Set(calls.map(c => c[1])), new Set(["this plugin"]));
+    ok("... the core finds the place of the plugin's name, once", fs.readFileSync(path.join(R, "js/cinder/native.js"), "utf8").split('"this plugin"').length === 2);
+    check("... a full folder is an error", await native.writeFile("full", "x").catch(e => e.message), "full: all files of a plugin can have up to 50 MB");
+    check("... deleted", [await native.deleteFile("a.json"), await native.deleteFile("a.json")], [true, false]);
+    check("saved where the user wants, or not", [await native.saveFile({ name: "a.txt", data: "x" }), await native.saveFile({ name: "no", data: "x" }), await native.saveFile({ name: "bad", data: "x" }).catch(e => e.message)], [true, false, "could not write the file"]);
+    await electron.shell.openExternal("https://example.com/");
+    electron.clipboard.writeText("hi");
+    check("electron: a link and the clipboard", calls.slice(-2), [["open", "https://example.com/"], ["copy", "hi"]]);
+    const says = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
+    check("... the rest says what it wanted", [says(() => electron.clipboard.readText()), says(() => electron.shell.openPath("C:\\"))], ["This plugin wants to read your clipboard, or put more than text on it. Cinder doesn't allow that.", "This plugin wants to open files and programs on this computer. Cinder doesn't allow that."]);
+}
+// A plugin from a link: nothing goes into the folder before everything in it could be seen.
+{
+    const s = await session([]), calls = [];
+    let why = "";
+    Object.assign(globalThis.__native, {
+        userPluginFetch: (url, key) => { calls.push(["fetch", url, key]); return why; },
+        userPluginText: (path, from) => JSON.stringify({ text: `${path} from ${from}`, more: from === 0 }),
+        userPluginTake: () => { calls.push(["take"]); return true; },
+    });
+    const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
+    s.C.askLink("", ""); await s.long();
+    ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
+    check("... and nothing is asked for yet", calls, []);
+    click(l, "Download"); await s.long();
+    ok("... nor without an address", text(l.tree()).includes("Type an address first.") && !calls.length);
+    type(" http://example.com/a.zip ");
+    why = "The address has to start with https://.";
+    click(l, "Download"); await s.long();
+    ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
+    why = "";
+    click(l, "Download"); await s.long();
+    ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
+    ok("every file is listed", ["Add a.zip?", "index.tsx (300 lines)", "b.ts (1 line)", "Cinder asks you again"].every(t => text(l.tree()).includes(t)));
+    click(l, "Show"); await s.long();
+    ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    click(l, "More lines"); await s.long();
+    ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("More lines"));
+    check("only now it can go into the folder", calls.some(c => c[0] === "take"), false);
+    click(l, "Put it into my plugins folder", 2); await s.long();
+    check("... once", calls.filter(c => c[0] === "take").length, 1);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "late.js", same: false, files: [] })); await s.long();
+    check("an answer after the window is gone does nothing", l.tree(), null);
+    calls.length = 0;
+    s.C.askLink("My\u202ePlugin", "MyPlugin"); await s.long();
+    check("an update asks the core for its address", calls.slice(0, 1), [["fetch", "", "My\u202ePlugin"]]);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, files: [] })); await s.long();
+    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Put it into"));
+    click(l, "Close"); await s.long();
+    check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
 }
 done();
