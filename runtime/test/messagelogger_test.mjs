@@ -1,0 +1,84 @@
+// Node test: when MessageLogger (plugins/messageLogger/index.tsx) reads its log to draw it. The messages on screen are looked
+// at once a second, and in a channel where much is deleted the log is long: it is read again only when it changed
+// (logger.cpp entriesVersion; test/logger_test.cpp tests that this always changes with it).
+// Run: node runtime/test/messagelogger_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_HELPERS, ok } from "./harness.mjs";
+
+let clock = Date.now(), version = "1", log = {}, besideLog = {}, reads = 0;
+const realNow = Date.now;
+Date.now = () => clock;
+const slots = new Map();
+const helpers = { entries: channel => { reads++; return channel === "c1" ? log : channel === "t1" ? besideLog : {}; }, entriesVersion: () => version, historyIds: () => Object.keys(log) };
+let names = Object.keys(helpers);
+const boot = () => bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}", messageTopSlot: () => true,
+    settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,
+    nativeHelpers: p => JSON.stringify(p === "MessageLogger" ? names : []), nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args)) ?? null),
+    uiSet: (name, json) => { slots.set(name, json); } });
+let C = boot();
+
+const edited = (...old) => ({ edits: old.map(content => ({ content, timestamp: "2026-12-14T02:00:00Z" })), content: "now", deleted: false, label: false });
+const pass = ms => { for (const end = clock + ms; clock < end;) { clock += 10; C.tick(); } };
+const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
+const message = (id, channel_id = "c1") => ({ id, channel_id, content: "now", author: { id: "2", username: "bob" }, mentions: [] });
+const drawn = id => [...(slots.get(`message-top:${id}`) ?? "").matchAll(/"s":"([^"]*)"/g)].map(m => m[1]).filter(s => s !== " (edited)");
+const start = async () => {
+    const plugin = (await bundle("plugins/messageLogger/index.tsx", { imports: BOOT_IMPORTS })).default;
+    C.sync();
+    ok("the plugin is on", plugin.started);
+    flux("READY", { user: { id: "1", username: "alice" }, session_id: "s", guilds: [{ id: "g", name: "g", channels: [{ id: "c1", type: 0 }, { id: "c2", type: 0 }], threads: [{ id: "t1", type: 11, parent_id: "c1" }] }] });
+    C.paneChannel("c1");
+    for (const id of ["11", "12", "13"]) flux("MESSAGE_CREATE", message(id));
+    pass(1500);
+};
+ok("the native side has what the plugin asks for", names.every(n => NATIVE_HELPERS.MessageLogger.includes(n)));
+await start();
+reads = 0;
+pass(20_000);
+check("while nothing changes the log isn't read again", reads, 0);
+log = { 11: edited("before") };
+version = "2";
+pass(1100);
+check("a change is on screen within a second", [drawn("11"), drawn("12")], [["before"], []]);
+reads = 0;
+pass(10_000);
+check("and is read once, however often it is drawn", [reads, drawn("11")], [0, ["before"]]);
+log = { 11: edited("before", "then"), 12: edited("other") };
+version = "3";
+pass(1100);
+check("so is the next", [drawn("11"), drawn("12"), reads], [["before", "then"], ["other"], 1]);
+C.paneChannel("c2");
+pass(1100);
+check("in another channel nothing of it is there", [drawn("11"), drawn("12")], [[], []]);
+C.paneChannel("c1");
+pass(1100);
+check("and it is there again when the first one opens", drawn("11"), ["before", "then"]);
+
+// A thread beside the open channel: two logs are on screen.
+flux("MESSAGE_CREATE", message("21", "t1"));
+besideLog = { 21: edited("in the thread") };
+version = "4";
+C.openChannel("c1");
+C.paneChannel("t1");
+pass(1100);
+check("a thread beside it has its own", [drawn("11"), drawn("21")], [["before", "then"], ["in the thread"]]);
+reads = 0;
+pass(10_000);
+check("neither is read again while nothing changes", reads, 0);
+log = { 11: edited("newer") };
+version = "5";
+pass(1100);
+check("and a change is drawn beside the thread too", [drawn("11"), drawn("21")], [["newer"], ["in the thread"]]);
+
+// A host whose native side has no version: read every time, as nobody says when it changed.
+names = names.filter(n => n !== "entriesVersion");
+slots.clear();
+C = boot();
+version = "1";
+log = { 11: edited("a") };
+await start();
+check("without a version it is drawn too", drawn("11"), ["a"]);
+log = { 11: edited("a", "b") };
+pass(1100);
+check("and a change is seen", drawn("11"), ["a", "b"]);
+Date.now = realNow;
+done();

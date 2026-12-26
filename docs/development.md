@@ -189,7 +189,9 @@ A release install looks for a new Cinder in the background every 6 hours. A down
 before Discord starts. The old one is kept, and put back if the install fails or Discord crashes twice in a row with the new one ([details](updater.md#linux)).
 
 Data and `cindercore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
-Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). The Linux compatibility layer in
+Set `CINDER_DIAG=1` for event counts, timing and what takes memory (lines that start with `diag:`). `top -H` shows what
+each thread of Cinder's core costs: they are named `cinder-js` (timers, events and drawing of the plugins),
+`cinder-log`, `cinder-rest` and so on. The Linux compatibility layer in
 [runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
 The doctor checks notification, dialog, URL and network support. Copying needs no program: it goes
 through Phoenix's own clipboard. Notifications and file dialogs are the desktop's own, asked for over D-Bus

@@ -97,6 +97,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/log.h"
 #include "core/log_clean.h"
 #include "core/no_throw.h"
+#include "core/thread_name.h"
 #include "core/js_native.h"
 
 using json = nlohmann::json;
@@ -1830,6 +1831,7 @@ void look_at_memory() {
 // hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
 // run in the next one, after the plugin sync and the timers.
 void js_thread() {
+    cinder_thread_name("cinder-js");
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
     for (;;) {

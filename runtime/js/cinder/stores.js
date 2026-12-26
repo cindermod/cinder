@@ -346,6 +346,17 @@ function putPresence(p) {
     if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
 }
 
+// A channel's messages, oldest first as Discord's: a REST page (newest first) and gateway messages arrive mixed. Kept
+// until one comes or goes, as the open channel's are asked for once a second. (A changed message stays the same object.)
+const inOrder = new WeakMap();   // the channel's Map -> its messages
+function orderedMessages(channelId) {
+    const list = messages.get(channelId);
+    if (!list) return [];
+    let all = inOrder.get(list);
+    if (!all) inOrder.set(list, all = [...list.values()].sort((a, b) => idOrder(a.id, b.id)));
+    return all.slice();   // the caller's own, to do with what it wants
+}
+
 function putMessage(m) {
     if (!m?.id || !m.channel_id) return undefined;
     const list = messages.get(m.channel_id) ?? new Map();
@@ -366,6 +377,7 @@ function putMessage(m) {
         for (const k of list.keys()) if (oldest === undefined || idOrder(k, oldest) < 0) oldest = k;
         list.delete(oldest);
     }
+    if (!prev || list.size !== before) inOrder.delete(list);   // one came or went
     messageCount += list.size - before;
     dropOldChannels();
     return msg;
@@ -399,6 +411,7 @@ function openedChannel(before) {
     if (old?.size > MAX_PER_CHANNEL && !isOpen(before)) {
         const ids = [...old.keys()].sort(idOrder);
         for (const id of ids.slice(0, -MAX_PER_CHANNEL)) old.delete(id);
+        inOrder.delete(old);
         messageCount -= ids.length - MAX_PER_CHANNEL;
     }
     for (const id of channelsOnScreen()) {
@@ -1391,8 +1404,7 @@ export const MessageStore = {
     // Cinder: the message JSON as Discord sent it, e.g. to dispatch a changed copy back to Phoenix.
     getRawMessage: (cid, id) => { const m = messages.get(cid)?.get(id); return m && structuredCloneJson(raw.get(m)); },
     getMessages: cid => {
-        // Oldest first, as Discord's: a REST page (newest first) and gateway messages arrive mixed.
-        const arr = [...(messages.get(cid)?.values() ?? [])].sort((a, b) => idOrder(a.id, b.id));
+        const arr = orderedMessages(cid);
         return { _array: arr, toArray: () => arr, last: () => arr[arr.length - 1], first: () => arr[0], length: arr.length, get: id => messages.get(cid)?.get(id), forEach: f => arr.forEach(f), filter: f => arr.filter(f) };
     },
 };
