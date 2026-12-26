@@ -345,6 +345,11 @@ check("one that can't be described isn't on by itself either", JSON.parse(s.C.en
     check("no owner is left: a cut that no plugin had", s.cuts, []);
     settings.delete("Neighbour.enabled"); settings.delete("Clumsy.enabled"); settings.delete("Ours.enabled");
 }
+// One that replaces a plugin of Cinder's: the question says so, and which protection goes.
+s = await session([{ ...fresh, replaces: [{ name: "Guard", version: "1.1.0", ours: "1.0.0" }] }]);
+s.C.definePlugin({ name: "Guard", authors: [], protects: ["file names"], httpRequest: {} });
+s.ready(); await s.long();
+ok("the question names the plugin it replaces", text(s.tree()).includes("This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects ") && text(s.tree()).includes("That protection then comes from this file."), text(s.tree()));
 // Discord crashed with one: said, not asked.
 for (const [problem, when] of [["start", "while"], ["soon", "soon after"]]) {
     s = await session([{ ...fresh, problem }]);
@@ -381,4 +386,23 @@ check("the code that runs is the code that was checked, under its number", [run.
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
     ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+// One that takes the place of Cinder's own: only with the name and the version that the question had.
+{
+    const C = (await session([])).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
+    const runs = [];
+    C.definePlugin({ name: "BuiltIn", authors: [] });
+    C.definePlugin({ name: "Swap", authors: [], start() { runs.push("ours"); }, stop() { runs.push("ours stops"); } });
+    settings.set("Swap.enabled", true); C.syncOne("Swap");
+    C.beginUser(`{"Swap": "2.0.0"}`);
+    ok("another version is refused", tried({ name: "Swap", version: "3.0.0" }).includes("Cinder has its own"));
+    ok("... and another plugin of Cinder's", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
+    check("the one that was allowed takes over", tried({ name: "Swap", version: "2.0.0", start() { runs.push("theirs"); } }), "ok");
+    ok("... once", tried({ name: "Swap", version: "2.0.0" }).includes("duplicate"));
+    check("it counts as the user's", JSON.parse(C.endUser()).map(p => [p.name, p.version, p.security.length]), [["Swap", "2.0.0", 1]]);
+    C.syncOne("Swap");
+    check("Cinder's stopped, the user's runs", runs, ["ours", "ours stops", "theirs"]);
+    C.beginUser();
+    ok("the next file may replace nothing", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
+    C.endUser(); settings.delete("Swap.enabled"); C.syncOne("Swap");
+}
 done();
