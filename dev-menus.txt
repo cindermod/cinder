@@ -7,7 +7,7 @@
 7:I[7121,[],""]
 8:I[4581,[],""]
 17:I[7123,[],"default",1]
-:HL["/_next/static/css/c274f728e923444f.css","style"]
+:HL["/_next/static/css/aa83dc430f778104.css","style"]
 :HL["/_next/static/css/49db1d474842fff9.css","style"]
 :HL["/static/camp.svg","image"]
 9:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
@@ -32,7 +32,7 @@
 13:X
 14:[["children",{"s":"__PAGE__","h":512,"d":{"r":"$L15","p":false,"v":null}}]]
 11:[["children",{"s":{"n":"chapter","t":"d","k":"dev-menus","s":["_not-found","_global-error","admin","builds","changelog","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131584,"d":{"r":"$L12","p":false,"v":"$13"},"c":"$Q14"}]]
-0:{"P":null,"c":["","dev-menus"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/c274f728e923444f.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$9"}}],"$La","$Lb","$Lc"]}],"$Ld","$Le"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$Lf"]}],"$L10"]}]}]]}],"p":false,"v":null},"c":"$Q11"},"h":{"r":"$L16","p":false,"v":null}},"m":"$undefined","G":["$17",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"f6e8270bd0054fd34c5b"}
+0:{"P":null,"c":["","dev-menus"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/aa83dc430f778104.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$9"}}],"$La","$Lb","$Lc"]}],"$Ld","$Le"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$Lf"]}],"$L10"]}]}]]}],"p":false,"v":null},"c":"$Q11"},"h":{"r":"$L16","p":false,"v":null}},"m":"$undefined","G":["$17",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"f089bb64d067be365de4"}
 18:I[5953,["974","$2"],"ShownPage"]
 1b:I[484,[],"OutletBoundary"]
 1c:"$Sreact.suspense"
@@ -56,10 +56,10 @@ f:["$","footer",null,{"children":["$","div",null,{"className":"rail","children":
 25:"static/chunks/app/%5Bchapter%5D/page-f250355ea0aa2c23.js"
 26:I[7310,["980","$24","96","$25"],"default"]
 13:C
-27:T205d,<div class="rail inner course">
-  <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a aria-current="page" href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
+27:T2053,<div class="rail inner course">
+  <aside aria-label="Chapters"><a href="/developers">Developers</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a aria-current="page" href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
   <article class="developers lesson">
-    <a class="toc-link" href="/developers">← Developer guide</a>
+    <a class="toc-link" href="/developers">← Developers</a>
     <div class="chapter-label">Chapter 3 of 6 · Intermediate</div>
     <h1>Menus and Vencord ports</h1>
     <p class="lead">Port a familiar Vencord interaction to Phoenix. CopyReference adds one message action that copies a channel ID and a message ID together.</p>
