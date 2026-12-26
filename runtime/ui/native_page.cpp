@@ -3764,7 +3764,8 @@ SStr tree_text(const std::string& s) {
         memcpy((char*)&t + 1, p, n);
         return t;
     }
-    return sstr(tree_kept(s));
+    const char* kept = tree_kept(s);
+    return *kept ? sstr(kept) : t;   // no room for it: none at all, which spoken_as tells from a text
 }
 
 // What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
