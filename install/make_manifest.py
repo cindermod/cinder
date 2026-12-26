@@ -323,6 +323,7 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
         "version": version,
         "build": build,
         "released": now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "systems": sorted({f["os"] for f in files if f["os"] != "any"}),    # one key signs every release: this says for whom it is
         "files": files,
         "missing": [k for k in OS_ARCHES if k not in have],
         "discord": compat,
@@ -352,6 +353,7 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
 def manifest_text(m):
     """manifest.json as tab-separated records, so a POSIX sh can read it with `read` alone."""
     rows = [("cinder", m["schema"]), ("version", m["version"]), ("build", m["build"])]
+    rows += [("system", s) for s in m.get("systems", ())]       # (releases up to 1.0.1 don't have it)
     for f in m["files"]:
         rows.append(("file", f["os"], f["arch"], f["role"], f["name"], f["size"], f["sha256"], f["url"]))
     for k in m["missing"]:

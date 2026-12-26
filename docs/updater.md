@@ -46,8 +46,8 @@ What works on main:
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
   on Windows and Linux.
 - Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
-- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
-  built by `tools/release.py`.
+- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`), and
+  `https://cinder.inimi.dev/dl/linux` for Linux, built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
   `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
   two renames.
@@ -75,14 +75,15 @@ keeps working:
 `<version>/<name>` (the `/dl` tree `install/make_manifest.py` writes):
 
 - `stable`: `https://cinder.inimi.dev/dl` (#126), the installers' default and the launcher's
-  `DEFAULT_BASE`.
+  `DEFAULT_BASE`. Linux has releases of its own at `https://cinder.inimi.dev/dl/linux` ([why](maintaining.md#two-addresses)):
+  `install.sh` takes that address there, and `linux_update.py` also uses it when `/dl` is saved, or nothing.
 - `beta` (later): another base URL with the same layout.
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
 - Without a saved base (installs by `CinderInstaller.exe`, which saves none, or an
-  install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
+  install that saved the old placeholder `https://cinder.example/dl`) the Windows launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
   The installed version is `app\version.txt` (both installers write it), else the Apps & Features
   `DisplayVersion`; `CinderInstaller.exe`'s own copy in `app\` (its uninstaller) is kept across
@@ -132,7 +133,8 @@ needs its own signature, so releases don't use it.
    out, so an old release that is offered again still has a good one: only the version keeps it out. The
    launcher compares when it checks and once more before it installs. The installers refuse an older release
    too, with `-Update` and `-CheckUpdate` (they change nothing) as well as by hand (they stop). To go back,
-   uninstall Cinder, then install the older release; the settings stay.
+   uninstall Cinder, then install the older release; the settings stay. On Linux the manifest's `systems` must also name
+   `linux`: the same key signs the releases of every system, and Linux has its own address.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.

@@ -15,7 +15,7 @@ Use the downloads from this release for Discord Stable. On Windows, use the Powe
 
 | | Windows x64 | Linux x86-64 |
 |---|---|---|
-| Download | Nothing. Only if you already have Phoenix: [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/install.sh) |
+| Download | Nothing. Only if you already have Phoenix: [Windows installer](https://github.com/cindermod/cinder/releases/latest/download/CinderInstaller-windows-x86_64.exe) | [install.sh](https://cinder.inimi.dev/dl/linux/install.sh) |
 | Install | Open PowerShell from the Start menu, paste `irm https://cinder.inimi.dev/dl/install.ps1 \| iex` and press Enter. With the installer: open it, select Stable and follow the prompts | In the download folder run `sh ./install.sh --mode alongside` |
 | Start | Open **Cinder** in the Start menu | Open **Cinder** in the app menu or run `cinder` |
 | Update | Accept the update prompt or download the latest Windows installer | Open **User Settings → Cinder Settings → Plugins → Updater**, select **Update now**, then **Restart**. Or quit Discord and run `cinder --update` |

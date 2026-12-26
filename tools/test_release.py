@@ -19,6 +19,8 @@ import make_fixtures  # noqa: E402
 TOKEN = "ghp_TESTTOKEN_must_never_be_printed"
 NAMES = ["cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll", "CinderInstaller-windows-x86_64.exe",
          "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]
+LINUX = NAMES[3]                                    # a release has Linux alone (--linux) or all the others
+OTHERS = [n for n in NAMES if n != LINUX]
 VERSION, BUILD, RELEASED = "0.9.0", "0.9.0+fake", "2026-12-18T00:00:00Z"
 HEAD = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
 BUILT = f"{VERSION}+{HEAD[:7]}"   # what the fake assets say they are: this release, this commit
@@ -223,7 +225,7 @@ def test_the_debug_data_of_the_same_build_is_kept_beside_the_bundle(tmp_path):
             f.write(data)
         assert why in release.debug_warnings(assets, debug)[0], why
     # it stops a draft (a warning does), and no installer hears of it
-    r = run_release("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--out", str(tmp_path / "out"))
+    r = run_release("--linux", "--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--out", str(tmp_path / "out"))
     assert r.returncode == 0 and "  cinder-linux-x86_64.tar.gz: libcinder.so.debug has no debug data" in r.stdout, r.stdout + r.stderr
     for folder, _, files in os.walk(tmp_path / "out" / "dl"):
         assert DEBUG not in files
@@ -269,7 +271,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
         if bad == "archive":
             bundle.write_bytes(b"broken")
         source = ("--dist", str(dist)) if replacement is None else ("--asset", str(bundle))
-        r = run_release("--dry-run", *source, "--version", VERSION, "--build", BUILD,
+        r = run_release("--linux", "--dry-run", *source, "--version", VERSION, "--build", BUILD,
                         "--out", str(out), "--dl-out", str(dl))
         assert r.returncode and bad in r.stderr and bundle.name in r.stderr, r.stderr
         assert "Traceback" not in r.stderr and not out.exists() and not dl.exists()
@@ -310,7 +312,7 @@ def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
 
     monkeypatch.setattr(shutil, "copy2", replaced)
     try:
-        release.main(["--dry-run", "--dist", dist, "--compat", compat, "--version", VERSION,
+        release.main(["--linux", "--dry-run", "--dist", dist, "--compat", compat, "--version", VERSION,
                       "--build", BUILD, "--out", str(tmp_path / "out"), "--dl-out", str(tmp_path / "dl")])
     except SystemExit as exc:
         assert "cannot read Linux archive" in str(exc)
@@ -466,7 +468,10 @@ def test_group_commits():
     notes = release.release_notes("1.2.3", ["feat: a", "docs: b"], "v1.2.2", NAMES)
     assert notes.startswith("Cinder 1.2.3.\n") and "Changes since v1.2.2." in notes
     assert "### New\n\n- A\n" in notes and "Also 1 other change " in notes and "### Fixed" not in notes
-    assert "https://cinder.inimi.dev/dl/install.sh" in notes and "\u2014" not in notes
+    assert "https://cinder.inimi.dev/dl/install.sh" in notes and "irm " in notes and "Linux" not in notes and "\u2014" not in notes
+    notes = release.release_notes("1.2.3", ["feat: a"], None, [LINUX], linux=True)
+    assert notes.startswith("Cinder 1.2.3 for Linux.\n") and "The first Cinder release for Linux;" in notes
+    assert "curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh" in notes and "irm " not in notes and "macOS" not in notes
 
 
 def test_update_notes():
@@ -577,51 +582,53 @@ def test_dry_run_and_dl_out(tmp_path):
                     "--version", VERSION, "--build", BUILD, "--released", RELEASED, "--min-updater", "0.15.0")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Dry run: nothing was sent anywhere" in r.stdout and "MISSING" not in r.stdout
+    assert f"Cinder {VERSION} (build {BUILD}), tag v{VERSION}, for https://cinder.inimi.dev/dl\n" in r.stdout
+    assert f"Left out, they go into the other release (with --linux): {LINUX}, {DEBUG}\n" in r.stdout
+    assert "'not available yet' on: windows-aarch64, macos-x86_64\n" in r.stdout
     assert "Warnings:" not in r.stdout, r.stdout
 
-    # the GitHub assets: exactly the docs names plus the debug data and SHA256SUMS, same bytes as the inputs and dl/<version>/
+    # the GitHub assets: exactly the docs names for these systems plus SHA256SUMS, same bytes as the inputs and dl/<version>/
     assets = os.path.join(out, "assets")
-    assert sorted(os.listdir(assets)) == sorted(NAMES + [DEBUG, "SHA256SUMS"])
+    assert sorted(os.listdir(assets)) == sorted(OTHERS + ["SHA256SUMS"])
     sums = open(os.path.join(assets, "SHA256SUMS"), "rb").read()
     assert b"\r" not in sums
     lines = sums.decode().splitlines()
-    assert [ln.split("  ")[1] for ln in lines] == NAMES + [DEBUG]
+    assert [ln.split("  ")[1] for ln in lines] == OTHERS
     for ln in lines:
         digest, name = ln.split("  ")
         data = open(os.path.join(assets, name), "rb").read()
         assert sha(data) == digest, name
         assert data == open(os.path.join(dist, name), "rb").read(), name
-        if name != DEBUG:
-            assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
+        assert data == open(os.path.join(out, "dl", VERSION, name), "rb").read(), name
 
     # the /dl tree: what make_manifest.py writes for the same inputs, and --dl-out is a copy of it
-    # (with a Linux bundle among the assets, make_manifest.py also writes the .deb: install/linux-pkg)
-    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
+    want = ["SHA256SUMS", "index.html", f"{VERSION}/manifest.json", "install.ps1", "install.sh", "manifest.json", "manifest.txt"] + [f"{VERSION}/{n}" for n in OTHERS]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
     # release.py adds the changelog the updater shows (from the commits since the last tag)
     got = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
     assert got["min_updater"] == "0.15.0"
     assert got["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}"
-    make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
+    mine = os.path.join(root, "mine")
+    shutil.copytree(dist, mine, ignore=shutil.ignore_patterns(LINUX, DEBUG))
+    make_manifest.make(mine, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
                        notes_url=got["notes_url"], min_updater="0.15.0")
     for rel in want:
         assert filecmp.cmp(os.path.join(ref, rel), os.path.join(dl_out, rel), shallow=False), rel
         assert filecmp.cmp(os.path.join(out, "dl", rel), os.path.join(dl_out, rel), shallow=False), rel
     man = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
     assert man["version"] == VERSION and man["build"] == BUILD and man["missing"] == [
-        "windows-aarch64", "linux-aarch64", "macos-x86_64"]
+        "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-x86_64"]
     for f in man["files"]:
         assert sha(open(os.path.join(dl_out, f["url"]), "rb").read()) == f["sha256"], f["name"]
     assert b"\r\n" not in open(os.path.join(dl_out, "install.sh"), "rb").read()
     assert b"\r\n" in open(os.path.join(dl_out, "install.ps1"), "rb").read()
-    assert "CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl" in open(os.path.join(dl_out, "install.sh"), encoding="utf-8").read()
     notes = open(os.path.join(out, "notes.md"), encoding="utf-8").read()
     assert notes.startswith(f"Cinder {VERSION}.") and "`manifest.json` and `manifest.txt` are signed." in notes and "not signed" not in notes
 
     # --older: a page that lists the versions which are online
     old = os.path.join(root, "online")
-    make_manifest.make(dist, old, compat, version="0.0.1", build="0.0.1+abc", now=RELEASED)
+    make_manifest.make(mine, old, compat, version="0.0.1", build="0.0.1+abc", now=RELEASED)
     r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "next"), "--older", old,
                     "--version", VERSION, "--build", BUILD, "--released", RELEASED)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -630,13 +637,40 @@ def test_dry_run_and_dl_out(tmp_path):
     assert "<summary>Cinder 0.0.1" in page and "0.0.1/" in page
 
 
+def test_the_release_for_linux(tmp_path):
+    """From the same folder as the one for Windows: only the Linux files, with an address, a tag and a page of their own."""
+    root = str(tmp_path)
+    dist, compat = fake_dist(root)
+    notes = tmp_path / "notes.txt"      # (without a text, the first one lists everything since the first commit: too long for GitHub)
+    notes.write_text("Cinder for Linux.\n", encoding="utf-8")
+    out, this = os.path.join(root, "out"), ("--version", VERSION, "--build", BUILD, "--released", RELEASED, "--notes", str(notes))
+    r = run_release("--linux", "--dist", dist, "--compat", compat, "--out", out, *this)
+    assert r.returncode == 0 and "MISSING" not in r.stdout and "Warnings:" not in r.stdout, r.stdout + r.stderr
+    assert f"Cinder {VERSION} for Linux (build {BUILD}), tag v{VERSION}-linux, for https://cinder.inimi.dev/dl/linux\n" in r.stdout
+    assert f"Left out, they go into the other release (without --linux): {', '.join(sorted(OTHERS))}\n" in r.stdout
+    assert "'not available yet' on: linux-aarch64\n" in r.stdout
+    assert sorted(os.listdir(os.path.join(out, "assets"))) == sorted([LINUX, DEBUG, "SHA256SUMS"])
+    # (make_manifest.py also writes the .deb: install/linux-pkg)
+    assert _tree(os.path.join(out, "dl")) == sorted(
+        ["SHA256SUMS", "index.html", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb",
+         f"{VERSION}/manifest.json", f"{VERSION}/{LINUX}"])
+    with open(os.path.join(out, "dl", "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    assert manifest["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}-linux"
+    # only the other system's files: that is the other release
+    for files, option, says in ((OTHERS, ["--linux"], "leave out --linux"), ([LINUX], [], "add --linux")):
+        wrong, _ = fake_dist(os.path.join(root, says[:3]), names=files)
+        r = run_release(*option, "--dist", wrong, "--compat", compat, "--out", os.path.join(root, "wrong"), *this)
+        assert r.returncode and "no assets for this release, only " in r.stderr and says in r.stderr and not os.path.exists(os.path.join(root, "wrong")), r.stderr
+
+
 def test_missing_and_wrong_names(tmp_path):
     root = str(tmp_path)
     dist, compat = fake_dist(os.path.join(root, "a"), names=NAMES[:3])
     r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "out-a"),
                     "--version", VERSION, "--build", BUILD)
     assert r.returncode == 0, r.stderr
-    assert re.search(r"cinder-linux-x86_64\.tar\.gz +MISSING", r.stdout)
+    assert "linux" not in r.stdout.split("\nRelease notes (")[0]     # (commit titles name it)
     assert re.search(r"CinderInstaller-macos-arm64\.zip +MISSING", r.stdout)
     assert sorted(os.listdir(os.path.join(root, "out-a", "assets"))) == sorted(NAMES[:3] + ["SHA256SUMS"])
 
@@ -789,23 +823,23 @@ def test_draft_needs_token(tmp_path):
 
 
 def test_a_release_that_would_take_a_system_away(tmp_path):
-    """/dl has one release for all systems. Files for Linux alone would leave Windows with an update that fails."""
+    """Files for the Mac alone would leave Windows with an update that fails."""
     root = str(tmp_path)
-    dist, compat = fake_dist(root)
+    dist, compat = fake_dist(root, names=OTHERS)
     online = os.path.join(root, "online")
     make_manifest.make(dist, online, compat, version="0.8.0", build="0.8.0+abc", now=RELEASED)
-    linux, _ = fake_dist(os.path.join(root, "linux"), names=[NAMES[3]])
+    mac, _ = fake_dist(os.path.join(root, "mac"), names=[NAMES[4]])
 
     def dry(name, *more):
-        r = run_release("--dist", linux, "--compat", compat, "--out", os.path.join(root, name), "--released", RELEASED, *more)
+        r = run_release("--dist", mac, "--compat", compat, "--out", os.path.join(root, name), "--released", RELEASED, *more)
         assert r.returncode == 0, r.stdout + r.stderr
         return r.stdout[r.stdout.index("In the place of the release that is online:"):]
 
     this = "--version", VERSION, "--build", BUILD
     assert "not looked at (--older does, a draft always does)" in dry("a", *this)
     said = dry("b", *this, "--older", online)
-    assert "STOPS A DRAFT  windows-x86_64: Cinder 0.8.0, which is online, has the files" in said and "STOPS A DRAFT  macos-arm64: " in said
-    drop = "--drop", "windows-x86_64", "--drop", "macos-arm64"
+    assert "STOPS A DRAFT  windows-x86_64: Cinder 0.8.0, which is online, has the files" in said and "macos-arm64" not in said
+    drop = "--drop", "windows-x86_64"
     assert "nothing stops a draft" in dry("c", *this, "--older", online, *drop)
     # a number that nobody would get
     for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False), ("0.8.0", "0.8.0+abcd", False)):
@@ -814,9 +848,10 @@ def test_a_release_that_would_take_a_system_away(tmp_path):
 
 
 def test_a_draft_asks_what_is_online(tmp_path):
-    """Always at the address that everybody uses, also with --allow-missing."""
+    """Always at the address where the release goes, also with --allow-missing."""
     from unittest.mock import patch
-    plan, args = _plan(str(tmp_path), names=[NAMES[3]])
+    plan, args = _plan(str(tmp_path), names=[NAMES[4]])
+    linux, _ = _plan(str(tmp_path / "linux"), names=[LINUX], linux=True)
     args.allow_missing = True
     asked = []
 
@@ -827,13 +862,23 @@ def test_a_draft_asks_what_is_online(tmp_path):
 
     made = lambda *a: (_ for _ in ()).throw(AssertionError("a draft was made"))      # noqa: E731
     err = io.StringIO()
-    with patch.multiple(release, build=lambda args: plan, use_signed_options=lambda args: None, add_signed=lambda *a: None,
+    with patch.multiple(release, build=lambda args: linux if args.linux else plan, use_signed_options=lambda args: None, add_signed=lambda *a: None,
                         fetch_release_branch=lambda args: "main", local_problems=lambda *a: [], remote_problems=lambda *a: [],
                         map_report=lambda *a: [], print_plan=lambda *a: None, make_draft=made), \
             patch.object(release.sign_release, "online_manifest", online), patch.dict(os.environ, GITHUB_TOKEN=TOKEN), \
             contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-        assert release.main(["--draft", "--signed", "x", "--tested", "y", "--older", str(tmp_path), "--allow-missing"]) == 1
-    assert asked == ["https://cinder.inimi.dev/dl"] and "windows-x86_64: Cinder 0.8.0, which is online," in err.getvalue(), err.getvalue()
+        draft = ["--draft", "--signed", "x", "--tested", "y", "--older", str(tmp_path), "--allow-missing"]
+        assert release.main(draft) == 1 and release.main([*draft, "--linux"]) == 1
+    assert asked == ["https://cinder.inimi.dev/dl", "https://cinder.inimi.dev/dl/linux"] and "windows-x86_64: Cinder 0.8.0, which is online," in err.getvalue(), err.getvalue()
+    # a draft that is made says how to publish it. The one for Linux must not become GitHub's latest release
+    with patch.multiple(release, build=lambda args: linux if args.linux else plan, use_signed_options=lambda args: None, add_signed=lambda *a: None,
+                        fetch_release_branch=lambda args: "main", local_problems=lambda *a: [], remote_problems=lambda *a: [],
+                        map_report=lambda *a: [], print_plan=lambda *a: None, make_draft=lambda *a: ({}, [])), \
+            patch.object(release.sign_release, "online_manifest", return_value=None), patch.dict(os.environ, GITHUB_TOKEN=TOKEN):
+        for option, says in (([], "publish it by hand on GitHub"), (["--linux"], "python tools/release.py --publish v0.9.0-linux")):
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                assert release.main([*draft, *option]) == 0
+            assert says in said.getvalue() and ("latest" in said.getvalue()) == bool(option)
     # what can't be read stops it too, a place without a release doesn't
     with patch.object(release.sign_release, "online_manifest", side_effect=ValueError("could not read it")):
         assert release.online_problems(plan, args, "x") == ["could not read it"]
@@ -844,7 +889,7 @@ def test_a_draft_asks_what_is_online(tmp_path):
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
     """Just enough of the REST API: releases, commits, uploads, asset downloads (redirected to a
     'storage' path the way GitHub does)."""
-    state = None
+    state: dict = {}
 
     def log_message(self, *a):
         pass
@@ -869,6 +914,13 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         if m:
             page = int(m[1])
             return self._json(200, s["existing"][(page - 1) * 100:page * 100])
+        if self.path == "/repos/o/r/releases/latest":
+            s["looks"] = s.get("looks", 0) + 1
+            if s["looks"] == s.get("late"):        # it takes GitHub a moment
+                s["latest"] = s["mine"]
+            if s["looks"] in s.get("down", ()):
+                return self._json(502, {"message": "Bad Gateway"})
+            return self._json(200, {"tag_name": s["latest"]}) if s.get("latest") else self._json(404, {"message": "Not Found"})
         if self.path == "/repos/o/r":
             return self._json(200, {"full_name": "o/r", "default_branch": "develop"})
         if self.path.startswith("/repos/o/r/git/ref/tags/"):
@@ -912,6 +964,22 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
         self._json(404, {"message": "Not Found"})
 
 
+    def do_PATCH(self):
+        self._auth()
+        s = self.state
+        change = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        rel, = [r for r in s["existing"] if self.path == f"/repos/o/r/releases/{r['id']}"]
+        if rel["tag_name"] in s.get("no_right", ()):
+            return self._json(404, {"message": "Not Found"})
+        s.setdefault("changes", []).append((rel["tag_name"], change))
+        rel["draft"] = change.get("draft", rel["draft"])
+        if change.get("make_latest") == "true" and not s.get("stuck"):
+            s["latest"] = rel["tag_name"]
+        elif s.get("ignores") and "draft" in change:                      # a GitHub that makes it the latest all the same
+            s["latest"] = rel["tag_name"]
+        self._json(200, dict(rel, html_url="https://github.example/" + rel["tag_name"]))
+
+
 @contextlib.contextmanager
 def fake_github(**state):
     st = {"auth": [], "assets": [], "existing": [], "head": "", **state}
@@ -926,11 +994,11 @@ def fake_github(**state):
         srv.server_close()
 
 
-def _plan(root, names=NAMES):
+def _plan(root, names=OTHERS, linux=False):
     dist, compat = fake_dist(root, names=names)
     args = types.SimpleNamespace(dist=dist, asset=None, out=os.path.join(root, "out"), compat=compat, version=VERSION,
                                  build=BUILD, released=RELEASED, repo="o/r", allow_missing=False, draft=True, dl_out=None,
-                                 older=None, drop=None)
+                                 older=None, drop=None, linux=linux)
     return release.build(args), args
 
 
@@ -958,7 +1026,7 @@ def test_draft_against_fake_github(tmp_path):
         assert bad == [], bad
         assert st["release"] == {"tag_name": "v0.9.0", "target_commitish": "a" * 40, "name": "Cinder 0.9.0",
                                  "body": plan["notes"], "draft": True, "prerelease": False}
-        assert [n for n, _ in st["assets"]] == NAMES + [DEBUG, "SHA256SUMS"]
+        assert [n for n, _ in st["assets"]] == OTHERS + ["SHA256SUMS"]
         for (name, data), row in zip(st["assets"], plan["assets"]):
             assert data == open(row["path"], "rb").read(), name
         # the token goes to the API only, never to the storage the downloads redirect to
@@ -972,10 +1040,111 @@ def test_draft_against_fake_github(tmp_path):
         assert len(bad) == 1 and bad[0].startswith("cindercore-windows-x86_64.dll: downloaded back"), bad
 
     # an upload that fails does not stop the others; the draft exists, so every file is accounted for
-    with fake_github(head=plan["head"], fail_upload="cinder-linux-x86_64.tar.gz") as (st, api):
+    with fake_github(head=plan["head"], fail_upload=NAMES[0]) as (st, api):
         rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
-        assert bad == ["cinder-linux-x86_64.tar.gz: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
-        assert [n for n, _ in st["assets"]] == [n for n in NAMES + [DEBUG, "SHA256SUMS"] if n != "cinder-linux-x86_64.tar.gz"]
+        assert bad == [f"{NAMES[0]}: POST /uploads/repos/o/r/releases/1/assets: HTTP 500 Server Error"], bad
+        assert [n for n, _ in st["assets"]] == OTHERS[1:] + ["SHA256SUMS"]
+
+    # the one for Linux has a tag and a title of its own
+    (tmp_path / "linux").mkdir()
+    plan, args = _plan(str(tmp_path / "linux"), names=NAMES, linux=True)
+    plan["head"] = "a" * 40
+    with fake_github(head=plan["head"]) as (st, api):
+        rel, bad = release.make_draft(plan, args, release.GitHub("o/r", TOKEN, api=api), out=io.StringIO())
+        assert bad == [] and (st["release"]["tag_name"], st["release"]["name"]) == ("v0.9.0-linux", "Cinder 0.9.0 for Linux")
+        assert st["release"]["make_latest"] == "false"
+        assert [n for n, _ in st["assets"]] == [LINUX, DEBUG, "SHA256SUMS"]
+
+
+def test_a_linux_release_is_never_githubs_latest():
+    """--publish: CinderInstaller.exe and the download links read the latest release, so that stays the one for Windows."""
+    mine, out_there = "v1.2.0-linux", {"id": 7, "tag_name": "v1.0.1", "draft": False}
+    others = [{"id": 5, "tag_name": "v1.0.0", "draft": False}, out_there, {"id": 8, "tag_name": "v1.1.0-linux", "draft": False},
+              {"id": 9, "tag_name": "v1.10.0", "draft": True}, {"id": 10, "tag_name": "v1.9.0", "draft": False, "prerelease": True}]
+    published, back = (mine, {"draft": False, "make_latest": "false"}), ("v1.0.1", {"make_latest": "true"})
+
+    def run(existing=others, draft=True, **state):
+        """What was changed on GitHub, what is the latest then, what was said, and why it stopped."""
+        waits, out, why = [], io.StringIO(), ""
+        with fake_github(**{"latest": "v1.0.1", "mine": mine, **state}) as (st, api):
+            files = {name: name.encode() for name in [LINUX, DEBUG, *release.SIGNED_ASSETS]}
+            files["SHA256SUMS"] = "".join(f"{sha(files[n])}  {n}\n" for n in (LINUX, DEBUG)).encode()
+            files.update(state.get("files", {}))
+            st["assets"] = [(n, d) for n, d in files.items() if d is not None]
+            assets = [{"name": n, "state": "starter" if n == state.get("cut") else "uploaded", "digest": f"sha256:{sha(d)}",
+                       "url": f"{api}/repos/o/r/releases/assets/{i}"} for i, (n, d) in enumerate(st["assets"])]
+            st["existing"] = [dict(r) for r in existing] + [{"id": 11, "tag_name": mine, "draft": draft, "assets": assets}]
+            try:
+                release.publish_linux(mine, "o/r", release.GitHub("o/r", TOKEN, api=api), out=out, sleep=waits.append)
+            except release.GitHubError as e:
+                why = str(e)
+            assert TOKEN not in out.getvalue() + why
+            return st.get("changes", []), st["latest"], out.getvalue(), why
+
+    changes, latest, said, why = run()
+    assert changes == [published] and latest == "v1.0.1" and not why and "latest release is v1.0.1, as it has to be" in said, (said, why)
+    changes, latest, said, why = run(ignores=True)                      # it became the latest: put right at once
+    assert changes == [published, back] and latest == "v1.0.1" and not why and "Making it v1.0.1 again" in said, (said, why)
+    changes, latest, said, why = run(late=3)                            # only a moment later
+    assert changes == [published, back] and latest == "v1.0.1" and not why, (said, why)
+    changes, latest, said, why = run(draft=False, latest=mine)          # published with the button on GitHub
+    assert changes == [back] and latest == "v1.0.1" and not why and "published already" in said, (said, why)
+    changes, latest, said, why = run(draft=False)                       # a look alone changes nothing
+    assert changes == [] and not why
+    changes, latest, said, why = run(latest="v1.0.0")                   # an older one for Windows, chosen by hand, stays
+    assert changes == [published] and latest == "v1.0.0" and not why
+    changes, latest, said, why = run(ignores=True, stuck=True)          # it can't be put right: say so, loudly
+    assert latest != "v1.0.1" and "as it has to be" not in said and "it has to be v1.0.1" in why and "Set as the latest release" in why, (said, why)
+    # it is out, and GitHub refuses or doesn't answer: the last word is still what is left to do
+    changes, latest, said, why = run(ignores=True, no_right=["v1.0.1"])
+    assert changes == [published] and latest == mine and f"{mine} is published, but" in why and "Set as the latest release" in why, (said, why)
+    assert f"--publish {mine} once more" in why and "Contents and Workflows" in why, why
+    changes, latest, said, why = run(down=[2])                          # one bad answer: the next look counts
+    assert changes == [published] and not why and "HTTP 502" in said and "as it has to be" in said, (said, why)
+    changes, latest, said, why = run(down=range(2, 9))
+    assert changes == [published] and "latest release is unknown, and it has to be v1.0.1" in why, (said, why)
+    changes, _, _, why = run(no_right=[mine])                           # not published at all
+    assert changes == [] and "Contents and Workflows" in why and "is published" not in why, why
+    # a draft that lacks a file stays one
+    cases: list[tuple[dict, str]] = [({"files": {DEBUG: None}}, f"{DEBUG} is not there"), ({"cut": LINUX}, f"{LINUX} is not there"),
+                        ({"files": {"manifest.txt.sig": None}}, "manifest.txt.sig is not there"), ({"files": {"SHA256SUMS": None}}, "SHA256SUMS is not there"),
+                        ({"files": {LINUX: b"another"}}, f"{LINUX} is not the file"), ({"files": {"SHA256SUMS": b""}}, "names no file for Linux")]
+    for state, says in cases:
+        changes, _, _, why = run(**state)
+        assert changes == [] and says in why and "Nothing was published" in why, (state, why)
+    # nothing is published when it would be the latest for sure, or when it isn't clear which release is meant
+    changes, _, _, why = run(existing=others[2:])
+    assert changes == [] and "no release for Windows" in why
+    changes, _, _, why = run(existing=[*others, {"id": 12, "tag_name": mine, "draft": True}])
+    assert changes == [] and "has 2 releases with the tag" in why
+    changes, _, _, why = run(latest=None)
+    assert changes == [] and "HTTP 404" in why
+
+
+def test_notes_that_github_does_not_take():
+    assert release.notes_warnings("x" * 125000) == [] and "--notes" in release.notes_warnings("x" * 125001)[0]
+
+
+def test_the_signed_folder_is_of_this_kind(tmp_path, monkeypatch):
+    monkeypatch.setattr(release.sign_release, "check", lambda *a: None)
+    for os_, linux, says in (("linux", False, "add --linux"), ("windows", True, "leave out --linux"), ("linux", True, None), ("windows", False, None)):
+        (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"os": os_}, {"os": "any"}]}))
+        args = types.SimpleNamespace(signed=str(tmp_path), tested="x", linux=linux, released=None, min_updater=None)
+        try:
+            release.use_signed_options(args)
+            why = ""
+        except ValueError as e:
+            why = str(e)
+        assert says in why if says else not why, (os_, linux, why)
+
+
+def test_only_a_release_for_linux_is_published_here(tmp_path):
+    for args, says in ((["--publish", "v1.1.0"], "The one for Windows is published on GitHub"), (["--publish", "x-linux"], "is for a release for Linux"),
+                       (["--publish", ""], "is for a release for Linux"), (["--publish", "v1.1.0-linux", "--draft"], "makes nothing"),
+                       (["--publish", "v1.1.0-linux", "--dist", str(tmp_path)], "makes nothing"),
+                       (["--publish", "v1.1.0-linux"], "--publish needs a token in GITHUB_TOKEN")):
+        r = run_release(*args)
+        assert r.returncode == 2 and says in r.stderr, (args, r.stdout + r.stderr)
 
 
 def test_draft_takes_the_signed_folder(tmp_path):
@@ -1106,7 +1275,7 @@ def test_draft_refuses_locally(tmp_path):
         def problems(**change):
             return "\n".join(release.local_problems(dict(clean, **change), args))
 
-        assert "missing assets: cinder-linux-x86_64.tar.gz" in problems(missing=plan["missing"])
+        assert "missing assets: CinderInstaller-macos-arm64.zip" in problems(missing=plan["missing"])
         assert "was built from commit deadbee" in problems(warnings=["x.zip was built from commit deadbee, ..."])
         assert "comes from --version" in problems(version_source="--version")
         assert "the version is 0.0.0" in problems(version="0.0.0", tag="v0.0.0")
@@ -1194,7 +1363,11 @@ def test_the_release_branch_is_fetched(tmp_path):
             release.origin_is = real_origin_is
         assert git("rev-parse", "refs/remotes/origin/main") == second
         assert git("rev-parse", "v0.8.0") == first   # tags fetched: the notes start there
-        assert release.previous_tag() == "v0.8.0"
+        assert release.previous_tag() == "v0.8.0" and release.previous_tag(linux=True) is None
+        git("tag", "v0.8.1-linux", second)
+        assert release.previous_tag() == "v0.8.0" and release.previous_tag(linux=True) == "v0.8.1-linux"
+        git("tag", "v0.8.2", second)
+        assert release.previous_tag() == "v0.8.2" and release.previous_tag(linux=True) == "v0.8.1-linux"
         git("remote", "set-url", "origin", "https://github.com/someone/else.git")
         try:
             release.fetch_release_branch(args)
@@ -1302,7 +1475,7 @@ def test_a_linux_pin_that_is_about_to_end_stops_a_release(tmp_path):
     assert release.pin_problem(manifest(pin=None), made + 15 * day) == [] and release.pin_problem({"discord": {}}, made) == []
     assert release.pin_problem({**manifest(), "missing": ["linux-x86_64"]}, made + 15 * day) == []   # a release without a Linux part
     # what the plan warns of stops a draft
-    plan, args = _plan(str(tmp_path))
+    plan, args = _plan(str(tmp_path), names=[LINUX], linux=True)
     assert not any("pin" in x for x in plan["warnings"])
     with open(args.compat) as f:
         listed = json.load(f)

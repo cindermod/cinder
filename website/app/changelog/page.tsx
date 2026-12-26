@@ -48,14 +48,14 @@ export default function Changelog() {
           <Points items={planned.items} />
         </section>
       )}
-      {released.map(({ version, date, day, parts }, i) => (
+      {released.map(({ version, title, newest, date, day, parts }) => (
         <section className="version" id={version} key={version}>
           <div>
-            <h2>Cinder {version}</h2>
+            <h2>Cinder {title}</h2>
             {date && <time dateTime={date}>{day}</time>}
-            {i === 0 && <span className="newest">Newest version</span>}
+            {newest && <span className="newest">Newest version</span>}
             <a className="textlink" href={`${release.github}/tag/v${version}`}>
-              {version} on GitHub
+              {title} on GitHub
             </a>
           </div>
           <div>

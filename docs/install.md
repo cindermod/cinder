@@ -5,8 +5,9 @@ PowerShell 7) install Cinder from a release on a web server. They show what they
 questions (or take the defaults), then run the install as a live step list.
 
 ```
-curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-irm https://cinder.inimi.dev/dl/install.ps1 | iex
+curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh     # Linux
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh           # macOS
+irm https://cinder.inimi.dev/dl/install.ps1 | iex                # Windows
 ```
 
 **The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
@@ -16,9 +17,11 @@ use [the installer with a window](https://github.com/cindermod/cinder/releases/l
 **Linux and macOS come later.** Everything about them on this page is for then. Until then you can
 [build Cinder from source](development.md).
 
-`https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
+The releases for Windows and macOS are at `https://cinder.inimi.dev/dl`, those for Linux at
+`https://cinder.inimi.dev/dl/linux`. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
-`manifest.json`, the release files and the scripts themselves.
+`manifest.json`, the release files and the scripts themselves. `install.sh` is the same at both addresses and takes the
+one of the system it runs on.
 
 ## Which shortcut should I use?
 
@@ -99,7 +102,7 @@ instead when Python is missing too, and on Ubuntu and Debian unless `python3-ven
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
-   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
+   `wget -qO- https://cinder.inimi.dev/dl/linux/install.sh | sh`. On Ubuntu and Debian you can use
    [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead. Both are **not released yet**.
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
@@ -947,13 +950,17 @@ python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat
 an os-arch without files is listed under `missing`. The team
 publishes the releases.
 
-`manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
+`manifest.json`: `{schema: 1, name: "cinder", version, build, released, systems: [windows|linux|macos], files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
 {status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?, built?, release?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
 API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
 `python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
 stops connecting in less than 5 days.
+
+`systems` names the systems the release has files for (in `manifest.txt` one line `system<tab>linux` each). On Linux the installer
+and the updater take only a release that names `linux`, because one key signs the releases of every system. Releases up to 1.0.1
+don't have the field, and Windows and macOS don't ask for it. A mirror or a test server for Linux needs a list made by this version or newer.
 
 ## Tests (no system changes)
 

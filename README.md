@@ -112,7 +112,7 @@ translation provider. Only install plugins you trust.
 
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
-- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
+- `cinder.inimi.dev/dl` (on Linux `cinder.inimi.dev/dl/linux`) for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
   On Windows only while Discord is open, as nothing of Cinder starts with Windows.
   A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
   `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
