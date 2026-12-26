@@ -1,13 +1,13 @@
 1:"$Sreact.fragment"
-2:"static/chunks/937-fd46415712bcf3d7.js"
-3:"static/chunks/app/project/page-5a569d950c54f8e5.js"
-4:I[2486,["937","$2","500","$3"],"Site"]
-5:"static/chunks/app/layout-adaf4ce10cc5c285.js"
-6:I[3786,["177","$5"],"default"]
-7:I[2486,["937","$2","500","$3"],"PageContent"]
+2:"static/chunks/app/project/page-0eba12ef89785ec5.js"
+3:I[3941,["500","$2"],"Site"]
+4:"static/chunks/953-17d30589ad796531.js"
+5:"static/chunks/app/layout-a56a753916e29d4a.js"
+6:I[3786,["953","$4","177","$5"],"default"]
+7:I[3941,["500","$2"],"PageContent"]
 8:I[7121,[],""]
 9:I[4581,[],""]
-:HL["/_next/static/css/aa83dc430f778104.css","style"]
+:HL["/_next/static/css/9328e1454fe542f7.css","style"]
 :HL["/static/camp.svg","image"]
 a:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
 <path fill="#fff0d2" d="M561 98h1v1h1v1h-1v1h-1v-1h-1v-1h1zM419 74h1v1h1v1h-1v1h-1v-1h-1v-1h1zM435 41h1v1h1v1h-1v1h-1v-1h-1v-1h1zM63 37h1v1h1v1h-1v1h-1v-1h-1v-1h1zM505 7h1v1h1v1h-1v1h-1v-1h-1v-1h1zM124 92h1v1h1v1h-1v1h-1v-1h-1v-1h1z"/>
@@ -29,9 +29,9 @@ a:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
 <path fill="#ff8a3d" d="M322 247h1v1H322zM299 253h1v1H299zM301 254h1v1H301zM311 258h1v1H311zM313 259h2v1H313z"/>
 </svg>
 13:X
-0:{"t":{"t":{"s":"","h":16,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/aa83dc430f778104.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L4",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","template":["$","$L9",null,{}],"notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]]}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":"$@12","v":null,"s":"$13"}}},"u":"$@14","b":"7a426199b9350b8c7789"}
-15:"static/chunks/app/page-7b06eb7ab2b72cf2.js"
-16:I[5953,["974","$15"],"ShownPage"]
+0:{"t":{"t":{"s":"","h":16,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/9328e1454fe542f7.css","precedence":"next"}]],["$","html",null,{"lang":"en","suppressHydrationWarning":true,"children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","template":["$","$L9",null,{}],"notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]]}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":"$@12","v":null,"s":"$13"}}},"u":"$@14","b":"cb4487833423195248a8"}
+15:"static/chunks/app/page-eea8203bf7b7e8cd.js"
+16:I[5953,["953","$4","974","$15"],"ShownPage"]
 :HL["/static/404.svg","image"]
 :HL["/static/spark.svg","image"]
 b:["$","i",null,{"className":"puff"}]

@@ -71,8 +71,6 @@ nav a[aria-current], .textlink { color: var(--peach) }
   background:#10132de8; color:#f4efff; font-size:.9em; text-shadow:none;
 }
 .status-pin.none { visibility:hidden }
-.status-pin.waiting { visibility:hidden; animation:pin-late 0s 3s forwards }
-@keyframes pin-late { to { visibility:visible } }
 .status-pin.none::before { content:"\a0" }
 .status-pin strong { color:var(--tone,var(--peach)); margin-right:6px; font-weight:700 }
 .status-pin strong::before {
@@ -886,7 +884,7 @@ ul.points { list-style:disc }
 .announcement svg { align-self:center }
 .announcement b { display:block; margin-bottom:2px }
 @media(max-width:600px) { .announcement>div { column-gap:12px } }
-@media(prefers-reduced-motion:no-preference) { .announcement { animation:arrive .24s ease-out } }
+@media(prefers-reduced-motion:no-preference) { .later .announcement { animation:arrive .24s ease-out } }
 .page-note { border-radius:14px; margin-block:16px; text-align:left }
 
 .version-history { margin:32px 0 24px; padding:24px; background:#141731b3; border:1px solid var(--line); border-radius:18px }
@@ -967,16 +965,16 @@ ul.points { list-style:disc }
 .installer-name img { width:2.7em; height:2.7em }
 .installer-name b { display:block; font-size:1.55em; line-height:1.2; color:#f2f3f5 }
 .channels { display:flex; align-items:center; gap:2.2em }
-.channels span { padding:.28em 1.6em; border-radius:2em; background:#f26b2a; color:white; font-weight:650 }
+.channels span { padding:.28em 1.6em; border-radius:2em; background:#f26b2a; color:#301522; font-weight:650 }
 .installer dl { display:grid; grid-template-columns:auto 1fr; gap:.3em 2.2em; padding:.9em 1.1em; border-radius:.5em; background:#2b2d31 }
 .installer dt { margin:0; color:#949ba4 }
 .installer dd { display:grid; color:#dbdee1 }
 .installer dd span { grid-area:1/1 }
 .installer dd span:not(:last-child) { opacity:0 }
-.installer-buttons { display:grid; grid-template-columns:repeat(3,1fr); gap:.7em; text-align:center; font-weight:650; color:white }
+.installer-buttons { display:grid; grid-template-columns:repeat(3,1fr); gap:.7em; text-align:center; font-weight:650; color:#301522 }
 .installer-buttons span { padding:.55em .2em; border-radius:.5em; background:#f26b2a; white-space:nowrap }
-.installer-buttons span:nth-child(2) { background:#3f4147; color:#949ba4 }
-.installer-buttons span:nth-child(3) { background:#4e5058 }
+.installer-buttons span:nth-child(2) { background:#3f4147; color:#b5bac1 }
+.installer-buttons span:nth-child(3) { background:#4e5058; color:white }
 .modes { display:grid; gap:.5em }
 .modes p { display:flex; gap:.65em; line-height:1.35 }
 .modes i { flex:none; width:1.25em; height:1.25em; border-radius:50%; background:#1e1f22 }
@@ -1243,9 +1241,9 @@ ul.points { list-style:disc }
     86%,88%,90%,100% { transform:translateY(var(--y4)) }
     89% { transform:translateY(var(--y4)) scale(.84) }
   }
-  @keyframes hp-press-1 { 0%,16%,18%,100% { background:#f26b2a; transform:none } 17% { background:#c25622; transform:scale(.94) } }
-  @keyframes hp-press-2 { 0%,31%,33%,100% { background:#f26b2a; transform:none } 32% { background:#c25622; transform:scale(.94) } }
-  @keyframes hp-press-3 { 0%,73% { background:#3f4147; color:#949ba4 } 76%,88%,90%,100% { background:#4e5058; color:white; transform:none } 89% { background:#6d6f78; color:white; transform:scale(.94) } }
+  @keyframes hp-press-1 { 0%,16%,18%,100% { background:#f26b2a; transform:none } 17% { background:#ff8040; transform:scale(.94) } }
+  @keyframes hp-press-2 { 0%,31%,33%,100% { background:#f26b2a; transform:none } 32% { background:#ff8040; transform:scale(.94) } }
+  @keyframes hp-press-3 { 0%,73% { background:#3f4147; color:#b5bac1 } 76%,88%,90%,100% { background:#4e5058; color:white; transform:none } 89% { background:#6d6f78; color:white; transform:scale(.94) } }
   @keyframes hp-until { 0%,73% { opacity:1 } 76%,100% { opacity:0 } }
   @keyframes hp-fill { 0%,35% { transform:scaleX(0) } 45% { transform:scaleX(.36) } 56% { transform:scaleX(.52) } 72%,100% { transform:none } }
   @keyframes hp-note { 0%,33% { opacity:1 } 34.5%,100% { opacity:0 } }
