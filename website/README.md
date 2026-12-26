@@ -215,16 +215,32 @@ page, install guide, styles, script and map index before accepting a release.
 
 ## A new Cinder release
 
-`components/release.json` says what the site offers. Change `version` and the
-version in `installer` together with every release: the file is at
-`/dl/<version>/CinderInstaller-windows-x86_64.exe`. `released` switches every
+`components/release.json` says what the site offers. Write the installer of a new
+release into it with one command, from the `manifest.json` of the `/dl` tree:
+
+```sh
+python3 website/release_day.py path/to/dl/manifest.json
+```
+
+It changes `version`, `installer`, `installerSize` and `installerSha256` together. If the
+installer is in that tree, it has to be the file that the manifest describes. With `--check` the
+command only compares. The Website workflow does that with the manifest of the GitHub release and
+publishes nothing if a value is different. The file is at
+`/dl/<version>/CinderInstaller-windows-x86_64.exe`, so the page and its checksum still fit
+together while the new release is online and the site isn't updated yet. Keep the folders of
+older versions for that. `released` switches every
 sentence about Cinder not being out yet, on all pages. `systems` lists the
 systems people can install it on; the steps for a system show up on /install by
 themselves then. For the others, `components/NotOut.tsx` has the words for both
 the home page and /install, and `check_export.py` refuses steps or commands.
 Upload the `/dl` tree first, then merge the change and publish the site.
-`check_export.py` refuses a version that doesn't match, a download before the
-release and an old "in testing" sentence after it.
+On Windows the home page and /install ask first whether people have Discord's new app, because the installer needs it and
+the PowerShell command gets it. The question is only in `components/HaveApp.tsx`. "Not sure" has to lead to the way that
+works for everybody. Some ad blockers stop pages from copying such commands, and the page can’t see that. `PowerShellCommand.tsx` says so below the
+command. Don’t change how the button copies to get around that.
+
+`check_export.py` refuses an address, size or checksum that is missing or has the wrong
+form, a download before the release and an old "in testing" sentence after it.
 
 ## Changelog
 

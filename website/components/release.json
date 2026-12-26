@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "systems": ["windows"],
   "installer": "https://cinder.inimi.dev/dl/1.0.0/CinderInstaller-windows-x86_64.exe",
+  "installerSize": 26089984,
+  "installerSha256": "dabc3b63d587983e2a6563f63f8c5ec98484d0ae621a7bc65524b395c7e9e380",
   "github": "https://github.com/cindermod/cinder/releases",
   "powershell": "irm https://cinder.inimi.dev/dl/install.ps1 | iex",
   "shell": "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"

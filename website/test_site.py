@@ -11,8 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_places,
-                          check_release, check_systems, is_docs_link, DISCORD)
+from check_export import (PreviewCheck, check_download, check_ids, check_menu, check_names, check_not_found,
+                          check_places, check_release, check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -22,6 +22,17 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_the_download_has_its_checksum(self):
+        plan = {'released': True, 'systems': ['windows'], 'version': '1.2.3', 'installer': 'https://example.org/setup.exe',
+                'installerSha256': 'ab' * 32, 'github': 'https://example.org/releases'}
+        parts = ['<a href="https://example.org/setup.exe">Download</a>', f'<code>{"ab" * 32}</code>',
+                 '<a href="https://example.org/releases/tag/v1.2.3">GitHub</a>']
+        check_download('install.html', ''.join(parts), plan)
+        for part in parts:
+            with self.assertRaisesRegex(ValueError, 'the download has no'):
+                check_download('install.html', ''.join(parts).replace(part, f'<script>{part}</script>'), plan)
+        check_download('install.html', '', plan | {'released': False})
 
     def test_nothing_offered_before_the_release(self):
         plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
@@ -33,20 +44,21 @@ class SiteTests(unittest.TestCase):
                 check_release('install.html', early, plan)
         plan['released'] = True
         command = '<code>irm https://example.org/i.ps1 | iex</code>'
-        check_release('index.html', command, plan)
-        check_release('install.html', both, plan)
-        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
-            check_release('index.html', both, plan)
+        for page in ('index.html', 'install.html'):
+            check_release(page, both, plan)
+            for one in (command, '<a href="https://example.org/setup.exe">x</a>'):   # the .exe alone isn't enough for most people
+                with self.assertRaisesRegex(ValueError, 'offers'):
+                    check_release(page, one, plan)
         check_release('guide.html', '<p>Steps</p>', plan)
         with self.assertRaisesRegex(ValueError, 'after the release'):
             check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
         with self.assertRaisesRegex(ValueError, 'offers'):
             check_release('install.html', '<p>Steps</p>', plan)
-        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
+        for wrong in ('<p>Coming soon</p>', both + plan['shell']):
             with self.assertRaisesRegex(ValueError, 'offers'):
                 check_release('index.html', wrong, plan)
         plan['systems'].append('linux')
-        check_release('index.html', command + plan['shell'], plan)
+        check_release('index.html', both + plan['shell'], plan)
 
     def test_no_steps_for_a_system_that_is_not_out(self):
         plan = {'released': True, 'systems': ['windows']}

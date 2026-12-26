@@ -1,7 +1,10 @@
 import { SiteText } from '../../components/Site';
 import PlatformPicker from '../../components/PlatformPicker';
+import PowerShellCommand from '../../components/PowerShellCommand';
 import Platforms from '../../components/Platforms';
 import Copy from '../../components/Copy';
+import HaveApp from '../../components/HaveApp';
+import Installer from '../../components/Installer';
 import NotOut, { type Later } from '../../components/NotOut';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
@@ -83,115 +86,24 @@ export default function Install() {
         <section className="setup-guide" id="windows">
           <div>
             <SetupHeading system="Windows" />
-            <fieldset className="methods">
-              <legend>Installation method</legend>
-              <input
-                className="sr"
-                type="radio"
-                name="windows-method"
-                id="windows-primary"
-                defaultChecked
-                autoComplete="off"
-              />
-              <label htmlFor="windows-primary">
-                PowerShell
-                <small>Works for everyone. It also gets Discord’s new app if you don’t have it.</small>
-              </label>
-              <input
-                className="sr"
-                type="radio"
-                name="windows-method"
-                id="windows-other"
-                autoComplete="off"
-              />
-              <label htmlFor="windows-other">
-                Windows installer<small>Only if you already have Discord’s new app.</small>
-              </label>
-              <div className="method-main">
-                <ol>
-                  <li>
-                    <h3>Open PowerShell</h3>
-                    <p>
-                      Open the Start menu, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. You won’t need
-                      administrator rights.
-                    </p>
-                  </li>
-                  <li>
-                    <h3>Paste the command</h3>
-                    {windows ? (
-                      <>
-                        <p>
-                          Copy this, paste it into the PowerShell window with <kbd>Ctrl</kbd> <kbd>V</kbd> and press{' '}
-                          <kbd>Enter</kbd>.
-                        </p>
-                        <Copy text={release.powershell} label="Copy the PowerShell command" />
-                      </>
-                    ) : (
-                      <p>
-                        Once it’s available, start the official <code>install.ps1</code> installer.
-                      </p>
-                    )}
-                  </li>
-                  <li>
-                    <h3>Answer the questions</h3>
-                    <p>
-                      If you don’t have Discord’s new app, the installer downloads it from Discord. <kbd>Enter</kbd>{' '}
-                      takes the suggested answer.
-                    </p>
-                    <p className="note">
-                      <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
-                      that check in its own copy of Discord. Choose no if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
-                    </p>
-                  </li>
-                  <li>
-                    <h3>Open Discord</h3>
-                    <p>
-                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
-                      Start menu. If you haven’t used Discord’s new app before, log in there once.
-                    </p>
-                    <p className="note">
-                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
-                      Cinder. Click its icon, and Cinder asks to switch.
-                    </p>
-                  </li>
-                </ol>
-                <details>
-                  <summary>To give Cinder its own icon, or for PTB and Canary</summary>
-                  <p>
-                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
-                  </p>
-                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
-                  <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
-                  <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
-                  <Option text="-Mode Replace">
-                    Your usual Discord icon opens Discord with Cinder. A first Stable install does this by default.
-                  </Option>
-                  <Option text="-Mode Alongside">
-                    Cinder gets its own icon, and Discord’s shortcuts stay as they are.
-                  </Option>
-                </details>
-              </div>
-              <div className="method-alt">
+            <HaveApp name="windows-method" yes="windows-other" no="windows-primary">
+              <div>
                 <ol>
                   <li>
                     <h3>Open Discord’s new app once</h3>
                     <p>
-                      Have it installed and opened once before. The installer finds the Discord apps on your PC.
+                      Make sure you’ve opened it at least once. The installer looks for the Discord apps on your PC.
                     </p>
                     <p className="note">
-                      <strong>Don’t have it?</strong> <a href="#windows-primary">Use the PowerShell way</a>. It gets the
-                      app for you.
+                      <strong>Don’t have it?</strong> <a href="#windows-primary">Install Cinder with PowerShell</a> instead.
+                      The command also downloads the app for you.
                     </p>
                   </li>
                   <li>
                     <h3>Open the installer</h3>
                     <p>
                       {windows ? (
-                        <>
-                          <a href={release.installer}>Download the installer</a> and open it. It’s on{' '}
-                          <a href={release.github}>GitHub’s release page</a>, too.
-                        </>
+                        'Download the installer and open it.'
                       ) : (
                         <>
                           Once the release is available, open <code>CinderInstaller.exe</code>.
@@ -199,7 +111,8 @@ export default function Install() {
                       )}{' '}
                       You won’t need administrator rights.
                     </p>
-                    <details>
+                    {windows && <Installer />}
+                    <details className="keep-file">
                       <summary>Edge doesn’t want to keep the file?</summary>
                       <p>
                         Edge may say the installer “isn’t commonly downloaded”. That’s because it’s new and we have no
@@ -250,18 +163,83 @@ export default function Install() {
                       Alongside, open <strong>Cinder</strong> there instead.
                     </p>
                     <p className="note">
-                      <strong>Discord opens by itself with Windows?</strong> That’s your regular Discord, without
+                      <strong>Does Discord open by itself when Windows starts?</strong> That’s your regular Discord, without
                       Cinder. If you chose Replace, click its icon, and Cinder asks to switch.
                     </p>
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
                       its own copy of Discord. Untick it first if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
+                      <a href="/#access">What Cinder does with “No Access”</a>.
                     </p>
                   </li>
                 </ol>
               </div>
-            </fieldset>
+              <div>
+                <ol>
+                  <li>
+                    <h3>Open PowerShell</h3>
+                    <p>
+                      Open the Start menu, type <strong>PowerShell</strong> and press <kbd>Enter</kbd>. You won’t need
+                      administrator rights.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Paste the command</h3>
+                    {windows ? (
+                      <>
+                        <p>
+                          Copy this, paste it into the PowerShell window with <kbd>Ctrl</kbd> <kbd>V</kbd> and press{' '}
+                          <kbd>Enter</kbd>.
+                        </p>
+                        <PowerShellCommand />
+                      </>
+                    ) : (
+                      <p>
+                        Once it’s available, start the official <code>install.ps1</code> installer.
+                      </p>
+                    )}
+                  </li>
+                  <li>
+                    <h3>Answer the questions</h3>
+                    <p>
+                      If you don’t have Discord’s new app, the installer downloads it from Discord. <kbd>Enter</kbd>{' '}
+                      takes the suggested answer.
+                    </p>
+                    <p className="note">
+                      <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
+                      that check in its own copy of Discord. Choose no if you don’t want that.{' '}
+                      <a href="/#access">What Cinder does with “No Access”</a>.
+                    </p>
+                  </li>
+                  <li>
+                    <h3>Open Discord</h3>
+                    <p>
+                      Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
+                      Start menu. If you haven’t used Discord’s new app before, log in there once.
+                    </p>
+                    <p className="note">
+                      <strong>Does Discord open by itself when Windows starts?</strong> That’s your regular Discord, without
+                      Cinder. Click its icon, and Cinder asks to switch.
+                    </p>
+                  </li>
+                </ol>
+                <details>
+                  <summary>To give Cinder its own icon, or for PTB and Canary</summary>
+                  <p>
+                    Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
+                  </p>
+                  {windows && <Option text={withOptions}>Start with this longer command and add the options after it.</Option>}
+                  <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
+                  <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
+                  <Option text="-Mode Replace">
+                    Your usual Discord icon opens Discord with Cinder. A first Stable install does this by default.
+                  </Option>
+                  <Option text="-Mode Alongside">
+                    Cinder gets its own icon, and Discord’s shortcuts stay as they are.
+                  </Option>
+                </details>
+              </div>
+            </HaveApp>
           </div>
           <aside>
             <h3>Is my PC supported?</h3>

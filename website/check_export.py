@@ -9,6 +9,7 @@ from pathlib import Path
 
 import build
 import changelog
+import release_day
 import seo
 
 HERE = Path(__file__).resolve().parent
@@ -118,8 +119,8 @@ EARLY = re.compile(r'In testing</strong>|(?:still|currently) in testing|installe
 def check_release(page, text, release):
     # Before the release nobody gets a button or a command that doesn't work yet. After it, they have to be there.
     text = unescape(text)
-    # The .exe needs Discord's new app, so only the install page has it, next to the sentence that says so.
-    names = ['installer'] * (page == 'install.html') + ['powershell'] + ['shell'] * ('linux' in release['systems'])
+    # The .exe needs Discord's new app, so both pages ask first and have the way for everybody else, too.
+    names = ['installer', 'powershell'] + ['shell'] * ('linux' in release['systems'])
     offered = [name for name in ('installer', 'powershell', 'shell') if release[name] in text]
     if offered and not release['released']:
         raise ValueError(f'{page}: offers the {offered[0]} before the release')
@@ -150,6 +151,20 @@ def check_systems(page, text, release):
         found.append(('mac and linux', hit))
     if found:
         raise ValueError(f'{page}: has steps for {found[0][0]}, which is not out: {found[0][1][0]}')
+
+
+def release_page(release):
+    return f"{release['github']}/tag/v{release['version']}"
+
+
+def check_download(page, text, release):
+    """The card with the installer has to have the file, its checksum and the page on GitHub that lists the same one."""
+    if not (release['released'] and 'windows' in release['systems']):
+        return
+    prose = unescape(re.sub(r'(?s)<script\b.*?</script>', '', text))
+    for wanted in (f'href="{release["installer"]}"', f'<code>{release["installerSha256"]}</code>', f'href="{release_page(release)}"'):
+        if wanted not in prose:
+            raise ValueError(f'{page}: the download has no {wanted}')
 
 
 PLACE = re.compile(r'(?s)<!--# block name="([a-z]+)" -->(.*?)<!--# endblock -->'
@@ -211,8 +226,7 @@ def check_not_found(text):
 
 
 def check_preview(preview=False):
-    if f"/{RELEASE['version']}/" not in RELEASE['installer']:
-        raise ValueError('release.json: the installer has another version')
+    release_day.check(RELEASE)
     check_authors()
     check_discord_ids()
     for page in OUTPUT.rglob('*'):
@@ -237,6 +251,8 @@ def check_preview(preview=False):
                 'builds.html','docs.html','learn.html','changelog.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
+    for page in ('index.html', 'install.html'):
+        check_download(page, (OUTPUT / page).read_text(encoding='utf-8'), RELEASE)
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:
         raise ValueError('Incomplete build table')
     for system in ('windows', 'mac', 'linux'):
@@ -260,10 +276,13 @@ def check_preview(preview=False):
                     continue
                 if (name, link) in OUTSIDE:
                     continue
-                if RELEASE['released'] and name == 'install.html' and link in (RELEASE['installer'], RELEASE['github']):
+                if RELEASE['released'] and name in ('index.html', 'install.html') and link in (
+                        RELEASE['installer'], release_page(RELEASE)):
                     continue
                 if name == 'changelog.html' and re.fullmatch(re.escape(RELEASE['github']) + r'/tag/v\d+\.\d+\.\d+', link):
                     continue
+                if RELEASE['released'] and name in ('index.html', 'install.html', 'privacy.html') and link == RELEASE['powershell'].split()[1]:
+                    continue   # the script, to read it first
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':
