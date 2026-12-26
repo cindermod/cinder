@@ -8,7 +8,7 @@ export default function Guide() {
     <section className="rail inner">
       <Moved to="/install#after" />
       <h1>This page has moved</h1>
-      <p className="lead">The guide is on the install page now.</p>
+      <p className="lead">The guide is now on the install page.</p>
       <a href="/install#after">What to do after installing</a>
     </section>
   );

@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
     const wchar_t* path = L"settings_ui_test.json";
     DeleteFileW(path);
     cinder_settings_init(path);
+    cinder_settings_flush();   // (Cinder's writer thread writes it)
     check(read_file(path).find("\"showDeleted\": true") != std::string::npos, "defaults written from the registry");
 
     unsigned gen = cinder_settings_generation();

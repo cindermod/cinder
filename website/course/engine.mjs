@@ -74,7 +74,7 @@ function listen() {
 
 function use(name, wanted) {
   const found = modules[name];
-  if (!found) throw Error(`There is no module called "${name}".`);
+  if (!found) throw Error(`There’s no module called "${name}".`);
   const missing = wanted.find((key) => !(key in found));
   if (missing) throw Error(missing === 'default' ? `"${name}" needs { } around what you import.` : `"${name}" has nothing called ${missing}.`);
   if (name !== '@utils/types') return found;
@@ -215,7 +215,7 @@ globalThis.__course = {
     modules = loaded;
     // The frame's rules already keep all of this in. Here it only gets a clear answer instead of a strange one.
     const none = () => {
-      throw Error('There is no internet in this practice Discord.');
+      throw Error('There’s no internet in this practice Discord.');
     };
     globalThis.fetch = async () => none();
     for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource', 'WebTransport', 'importScripts', 'Worker'])

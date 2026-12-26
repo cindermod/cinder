@@ -166,7 +166,13 @@ const std::vector<Item>& items_for(const Ctx& c) {
         if (!cinder_plugin_enabled(plugin.c_str(), false)) continue;
         std::vector<MenuItem> add;
         try { patch(c.nav, c.a, c.b, add); }
-        catch (...) { vp_log("menus: patch of %s threw", plugin.c_str()); continue; }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menus: patch of %s threw", plugin.c_str());
+            continue;
+        }
         for (MenuItem& m : add) {
             Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
             item.disabled = m.disabled;
@@ -183,7 +189,12 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
               const std::function<void()>& native) {
     if (native) {
         try { native(); }
-        catch (...) { vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str()); }
+        catch (...) {
+#ifdef __linux__
+            cinder_exception_stopped(__builtin_return_address(0));   // a panic of Phoenix's
+#endif
+            vp_log("menus: %s of %s threw", id.c_str(), plugin.c_str());
+        }
     } else {
         cinder_js_menu_action(plugin, nav + "|" + id);   // navMenu keys actions by menu and id
     }
@@ -375,6 +386,9 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
     // The same items as the user menu's, so whatever makes and pushes those (the wrapper and push
     // function on 2.0.101321; the constructor and Cinder's push on 2.0.101652, each item read back).
     if (!g_ok_a || g_failed_a) return false;
+#if defined(__linux__)
+    if (!cinder_symbol_opt("context_menu_open")) return false;   // not found on Linux yet: said here, so the caller can do without
+#endif
     return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
         uint8_t* exe = cinder_exe_base();
         void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table

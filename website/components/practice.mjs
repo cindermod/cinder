@@ -79,7 +79,7 @@ const LINES = [
   'o/ nice, it works!',
   'I like cinder a lot',
   'good morning! what does your plugin do?',
-  'Can you send me the file when it is done?',
+  'Can you send me the file when it’s done?',
   '**wow**, try `a longer message` too',
   'brb, coffee ☕',
 ];

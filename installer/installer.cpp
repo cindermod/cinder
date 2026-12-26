@@ -1767,12 +1767,12 @@ constexpr const wchar_t* kAppFiles[] = {L"Cinder.exe", L"cindercore.dll", L"vpco
 constexpr const wchar_t* kOurFiles[] = {
     L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock", L"check.lock", L"open.lock", L"waiting.lock",
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
-    L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
+    L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico", L"discord-end.json", L"discord-request.json",
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"shortcut.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
     L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
-    L".log-<guid>",
+    L"discord-end.json.<mkstemp>.tmp", L"discord-request.json.tmp", L".log-<guid>",
     // one that could not be read, kept beside the new one
     L"launcher.json.broken", L"launcher.json.broken-<n>", L"install.json.broken", L"install.json.broken-<n>"};
 // What the runtime keeps there, removed with "purge": the same names as install.ps1's $CinderData. Anything

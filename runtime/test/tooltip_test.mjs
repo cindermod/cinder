@@ -56,12 +56,12 @@ const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");
 const icons = fs.readFileSync(path.join(R, "core/inline_icons.cpp"), "utf8");
 const inject = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8");
 const clicks = fs.readFileSync(path.join(R, "ui/click_actions.cpp"), "utf8");
-check("iconMarker takes the tip (5 arguments)", [/\{"iconMarker", n_icon_marker, 5\}/.test(js), js.includes("inline_icon_marker_tip(")], [true, true]);
+check("iconMarker takes the tip and the theme's name (6 arguments)", [/\{"iconMarker", n_icon_marker, 6\}/.test(js), js.includes("inline_icon_marker_tip(")], [true, true]);
 check("icons with a tip register their region when drawn",
     /if \(!err && tip >= 0 && tip < g_tip_count\.load\(std::memory_order_acquire\)\) cinder_tooltip_region\(draws\[i\]\.b, \*g_tips\[tip\], window, app\);/.test(icons), true);
 // M5: tooltip texts have a pool of their own (a second selector), so they never take icon slots.
 check("tooltip texts: their own pool, not part of the icon's key",
-    [/std::to_string\(\(int\)\(size \* 4\)\);\n/.test(icons.replace(/\r/g, "")), /std::string\* g_tips\[kSlots\];/.test(icons),
+    [/std::to_string\(\(int\)\(size \* 4\)\) \+ '\\n' \+ theme;\n/.test(icons.replace(/\r/g, "")), /std::string\* g_tips\[kSlots\];/.test(icons),
      /if \(tip_slot >= 0\) selector\(m, tip_slot\);/.test(icons), /\*tip = \*img \? -1 : selector_at\(t \+ e, n - e\);/.test(icons), /g_tip_slots|kPlainReserve/.test(icons)],
     [true, true, true, true, false]);
 // The host is the server list's Home button (left in the flow, a fixed small marker over it), not

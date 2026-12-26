@@ -1,0 +1,28 @@
+/** A file to send. */
+export interface UploadFile {
+    /** The name with its ending, for example "cat.png". */
+    name: string;
+    data: ArrayBuffer | Uint8Array | Blob | string;
+    /** For example "image/png". Cinder finds it from the name if you leave it out. */
+    contentType?: string;
+    /** The text for people who can't see the picture. */
+    description?: string;
+    /** More that Discord's server should know about the file. */
+    extra?: Record<string, any>;
+}
+
+/** Lets the person at this computer choose a file. `null` if they don't. */
+export function openFile(options?: { title?: string }): Promise<{ name: string; data: ArrayBuffer } | null>;
+/** The type of a file from its name: "image/png" for "cat.png". */
+export function contentTypeOf(name: string): string;
+/** Loads files up without sending a message. */
+export function uploadFiles(channelId: string, files: (UploadFile | File)[]): Promise<any[]>;
+/**
+ * Sends a message with files.
+ * @example await sendFiles(channelId, [{ name: "hello.txt", data: "Hello!" }], "Look:");
+ */
+export function sendFiles(channelId: string, files: (UploadFile | File)[], content?: string, extra?: Record<string, any>): Promise<any>;
+/** Loads a message from Discord's server. */
+export function fetchMessage(channelId: string, messageId: string): Promise<any>;
+/** Adds files to a message of yours that was sent already. */
+export function addFilesToMessage(channelId: string, messageId: string, files: (UploadFile | File)[]): Promise<any>;

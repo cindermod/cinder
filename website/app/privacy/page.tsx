@@ -55,6 +55,7 @@ export default function Privacy() {
                 <li>the page you came from, if your browser says so</li>
                 <li>the name your browser or program gives itself, often with your operating system</li>
               </ul>
+              <p>If your AI tool uses our docs server, the log shows that it sent a request, but not what it asked for.</p>
               <p>
                 <strong>Why.</strong> To keep the server running, find errors and stop attacks. The law calls
                 this a legitimate interest (Article 6(1)(f) of the GDPR).

@@ -1,6 +1,6 @@
 # Plugin fields
 
-Everything you can write into `definePlugin({ … })`. Only `name`, `description` and `authors` belong into every plugin.
+Everything you can put in `definePlugin({ … })`. Every plugin needs `name`, `description` and `authors`. The rest is optional.
 
 ```ts The smallest plugin
 import definePlugin from "@utils/types";
@@ -14,13 +14,13 @@ export default definePlugin({
 });
 ```
 
-A field that isn't on this page does nothing. The [Vencord page](/docs-vencord) lists the ones of Vencord that Cinder leaves alone.
+A field that isn't on this page does nothing. The [Vencord page](/docs-vencord) lists Vencord's fields that Cinder ignores.
 
 ## About the plugin {group: fields}
 
 ### `name`
 
-The name in the list of plugins. Settings are saved under it, so a new name loses them, except with [migratePluginSettings](/docs-settings#api-settings-migratepluginsettings).
+The name in the list of plugins. Settings are saved under it, so if you change the name, they're lost unless you use [migratePluginSettings](/docs-settings#api-settings-migratepluginsettings).
 
 ### `description`
 
@@ -32,17 +32,17 @@ Who made it, as a list. Each author has a `name`.
 
 ### Your Discord ID {since: 1.0.1; guide: Your Discord ID}
 
-An author can also have an `id`. Then your name in Cinder leads to your Discord profile. Everybody can see that ID, so only write your own.
+An author can also have an `id`, which links their name in Cinder to their Discord profile. Everyone can see that ID, so only add your own.
 
 ```ts
 authors: [{ name: "Alice", id: 100000000000000001n }]
 ```
 
-The `n` at the end is needed. Without it, JavaScript changes the last digits of the number.
+You need the `n` at the end. Without it, JavaScript changes the last digits of the number.
 
 ### `privacy` {since: 1.0.1; guide: Privacy and security notes}
 
-What somebody should know about their privacy before they turn the plugin on. At most 5 notes, each up to 140 characters. An empty list says that there is nothing to know.
+What people should know about their privacy before they turn the plugin on. You can add up to 5 notes of up to 140 characters each. An empty list means there's nothing to know.
 
 ```ts
 privacy: [
@@ -56,19 +56,19 @@ The same for security, for example when a plugin opens other programs or runs so
 
 ### `settings`
 
-What [definePluginSettings](/docs-settings#api-settings-definepluginsettings) gives you. The settings page of the plugin is made from it.
+What [definePluginSettings](/docs-settings#api-settings-definepluginsettings) gives you. Cinder uses it to create the plugin's settings page.
 
 ### `options`
 
-A short way to write settings: the same object, without `definePluginSettings` around it. Vencord's older plugins have it. Use `settings` in a new plugin.
+A shorter way to write settings, using the same object without `definePluginSettings` around it. Vencord's older plugins use it. Use `settings` in a new plugin.
 
 ### `enabledByDefault`
 
-Turns the plugin on when nobody has chosen yet. No plugin that comes with Cinder may use it, and it does nothing in a user plugin.
+Turns the plugin on if the user hasn't chosen yet. No plugin that comes with Cinder may use it, and it does nothing in a user plugin.
 
 ### `required`
 
-The plugin is always on and can't be switched off. It's for parts of Cinder itself and does nothing in a user plugin.
+Keeps the plugin on, so it can't be turned off. It's for parts of Cinder itself and does nothing in a user plugin.
 
 ### `hidden`
 
@@ -78,11 +78,11 @@ Leaves the plugin out of the list. It does nothing in a user plugin.
 
 ### `start()`
 
-Runs when the plugin is switched on, and at every start of Discord while it is on. Do your setup here. It may be `async`.
+Runs when the plugin is turned on, and each time Discord starts while it's on. Do your setup here. It may be `async`.
 
 ### `stop()`
 
-Runs when the plugin is switched off. Undo here what `start()` did. Fields such as `flux` and `commands` are taken away by themselves, and so are the plugin's timers.
+Runs when the plugin is turned off. Undo what `start()` did here. Fields such as `flux` and `commands` are removed automatically, and so are the plugin's timers.
 
 ```ts
 let timer: number;
@@ -102,13 +102,13 @@ export default definePlugin({
 
 ### `requires`
 
-A list of things that this plugin can't do without, for example `["clipboard"]`. If one is missing, the plugin can't be switched on and its page says why. Cinder finds out about the fields on this page by itself.
+A list of things this plugin can't work without, for example `["clipboard"]`. If one is missing, the plugin can't be turned on and its page says why. You don't need to list the fields on this page, because Cinder detects them automatically.
 
 [features]
 
 ### `protects`
 
-For a plugin that keeps something private, for example `["file names"]`. Its hooks run first, and a message is held back when one of them fails. Its words can be `file names`, `message text`, `typing`, `tracking` and `activities`.
+For a plugin that keeps something private, for example `["file names"]`. Its hooks run first, and a message is held back if one of them fails. The possible words are `file names`, `message text`, `typing`, `tracking` and `activities`.
 
 ## Events and requests {group: fields}
 
@@ -116,7 +116,7 @@ For a plugin that keeps something private, for example `["file names"]`. Its hoo
 
 ### `flux`
 
-Runs a function when something happens in Discord. It gets the event in the form Discord's web client uses. It only watches: it can't change what Discord shows.
+Runs a function when something happens in Discord. It gets the event in the form Discord's web client uses. It only watches, so it can't change what Discord shows.
 
 ```ts
 flux: {
@@ -140,7 +140,7 @@ gateway: {
 
 ### `gatewaySend`
 
-The same for what Discord sends to its server, for example your status. Return a changed object to send that instead. You can't drop one.
+The same for what Discord sends to its server, for example your status. Return a changed object to send that instead. You can't drop an event here.
 
 ### `httpRequest`
 
@@ -156,11 +156,11 @@ httpRequest: {
 
 ### `httpResponse`
 
-Changes an answer before Discord reads it. It works like `httpRequest`, and the second argument also has the `status`. Discord waits for it, so don't load anything here.
+Changes a response before Discord reads it. It works like `httpRequest`, and the second argument also has the `status`. Discord waits for it, so don't load anything here.
 
 ### `httpBlock`
 
-Return `true` to stop a request before it's sent. Discord never gets an answer then, so only block what nothing waits for, such as typing.
+Return `true` to stop a request before it's sent. Discord won't get an answer, so only block requests that nothing waits for, such as typing.
 
 ### `httpUrl` {on: Windows only}
 
@@ -168,11 +168,11 @@ Changes the address of a GET request. Return a new path with its query, such as 
 
 ### `httpGuards`
 
-For a plugin with `protects`: says if a request has anything in it to protect. Return `false` and the request isn't held back when your handler fails.
+For a plugin with `protects`. It says whether a request contains anything to protect. If you return `false`, the request isn't held back when your handler fails.
 
 ### `httpRefusable`
 
-For a plugin with `protects`: a list of routes that may be refused when your handler fails. Only for requests that nobody waits for.
+For a plugin with `protects`. It's a list of routes that may be refused when your handler fails. Only use it for requests that nobody waits for.
 
 ## Messages {group: fields}
 
@@ -192,7 +192,7 @@ The same when you save an edited message.
 
 ### `refuseSend(channelId, text)`
 
-Return `true` and the message stays in the box when you press Enter. Unlike `onBeforeMessageSend`, it can't change the text. The function can ask the user something first and send the message later.
+Return `true` to keep the message in the box when you press Enter. Unlike `onBeforeMessageSend`, it can't change the text. The function can ask the user something first and send the message later.
 
 ### `commands`
 
@@ -210,11 +210,11 @@ commands: [{
 
 ### `onMessageClick(msg, channel, event)`
 
-Runs for a double-click on a message, and for a click while Backspace is held. `event.detail` is the number of clicks. `event.preventDefault()` keeps Discord from handling the click.
+Runs when you double-click a message, or click one while holding Backspace. `event.detail` is the number of clicks. `event.preventDefault()` keeps Discord from handling the click.
 
 ### `messageAuthorName(message, name)`
 
-Shows another name above a message. Return the text, up to 200 characters, or nothing to keep the name. Discord asks while it draws, so only look the answer up.
+Shows a different name above a message. Return the text, up to 200 characters, or nothing to keep the name. Discord asks while it draws, so only look up the answer and don't load anything.
 
 ### `messageReplyName(answered, name, reply)`
 
@@ -230,13 +230,13 @@ An element under a message, for example a translation. See [@api/MessageAccessor
 
 ### `stickerToDraft(channelId)` {on: Windows only}
 
-Return `true` to put a chosen sticker into the message box instead of sending it at once. Cinder waits 100 ms for the answer.
+Return `true` to put a chosen sticker in the message box instead of sending it right away. Cinder waits 100 ms for the answer.
 
 ## On screen {group: fields}
 
 ### `contextMenus`
 
-Adds something to a right-click menu, or takes something out of it. The key is the [name of the menu](/docs-interface#menus).
+Adds something to a right-click menu, or removes something from it. The key is the [name of the menu](/docs-interface#menus).
 
 ```tsx
 contextMenus: {
@@ -251,7 +251,7 @@ contextMenus: {
 
 ### `hidesMenuItems`
 
-The IDs of the menu items that you take out, for example `["edit", "reply"]`. The page of the plugin can then say what it hides. On a phone, nothing else can be hidden.
+The IDs of the menu items you remove, for example `["edit", "reply"]`. That way, the plugin's page can say what it hides. On a phone, only the items listed here can be hidden.
 
 ### `chatBarButton`
 
@@ -259,23 +259,23 @@ A button next to the message box. It has an `icon` and a `render` function. See 
 
 ### `renderMemberListDecorator(props)`
 
-Text or an icon after a name in the list of members and in private chats. See [@api/MemberListDecorators](/docs-interface#api-memberlistdecorators).
+Text or an icon after a name in the member list and in private chats. See [@api/MemberListDecorators](/docs-interface#api-memberlistdecorators).
 
 ### `channelListName(channel, name)` {on: Windows only}
 
-Shows another name for a channel in the list of channels. Return a string or elements. Call [redrawChannelNames](/docs-imports#utils-misc-redrawchannelnames) when your answer changes.
+Shows a different name for a channel in the channel list. Return a string or elements. Call [redrawChannelNames](/docs-imports#utils-misc-redrawchannelnames) when the name you return changes.
 
 ### `onChannelClick(channel, event)` {on: Windows only}
 
-Runs when somebody clicks a channel in the list, before Discord opens it. `event.preventDefault()` makes the click do nothing. `event.detail` is the number of clicks, or 0 for the keyboard.
+Runs when someone clicks a channel in the list, before Discord opens it. `event.preventDefault()` makes the click do nothing. `event.detail` is the number of clicks, or 0 for the keyboard.
 
 ### `userColor(kind, { guildId, userId, name })`
 
-The colour of a name. Return `"#rrggbb"`, or nothing to keep Discord's colour. `kind` says where the name is: `author` (Windows only), `voice`, `mention`, `roleHeader` or `typing`.
+The colour of a name. Return `"#rrggbb"`, or nothing to keep Discord's colour. `kind` tells you where the name is: `author` (Windows only), `voice`, `mention`, `roleHeader` or `typing`.
 
 ### `roleHeaderNames()`
 
-Goes with `userColor`. Returns the names of the roles you would colour in the list of members, so that Cinder only asks about those.
+Used together with `userColor`. It returns the names of the roles you want to colour in the member list, so Cinder only asks about those.
 
 ### `typingSeveralText()`
 
@@ -283,7 +283,7 @@ Your own text instead of "Several people are typing", up to 300 characters.
 
 ### `typingSeveralNames(text)`
 
-Goes with `typingSeveralText`. Returns the two names in your text with their colours, as `[{ name, color }, { name, color }]`.
+Used together with `typingSeveralText`. It returns the two names in your text with their colours, as `[{ name, color }, { name, color }]`.
 
 ### `typingDecorate(text)`
 
@@ -293,7 +293,7 @@ Gets the text of the typing line and returns it with something added. It's made 
 
 ### `keybinds` {on: Windows only}
 
-The key combinations that the plugin wants. Discord doesn't see them while the plugin is on. Each has a `key`, and `ctrl`, `shift`, `alt`, `meta` or `primary` if you need them.
+The key combinations the plugin uses. Discord doesn't see them while the plugin is on. Each has a `key`, and `ctrl`, `shift`, `alt`, `meta` or `primary` if you need them.
 
 ```ts
 keybinds: [{ key: "ArrowUp", ctrl: true }],
@@ -310,14 +310,14 @@ Runs when one of the `keybinds` is pressed. `event` has `key`, `code`, `ctrlKey`
 
 ### `keybindsNeedMessageClicks`
 
-Set it to `true` when your keys only start a reply or an edit. Where Cinder can't do that, it leaves the keys to Discord.
+Set this to `true` if your keys only start a reply or an edit. If Cinder can't do that on a system, it leaves the keys to Discord.
 
 ### `onOpenLink(url)`
 
-Runs before Discord opens a link. Return another address to open that one, `false` to open nothing, or nothing to go on as usual.
+Runs before Discord opens a link. Return a different address to open that one instead, `false` to open nothing, or nothing to continue as usual.
 
 ## Only for plugins that come with Cinder {group: fields}
 
 ### `choices`
 
-A few decisions of Discord that a plugin can change, from a fixed list in Cinder. A new one has to be added to Cinder first, so a user plugin can't bring its own.
+A few of Discord's decisions that a plugin can change, from a fixed list in Cinder. A new one has to be added to Cinder first, so a user plugin can't add its own.

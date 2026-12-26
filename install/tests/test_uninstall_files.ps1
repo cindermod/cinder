@@ -38,7 +38,7 @@ $reg = "HKCU:\Software\$id"
 $ours = @('app\Cinder.exe', 'app\install-unfinished', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'app.setup\_internal\part.bin', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
-    '.log-0123456789abcdef0123456789abcdef')
+    'discord-end.json', 'discord-end.json.ab_d3fgh.tmp', 'discord-request.json', 'discord-request.json.tmp', '.log-0123456789abcdef0123456789abcdef')
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'settings.json.damaged-1700000000123-0',
     'settings.json.last-good.json', 'themes\a.css')
 $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')

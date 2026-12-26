@@ -150,7 +150,7 @@ pm = linux.package_manager()
 names = [*linux.PKGS[pm].values()]
 try:
     import linux_needs      # what Discord itself needs
-    names += [*linux_needs.PKGS[pm].values(), *linux_needs.VULKAN.get(pm, {"": "mesa-vulkan-drivers"}).values()]
+    names += [*linux_needs.PKGS[pm].values(), *(linux_needs.vulkan_drivers(pm) or {"": "mesa-vulkan-drivers"}).values()]
 except ModuleNotFoundError:
     pass
 print("\n".join(p for p in names if p))' "$data/app/patcher" >>$t/names || echo FAIL
@@ -250,8 +250,8 @@ unpack)    # Python is there, brotli isn't, and nothing is installed or download
       silent venv "it asks for nothing else"
    fi ;;
 
-elsewhere) # started in a virtual environment, for a folder with a space in its path, when Discord opened at login already
-   default=$data data="$HOME/my disk/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
+elsewhere) # started in a virtual environment, for a folder with a space and letters outside ASCII in its path, when Discord opened at login already
+   default=$data data="$HOME/my disk/Jörg 日本/cinder" login=$HOME/.config/autostart/com.discord.libdiscord.desktop
    at_login() { rm -f "$HOME/discord-was-started"; try timeout 180 sh -c "$(sed -n 's/^Exec=//p' "$login")"; is "$(cat "$HOME/discord-was-started" 2>/dev/null)" "$1 Cinder" "Discord opened at login"; }
    rm -rf "$default"       # (the log of the step before)
    mkdir -p "${login%/*}"
@@ -274,6 +274,16 @@ elsewhere) # started in a virtual environment, for a folder with a space in its 
    ok "$([ "$(cat "$login")" = "$(cat $t/login)" ]; echo $?)" "Discord opens at login as before"
    ok "$(! ls -d /tmp/cinder-*-"$(id -u)" >&2 2>/dev/null; echo $?)" "the link to the folder with the space is gone"
    own_files ;;
+
+package)   # cinder-setup.deb is installed: its command, the notifications, and what an uninstall says about it. There is no Cinder now
+   ok "$([ -f /usr/share/applications/dev.inimi.Cinder.desktop ] && [ -f /usr/share/common-licenses/GPL-3 ]; echo $?)" "the menu entry is there"
+   ok "$(grep -qx 'License: GPL-3.0-or-later' /usr/share/doc/cinder-setup/copyright; echo $?)" "it names its license"
+   for f in zenity notify-send brotli; do ok "$([ $f = brotli ] && python3 -c 'import brotli' 2>/dev/null || command -v $f >/dev/null; echo $?)" "$f came with it"; done
+   try env -u DISPLAY -u WAYLAND_DISPLAY cinder-setup; ends 1 "without a desktop cinder-setup stops"
+   says "--window needs zenity and a desktop session (Linux)"
+   ok "$([ ! -e "$cinder" ]; echo $?)" "it installed nothing"
+   try sh /t/www/dl/four/install.sh --uninstall; ends 0 "an uninstall with nothing to do"
+   says "belongs to the package cinder-setup. To remove that too: sudo apt remove cinder-setup" ;;
 
 no-glibc)  # Alpine: Discord's app can't run there, and the installer says so before it changes anything
    try local_release --yes; ends 1 "the installer stops"

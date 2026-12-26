@@ -17,10 +17,10 @@ import re
 import sys
 
 # The first line of a start.
-START = {"win": "start: Cinder ", "linux": "cinder: crash reports ", "osx": "cinder: crash reports "}
-# Lines that a start of any build on Windows has once. Builds that write no "start: Cinder " can't be checked: they don't
+START = {"win": "start: Cinder ", "linux": "start: Cinder ", "osx": "cinder: crash reports "}
+# Lines that a start of any build has once. Builds that write no "start: Cinder " can't be checked: they don't
 # always say which hooks of a group didn't go in.
-ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: ")}
+ONCE = {"win": ("vpcore: crash log on in ", "vpcore loaded: "), "linux": ("vpcore loaded: ",)}
 BATCHES = ("gateway", "rest", "Cinder")       # Windows puts its hooks in in these groups, each with a line that says which didn't go in
 PAGES_OFF = ("native pages off", "Cinder pages stay empty")
 # core/rest.cpp and rest_mac.cpp: the log has "ready" once Discord has made its first request itself
@@ -57,6 +57,8 @@ LINES = {
         "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
     },
     "linux": {
+        "gateway": (hooks("gateway_utf8", "ws_buffer_frame_a", "ws_buffer_frame_b") + ("hooks: Discord's session is hooked before ",),
+                    ("READY MISSED", "READY PARTIAL", "outgoing rewrites off", "injection off")),
         "settings": (ENTRY + hooks("settings_page_changed"), ("no Cinder category",)),
         "pages": (("native page: ready",) + hooks("settings_page_dispatch"), PAGES_OFF),
         "plugins": (("native page: ready",), PAGES_OFF + ("no text fields", "text options read-only")),

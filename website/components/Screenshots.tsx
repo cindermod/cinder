@@ -2,8 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 
 const pictures = [
   ['shot-cinder', 'Cinder has its own place in Discord’s settings.'],
-  ['shot-plugins', 'Every plugin in one list. Search for it, switch it on.'],
-  ['shot-settings', 'One plugin and the things you can change about it.'],
+  ['shot-plugins', 'Every plugin in one list. Find the one you want and turn it on.'],
+  ['shot-settings', 'A plugin and its settings.'],
 ];
 
 // A picture shows up as soon as static/ has it. check_export.py refuses the empty places, except with --preview.
@@ -29,7 +29,7 @@ export default function Screenshots() {
   return (
     <section className="rail late shots" id="screenshots">
       <h2>How it looks in Discord</h2>
-      <p className="lead">Real screenshots. Click one to see it in full size.</p>
+      <p className="lead">Real screenshots. Click one to see it at full size.</p>
       <div>
         {pictures.map(([name, caption]) => (
           <figure key={name}>

@@ -19,10 +19,9 @@ enum Outcome { Ok, Err(String), Panic(String) }
 /// the indexes built first (outside the finders' guard). The scan's own errors are returned only
 /// when they are internal ones (a panic the guard caught).
 fn probe(name: &str, bytes: &[u8]) -> Outcome {
-    let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-{name}", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
+    let file = TempFile::new(name, bytes);
     let r = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
-        let img = Elf::open(path.to_str().unwrap(), 2).map_err(|e| e.to_string())?;
+        let img = Elf::open(file.path(), 2).map_err(|e| e.to_string())?;
         let funcs = img.funcs().map(|f| f.clone());
         img.rip_index();
         img.got_calls();
@@ -40,7 +39,6 @@ fn probe(name: &str, bytes: &[u8]) -> Outcome {
         }
         Ok(())
     }));
-    let _ = std::fs::remove_file(&path);
     match r {
         Ok(Ok(())) => Outcome::Ok,
         Ok(Err(m)) => Outcome::Err(m),
@@ -59,10 +57,8 @@ fn expect_err(bad: &mut Vec<String>, name: &str, bytes: &[u8], want: &str) {
 
 #[test]
 fn the_synthetic_elf_is_valid() {
-    let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-valid", std::process::id()));
-    std::fs::write(&path, F::valid().0).unwrap();
-    let img = Elf::open(path.to_str().unwrap(), 1).unwrap();
-    let _ = std::fs::remove_file(&path);
+    let file = TempFile::new("valid", &F::valid().0);
+    let img = Elf::open(file.path(), 1).unwrap();
     assert_eq!(img.funcs().unwrap(), &(vec![0x100], vec![0x120]));
     assert_eq!(img.refs(RODATA as u64), vec![TEXT as u64 + 1]);
     assert_eq!(img.got_target(TEXT as u64 + 8), Some(TEXT as u64), "the relocation fills the GOT slot");
@@ -190,10 +186,8 @@ fn a_tiny_text_gives_empty_indexes() {
 /// Disassembling a range that ends before it starts is an error, not an underflow.
 #[test]
 fn an_inverted_range_is_an_error() {
-    let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-inverted", std::process::id()));
-    std::fs::write(&path, F::valid().0).unwrap();
-    let img = Elf::open(path.to_str().unwrap(), 1).unwrap();
-    let _ = std::fs::remove_file(&path);
+    let file = TempFile::new("inverted", &F::valid().0);
+    let img = Elf::open(file.path(), 1).unwrap();
     let r = catch_unwind(AssertUnwindSafe(|| Dis::new().disasm(&img, 0x120, 0x100).map(|v| v.len())));
     assert!(matches!(r, Ok(Err(_))), "{:?}", r.map_err(|_| "panicked"));
 }
@@ -235,10 +229,8 @@ fn addresses_past_4_gib_are_errors() {
 /// site 4 GiB lower.
 #[test]
 fn a_site_past_4_gib_has_no_got_target() {
-    let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-got", std::process::id()));
-    std::fs::write(&path, F::valid().0).unwrap();
-    let img = Elf::open(path.to_str().unwrap(), 1).unwrap();
-    let _ = std::fs::remove_file(&path);
+    let file = TempFile::new("got", &F::valid().0);
+    let img = Elf::open(file.path(), 1).unwrap();
     assert_eq!(img.got_target(TEXT as u64 + 8), Some(TEXT as u64));
     assert_eq!(img.got_target((1 << 32) + TEXT as u64 + 8), None);
 }
@@ -274,10 +266,8 @@ fn a_bad_or_huge_got_is_an_error_or_indexed_by_the_slots_used() {
             Outcome::Ok => {}
             other => { bad.push(format!("{name}: {other:?}")); continue; }
         }
-        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-{name}-open", std::process::id()));
-        std::fs::write(&path, &f.0).unwrap();
-        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let file = TempFile::new(&format!("{name}-open"), &f.0);
+        let img = Elf::open(file.path(), 2).unwrap();
         if img.got_target(TEXT as u64 + 8) != Some(TEXT as u64) { bad.push(format!("{name}: no GOT target")); }
         if img.got_index().sites(0x15, TEXT as u64) != [TEXT as u32 + 8] { bad.push(format!("{name}: {:?}", img.got_index().sites(0x15, TEXT as u64))); }
     }
@@ -304,10 +294,8 @@ fn got_index_is_the_same_for_a_small_and_a_huge_got() {
         for (k, v) in [(1, t + 0x10), (2, t), (3, t + 0x20)] { f.u64(slot(k), v); }
         f.ph(0, 40, memsz);
         f.sh(S_GOT, 32, got_size);
-        let path = std::env::temp_dir().join(format!("cinder-scan-malformed-{}-got-{got_size}", std::process::id()));
-        std::fs::write(&path, &f.0).unwrap();
-        let img = Elf::open(path.to_str().unwrap(), 2).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let file = TempFile::new(&format!("got-{got_size}"), &f.0);
+        let img = Elf::open(file.path(), 2).unwrap();
         let mut v = Vec::new();
         for op in [0x15, 0x25] {
             for tgt in [t, t + 0x10, t + 0x20] { v.push((op, tgt, img.got_index().sites(op, tgt).to_vec())); }
