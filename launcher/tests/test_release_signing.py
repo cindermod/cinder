@@ -1,8 +1,10 @@
 """Signing a release folder by hand (install/sign_release.py). Made-up keys and a made-up release in a
 temporary folder: nothing real is signed, asked for or downloaded."""
 import base64
+import email.message
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import types
+import urllib.error
 
 import pytest
 
@@ -255,16 +258,87 @@ def test_a_damaged_signature_is_noticed(release):
         S.check(r.root, r.folder, code)
 
 
+def release_of(version, *names):
+    """A manifest with these files, as far as whoever looks at it needs them."""
+    files = [dict(zip(("os", "arch", "role"), make_manifest.classify(n)), name=n) for n in names]
+    return {"schema": 1, "name": "cinder", "version": version, "files": files + [{"os": "any", "arch": "any", "role": "script", "name": "install.sh"}]}
+
+
+WINDOWS = ("cinder-windows-x86_64.zip", "cindercore-windows-x86_64.dll")
+LINUX, MAC = "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"
+
+
+def test_a_system_that_would_be_left_out():
+    online = release_of("1.0.0", *WINDOWS, "CinderInstaller-windows-x86_64.exe")
+    [said] = S.left_out(release_of("1.1.0", LINUX), online)
+    assert said.startswith("windows-x86_64: Cinder 1.0.0, which is online, has the files for it, and this release doesn't.")
+    assert "offered an update that fails" in said and "--drop windows-x86_64" in said
+    assert len(S.left_out(release_of("1.1.0", LINUX, WINDOWS[0]), online)) == 1         # half of what an install needs
+    assert S.left_out(release_of("1.1.0", LINUX), online, ["windows-x86_64"]) == []
+    assert len(S.left_out(release_of("1.1.0", LINUX), online, ["macos-arm64"])) == 1    # another one was meant
+    assert S.left_out(release_of("1.1.0", LINUX, *WINDOWS), online) == []               # one more, and no window for it
+    assert S.left_out(release_of("1.1.0", LINUX), release_of("1.0.0", WINDOWS[0])) == []    # nobody could install that one
+    assert [x.split(":")[0] for x in S.left_out(release_of("1.2.0", *WINDOWS), release_of("1.1.0", *WINDOWS, LINUX, MAC))] == ["linux-x86_64", "macos-arm64"]
+
+
+def test_what_is_online(tmp_path, monkeypatch):
+    seed = os.urandom(32)
+    data = json.dumps(release_of("1.0.0", *WINDOWS)).encode()
+    web: dict = {"manifest.json": data, "manifest.json.sig": S.signature(seed, data, b"cinder-release-json")}
+
+    def server(url):
+        name = url.rpartition("/")[2]
+        if name not in web:
+            raise urllib.error.HTTPError(url, 404, "Not Found", email.message.Message(), None)
+        if isinstance(web[name], Exception):
+            raise web[name]
+        return io.BytesIO(web[name]), url
+    monkeypatch.setattr(updater, "RELEASE_KEY", public_line(seed))
+    assert (S.online_manifest("https://example.test/dl/", server) or {})["version"] == "1.0.0"
+    signature = web.pop("manifest.json.sig")
+    with pytest.raises(ValueError, match="could not read which release is online"):     # there is one, and it can't be trusted
+        S.online_manifest("https://example.test/dl", server)
+    web = {"manifest.json.sig": signature}
+    assert S.online_manifest("https://example.test/dl", server) is None                 # the first release there
+    web["manifest.json"] = urllib.error.URLError("no route")
+    with pytest.raises(ValueError, match="could not read .*no route"):
+        S.online_manifest("https://example.test/dl", server)
+    with pytest.raises(ValueError, match="could not read"):                             # a copy has to have one
+        S.online_manifest(tmp_path)
+    (tmp_path / "manifest.json").write_bytes(data)
+    assert (S.online_manifest(tmp_path) or {})["version"] == "1.0.0"
+
+
+def test_a_folder_that_would_take_a_system_away_is_not_signed(release, tmp_path, monkeypatch, capsys):
+    """The /dl folder can go online without a draft, so the signing asks too."""
+    r, online = release, tmp_path / "online"
+    online.mkdir()
+    (online / "manifest.json").write_text(json.dumps(release_of("0.9.0", *WINDOWS, LINUX)), encoding="utf-8")
+    monkeypatch.setattr(S, "ROOT", r.root)
+    monkeypatch.setattr(S.sign, "__defaults__", (never,))
+    sign = ["sign", str(r.folder), "--tested", S.look(r.root, r.folder), "--online"]
+    assert S.main([*sign, str(online)]) == 1            # (the made-up release has half of the Windows files)
+    said = capsys.readouterr().out
+    assert said.startswith("STOP: windows-x86_64: Cinder 0.9.0, which is online,") and "linux" not in said and unsigned(r.folder)
+    assert S.main([*sign, str(tmp_path / "nothing")]) == 1
+    assert "say --online FOLDER with a copy of what is online" in capsys.readouterr().out and unsigned(r.folder)
+    monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
+    assert S.main([*sign, str(online), "--drop", "windows-x86_64"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1].startswith("ALL GOOD: signed")
+
+
 def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, capsys):
     r = release
     monkeypatch.setattr(S, "ROOT", r.root)
     monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
     assert S.main(["look", str(r.folder)]) == 0
     code = capsys.readouterr().out.split()[-1]
+    monkeypatch.setattr(S, "online_manifest", lambda where: None if where == "https://cinder.inimi.dev/dl" else pytest.fail(where))
     assert S.main(["sign", str(r.folder), "--tested", "0" * 64]) == 1
     assert capsys.readouterr().out.startswith("STOP: ") and unsigned(r.folder)
     assert S.main(["sign", str(r.folder), "--tested", code]) == 0
     out = capsys.readouterr()
+    assert out.out.startswith("There is no release at https://cinder.inimi.dev/dl yet")     # (said, not only passed over)
     assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
     assert not any(line in out.out for line in key_text(r.seed).splitlines())
     assert S.main(["check", str(r.folder), "--tested", code]) == 0

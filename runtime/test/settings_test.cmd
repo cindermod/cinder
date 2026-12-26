@@ -23,6 +23,7 @@ for %%s in (unsaved unsaved) do out\settings_test.exe "%D%\unsaved" %%s || goto 
 for %%s in (mixed missing linked hardlink collision stays unsafe guard odd) do out\settings_test.exe "%D%\%%s" %%s || goto failed
 for %%s in (named "named again") do out\settings_test.exe "%D%\named" %%s || goto failed
 for %%s in (truncated again) do out\settings_test.exe "%D%\recovery" %%s || goto failed
+out\settings_test.exe "%D%\deep" deep || goto failed
 for %%s in (backups restart) do out\settings_test.exe "%D%\backups" %%s || goto failed
 out\settings_test.exe "%D%\basic" || goto failed
 rem "Delete all data" goes by exact names: install.ps1 has to know every one that was really written here.

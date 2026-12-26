@@ -16,7 +16,9 @@ pub mod navigation;
 pub mod navmenus;
 pub mod net;
 pub mod notice;
+pub mod panics;
 pub mod pictures;
+pub mod rail;
 pub mod rest;
 pub mod settings;
 pub mod sites;
@@ -128,6 +130,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_future_drop", "net", net::symbol),
     // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
     // after the symbols the Python scan also looks for.
+    ("settings_page_has_view", "settings", settings::symbol),
+    ("ui_child_switch", "native", native::symbol),
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
     ("menu_user_build", "navmenus", navmenus::symbol),
@@ -175,8 +179,12 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("clipboard_write", "clipboard", clipboard::symbol),
     ("clipboard_item_new", "clipboard", clipboard::symbol),
     ("open_url", "clipboard", links::symbol),
+    ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
+    ("rail_render", "rail", rail::symbol),
+    ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
+    ("rust_panic_cleanup", "panics", panics::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -203,6 +211,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
+    (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
 ];
@@ -213,7 +222,7 @@ pub struct Found {
     /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
     /// (symbol name, why) for the symbols this build does not have (Miss::Absent): left out of
-    /// `errors` and of the map, as phxpatch does; `check` shows why.
+    /// `errors` and of the map, as phxpatch does; `check` shows why. "fields" for a group of fields.
     pub absent: Vec<(String, String)>,
     /// Per finder (symbol name, or "fields #k"): (start, seconds) from the start of the scan.
     pub times: Vec<(String, f64, f64)>,
@@ -471,7 +480,8 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
                     }
                 }
             }
-            Err(m) => found.errors.push(("fields".into(), m.msg().to_string())),
+            Err(Miss::Absent(m)) => found.absent.push(("fields".into(), m)),
+            Err(Miss::Error(m)) => found.errors.push(("fields".into(), m)),
         }
     }
     found.errors.extend(s.notes());
@@ -551,11 +561,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_138() {
+    fn symbols_are_unique_and_144() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 138);
+        assert_eq!(n.len(), 144);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 138);
+        assert_eq!(n.len(), 144);
     }
 }

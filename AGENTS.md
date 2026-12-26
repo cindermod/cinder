@@ -12,9 +12,16 @@ over a text when they disagree.
 - Plugins are TypeScript in the shape of Vencord's (`definePlugin`, `definePluginSettings`). They run in QuickJS, not in Node or a
   browser. JSX becomes Cinder's own elements, not React.
 - C++ in `runtime/` connects the plugins to Phoenix. A **patch map** says where Discord's functions are in one exact Discord build.
+- What is new in each version, and what is planned for the next one: [changelog](https://cinder.inimi.dev/changelog).
 - Licence: GPL-3.0-or-later. Work from Vencord keeps its authors and its licence lines.
 
 Not the same thing: Vencord and other mods for Discord's web-based app. Their plugin ideas often carry over, their patches don't.
+
+## Look things up
+
+`https://cinder.inimi.dev/mcp` is a remote MCP server with these docs and the plugin API. It is read-only and doesn't need a login.
+Its tools: `start_here` (call it before you write a plugin), `search_docs`, `read_doc`, `get_api`, `list_plugins` and `get_plugin`.
+How to add it: [docs/mcp.md](docs/mcp.md).
 
 ## In scope
 

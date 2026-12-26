@@ -6,6 +6,7 @@
 #include "core/notify.h"
 #include "core/log.h"
 #include "core/toast.h"
+#include "core/thread_name.h"
 #include "platform/linux/dbus.h"
 #include <cstdlib>
 #include <deque>
@@ -153,6 +154,7 @@ private:
 };
 
 void notify_thread() {
+    cinder_thread_name("cinder-notify");
     Service service;
     for (;;) {
         pollfd p[2] = {{g_wake, POLLIN, 0}, {service.fd(), POLLIN, 0}};   // (poll passes over an fd of -1)

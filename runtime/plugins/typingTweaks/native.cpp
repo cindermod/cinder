@@ -17,9 +17,11 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
+#include "core/symbols.h"
 #include "core/typing_runs.h"
 
 #include "core/log.h"
@@ -68,6 +70,8 @@ bool filter(const char* ptr, size_t len, std::string& out) {
 
 void start() {
     bool ok = cinder_smolstr_filter(filter);
+    if (!ok) cinder_symbol_unchecked("smolstr_new");   // (looked up once, maybe before: said again for core/features.h)
+    cinder_feature_says(ok);
     vp_log("TypingTweaks: several-users text %s", ok ? "on" : "off (SmolStr::new not found)");
 }
 
@@ -91,4 +95,4 @@ bool typing_several_names(std::string_view text, typing_runs::Names* out) {
 
 // Portable: only Phoenix's own strings through SmolStr::new (identical on 2.0.101321 and 2.0.101652)
 // and ui_inject's site name; no struct offsets.
-static NativePatch reg{"TypingTweaks", start, true};
+static NativePatch reg{"TypingTweaks", start, true, "text.typing"};

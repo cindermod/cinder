@@ -6,12 +6,12 @@ import path from "node:path";
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok, R } from "./harness.mjs";
 
 const saved = new Map();
-async function session(off, { bar = true, useNative } = {}) {
+async function session(off, { bar = true, useNative, states, platform = states ? "linux" : "windows", safe } = {}) {
     const toasts = [], ids = [], notices = [], notifications = [], started = [];
     globalThis.startedHere = started;
     const C = bootCinder({
         now: () => 1000,
-        hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", ...(off ? { off } : {}) }),
+        hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "x64", ...(off ? { off } : {}), ...(states ? { states } : {}), ...(safe ? { safe } : {}) }),
         // core/settings.cpp: a blocked plugin is not enabled, whatever is saved
         pluginEnabled: (p, def) => typeof off?.plugins?.[p] === "string" ? false : saved.has(p + ".enabled") ? saved.get(p + ".enabled") === "true" : def,
         settingGet: (p, k) => saved.get(p + "." + k),
@@ -32,6 +32,7 @@ async function session(off, { bar = true, useNative } = {}) {
         definePlugin({ name: "NoTrack", description: "d", authors: [], required: true, start: start("NoTrack") });
     ` }, { imports: BOOT_IMPORTS });
     if (useNative) Settings.notifications.useNative = useNative;
+    if (states) C.hostReady();
     C.sync();
     const page = Object.fromEntries(JSON.parse(C.describe()).map(p => [p.name, p]));
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "100000000000000001", username: "alice" } } }));
@@ -100,6 +101,50 @@ fresh();
 s = await session({ plugins: { Pins: "" } }, { bar: false, useNative: "never" });
 s.ready();
 check("only a toast is possible: told with it", [s.toasts.length, s.notifications.length, saved.get("Cinder.offTold")], [1, 0, '["Pins"]']);
+
+// Plugins that can't do anything on this platform (hostInfo().states): the same, in a notice of their own.
+fresh({ "Unused.enabled": "false" });
+const states = { "text.typing": "no", "toast": "yes" };
+s = await session(undefined, { states });
+check("on Linux, a plugin that has nothing to work with: its page says so", [s.page.Dots.off, s.page.Dots.unusable, "off" in s.page.Fine],
+    ["Does nothing on Linux yet. Missing: the text of the typing indicator. It starts by itself once this works", true, false]);
+s.ready();
+check("... one notice", s.notices, ["Dots can't do anything on Linux yet. The Plugins page says why. You chose it, so it starts by itself once Cinder can do it."]);
+s.C.noticeEvent(s.ids[0], "close");
+check("... told once it is closed, and its switch stays as saved", [saved.get("Cinder.absentTold"), saved.get("Cinder.offTold"), saved.get("Dots.enabled")], ['["Dots"]', undefined, "true"]);
+s = await session({ plugins: { Dots: "" } }, { states });
+s.ready();
+check("... both reasons: only the broken one is said", [s.notices.length, s.notices[0].startsWith("This version of Discord broke Dots,")], [1, true]);
+saved.set("Cinder.absentTold", '["Dots"]');
+s = await session(undefined, { states });
+s.ready();
+check("... not at the next start", s.notices, []);
+s = await session(undefined, { states: { "toast": "yes" }, safe: "asked" });
+s.ready();
+check("... and a start without plugins, which knows less, doesn't make it come back", [s.notices.filter(n => n.includes("Dots")), saved.get("Cinder.absentTold")], [[], '["Dots"]']);
+s = await session(undefined, { states: { ...states, "text.typing": "yes" } });
+s.ready();
+check("... and nothing is off once it is there", ["off" in s.page.Dots, s.notices, saved.get("Cinder.absentTold")], [false, [], "[]"]);
+s = await session(undefined, { states: { ...states, "text.typing": "missing" } });
+s.ready();
+check("... only lost in this version of Discord: not said of Linux", s.notices, ["Dots can't do anything here. The Plugins page says why. You chose it, so it starts by itself once Cinder can do it."]);
+// Windows: what the installs say makes words only (host_test.mjs has the page's). Nobody is told that a plugin can't do anything.
+s = await session(undefined, { platform: "windows", states: { ...states, "text.typing": "missing" } });
+s.ready();
+check("on Windows the same plugin keeps its switch, and there is no notice", ["off" in s.page.Dots, "unusable" in s.page.Dots, s.notices], [false, false, []]);
+// Linux has no notice bar yet, and what goes on for months must not come as a notification at every start.
+fresh({ "Unused.enabled": "false" });
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("no bar: a notification, told with it", [s.notifications.length, saved.get("Cinder.absentTold")], [1, '["Dots"]']);
+s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
+s.ready();
+check("... and not again", s.notifications, []);
+{
+    const { absentText } = await bundle("cinder/offNotice");
+    check("several, one of them protects something", absentText([{ name: "A", protects: "", yet: true }, { name: "B", protects: "file names", yet: true }]),
+        "A and B can't do anything on Linux yet. The Plugins page says why. You chose them, so they start by themselves once Cinder can do it. Not protected until then: file names (B).");
+}
 
 for (const off of ["x", [], { plugins: "x", features: ["y"] }, { plugins: { Pins: 1 } }, null]) {
     fresh();

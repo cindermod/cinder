@@ -100,6 +100,7 @@ void handler_loop() {
             mach_port_deallocate(mach_task_self(), req->thread.name);
             mach_port_deallocate(mach_task_self(), req->task.name);
         }
+        if (ret != KERN_SUCCESS) cinder_log_flush();   // a crash: the log's last lines (no allocation, no lock waited for)
         ExcReply rep{};
         rep.head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(req->head.msgh_bits), 0);
         rep.head.msgh_remote_port = req->head.msgh_remote_port;

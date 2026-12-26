@@ -16,13 +16,13 @@ pub struct Native {
     /// `cache["_text_error"]`: why the optional text field parts were not found.
     text_error: Option<String>,
     /// `cache["_alone"]`: symbols nothing else depends on that were not found, and why.
-    alone: Vec<(&'static str, String)>,
+    alone: Vec<(&'static str, Miss)>,
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     let n = find(s)?;
     if let Some(&(_, v)) = n.syms.iter().find(|p| p.0 == name) { return Ok(v); }
-    if let Some((_, e)) = n.alone.iter().find(|p| p.0 == name) { return Err(Miss::Error(e.clone())); }
+    if let Some((_, e)) = n.alone.iter().find(|p| p.0 == name) { return Err(e.clone()); }
     // Python raises KeyError here (the text part failed); report its error instead.
     match &n.text_error {
         Some(e) => Err(Miss::Error(e.clone())),
@@ -453,7 +453,7 @@ fn search(s: &Scan) -> R<Native> {
     for part in [part_flex, part_div, part_gap, part_spacing, part_kids, part_switch, part_switch_setters] {
         o.extend(&*part(s)?);
     }
-    let (row, row_error) = &*part_row(s)?;
+    let (row, row_misses) = &*part_row(s)?;
     o.extend(row);
     // A tie in the Button's style fields is noted here, once the search gets to the Button: the
     // part may have run early, while a part before it misses.
@@ -466,8 +466,8 @@ fn search(s: &Scan) -> R<Native> {
     let (t, text_error) = &*part_text(s)?;
     o.extend(t);
     if text_error.is_some() { o.field("ui_text_error", 1); }
-    let alone = [("ui_switch_row", row_error), (OPTION_NEW, option_error)].into_iter()
-        .filter_map(|(name, e)| e.clone().map(|e| (name, e))).collect();
+    let mut alone = row_misses.clone();
+    alone.extend(option_error.clone().map(|e| (OPTION_NEW, Miss::Error(e))));
     Ok(Native { syms: o.s, fields: o.f, text_error: text_error.clone(), alone })
 }
 
@@ -711,8 +711,9 @@ fn part_switch_setters(s: &Scan) -> R<Arc<Out>> {
 /// The forms.rs row around a Switch: div first, the spacing scale, the Switch moved in. Other pages
 /// have rows of their own like that (overlay.rs: a caption below the Switch), so the file decides
 /// that the div's own Location names. Code from forms.rs built into another function isn't enough.
-/// With why the row alone was not found, if it was not.
-fn part_row(s: &Scan) -> R<Arc<(Out, Option<String>)>> {
+/// 2.0.102218 has the row built into every page that shows one. Div::child::<Switch> is looked for then
+/// (`child_switch`), with which the runtime makes the row itself. With why one of the two is missing.
+fn part_row(s: &Scan) -> R<Arc<(Out, Vec<(&'static str, Miss)>)>> {
     s.memo("_native/row", || {
         let div = got(&*part_div(s)?, "ui_div");
         let spacing = got(&*part_spacing(s)?, "ui_spacing");
@@ -734,13 +735,47 @@ fn part_row(s: &Scan) -> R<Arc<(Out, Option<String>)>> {
             if let Some(f) = r? { rows.push(f); }
         }
         // Missed alone: the functions after it don't depend on it.
-        let mut row_error = None;
-        match one_function(rows, "ui_switch_row") {
-            Ok(f) => o.sym("ui_switch_row", f),
-            Err(e) => row_error = Some(e.msg().to_string()),
+        let row = one_function(rows, ROW);
+        let child = match row {
+            Ok(_) => Err(Miss::Absent(format!("{CHILD_SWITCH}: not needed, this build has {ROW}"))),
+            Err(_) => child_switch(s, sw_size),
+        };
+        let mut misses = Vec::new();
+        match (row, child) {
+            (Ok(f), Err(e)) => { o.sym(ROW, f); misses.push((CHILD_SWITCH, e)); }
+            (Err(e), Ok(f)) => { o.sym(CHILD_SWITCH, f); misses.push((ROW, Miss::Absent(format!("{} ({CHILD_SWITCH} is there)", e.msg())))); }
+            (Err(e), Err(c)) => misses = vec![(ROW, e), (CHILD_SWITCH, c)],
+            (Ok(_), Ok(_)) => unreachable!(),
         }
-        Ok((o, row_error))
+        Ok((o, misses))
     })
+}
+
+const ROW: &str = "ui_switch_row";
+const CHILD_SWITCH: &str = "ui_child_switch";
+
+/// Div::child::<Switch>(out, parent, switch): makes the Switch an AnyElement with a short function that
+/// moves its `size` bytes, puts that where child::<AnyElement> puts one, and moves the Div. Functions with
+/// the same steps are for other elements of that size; only this one is called where a Switch was made.
+fn child_switch(s: &Scan, size: i64) -> R<u64> {
+    let child_any = got(&*part_kids(s)?, "ui_child_any");
+    let new = got(&*part_switch(s)?, "ui_switch_new");
+    let push = s.lx_direct(&s.lx_body(child_any, None)?).get(1).copied();
+    let Some(push) = push else { miss!("{CHILD_SWITCH}: ui_child_any pushes nothing") };
+    let fits = |&site: &u64| -> R<Option<u64>> {
+        let Some(f) = s.lx_fn(site) else { return Ok(None) };
+        if f.1 - f.0 > 0xa0 || !may_move(s, f.0, f.1, 0x88) { return Ok(None); }
+        let ins = s.disasm(f.0, f.1)?;
+        let calls = s.lx_direct(&ins);
+        if !lx_moves(&ins, 0x88) || calls.len() < 2 || calls[1] != push { return Ok(None); }
+        let Some(any) = s.lx_fn(calls[0]) else { return Ok(None) };
+        Ok((any.0 == calls[0] && any.1 - any.0 <= 0xc0 && body_moves(s, any.0, None, size)?).then_some(f.0))
+    };
+    let mut found = BTreeSet::new();
+    for r in par_map(s.img.pool(), &s.lx_callers(push), fits) { found.extend(r?); }
+    let makers: BTreeSet<u64> = s.lx_callers(new).into_iter().filter_map(|c| s.lx_fn(c)).map(|f| f.0).collect();
+    found.retain(|&f| s.lx_callers(f).into_iter().filter_map(|c| s.lx_fn(c)).any(|g| makers.contains(&g.0)));
+    one(found, CHILD_SWITCH)
 }
 
 /// Button: into_any names the type (and gives its size); Div::child::<Button> calls it. With the
@@ -1046,15 +1081,15 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     o.sym("ui_field_state_new", fsn);
 
     // FieldState::text(out, field, app): EntityMap::get(app + 0x28, field+0xb0 ids) for the
-    // RichTextState, then a copy of its text (ptr +0x38, len +0x40).
+    // RichTextState, then a copy of its text: ptr and len read off it (+0x38 and +0x40; 2.0.102218: +0x58
+    // and +0x60). Its twin gives the state's rope and reads no such pair.
     let mut ft = Vec::new();
     for (b, e) in s.funcs_referencing("mana_gpui::components::rich_text::state::RichTextState")? {
         if e - b > 0x300 { continue; }
         let ins = s.disasm(b, e.min(b + 0x80))?;
         let has = |t: &str| ins.iter().any(|x| x.op_str == t);
         if has("rdi, [rdx + 0x28]") && has("eax, dword ptr [rsi + 0xb0]")
-            && ins.iter().any(|x| rmatch(r"^r\w+, qword ptr \[r\w+ \+ 0x38\]$", &x.op_str).is_some())
-            && ins.iter().any(|x| rmatch(r"^r\w+, qword ptr \[r\w+ \+ 0x40\]$", &x.op_str).is_some())
+            && reads_text(&ins)
         {
             ft.push(b);
         }
@@ -1140,6 +1175,16 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     for r in par_map_by(s.img.pool(), &outer, 2, notifies) { notify.extend(r?); }
     o.sym("ui_app_notify", one(notify, "ui_app_notify")?);
     Ok(())
+}
+
+/// FieldState::text takes the text's pointer and length off the state it was given in rax:
+/// `mov S, rax`, then `mov P, [S + N]` and right after it `mov L, [S + N + 8]`.
+fn reads_text(ins: &[Ins]) -> bool {
+    let states: Vec<&str> = ins.iter().filter(|x| x.mnemonic == "mov").filter_map(|x| x.op_str.strip_suffix(", rax")).collect();
+    let field = |x: &Ins| (x.mnemonic == "mov").then(|| rmatch(r"^r\w+, qword ptr \[(r\w+) \+ (0x[0-9a-f]+|\d+)\]$", &x.op_str)
+        .and_then(|m| Some((m[1].to_string(), int0(&m[2])?)))).flatten();
+    ins.windows(2).any(|w| matches!((field(&w[0]), field(&w[1])),
+        (Some((s, n)), Some((t, m))) if s == t && m == n + 8 && states.contains(&s.as_str())))
 }
 
 /// `_lx_stores_id_pair`: App::notify's head stores the entity id pair it gets in esi, edx to the
@@ -1328,6 +1373,18 @@ mod tests {
         let insns = cs.disasm_all(&code, 0x1000).unwrap();
         insns.iter().take(16)
             .map(|x| Ins { address: x.address(), size: x.len() as u8, mnemonic: x.mnemonic().unwrap().into(), op_str: x.op_str().unwrap().into() }).collect()
+    }
+
+    #[test]
+    fn field_text_is_read_off_the_state() {
+        // 2.0.102204 and 2.0.102218 differ in where the text is; the twin takes the address of the rope
+        let text = |ptr: &str, len: &str| format!("10 lea rdi, [rdx + 0x28]\n14 call 0x900\n18 mov r14, rax\n1c mov rsi, rax\n\
+            20 call qword ptr [rdx + 0x18]\n24 mov r15, qword ptr [r14 + {ptr}]\n28 mov r14, qword ptr [r14 + {len}]");
+        assert!(reads_text(&code(&text("0x38", "0x40"))));
+        assert!(reads_text(&code(&text("0x58", "0x60"))));
+        assert!(!reads_text(&code(&text("0x58", "0x68"))));                               // no pair
+        assert!(!reads_text(&code(&text("0x58", "0x60").replace("mov r14, rax", "mov r12, rax"))));   // not off the state
+        assert!(!reads_text(&code("18 mov r14, rax\n1c mov rdi, rsp\n20 call qword ptr [rdx + 0x18]\n24 add r14, 0x140")));
     }
 
     /// The heads patcher/tests/test_canary_drift.py checks the Python with.

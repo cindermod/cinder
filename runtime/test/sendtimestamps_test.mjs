@@ -1,0 +1,66 @@
+// Node test: SendTimestamps' window (plugins/sendTimestamps). While it is open and nobody touches it, it isn't sent to the
+// native side every second: on Windows each time makes Discord draw its whole window again (ui/modal.cpp refresh_open_modal).
+// Run: node runtime/test/sendtimestamps_test.mjs
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+let clock = Date.UTC(2026, 0, 5, 12, 0, 3);
+const RealDate = Date;
+globalThis.Date = class extends RealDate {
+    constructor(...a) { a.length ? super(...a) : super(clock); }
+    static now() { return clock; }
+};
+const sent = [], inserted = [];
+const C = bootCinder({
+    now: () => clock,
+    uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); },
+    modalOpen: () => true,
+    appendDraftText: text => { inserted.push(text); return true; },
+    modalClose: key => { C.modalClosed(key); return true; },
+});
+const pass = async ms => { for (const end = clock + ms; clock < end;) { clock += 50; C.tick(); await new Promise(setImmediate); } };
+const [{ default: Plugin }, { clickOn }] = await bundle(["plugins/sendTimestamps/index.tsx", { ts: `
+    // The click id of the element with this text.
+    export const clickOn = (json, label) => {
+        const find = n => n.t === "div" && n.click && n.c?.length === 1 && n.c[0].s === label ? n.click : (n.c ?? []).map(find).find(Boolean);
+        return find(JSON.parse(json));
+    };
+` }], { imports: BOOT_IMPORTS });
+
+const opened = Math.round(clock / 1000);
+const click = async label => { C.uiClick(clickOn(sent.at(-1), label), 0); await pass(100); };
+const button = Plugin.chatBarButton.render({ isAnyChat: true });
+button.props.onClick({});
+check("it opens with one description", sent.length, 1);
+ok("... which has the relative time", sent[0].includes("1 seconds ago"));
+await pass(50_000);
+check("50 s untouched: nothing new to draw", sent.length, 1);
+await pass(130_000);
+ok("3 minutes untouched: a new text for each minute at most", sent.length > 1 && sent.length <= 4, sent.length);
+ok("... and it is right", sent.at(-1).includes("3 minutes ago"), sent.at(-1).match(/[^"]* ago/)?.[0]);
+
+const before = sent.length;
+await click("+");   // a day more
+check("a click shows at once", sent.length, before + 1);
+ok("... with the new relative time", sent.at(-1).includes("in a day"), sent.at(-1).match(/"in [^"]*/)?.[0]);
+
+// What is inserted is the time that was chosen, to the second, however long the window was open.
+await pass(200_000);
+await click("in a day");   // the relative format
+ok("the raw text has the exact time", sent.at(-1).includes(`<t:${opened + 86400}:R>`));
+await click("Insert");
+check("inserted: exactly that time", inserted, [`<t:${opened + 86400}:R> `]);
+check("closed: its description goes", sent.at(-1), "");
+const closed = sent.length;
+await pass(120_000);
+check("... and nothing comes after it", sent.length, closed);
+
+// "Now" takes the time of the click, not one from before.
+button.props.onClick({});
+await pass(90_500);
+const at = Math.round(clock / 1000);
+await click("Now");
+ok("Now: the relative time starts again", sent.at(-1).includes("1 seconds ago"), sent.at(-1).match(/[^"]* ago/)?.[0]);
+await pass(45_000);
+await click("Insert");
+check("Now: the time of the click is inserted", inserted.at(-1), `<t:${at}:f> `);
+done();

@@ -1,0 +1,32 @@
+// Node test: ViewRaw. A message's data is shown as Discord sent it, without what Cinder's stores add to its author.
+// Run: node runtime/test/viewraw_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const slots = new Map();
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, settingGet: () => undefined, settingSet() {},
+    uiSet: (slot, json) => slots.set(slot, json), modalOpen: () => true, modalClose() {},
+});
+const [{ default: Plugin }, { UserStore }] = await bundle(["plugins/viewRaw", "@webpack/common"], { imports: BOOT_IMPORTS });
+C.sync();
+const alice = {
+    id: "100000000000000001", username: "alice", global_name: "Alice", email: "alice@example.com",
+    avatar_decoration_data: { asset: "a_1", sku_id: "1" }, collectibles: { nameplate: { asset: "n/", sku_id: "2" } },
+    display_name_styles: { font_id: 3, effect_id: 2, colors: [255] }, primary_guild: { tag: "FIRE", identity_enabled: true },
+};
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+    user: { id: "1", username: "me" }, relationships: [], private_channels: [], guilds: [], users: [alice],
+} }));
+
+const author = UserStore.getUser(alice.id);
+check("the store adds to a user", [author.displayNameStyles.colors, author.nameplate.skuId, author.primaryGuild.tag], [[255], "2", "FIRE"]);
+
+const items = [];
+Plugin.contextMenus.message(items, { message: { id: "5", content: "hi", author } });
+items.find(i => i.props.label === "View Raw").props.action();
+for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+const shown = [...slots.values()].join().replaceAll("\\", "");
+check("the author's data is there", ["\"avatar_decoration_data\"", "\"display_name_styles\"", "\"collectibles\"", "\"primary_guild\""].filter(k => !shown.includes(k)), []);
+check("without the fields Cinder adds", ["globalName", "avatarDecorationData", "displayNameStyles", "primaryGuild", "skuId", "identityEnabled", "alice@example.com"].filter(k => shown.includes(k)), []);
+
+done();

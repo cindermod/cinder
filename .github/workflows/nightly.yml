@@ -1,6 +1,7 @@
 # Every night on the default branch: every test that a GitHub runner can run, on Windows x64, Windows on ARM, Linux and a Mac.
 # GitHub starts schedules nowhere else; by hand it runs on any branch. What can't run here (Discord's own files, a signed-in Discord, power
 # cuts) is printed as "not run"; docs/building.md says where those are tested. The same rules as in checks.yml: no secrets.
+# cargo: the tests of cinder-scan (scanner/), which makes the maps for Linux. The computer that makes them may run Windows x64.
 name: nightly
 
 on:
@@ -25,7 +26,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x64, os: ubuntu-24.04, only: "js,py,sh,cargo", within: 85, limit: 120 }
-          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1", within: 85, limit: 120 }
+          - { name: windows-x64, os: windows-2025-vs2026, only: "js,py,native,ps1,cargo", within: 85, limit: 120 }
           - { name: windows-arm64, os: windows-11-vs2026-arm, only: "js,py,native,ps1", within: 110, limit: 150 }
           - { name: mac-arm64, os: macos-15, only: "js,py,sh", within: 85, limit: 120 }
     name: ${{ matrix.name }}
@@ -44,19 +45,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: capstone for Windows on ARM, built with Visual Studio's ARM64 tools
-        # capstone has no ready wheel for Windows ARM64, so pip builds it from its source with CMake and NMake, and they
-        # need the compiler's environment, which only vcvarsarm64.bat sets up. Python, capstone and every test stay
-        # ARM64; the next step finds them installed.
         if: matrix.name == 'windows-arm64'
         shell: cmd
-        run: |
-          set "VS="
-          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath`) do set "VS=%%i"
-          if not defined VS (echo no Visual Studio with the ARM64 C++ tools& exit /b 1)
-          call "%VS%\VC\Auxiliary\Build\vcvarsarm64.bat" >nul || exit /b 1
-          where cl nmake || exit /b 1
-          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt || exit /b 1
-          python -c "import capstone, platform; print('capstone', capstone.__version__, 'on', platform.machine())"
+        run: tools\capstone_arm64.cmd
       - name: Install packages
         shell: bash          # it stops at the first command that fails, on Windows too
         run: |
@@ -151,3 +142,22 @@ jobs:
           sh runtime/build.sh
           ldd runtime/out/libcinder.so | grep -q 'libasan\.so'
           python3 tools/checks.py run --all --only sh --within 40
+
+  linux-release:   # every other Linux job compiles with a newer compiler than the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build Linux's release files as for a release
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          sh runtime/tools/build_linux_release.sh
+          sh scanner/build_release.sh
+          python3 install/make_manifest.py --collect dist

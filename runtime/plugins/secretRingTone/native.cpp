@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include "core/features.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/compared_builds.h"
@@ -162,6 +163,7 @@ void start() {
         g_roll = roll;
         g_is = is;
     }
+    cinder_feature_says(true);   // no hook: the code is changed while the plugin is on
     if (!cinder_plugin_enabled(kPlugin, false)) return;
     nlohmann::json snow = cinder_setting(kPlugin, "onlySnow");
     set_ring(true, snow.is_boolean() && snow.get<bool>());

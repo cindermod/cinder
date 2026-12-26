@@ -16,6 +16,17 @@ using Clock = std::chrono::steady_clock;
 inline void wait(Clock::duration time) { std::this_thread::sleep_for(time); }
 #endif
 
+// Whether BGRA pixels cover a round picture's whole disc, but for its soft edge. Larger ones than an avatar aren't looked at.
+inline bool solid_disc(const uint8_t* px, uint32_t w, uint32_t h) {
+    if (!px || !w || !h || w > 512 || h > 512) return false;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            const float dx = (x + 0.5f) / w * 2 - 1, dy = (y + 0.5f) / h * 2 - 1;
+            if (dx * dx + dy * dy < 0.94f && px[((size_t)y * w + x) * 4 + 3] < 250) return false;
+        }
+    return true;
+}
+
 inline bool allowed(const std::string& url) {
     if (url.size() > 4096 || (url.rfind("https://cdn.discordapp.com/", 0) != 0 &&
                               url.rfind("https://media.discordapp.net/", 0) != 0)) return false;

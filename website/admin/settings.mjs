@@ -2,7 +2,6 @@ export const pages = {
   home: 'Home',
   library: 'Plugins',
   builds: 'Builds',
-  guide: 'Guide',
   developers: 'Developers',
   'dev-first-plugin': 'First plugin',
   'dev-events': 'Events',
@@ -10,8 +9,10 @@ export const pages = {
   'dev-native': 'Native code',
   'dev-platforms': 'Platforms',
   'dev-testing': 'Testing',
+  docs: 'Docs',
   security: 'Security',
   project: 'About',
+  contributing: 'Contribute',
   install: 'Install',
 };
 export const reviews = {
@@ -32,7 +33,7 @@ export const defaults = {
   announcementEnabled: true,
   accent: 'peach',
   homeTitle: 'Plugins for Discord Phoenix',
-  homeButton: 'Preview installation',
+  homeButton: '', // empty: the site's own label, which follows components/release.json
   hiddenMaps: [],
   hiddenDevices: [],
   hiddenChannels: [],
@@ -56,11 +57,11 @@ export const defaults = {
   pinTone: 'accent',
   pinRelease: '', // the release that was out when the owner wrote the text
 };
-// Older published revisions include the original default button label.
+// Older published revisions include the default button labels of their time.
 // Keep custom labels and stored revision history intact.
 export function publishedSettings(saved) {
   const view = { ...defaults, ...saved };
-  if (view.homeButton === 'Install Cinder') view.homeButton = defaults.homeButton;
+  if (['Install Cinder', 'Preview installation'].includes(view.homeButton)) view.homeButton = defaults.homeButton;
   return view;
 }
 // A service from before the pin refuses settings with its fields, so it doesn't get them back.

@@ -33,6 +33,7 @@
 #include "core/http_url.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/thread_name.h"
 #include "core/log.h"
 #include "core/log_clean.h"
 #ifdef __linux__
@@ -311,7 +312,7 @@ bool send(Job& j) {
         WaitForSingleObject(g_wake, (DWORD)(deadline - now));
     }
     int status = 0;
-    std::string body, error;
+    std::string body, error, detail;   // detail: numbers for the log. Never the message, which can be about a person
     if (!ok) {
         g_broken = true;
         error = "request faulted";
@@ -324,8 +325,12 @@ bool send(Job& j) {
             status = e.status;
             body = "{\"code\":" + std::to_string(e.code) + ",\"message\":" + json_str(e.msg) + "}";
             error = "HTTP " + std::to_string(status);
+            detail = ", Discord's code " + std::to_string(e.code);
         } else {
-            error = "request failed";   // network error, rate limit, ...: not decoded
+            // network error, rate limit, ...: not decoded, so the log has which kind of error it was. Only a small number:
+            // what else is in there may be an address, and logs get shared.
+            error = "request failed";
+            detail = (uint64_t)out[1] < 256 ? ", kind " + std::to_string(out[1]) : std::string(", kind unknown");
         }
     } else {
         status = *(uint16_t*)((uint8_t*)out + 0x60);
@@ -334,32 +339,29 @@ bool send(Job& j) {
     }
     if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
-           error.empty() ? "" : ", ", error.c_str());
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
+           error.empty() ? "" : ", ", error.c_str(), detail.c_str());
     return finished(j, status, std::move(body), std::move(error));
 }
 
-[[noreturn]] void serve();
-
 bool run(Job& j) {
 #ifdef __linux__
-    // A Rust panic unwinds into this thread as a foreign exception (Windows: the SEH guards take
-    // it). Rust aborts the process if a caught one is ever released, so the handler is never left:
-    // this thread goes on from inside it, refusing requests (g_broken).
+    // What the guards around Phoenix's functions don't see (core/seh.h stops a panic in those).
     try {
         return send(j);
     } catch (...) {
+        cinder_exception_stopped(__builtin_return_address(0));
         g_broken = true;
-        vp_log("rest: Phoenix panicked in a request, REST off");
-        finish(j, 0, {}, "request failed");
-        serve();
+        vp_log("rest: a request ended with an exception, REST off");
     }
+    finish(j, 0, {}, "request failed");
+    return true;
 #else
     return send(j);
 #endif
 }
 
-void serve() {
+[[noreturn]] void serve() {
     for (;;) {
         Job j;
         {
@@ -378,6 +380,7 @@ void serve() {
 }
 
 DWORD WINAPI worker(LPVOID) {
+    cinder_thread_name("cinder-rest");
     // Wait for the runtime handle (captured on Phoenix's first REST poll), then enter it for good.
     while (!g_client.load()) Sleep(200);
     uint8_t guard[24] = {};

@@ -35,6 +35,18 @@ int main() {
     check("a written backslash is not an escape", json_from_js(R"("\\ud83d")"), R"("\\ud83d")");
     check("other escapes and a short end", json_from_js(R"("\n\"\u00e9\ud8)"), R"("\n\"\u00e9\ud8)");
 
+    check("a NUL is left out of JSON", json_without_nul(R"({"n":"\u0000A\u0000\u0000lice\u0000","m":"\n\u0001\u00000"})"), R"({"n":"Alice","m":"\n\u00010"})");
+    check("a text of nothing else", json_without_nul(R"("\u0000")"), R"("")");
+    check("written backslashes are not an escape", json_without_nul(R"(["\\u0000","\\\u0000","\u0000\\u0000"])"), R"(["\\u0000","\\","\\u0000"])");
+    check("without one it stays", json_without_nul(R"(["a\\","u0000"])"), R"(["a\\","u0000"])");
+    json some = json::array();
+    for (int i = 0; i < 3000; i++) {
+        some.push_back(std::string("\\") + (i % 3 ? std::string(1, '\0') : "\"") + std::to_string(i) + (i % 5 ? "\\u0000" : "\n"));
+    }
+    json clean = some;
+    for (json& t : clean) { std::string v = t.get<std::string>(); std::erase(v, '\0'); t = v; }
+    check("the same as leaving it out of the parsed texts", json_without_nul(some.dump()), clean.dump());
+
     check("log line cut in a character", utf8_repair("x" + fire.substr(0, 2)), "x" + fffd + fffd);
     check("good text", utf8_repair("a" + e + fire + "\xED\x95\x9C"), "a" + e + fire + "\xED\x95\x9C");
     std::string all;

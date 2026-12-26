@@ -41,7 +41,7 @@ def write(path, text, mode=None):
     return path
 
 
-def fake_install(h, checkout):
+def fake_install(h, checkout, desktop_id="none"):
     """linux.install() from a checkout (install-linux.sh next to it) or a release bundle."""
     repo = os.path.join(h.home, "src" if checkout else "bundle")
     write(os.path.join(repo, "VERSION"), "0.9.0+test\n")
@@ -55,5 +55,5 @@ def fake_install(h, checkout):
         os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
     else:          # the bundle's
         write(os.path.join(repo, linux.SCANNER), ELF, 0o755)
-    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id=desktop_id, bindir=None)
     assert linux.install(a, h.root) == 0

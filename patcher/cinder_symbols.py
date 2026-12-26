@@ -85,6 +85,8 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
+        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
         ("settings_page_dispatch_base", "m", ""),      # no runtime lookup
@@ -102,7 +104,7 @@ GROUPS = [
         ("ui_child_any", "wlm", ""),
         ("ui_child_button", "wlm", ""),
         ("ui_child_text_input", "wlm", ""),
-        ("ui_child_switch", "m", ""),                  # no runtime lookup
+        ("ui_child_switch", "wlm", ""),                # Windows, Linux: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
         ("ui_deferred_into_any", "wm", ""),
@@ -130,7 +132,14 @@ GROUPS = [
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
         ("ui_app_notify", "lm", ""),
-        ("scroll_handle_new", "l", ""),
+        ("scroll_handle_new", "wl", ""),
+    ]),
+    ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
+        ("look_avatar_new", "w", ""),
+        ("look_avatar_into_any", "w", ""),
+        ("look_pictures", "w", ""),
+        ("look_name_new", "w", ""),
+        ("look_name_into_any", "w", ""),
     ]),
     ("Modals and redraws: plugin modals, the frame hook (ui/modal.cpp, mac frame_mac.mm)", [
         ("modal_open", "wl", ""),
@@ -166,6 +175,8 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
+        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
+        ("rail_remeasure", "l", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -346,6 +357,9 @@ GROUPS = [
     ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
         ("open_url", "l", ""),
     ]),
+    ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
+        ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
+    ]),
 ]
 
 # Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
@@ -353,6 +367,8 @@ GROUPS = [
 # these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
 # (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
 LINUX_RUST_ONLY = (
+    "settings_page_has_view",
+    "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
     "menu_user_build",
@@ -400,8 +416,12 @@ LINUX_RUST_ONLY = (
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
+    "settings_page_subnav",
     "a11y_node_set",
+    "rail_render",
+    "rail_remeasure",
     "kv_store_set",
+    "rust_panic_cleanup",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -414,6 +434,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
+    "rail_list",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",

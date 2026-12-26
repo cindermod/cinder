@@ -90,19 +90,19 @@ check("failure identifies the start hook", fails.diagnostics.map(d => d.code), [
 check("a start error is isolated to one host", statuses(fails), { ...all, linux: "error" });
 
 const keys = report(fixture("Shortcuts", 'requires: ["keys"], start() {}'));
-check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+check("unsupported hosts stay off", statuses(keys), { ...all, linux: "off", "ios-react-native": "off", "ios-phoenix": "off" });
 
 // Older desktop cores lack the helper. Exercise the public API when it is present.
 if (NATIVE_NAMES.has("serverMenus")) {
     const menus = report(fixture("ServerMenus", `
         requires: ["menu.guild"],
         start() {
-            if (hasServerMenus() !== (hostPlatform() === "windows")) throw new Error("wrong menu fallback");
+            if (hasServerMenus() !== (hostPlatform() !== "macos")) throw new Error("wrong menu fallback");
         }`, `
         import { hasServerMenus } from "@api/ContextMenu";
         import { hostPlatform } from "cinder/host";
     `));
-    check("server menus on Windows, fallback on Linux and macOS", statuses(menus),
+    check("server menus on Windows and Linux, fallback on macOS", statuses(menus),
         { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
 }
 
@@ -164,7 +164,7 @@ const syntax = report(fixture("Truncated", "start("), 1);
 check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);
 const skipped = report(fixture("NeverAvailable", 'requires: ["keys"], start() { throw Error("not supported here"); }'), 1);
 check("off hosts cannot mask a startup failure", skipped.profiles.map(p => p.status),
-    ["error", "error", "error", "off", "off", "skipped"]);
+    ["error", "off", "error", "off", "off", "skipped"]);
 
 const isolated = report(fixture("Isolated", `
     start() {

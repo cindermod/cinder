@@ -29,8 +29,7 @@ PACKAGES = {"brotli": "nothing can be unpacked (1.2 or newer is needed)", "numpy
 if sys.platform == "win32":
     PACKAGES["truststore"] = "downloads can fail on a new PC"
 OLDEST = {"brotli": "1.2", "truststore": "0.10.5"}                # as in patcher/requirements-scan.txt
-NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 2300, ("osx", "arm64"): 2500}    # MB for the Python scans
-NATIVE_NEEDS = 800                       # MB for cinder-scan
+NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 800, ("osx", "arm64"): 2500}     # MB. Linux: cinder-scan, the others: Python
 OTHER = 2500                             # a target nobody has measured
 SPARE = 700                              # MB that stay free for everything else on the machine
 PACKAGE, WINDOWS_COPY = 360, 350         # MB on disk: a package, and what a Windows scan leaves
@@ -81,19 +80,17 @@ def native():
 
 
 def scanner(target):
-    """What scans this target here: "cinder-scan" or "python"."""
-    return "cinder-scan" if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") and native() else "python"
+    """What scans this target: "cinder-scan" or "python"."""
+    return "cinder-scan" if target["platform"] == "linux" else "python"
 
 
 def needs(target, state=None):
     """MB of memory a target's scan takes: measured here before with the same scanner, else known from elsewhere."""
-    with_this = scanner(target)
+    with_this = scanner(target)              # state.json can still have what a Python scan of a Linux build took
     seen = [t.get("peak_mb") or 0 for name, t in ((state or {}).get("targets") or {}).items()
             if f"-{target['platform']}-{target['arch']}-" in name and t.get("scanner") == with_this]
     if any(seen):
         return round(max(seen) * 1.15)
-    if with_this == "cinder-scan":
-        return NATIVE_NEEDS
     return NEEDS.get((target["platform"], target["arch"]), OTHER)
 
 
@@ -171,9 +168,9 @@ def look(root_path, targets=(), state=None, feed=None):
     if helper:
         say(True, "cinder-scan", helper)
     else:
-        say(None, "cinder-scan", (other or "not here") + ": Linux maps take minutes and over 2 GB instead of seconds and 0.7 GB. "
-            + ("It can be built here" if cargo else "Building it needs Rust (https://rustup.rs) and a C compiler"))
-    say(True if cargo else None, "Rust", cargo or "not here: only needed to build cinder-scan and for --ai to change Linux finders")
+        say(False if any(t["platform"] == "linux" for t in targets) else None, "cinder-scan",
+            f"{other or 'not here'}: Linux maps can't be made. {mapplatforms.how_to_build()}")
+    say(True if cargo else None, "Rust", cargo or "not here: only needed to build cinder-scan (for Linux maps) and for --ai to change Linux finders")
     total, free = hostinfo.memory()
     if total is None:
         say(None, "Memory", "this system doesn't say how much there is")
@@ -227,7 +224,7 @@ def install(ask, log=print, run=subprocess.run):
             else:
                 log(f"That didn't work:\n{(r.stderr or r.stdout or '').strip()[-1500:]}")
     if not native() and mapfix.cargo():
-        if ask("Build cinder-scan here? It makes Linux maps fast, and takes from a few minutes to a quarter of an hour."):
+        if ask("Build cinder-scan here? Linux maps can't be made without it. It takes from a few minutes to a quarter of an hour."):
             scanner_folder = os.path.join(REPO, "scanner")                    # and its own target/, where native() looks
             r = run([mapfix.cargo(), "build", "--release", "--locked", "--jobs", str(hostinfo.build_jobs())], cwd=scanner_folder,
                     env=os.environ | {"CARGO_TARGET_DIR": os.path.join(scanner_folder, "target")},

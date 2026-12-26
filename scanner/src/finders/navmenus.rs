@@ -28,6 +28,7 @@
 //!     page's (its caller refers to "guild settings members"), and the server one, which builds
 //!     Some(guild) from its third argument (`mov R, rdx` ... `mov [rsp + X], 1;
 //!     mov [rsp + X + 8], R`).
+//!     2.0.102218 has a fourth loop, (out, user, channel, ...): a menu of its own that no symbol names;
 //!   - menu_profile_actions_build(out Vec<item>, user, Option<GuildId> as (tag, id), ...): the
 //!     profile's "..." menu, the one function of user_menu.rs referring to "full_profile_overflow",
 //!     with one caller, pushing with menu_items_grow (it returns its list; nothing finishes it inside).
@@ -570,6 +571,13 @@ fn reg_slot(ins: &[Ins], k: usize, reg: &str) -> Option<i64> {
     None
 }
 
+/// Which of the functions `to` a function hands a list on its stack to (`lea rsi, [rsp + D]; call C`).
+fn handed_on(ins: &[Ins], to: &BTreeSet<u64>) -> BTreeSet<u64> {
+    ins.iter().enumerate()
+        .filter_map(|(j, x)| call_target(x).filter(|c| to.contains(c) && reg_slot(ins, j, "rsi").is_some()))
+        .collect()
+}
+
 fn user_menu(s: &Scan) -> R<User> {
     let kind = builder(s, "discord-desktop-profile/src\\nav\\user_menu\\builders.rs", "Mark As Read", "menu_user_kind_build")?;
     let kc = callees(s, kind)?;
@@ -594,27 +602,27 @@ fn user_menu(s: &Scan) -> R<User> {
         if Ok(f) != members && some_from_rdx(&body(s, f)?) { guild.insert(f); }
     }
     let guild = one(guild, "menu_user_build_guild (Some(guild) from its third argument)");
+    // The collector: what the user menu builder hands the list to (`lea rsi, [rsp + D]; call C`),
+    // as the two other loops do (2.0.101989's per-kind builder collects its submenus with it too;
+    // 2.0.101686's does not).
+    let (Ok(m), Ok(g)) = (&members, &guild) else { miss!("user menu: the members page's and the server loop are not both known") };
+    let common = &callees(s, *m)? & &callees(s, *g)?;
+    let collectors = |f: u64| -> R<BTreeSet<u64>> { Ok(handed_on(&body(s, f)?, &common)) };
     let build = match items {
+        // 2.0.102218: a page's own menu calls the list builder too, and hands the list back uncollected.
         Some(i) => {
-            if loops.len() != 2 { miss!("user menu: {} callers of the per-kind builder besides the list builder, not 2", loops.len()); }
-            one(callers_of(i).into_iter().filter(|&f| f != kind), "menu_user_build (the item list builder's other caller)")?
+            let mut own = BTreeSet::new();
+            for f in callers_of(i) {
+                if f != kind && !collectors(f)?.is_empty() { own.insert(f); }
+            }
+            one(own, "menu_user_build (the item list builder's caller that collects the list)")?
         }
         None => {
-            let (Ok(m), Ok(g)) = (&members, &guild) else { miss!("menu_user_build: the list builder is inlined and the other two loops are not both known") };
             if loops.len() != 3 { miss!("user menu: {} callers of the per-kind builder, not 3", loops.len()); }
             one(loops.iter().copied().filter(|f| f != m && f != g), "menu_user_build (the third loop over the kinds)")?
         }
     };
-    // The collector: what the user menu builder hands the list to (`lea rsi, [rsp + D]; call C`),
-    // as the two other loops do (2.0.101989's per-kind builder collects its submenus with it too;
-    // 2.0.101686's does not).
-    let (Ok(m), Ok(g)) = (&members, &guild) else { miss!("menu_user_collect: the members page's and the server loop are not both known") };
-    let common = &callees(s, *m)? & &callees(s, *g)?;
-    let ins = body(s, build)?;
-    let collect: BTreeSet<u64> = ins.iter().enumerate()
-        .filter_map(|(j, x)| call_target(x).filter(|c| common.contains(c) && reg_slot(&ins, j, "rsi").is_some()))
-        .collect();
-    let collect = one(collect, "menu_user_collect (the list handed on by the user menu builder, collected as the other loops do)")?;
+    let collect = one(collectors(build)?, "menu_user_collect (the list handed on by the user menu builder, collected as the other loops do)")?;
     let check = |f: R<u64>, what: &str| -> R<u64> {
         let f = f?;
         if !callees(s, f)?.contains(&collect) { miss!("{what} {f:#x} does not collect with menu_user_collect"); }
@@ -648,4 +656,26 @@ fn some_from_rdx(ins: &[Ins]) -> bool {
         if one_tag { return true; }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().enumerate().map(|(k, l)| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
+            Ins { address: k as u64, size: 1, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    #[test]
+    fn the_user_menu_hands_its_list_to_the_collector() {
+        let to = BTreeSet::from([0x900]);
+        let build = "lea rdi, [rsp + 0x20]\ncall 0x800\nlea rdi, [rsp + 0x38]\nlea rsi, [rsp + 0x20]\ncall 0x900\nret";
+        assert_eq!(handed_on(&code(build), &to), to);
+        // 2.0.102218's page with a menu of its own: the list goes back to its caller as it is.
+        assert!(handed_on(&code("lea rdi, [rsp + 0x10]\ncall 0x800\nmovups xmm0, xmmword ptr [rsp + 0x10]\nmovups xmmword ptr [rbx], xmm0\nret"), &to).is_empty());
+        assert!(handed_on(&code(&build.replace("lea rsi, [rsp + 0x20]", "mov rsi, r14")), &to).is_empty());
+    }
 }

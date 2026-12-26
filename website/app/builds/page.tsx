@@ -1,6 +1,8 @@
 import { SiteText } from '../../components/Site';
 import Coverage from '../../components/Coverage';
+import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+
 export const metadata = pageMetadata('/builds');
 
 export default function Builds() {
@@ -11,8 +13,8 @@ export default function Builds() {
           <SiteText field="">Discord builds</SiteText>
         </h1>
         <p className="lead">
-          Match your device and Discord channel to Cinder’s latest checks. Installers are still in
-          testing.
+          Find your device and Discord channel to see Cinder’s latest checks.
+          {!release.released && ' Installers are still in testing.'}
         </p>
         <Coverage />
         <section className="phones">
@@ -20,6 +22,13 @@ export default function Builds() {
           <p>
             <strong>Android and iOS</strong> · Being explored. There’s nothing to install on either
             platform, including Arm64 devices.
+          </p>
+        </section>
+        <section className="phones">
+          <h2>Unsupported computers</h2>
+          <p>
+            Windows on ARM is in development. Intel Macs and Linux on ARM have no Cinder build. Discord in the browser
+            can’t run Cinder.
           </p>
         </section>
         <section id="key">

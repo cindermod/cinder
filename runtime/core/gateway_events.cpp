@@ -50,8 +50,10 @@ std::atomic<int> g_ask{(int)SessionAsk::unknown};
 // (off; not a setting, so that no plugin can switch it on), at most once per run of Discord. Phoenix is handed an Invalid Session (op 9, d false: not resumable)
 // as if Discord had sent it, so it starts a new session with a new IDENTIFY rather than a RESUME
 // (a RESUME gets RESUMED and no new READY), and that IDENTIFY passes Cinder's hooks. Nothing is
-// sent by Cinder itself and the token isn't touched; costs one more IDENTIFY. For a try in the
-// test VM: how Phoenix takes it is not yet seen.
+// sent by Cinder itself and the token isn't touched; costs one more IDENTIFY. It stays off: it
+// ends a working session and signs in once more, which nobody asked for, and only Phoenix against a
+// pretend Discord was seen to take it. The hooks come before the session instead (core/vpcore.cpp
+// session_hooks, early_hooks), so there is nothing to recover from.
 void maybe_recover(const char* what) {
     const char* env = getenv("CINDER_RECOVER_READY");
     if (!env || strcmp(env, "1") != 0) {
@@ -232,7 +234,10 @@ const std::string* on_frame(const uint8_t* ptr, size_t len) {
 std::string cinder_gateway_event_name(const uint8_t* p, size_t len) { return event_name(p, len); }
 const std::string* cinder_gateway_frame(const uint8_t* ptr, size_t len) { return on_frame(ptr, len); }
 void cinder_gateway_set_injecting(bool on) { g_injecting = on; }
-void cinder_gateway_hooks_in(uint64_t now_ms) { g_hooks_in_ms = now_ms; }
+void cinder_gateway_hooks_in(uint64_t now_ms) {
+    uint64_t none = 0;
+    g_hooks_in_ms.compare_exchange_strong(none, now_ms);
+}
 bool cinder_gateway_ready_missed() { return g_ready_missed; }
 bool cinder_gateway_ready_partial() { return g_ready_partial; }
 void cinder_gateway_identify_watched() {
