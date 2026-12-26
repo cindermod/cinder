@@ -127,7 +127,7 @@ export function parseJson(text) {
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
 function readJson(text, names) {
-  const { found, targets, brand, use } = collect(names);
+  const { found, brand, use } = collect(names);
   const file = parseJson(text);
   if (!isObject(file)) return { ...found, notes: ['not valid JSON'] };
   for (const field of ['name', 'author', 'description']) if (typeof file[field] === 'string') found[field] = file[field];
@@ -251,7 +251,7 @@ export function convert(theme, kind, names) {
   // The new names stand for the old ones, so the order of the lines can't change much: [bases, name] -> value
   const parts = new Map();
   for (const [bases, name, rgba] of theme.used)
-    for (const [key, own] of bases.length === 1 ? [[BASES[bases[0]], bases]] : [['dark', DARK], ...(bases.includes(1) ? [['light', [1]]] : [])]) {
+    for (const key of bases.length === 1 ? [BASES[bases[0]]] : bases.includes(1) ? ['dark', 'light'] : ['dark']) {
       const part = parts.get(key) ?? parts.set(key, new Map()).get(key);
       for (const one of isBrand(name) ? ['brand'] : Object.hasOwn(names.tokens, name) ? [name] : names.aliases[name]) {
         part.delete(one);
