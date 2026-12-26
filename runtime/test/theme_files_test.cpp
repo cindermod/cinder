@@ -121,6 +121,24 @@ int main() {
     for (const auto& t : themes_list()) by[t.file] = t;
     CHECK(by.size() == 18 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
 
+    // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
+    for (auto [selector, bases] : std::vector<std::pair<std::string, std::string>>{
+             {":root", "1111"}, {"html", "1111"}, {".visual-refresh", "1111"}, {".theme-light", "0100"}, {".theme-midnight", "0010"},
+             {".theme-darker", "0001"}, {".theme-dark", "1011"}, {".visual-refresh.theme-dark", "1011"}, {":root.theme-light", "0100"},
+             {".theme-dark:not(.theme-midnight)", "1011"}, {".chat", "0000"}, {"body .chat", "0000"},
+             // each selector of a list counts, whatever the others are
+             {".theme-dark, .theme-darker", "1011"}, {".theme-darker,.theme-dark", "1011"}, {".theme-dark, .theme-light", "1111"},
+             {":root, .theme-dark, .theme-midnight, .theme-darker, .theme-light", "1111"}, {":root, .theme-light", "1111"},
+             {"html,\n body", "1111"}, {".theme-light, .theme-darker", "0101"}, {".chat, .theme-light", "0100"}, {".chat, .list", "0000"}}) {
+        ThemeInfo info;
+        Compiled c;
+        load_css(selector + " { --text-default: #102030; }", info, c);
+        std::string got;
+        for (const auto& over : c.over) got += over.empty() ? '0' : '1';
+        if (got != bases) printf("\"%s\" colours %s, not %s\n", selector.c_str(), got.c_str(), bases.c_str());
+        CHECK(got == bases);
+    }
+
     fs::remove_all(root);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
