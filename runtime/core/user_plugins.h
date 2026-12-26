@@ -843,6 +843,19 @@ public:
         if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
         return out;
     }
+    // Where it was downloaded from, or "".
+    std::string link_of(const std::string& name) const {
+        auto it = by_name.find(name);
+        return it == by_name.end() ? "" : text_of(entry_of(record, items[it->second].files.key), "link");
+    }
+    // The file at this place came from there. Whether it runs is asked as ever.
+    void set_link(const std::string& key, const std::string& url) {
+        nlohmann::json& e = record.plugins[key];
+        if (!e.is_object()) e = nlohmann::json::object();
+        e["link"] = url;
+        e.erase("live");
+        save();
+    }
     bool can_live(const std::string& name) const {
         auto it = by_name.find(name);
         return it != by_name.end() && host.dev && host.dev() && items[it->second].broken.empty() && items[it->second].loses.empty() &&

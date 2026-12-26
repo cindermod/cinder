@@ -482,4 +482,47 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.askLive("X", "X"); await s.long(); click(l, "Run every change"); await s.long();
     check("... yes", live, [["X", true]]);
 }
+// A plugin from a link: nothing goes into the folder before everything in it could be seen.
+{
+    const s = await session([]), calls = [];
+    let why = "";
+    Object.assign(globalThis.__native, {
+        userPluginFetch: (url, key) => { calls.push(["fetch", url, key]); return why; },
+        userPluginText: (path, from) => JSON.stringify({ text: `${path} from ${from}`, more: from === 0 }),
+        userPluginTake: () => { calls.push(["take"]); return true; },
+    });
+    const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
+    s.ready();
+    s.C.askLink("", ""); await s.long();
+    ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
+    check("... and nothing is asked for yet", calls, []);
+    click(l, "Download"); await s.long();
+    ok("... nor without an address", text(l.tree()).includes("Type an address first.") && !calls.length);
+    type(" http://example.com/a.zip ");
+    why = "The address has to start with https://.";
+    click(l, "Download"); await s.long();
+    ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
+    why = "";
+    click(l, "Download"); await s.long();
+    ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
+    ok("every file is listed", ["Add a.zip?", "index.tsx (300 lines)", "b.ts (1 line)", "Cinder asks you again"].every(t => text(l.tree()).includes(t)));
+    click(l, "Show"); await s.long();
+    ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    click(l, "More lines"); await s.long();
+    ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("More lines"));
+    check("only now it can go into the folder", calls.some(c => c[0] === "take"), false);
+    click(l, "Put it into my plugins folder", 2); await s.long();
+    check("... once", calls.filter(c => c[0] === "take").length, 1);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "late.js", same: false, files: [] })); await s.long();
+    check("an answer after the window is gone does nothing", l.tree(), null);
+    calls.length = 0;
+    s.C.askLink("My\u202ePlugin", "MyPlugin"); await s.long();
+    check("an update asks the core for its address", calls.slice(0, 1), [["fetch", "", "My\u202ePlugin"]]);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, files: [] })); await s.long();
+    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Put it into"));
+    click(l, "Close"); await s.long();
+    check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
+}
 done();

@@ -122,6 +122,13 @@ int main(int argc, char** argv) {
     CHECK(g_set[WINHTTP_OPTION_REDIRECT_POLICY] == WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP);
     CHECK((g_set[WINHTTP_OPTION_SECURE_PROTOCOLS] & ~tls13) == tls12);
     CHECK(!g_set.count(WINHTTP_OPTION_DISABLE_FEATURE));
+    // A limit of its own: up to it, and no further.
+    for (size_t most : {5, 4}) {
+        std::promise<FetchResult> p;
+        cinder_fetch_limited(base + "/final", most, [&](FetchResult f) { p.set_value(std::move(f)); });
+        const FetchResult f = p.get_future().get();
+        CHECK(most == 5 ? f.status == 200 && f.body == "final" : f.status == 0 && f.error == "response too large");
+    }
     // Asked not to, or not a request that may be sent on: the 302 itself.
     r = get(base + "/redirect", false);
     CHECK(r.status == 302 && g_hits == 1);

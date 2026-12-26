@@ -1045,7 +1045,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         });
         return;
     }
-    if (kind_of(a) == K_ADD) { cinder_add_plugin(); return; }
+    if (kind_of(a) == K_ADD) {   // opt 0: a file, 1: a link, 2: an update of this plugin from its link
+        if (opt_of(a) == 0) cinder_add_plugin();
+        else if (opt_of(a) == 1) cinder_add_plugin_link();
+        else if (p && p->link) cinder_add_plugin_link(p->name);
+        return;
+    }
     if (kind_of(a) == K_REMOVE) {
         if (p && p->file) cinder_user_plugin_remove(p->name);
         return;
@@ -2506,6 +2511,7 @@ void build_cinder(DivBuf& root) {
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
         qa.push_back({"cinder-add-plugin", "Add Plugin", "File", action(K_ADD)});
+        if (modal_ready()) qa.push_back({"cinder-add-link", "Add from a Link", "Link", action(K_ADD, 0, 1)});
         if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
@@ -2670,7 +2676,11 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         stack(box, 8);
         add_label(box, "File", 16, 600, g_look.text);
         add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
-        hrow(row, 0);
+        hrow(row, 8);
+        if (p.link && modal_ready()) {
+            add_label(box, pooled(std::string("From ") + p.link + ". Cinder looks for an update only when you click the button, and that server then sees your IP address."), 14, 0, g_look.muted);
+            add_button(row, pooled(std::string("cinder-update-") + p.name), "Check for an Update", action(K_ADD, i, 2), {BV_SECONDARY, BS_SMALL});
+        }
         add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
         add_div(box, row);
         add_div(c, box);

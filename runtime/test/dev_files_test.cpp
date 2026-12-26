@@ -3,6 +3,7 @@
 #include "core/dev_files.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/user_link.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
@@ -134,6 +135,36 @@ int main() {
         check("a zip that Cinder can't use", !add("bad.zip", "no zip").ok && add("bad.zip", "no zip").text.find("can't use this zip") != std::string::npos && files(in) == 1);
         fs::create_directory(in / "dir.js", ec);
         check("a folder in its place stays", !add("dir.js", "x").ok && fs::is_directory(in / "dir.js"));
+    }
+
+    // "Add from a Link": which addresses, and what comes back.
+    {
+        using namespace user_link;
+        check("an address", bad_address("https://example.com/a.tsx").empty() && bad_address("HTTPS://example.com:8443/x/a%20b.js?raw=1#x").empty());
+        bool refused = true;
+        for (const char* odd : {"", "http://example.com/a.js", "file:///C:/a.js", "example.com/a.js", "https://", "https:///a.js", "https://you:word@example.com/a.js", "https://example.com/a b.js", "https://example.com/a\n.js", "https://example.com\\a.js", "https://ex\xc3\xa4mple.com/a.js", "javascript:alert(1)"})
+            refused = refused && !bad_address(odd).empty();
+        check("... and none that isn't https or is odd", refused && !bad_address("https://example.com/" + std::string(3000, 'a')).empty());
+        check("its server", host_of("https://example.com:8443/x/a.js") == "example.com:8443" && host_of("https://example.com?a/b") == "example.com");
+        check("the file's name", file_name("https://example.com/x/my%20plugin.tsx?x=/b.js#/c.js") == "my plugin.tsx" && file_name("https://example.com/a.ZIP") == "a.ZIP");
+        check("... or none", file_name("https://example.com/").empty() && file_name("https://example.com").empty() && file_name("https://example.com/a.exe").empty() && file_name("https://a.js").empty() && file_name("https://example.com/%zz.js").empty() && file_name("https://example.com/%ff.js").empty());
+        check("... never a path", !user_add::add(dir / "Add", file_name("https://example.com/..%2Fa.js"), "x", write).ok);
+        FetchResult r;
+        r.status = 200;
+        r.body = "export default 1;";
+        const std::string url = "https://example.com/a.ts";
+        const Got ok = take(url, "a.ts", r);
+        check("a file", ok.problem.empty() && ok.bytes == r.body && ok.files.size() == 1 && ok.files.at("a.ts") == r.body && ok.key() == "a.ts");
+        auto why = [&](int status, std::string body, const char* error = "", const char* name = "a.ts") { FetchResult f; f.status = status; f.body = std::move(body); f.error = error; const Got g = take(url, name, f); return g.bytes.empty() && g.files.empty() ? g.problem : "TAKEN"; };
+        check("nothing there", why(404, "no").find("404") != std::string::npos && why(0, "", "request failed (5)").find("didn't work") != std::string::npos && why(200, "").find("empty") != std::string::npos);
+        check("a redirect that wasn't followed", why(302, "").find("https") != std::string::npos);
+        check("more than 5 MB", why(0, "", "response too large").find("5 MB") != std::string::npos && why(200, std::string(kMost + 1, 'a')).find("5 MB") != std::string::npos);
+        check("a web page instead of the file", why(200, "\xef\xbb\xbf\n<!DOCTYPE HTML><html>").find("Raw") != std::string::npos && why(200, "<HTML>").find("web page") != std::string::npos);
+        check("a zip that is none", why(200, "PK", "", "a.zip").find("can't use this zip") != std::string::npos);
+        std::string many;
+        for (int i = 0; i < 450; i++) many += "line " + std::to_string(i) + "\n";
+        check("a long file is shown in parts", part(many, 0).more && part(many, 200).text.compare(0, 9, "line 200\n") == 0 && part(many, 200).more && !part(many, 400).more && part(many, 0).lines == 451);
+        check("nothing hides in it", part("a\xe2\x80\xae" "b\n\tif (x)\r\n" + std::string(3000, 'x'), 0).text == "ab\n    if (x)\n" + std::string(kLineLength, 'x') + "...\n");
     }
 
     fs::remove_all(dir, ec);   // the folder made above
