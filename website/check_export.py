@@ -261,7 +261,7 @@ def check_preview(preview=False):
                 if name == 'privacy.html' and link in PRIVACY_LINKS:
                     continue
                 repo = 'https://github.com/cindermod/cinder/blob/main/'
-                if (name in ('developers.html', 'learn.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
+                if (name in ('developers.html', 'install.html', 'learn.html', 'library.html', 'security.html') or name.startswith('dev-')) and link.startswith(repo):
                     doc = link[len(repo):].split('#')[0]
                     if '..' not in doc and not doc.startswith('/') and (REPO / doc).is_file():
                         continue

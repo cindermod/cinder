@@ -2897,6 +2897,7 @@
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
+                ...(protects(p.name) ? { protected: protects(p.name) } : {}),   // for Cinder's question about a file that replaces it
                 ...(typeof p.version === "string" ? { version: p.version } : {}),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
@@ -2954,8 +2955,6 @@
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
-        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
-        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {

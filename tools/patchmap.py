@@ -169,8 +169,10 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
     for name, s in sorted((vp.get("symbols") or info.get("symbols") or {}).items()):
         symbols[name] = {"rva": hex(_int(s["rva"])), "head": s["head"]}
 
-    missing = sorted(w["patch"].split(":", 1)[1] for w in info.get("warnings", [])
-                     if w.get("patch", "").startswith("symbol:"))
+    # The scan's own list also has the names that another one stands in for (phxpatch.Absent, no warning).
+    # Without them a map looks as if it was made before Cinder looked for them (mapapply.not_looked_for).
+    missing = sorted(({w["patch"].split(":", 1)[1] for w in info.get("warnings", []) if w.get("patch", "").startswith("symbol:")}
+                      | {w["id"] for w in (info.get("scan") or {}).get("missing", [])}) - set(symbols))
     fields = dict(vp.get("fields", {}))
     for name in removed:
         if symbols.pop(name, None):

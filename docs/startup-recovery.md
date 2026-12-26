@@ -3,8 +3,8 @@
 What happens to Discord when something is wrong, what you see, and what helps. For the installed launchers on Windows and
 Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
-**This page describes Cinder with #341 (settings), #342 (log and lock), #345 (second start on Windows) and #346 (second
-start on Linux), and on Linux with plugins off after crashes.** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
+This page describes the newest Cinder. An older one may do less: before 1.0.0 it could stop without a message, or replace
+damaged settings with defaults.
 
 "Opens" means that the launcher starts the program: whether Discord then connects or signs in is another matter.
 "Without Cinder" is your normal Discord, just as it was installed.
