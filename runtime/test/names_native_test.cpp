@@ -302,7 +302,17 @@ int main() {
     CHECK(draw_row(&row_b, "Alice") && g_seen.row == std::string("Alice  ") + kIcon && g_js_calls == 0);
     g_user_gen++;
     CHECK(draw_row(&row_b, "Alice") && g_seen.row == "Alice  new" && g_js_calls == 1);
+    // Somebody on three devices and in a call: every icon arrives, each with the mark of this session in it.
+    std::string icons;
+    for (int i = 0; i < 4; i++) icons += "\xE2\x80\x83\xF3\xA0\x84\x80" + std::string(90, 'm') + "\xE2\x80\x89";
+    g_text = icons;
+    g_gen++;
+    CHECK(draw_row(&row_b, "Alice") && g_seen.row == "Alice  " + icons);
+    g_text.assign(5000000, 'x');
+    g_gen++;
+    CHECK(draw_row(&row_b, "Alice") && g_seen.row.size() == 7 + kNamesTextMax);
     g_text = kIcon;
+    g_gen++;
     CHECK(g_live == 0);
 
     // The crown (ForceOwnerCrown), with no decorator: on and off with the next row that is built.
@@ -316,6 +326,9 @@ int main() {
     g_used = kNamesDm;
     g_text = smile;
     CHECK(draw_dm("Alice") && g_seen.dm == "Alice  " + smile && g_asked == std::to_string(kChannelId) + " 0");
+    g_text = icons;
+    g_gen++;
+    CHECK(draw_dm("Alice") && g_seen.dm == "Alice  " + icons);
     g_text.clear();
     g_gen++;
     CHECK(draw_dm("Alice") && g_seen.dm == "Alice" && g_live == 0);

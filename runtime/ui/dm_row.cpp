@@ -44,6 +44,7 @@
 #include "core/guarded.h"
 #include "core/names_used.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
@@ -200,11 +201,7 @@ std::string decoration_for(u64 channel, u64 user) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) { auto it = g_decos.find(channel); return it != g_decos.end() ? it->second.text : std::string(); }
     if (g_decos.size() > 2000) g_decos.clear();
-    if (text.size() > 200) {   // cut on a UTF-8 character boundary
-        size_t cut = 200;
-        while (cut > 0 && (uint8_t(text[cut]) & 0xc0) == 0x80) cut--;
-        text.resize(cut);
-    }
+    text = utf8_cut(text, kNamesTextMax);
     g_decos[channel] = {text, now, gen};
     return text;
 }
