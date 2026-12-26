@@ -1118,7 +1118,7 @@ def make_draft(plan, args, gh, out=sys.stdout):
     return release, bad
 
 
-WINDOWS_TAG, LINUX_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)"), re.compile(r"v\d+\.\d+\.\d+-linux")
+WINDOWS_TAG, LINUX_TAG = re.compile(r"v\d+\.\d+\.\d+"), re.compile(r"v\d+\.\d+\.\d+-linux")
 LATEST_LOOKS, LATEST_WAIT = 3, 5      # how often, and the seconds in between: GitHub can take a moment to change it
 
 
@@ -1129,9 +1129,10 @@ def not_whole(gh, release):
         return ["SHA256SUMS is not there"]
     try:
         with gh.request("GET", there["SHA256SUMS"]["url"], accept="application/octet-stream", raw=True) as resp:
-            sums = dict(reversed(line.split("  ", 1)) for line in resp.read().decode().splitlines())
+            lines = resp.read().decode().splitlines()
     except NET_ERRORS as e:
         raise gh.error(f"reading the draft's SHA256SUMS: {e.__class__.__name__}: {e}") from None
+    sums = {name: digest for digest, _, name in (line.partition("  ") for line in lines)}
     wrong = [f"{name} is not there" for name in [*sums, *SIGNED_ASSETS] if name not in there]
     if not any(name.startswith("cinder-linux-") for name in sums):
         wrong.append("SHA256SUMS names no file for Linux")
@@ -1154,7 +1155,7 @@ def publish_linux(tag, repo, gh, out=None, sleep=time.sleep):
     if not windows:
         raise GitHubError(f"{repo} has no release for Windows, so this one would become the latest. Nothing was published")
     before = latest()
-    stays = before if before in windows else max(windows, key=lambda t: [int(x) for x in WINDOWS_TAG.fullmatch(t).groups()])
+    stays = before if before in windows else max(windows, key=lambda t: [int(x) for x in t[1:].split(".")])
     if mine[0].get("draft"):
         if wrong := not_whole(gh, mine[0]):
             raise GitHubError(f"the draft for {tag} is not complete: {'; '.join(wrong)}. Nothing was published. Delete the draft and make it again")

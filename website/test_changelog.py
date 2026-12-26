@@ -56,7 +56,7 @@ class ChangelogTests(unittest.TestCase):
         self.assertEqual([(e['version'], e['title'], e['newest']) for e in shown], [
             ('1.1.0-linux', '1.1.0 for Linux', True), ('1.0.1', '1.0.1', True), ('1.0.1-linux', '1.0.1 for Linux', False), ('1.0.0', '1.0.0', False)])
         self.assertIsNotNone(shown[2]['date'])   # the day of its own tag
-        self.assertEqual(changelog.planned(self.repo, both)['version'], '1.0.2')    # a higher number for Linux ends no plans
+        self.assertEqual((changelog.planned(self.repo, both) or {}).get('version'), '1.0.2')    # a higher number for Linux ends no plans
         with self.assertRaisesRegex(ValueError, '1.1.2-linux.txt is missing'):
             self.versions(both | {'linuxVersion': '1.1.2'})
         page = ''.join(f'<section class="version" id="{e["version"]}">' for e in shown)

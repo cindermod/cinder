@@ -889,7 +889,7 @@ def test_a_draft_asks_what_is_online(tmp_path):
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
     """Just enough of the REST API: releases, commits, uploads, asset downloads (redirected to a
     'storage' path the way GitHub does)."""
-    state = None
+    state: dict = {}
 
     def log_message(self, *a):
         pass
@@ -1065,7 +1065,7 @@ def test_a_linux_release_is_never_githubs_latest():
 
     def run(existing=others, draft=True, **state):
         """What was changed on GitHub, what is the latest then, what was said, and why it stopped."""
-        waits, out, why = [], io.StringIO(), None
+        waits, out, why = [], io.StringIO(), ""
         with fake_github(**{"latest": "v1.0.1", "mine": mine, **state}) as (st, api):
             files = {name: name.encode() for name in [LINUX, DEBUG, *release.SIGNED_ASSETS]}
             files["SHA256SUMS"] = "".join(f"{sha(files[n])}  {n}\n" for n in (LINUX, DEBUG)).encode()
@@ -1078,7 +1078,7 @@ def test_a_linux_release_is_never_githubs_latest():
                 release.publish_linux(mine, "o/r", release.GitHub("o/r", TOKEN, api=api), out=out, sleep=waits.append)
             except release.GitHubError as e:
                 why = str(e)
-            assert TOKEN not in out.getvalue() + str(why)
+            assert TOKEN not in out.getvalue() + why
             return st.get("changes", []), st["latest"], out.getvalue(), why
 
     changes, latest, said, why = run()
@@ -1106,9 +1106,10 @@ def test_a_linux_release_is_never_githubs_latest():
     changes, _, _, why = run(no_right=[mine])                           # not published at all
     assert changes == [] and "Contents and Workflows" in why and "is published" not in why, why
     # a draft that lacks a file stays one
-    for state, says in (({"files": {DEBUG: None}}, f"{DEBUG} is not there"), ({"cut": LINUX}, f"{LINUX} is not there"),
+    cases: list[tuple[dict, str]] = [({"files": {DEBUG: None}}, f"{DEBUG} is not there"), ({"cut": LINUX}, f"{LINUX} is not there"),
                         ({"files": {"manifest.txt.sig": None}}, "manifest.txt.sig is not there"), ({"files": {"SHA256SUMS": None}}, "SHA256SUMS is not there"),
-                        ({"files": {LINUX: b"another"}}, f"{LINUX} is not the file"), ({"files": {"SHA256SUMS": b""}}, "names no file for Linux")):
+                        ({"files": {LINUX: b"another"}}, f"{LINUX} is not the file"), ({"files": {"SHA256SUMS": b""}}, "names no file for Linux")]
+    for state, says in cases:
         changes, _, _, why = run(**state)
         assert changes == [] and says in why and "Nothing was published" in why, (state, why)
     # nothing is published when it would be the latest for sure, or when it isn't clear which release is meant
@@ -1131,10 +1132,10 @@ def test_the_signed_folder_is_of_this_kind(tmp_path, monkeypatch):
         args = types.SimpleNamespace(signed=str(tmp_path), tested="x", linux=linux, released=None, min_updater=None)
         try:
             release.use_signed_options(args)
-            why = None
+            why = ""
         except ValueError as e:
             why = str(e)
-        assert (why is None) if says is None else says in why, (os_, linux, why)
+        assert says in why if says else not why, (os_, linux, why)
 
 
 def test_only_a_release_for_linux_is_published_here(tmp_path):
