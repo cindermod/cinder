@@ -782,15 +782,16 @@ def test_only_cinders_own_unfinished_backups_are_deleted():
                 write(os.path.join(h.root, "settings.json"), "{}")
                 backup = os.path.join(h.root, "backup")
                 cinders = [os.path.join(backup, *n.split("/")) for n in
-                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part")]
+                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part",
+                            "bin/cinder.0a1b2c3d.part", "applications/my.id.desktop.0a1b2c3d.part")]
                 theirs = [os.path.join(backup, *n.split("/")) for n in
-                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "applications/notes.part",
+                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "bin/cinder.mine.part", "applications/notes.part",
                            "applications/other.id.desktop.part", "cinder.part")]
                 if linked:   # Cinder's names, but the folder is elsewhere
                     away = [write(os.path.join(h.home, "elsewhere", n), "mine") for n in ("cinder.part", "discord.part")]
                     os.makedirs(backup)
                     os.symlink(os.path.dirname(away[0]), os.path.join(backup, "bin"))
-                    cinders, theirs = cinders[2:], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
+                    cinders, theirs = [p for p in cinders if os.sep + "bin" + os.sep not in p], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
                 for p in cinders + theirs:
                     write(p, "mine")
                 assert quiet_uninstall(h, purge)[0] is None

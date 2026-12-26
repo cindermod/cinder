@@ -66,7 +66,7 @@ import linux_crash  # noqa: E402  (what a crash at start leads to: a small table
 import linux_desktop  # noqa: E402  (Cinder's icon, and who opens discord:// links)
 import linux_official  # noqa: E402  (the Phoenix of Discord's own package)
 import linux_start  # noqa: E402  (what the launcher needs of the system)
-from keep import PART, drop_left  # noqa: E402
+from keep import drop_left  # noqa: E402
 from buildinfo import mounted_in, sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The modules here that only the Windows and macOS scans, or work in the repo, use. They are not part
@@ -3068,8 +3068,8 @@ def remove_parts(root, entries):
     use, for these menu entries and the two commands. Never through a link."""
     for folder, names in ("applications", [n for n in entries if n.endswith(".desktop")]), ("bin", ["cinder", "discord"]):
         for n in names:
-            with contextlib.suppress(OSError):   # (behind a link, a folder, or not there)
-                os.remove(os.path.join(own_backup(root, folder), n + PART))
+            with contextlib.suppress(OSError):   # (behind a link)
+                keep.drop_parts(own_backup(root, folder), n)
 
 
 def uninstall(root, purge, force):
