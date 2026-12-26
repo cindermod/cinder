@@ -8,6 +8,7 @@ const N = globalThis.__native;
 
 const users = new Map();         // id -> User, the one heard of last at the end (forgetPeople)
 const guilds = new Map();        // id -> Guild
+const unavailableGuilds = new Set();   // ids of the servers you are in that Discord can't reach now (an outage)
 const channels = new Map();      // id -> Channel
 // The same channels by server (guildId -> Map(id -> Channel)), and the DMs and group DMs: an account
 // in many servers has tens of thousands of channels, too many to go through for one server's.
@@ -286,6 +287,13 @@ function* putGuildSteps(g) {
         dropVoiceStates(g.id);
         for (const v of g.voice_states) { putVoiceState(v, g.id); if (++k % STEP === 0) yield; }
     }
+}
+
+// In an outage READY has only the server's id and `unavailable`, and a server that was there gets a GUILD_DELETE with
+// `unavailable`. A GUILD_CREATE says that it is back, a GUILD_DELETE without it that you are no longer in it.
+function noteAvailability(g) {
+    if (!g?.id) return;
+    if (g.unavailable) unavailableGuilds.add(g.id); else unavailableGuilds.delete(g.id);
 }
 
 // A server's emoji or stickers in place of the ones it had.
@@ -776,6 +784,8 @@ const handlers = {
         yield* forgetJoinTimes();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
+        unavailableGuilds.clear();
+        for (const g of d.guilds ?? []) noteAvailability(g);
         let k = 0;
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
@@ -807,7 +817,7 @@ const handlers = {
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
+    GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -817,6 +827,7 @@ const handlers = {
         if (g) fileItems(stickers, g, g.stickers, g.stickers = d.stickers ?? []);
     },
     GUILD_DELETE(d) {
+        noteAvailability(d);
         if (d.unavailable) return;
         const g = guilds.get(d.id);
         if (g) {
@@ -1090,6 +1101,15 @@ export const GuildStore = {
     getGuildCount: () => guilds.size,
     getRoles: id => guilds.get(id)?.roles ?? {},
     getRole: (gid, rid) => guilds.get(gid)?.roles?.[rid],
+};
+
+// Servers in an outage. GuildStore has them too: as they were, or only the id of one that was down at the sign-in already.
+export const GuildAvailabilityStore = {
+    ...listeners(),
+    get totalGuilds() { return guilds.size; },
+    get totalUnavailableGuilds() { return unavailableGuilds.size; },
+    get unavailableGuilds() { return [...unavailableGuilds]; },
+    isUnavailable: id => unavailableGuilds.has(id),
 };
 
 export const GuildMemberStore = {
@@ -1665,7 +1685,7 @@ function switchAccount(id) {
     if (accountId === null || accountId === id) { accountId = id; return false; }
     accountId = id;
     accountGen++;
-    for (const m of [guilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+    for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, openedGuilds]) m.clear();
     messageCount = 0;
     readStatesPartial = true;
@@ -1686,7 +1706,7 @@ function switchAccount(id) {
 }
 function accountSwitched() {
     N.log("info", "stores: account switched, per-account stores cleared");
-    for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
+    for (const store of [ChannelStore, GuildStore, GuildAvailabilityStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
