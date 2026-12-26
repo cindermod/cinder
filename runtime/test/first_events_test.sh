@@ -151,6 +151,7 @@ int main(int argc, char** argv) {
         const bool waited = logged(log, "js: INITIAL_GUILD waited ") && !logged(log, " and went on without: ");
         const std::string ready = event("READY", R"({"v":9,"user":{"id":"100000000000000001","username":"alice"},"guilds":[],"session_id":"abc"})");
         printf("INITIAL_GUILD waited for the plugins to start: %d\nREADY as a plugin changed it: %d\n", waited, ready.find("\"changed\":true") != std::string::npos);
+        printf("without its NUL: %d\n", ready.find("\"name\":\"Alice\"") != std::string::npos && ready.find(R"("path":"\\u0000")") != std::string::npos);
         counted(1, 40);
     } else if (!strcmp(argv[1], "flood")) {   // more than Cinder keeps
         const std::string pad = ",\"pad\":\"" + std::string(1 << 20, 'x') + "\"}";
@@ -187,7 +188,7 @@ const got = [];
 export default definePlugin({
     name: "FirstEvents", description: "Notes the first events", authors: [], required: true,
     start() { FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
-    gateway: { READY: d => ({ ...d, changed: true }) },
+    gateway: { READY: d => ({ ...d, changed: true, name: "Al\0ice", path: "\\u0000" }) },
     flux: {
         INITIAL_GUILD() { got.push("INITIAL_GUILD"); },
         READY() { got.push("READY"); },
@@ -223,6 +224,7 @@ says "hooked in: 1 1 1" "what Discord sends and gets is hooked before main()"
 says "asked for everything: 1" "the first sign-in asks for everything"
 says "INITIAL_GUILD waited for the plugins to start: 1" "the first event waits for the plugins"
 says "READY as a plugin changed it: 1" "a plugin can change READY"
+says "without its NUL: 1" "a NUL a plugin put in stays out of it"
 [ "$got" = "INITIAL_GUILD READY $(seq -s ' ' 40) asked-for-at-start" ] && r=0 || r=1
 ok $r "each event once, in order ($got)"
 for hook in "hook gateway_utf8 @ .*MH_OK" "hook ws_buffer_frame_a @ .*MH_OK" "hook ws_buffer_frame_b @ .*MH_OK" "hooks: REST hooks in"; do

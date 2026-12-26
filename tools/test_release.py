@@ -625,6 +625,7 @@ def test_dry_run_and_dl_out(tmp_path):
     r = run_release("--dist", dist, "--compat", compat, "--out", os.path.join(root, "next"), "--older", old,
                     "--version", VERSION, "--build", BUILD, "--released", RELEASED)
     assert r.returncode == 0, r.stdout + r.stderr
+    assert "In the place of the release that is online: nothing stops a draft." in r.stdout
     page = open(os.path.join(root, "next", "dl", "index.html"), encoding="utf-8").read()
     assert "<summary>Cinder 0.0.1" in page and "0.0.1/" in page
 
@@ -787,6 +788,59 @@ def test_draft_needs_token(tmp_path):
     assert TOKEN not in r.stdout + r.stderr
 
 
+def test_a_release_that_would_take_a_system_away(tmp_path):
+    """/dl has one release for all systems. Files for Linux alone would leave Windows with an update that fails."""
+    root = str(tmp_path)
+    dist, compat = fake_dist(root)
+    online = os.path.join(root, "online")
+    make_manifest.make(dist, online, compat, version="0.8.0", build="0.8.0+abc", now=RELEASED)
+    linux, _ = fake_dist(os.path.join(root, "linux"), names=[NAMES[3]])
+
+    def dry(name, *more):
+        r = run_release("--dist", linux, "--compat", compat, "--out", os.path.join(root, name), "--released", RELEASED, *more)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r.stdout[r.stdout.index("In the place of the release that is online:"):]
+
+    this = "--version", VERSION, "--build", BUILD
+    assert "not looked at (--older does, a draft always does)" in dry("a", *this)
+    said = dry("b", *this, "--older", online)
+    assert "STOPS A DRAFT  windows-x86_64: Cinder 0.8.0, which is online, has the files" in said and "STOPS A DRAFT  macos-arm64: " in said
+    drop = "--drop", "windows-x86_64", "--drop", "macos-arm64"
+    assert "nothing stops a draft" in dry("c", *this, "--older", online, *drop)
+    # a number that nobody would get
+    for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False), ("0.8.0", "0.8.0+abcd", False)):
+        said = dry(build + version, "--version", version, "--build", build, "--older", online, *drop)
+        assert (f"STOPS A DRAFT  Cinder 0.8.0 is online: an installed Cinder never takes {version}." in said) == stops, said
+
+
+def test_a_draft_asks_what_is_online(tmp_path):
+    """Always at the address that everybody uses, also with --allow-missing."""
+    from unittest.mock import patch
+    plan, args = _plan(str(tmp_path), names=[NAMES[3]])
+    args.allow_missing = True
+    asked = []
+
+    def online(where):
+        asked.append(where)
+        return {"version": "0.8.0", "build": "0.8.0+abc", "files": [
+            {"os": "windows", "arch": "x86_64", "role": role} for role in ("app", "runtime")]}
+
+    made = lambda *a: (_ for _ in ()).throw(AssertionError("a draft was made"))      # noqa: E731
+    err = io.StringIO()
+    with patch.multiple(release, build=lambda args: plan, use_signed_options=lambda args: None, add_signed=lambda *a: None,
+                        fetch_release_branch=lambda args: "main", local_problems=lambda *a: [], remote_problems=lambda *a: [],
+                        map_report=lambda *a: [], print_plan=lambda *a: None, make_draft=made), \
+            patch.object(release.sign_release, "online_manifest", online), patch.dict(os.environ, GITHUB_TOKEN=TOKEN), \
+            contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        assert release.main(["--draft", "--signed", "x", "--tested", "y", "--older", str(tmp_path), "--allow-missing"]) == 1
+    assert asked == ["https://cinder.inimi.dev/dl"] and "windows-x86_64: Cinder 0.8.0, which is online," in err.getvalue(), err.getvalue()
+    # what can't be read stops it too, a place without a release doesn't
+    with patch.object(release.sign_release, "online_manifest", side_effect=ValueError("could not read it")):
+        assert release.online_problems(plan, args, "x") == ["could not read it"]
+    with patch.object(release.sign_release, "online_manifest", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
+        assert release.online_problems(plan, args, "x") == [] and "There is no release at x yet" in out.getvalue()
+
+
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
     """Just enough of the REST API: releases, commits, uploads, asset downloads (redirected to a
     'storage' path the way GitHub does)."""
@@ -875,7 +929,8 @@ def fake_github(**state):
 def _plan(root, names=NAMES):
     dist, compat = fake_dist(root, names=names)
     args = types.SimpleNamespace(dist=dist, asset=None, out=os.path.join(root, "out"), compat=compat, version=VERSION,
-                                 build=BUILD, released=RELEASED, repo="o/r", allow_missing=False, draft=True, dl_out=None)
+                                 build=BUILD, released=RELEASED, repo="o/r", allow_missing=False, draft=True, dl_out=None,
+                                 older=None, drop=None)
     return release.build(args), args
 
 

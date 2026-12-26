@@ -60,6 +60,25 @@ inline std::string json_from_js(std::string s) {
     return s;
 }
 
+// JSON without the NULs in its texts (\u0000, the only way JSON writes one). For what plugins hand to Phoenix on Linux:
+// it sends names on over D-Bus (notifications, screen readers), which closes the connection at one.
+inline std::string json_without_nul(std::string s) {
+    constexpr const char* kNul = "\\u0000";
+    size_t at = s.find(kNul), to = 0, from = 0;   // [from, at) is kept and goes to `to`
+    if (at == std::string::npos) return s;
+    for (; at != std::string::npos; at = s.find(kNul, at)) {
+        size_t slashes = 0;   // before it: an odd number, and this backslash is the second of a pair
+        while (slashes < at - from && s[at - slashes - 1] == '\\') slashes++;
+        if (slashes % 2) { at++; continue; }
+        memmove(&s[to], &s[from], at - from);
+        to += at - from;
+        from = at += 6;
+    }
+    memmove(&s[to], s.data() + from, s.size() - from);
+    s.resize(to + s.size() - from);
+    return s;
+}
+
 // Any bytes (a line of the log): what is not UTF-8 becomes U+FFFD.
 inline std::string utf8_repair(const std::string& s) {
     std::string out;

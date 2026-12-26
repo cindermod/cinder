@@ -6,7 +6,7 @@ Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_in
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types, unittest
+import contextlib, io, json, os, re, shutil, signal, subprocess, sys, tempfile, types, unittest
 from typing import Any
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1826,6 +1826,23 @@ def installer(h, *args, **env):
            "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
     r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
+
+
+def test_a_script_that_cinder_becomes_can_get_a_sigpipe():
+    """Python ignores that signal. A script it becomes would too, and "tr ... | head" in install.sh said "Broken pipe"."""
+    if not sys.platform.startswith("linux"):
+        return
+    shows = "#!/bin/sh\necho \"$*\"; grep SigIgn /proc/self/status\n"
+    for source, option, given in ((False, "--update", "--update"), (False, "--uninstall", "--uninstall"), (True, "--update", "")):
+        with temp_home() as h:
+            checkout = os.path.join(h.home, "checkout")
+            write(os.path.join(*((checkout, "install-linux.sh") if source else (h.root, "install.sh"))), shows)
+            write(os.path.join(h.home, "bin", "git"), "#!/bin/sh\n", 0o755)
+            linux.save_conf(h.root, json.loads(record(h.root, **({"source": checkout} if source else {}))))
+            r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), option], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                               env={"HOME": h.home, "CINDER_DATA_DIR": h.root, "PATH": os.path.join(h.home, "bin") + ":/usr/bin:/bin"})
+            said = re.fullmatch(r"(.*)\nSigIgn:\s*([0-9a-f]+)\n", r.stdout)
+            assert r.returncode == 0 and said and said[1] == given and not int(said[2], 16) & 1 << signal.SIGPIPE - 1, r
 
 
 def test_the_installer_leaves_a_refused_data_folder_untouched():
