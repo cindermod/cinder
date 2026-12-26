@@ -21,7 +21,8 @@
 // through info.progress, which is what a timeout sends). Listeners of plugins that protect
 // something (definePlugin({ protects })) run first; when one of them fails or runs out of time, the
 // message isn't sent (C.protectFailed: stopped, or refused as above).
-// Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
+// Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too; options.nonce
+// (read only) is the request's own, the same when a message is tried again, and missing at Enter.
 // "@silent " in front of a message: Discord takes it off and sends the silent flag instead. Listeners
 // never see it, at Enter or on the request: the text is without it and options.flags has 1 << 12.
 // One that a listener puts in front goes the same way (unsilence).
@@ -190,6 +191,7 @@ const onSend = (base, key = SEND_KEY) => (body, info) => {
             stickerIds: clone(body.sticker_ids),
             location: "chat_input",
             flags: body.flags ?? 0,
+            nonce: body.nonce,
         },
     };
     const channel = ChannelStore.getChannel(channelId);
@@ -274,7 +276,9 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // Text that starts with "/" may be a command of Discord or a bot, which only Phoenix knows: at Enter
 // only the protecting listeners are asked about it. The ordinary ones run on the message request, if
 // there is one, so a command never uses up what they do (a one-time switch, a translation).
-const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000, CHECKING_MS = 500;
+// A message with files is requested only when they are uploaded, which can take long: what was
+// decided at its Enter waits FILES_MS for it.
+const PREPARED_MS = 15000, FILES_MS = 60 * 60000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000, CHECKING_MS = 500;
 const prepared = [];   // { channelId, typed, plain, silent, state, steps, ran, carry, at }: for enterSend
 const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
@@ -524,7 +528,8 @@ let entering = null;   // the run the current (or last) Enter works on
 
 function preSend(text, channelId) {
     entering = null;
-    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
+    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > FILES_MS) prepared.splice(i, 1);
+    if (prepared.length > 100) prepared.splice(0, prepared.length - 100);
     if (!sendListeners.size || typeof text !== "string") return "";
     const w = waiting.get(channelId);
     let again = false;
@@ -587,7 +592,8 @@ function enterSend(body, info) {
     const channelId = info.path.split("/")[2], t = body.content.trim();
     // The text as the listeners got it ("@silent " off, as Phoenix sends it), or as typed: then
     // Phoenix kept the prefix after all, and it goes back in front, without the flag (raw).
-    const ok = e => e.channelId === channelId && nowMs() - e.at <= PREPARED_MS;
+    const keptFor = body.attachments?.length ? FILES_MS : PREPARED_MS;
+    const ok = e => e.channelId === channelId && nowMs() - e.at <= keptFor;
     let i = prepared.findIndex(e => ok(e) && e.plain.trim() === t), raw = false;
     if (i === -1) { i = prepared.findIndex(e => ok(e) && e.silent && e.typed.trim() === t); raw = i !== -1; }
     if (i === -1) return;

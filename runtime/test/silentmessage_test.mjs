@@ -1,0 +1,132 @@
+// Node test: SilentMessageToggle, NoReplyMention and SilentTyping with files, on the desktop core (its
+// Enter hook asks the pre-send listeners about the text when Enter is pressed; the message's request
+// comes once the files are uploaded).
+// Run: node runtime/test/silentmessage_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const SEND = "req:POST /channels/:id/messages";
+const SILENT = 1 << 12, FILE = { attachments: [{ id: "0", filename: "a.png", uploaded_filename: "x/a.png" }] };
+let now = 1000;
+const stored = new Map(), off = new Set(["AnonymiseFileNames"]);
+const realNow = Date.now;
+Date.now = () => now;   // (the plugin's clock)
+const C = bootCinder({
+    now: () => now,
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
+    composerAtEnter: () => true, pluginEnabled: n => !off.has(n),
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+});
+const [SilentModule] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
+    "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
+const Silent = SilentModule.default;
+C.sync();
+
+const button = ch => Silent.chatBarButton.render({ isMainChat: true, channel: { id: ch } });
+const isOn = ch => (button(ch).props["aria-label"] ?? button(ch).props.tooltip) === "Disable Silent Message";
+const click = ch => button(ch).props.onClick();
+const enter = (text, ch) => C.preSend(text, ch);
+let nonce = 0;
+const body = (content, extra = {}) => ({ content, nonce: String(++nonce), flags: 0, ...extra });
+const post = (b, ch) => { const r = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify(b)); return r ? JSON.parse(r) : b; };
+const silent = b => !!((b.flags ?? 0) & SILENT);
+
+click("1");
+check("on for a message", isOn("1"), true);
+enter("hi", "1");
+check("a text: silent, and off again", [silent(post(body("hi"), "1")), isOn("1")], [true, false]);
+check("... the next one isn't", silent(post(body("hi again"), "1")), false);
+
+for (const [name, ms] of [["a small", 500], ["a big", 60000], ["a very big", 20 * 60000]]) {
+    click("2");
+    enter(`${name} file`, "2");
+    now += ms;
+    check(`${name} file with a text (${ms} ms to upload): silent`, silent(post(body(`${name} file`, FILE), "2")), true);
+    check("... off again", isOn("2"), false);
+}
+
+// Enter with files and no text: the core's hook doesn't ask then. The upload starts at once.
+const slot = (names, ch) => { const b = { files: names.map((filename, i) => ({ id: String(i), filename, file_size: 1 })) }; const r = C.http("req:POST /channels/:id/attachments", `/channels/${ch}/attachments`, 0, JSON.stringify(b)); return (r ? JSON.parse(r) : b).files.map(f => f.filename); };
+const files = names => ({ attachments: names.map((filename, id) => ({ id: String(id), filename })) });
+const text = (t, ch) => { enter(t, ch); return post(body(t), ch); };
+click("3");
+slot(["a.png"], "3"); now += 60000;
+check("a file without a text: silent", silent(post(body("", files(["a.png"])), "3")), true);
+check("... off again", isOn("3"), false);
+check("... the next one isn't", silent(post(body("", files(["a.png"])), "3")), false);
+
+click("3");
+slot(["b.png"], "3");
+check("a text sent while the file uploads is silent, and switches it off", [silent(text("meanwhile", "3")), isOn("3")], [true, false]);
+check("... the file's message is silent all the same", silent(post(body("", files(["b.png"])), "3")), true);
+check("... the text after it isn't", silent(text("after", "3")), false);
+
+click("3");
+slot(["c.png"], "3");
+click("4");   // (without "persistState" this switches it off in channel 3)
+check("switched on in another channel while the file uploads: silent", silent(post(body("", files(["c.png"])), "3")), true);
+check("... still on in the other one", [isOn("4"), silent(text("there", "4"))], [true, true]);
+
+click("3");
+slot(["d.png"], "3");
+click("3");
+check("switched off while the file uploads: silent, as when it was sent", silent(post(body("", files(["d.png"])), "3")), true);
+click("3");
+slot(["e.png"], "3");
+click("3"); click("3");
+check("switched on anew meanwhile: the file's message is silent and leaves it on for the next", [silent(post(body("", files(["e.png"])), "3")), isOn("3")], [true, true]);
+check("... which is silent too", [silent(text("next", "3")), isOn("3")], [true, false]);
+
+slot(["f.png"], "3");
+check("started while it was off: not silent", silent(post(body("", files(["f.png"])), "3")), false);
+click("3");
+slot(["g.png"], "3"); slot(["h.png"], "3");
+check("two files, a request each: silent, and the next isn't", [silent(post(body("", files(["g.png", "SPOILER_h.png"])), "3")), silent(post(body("", files(["h.png"])), "3"))], [true, false]);
+
+const again = body("", files(["i.png"]));
+click("3");
+slot(["i.png"], "3");
+post(again, "3");
+check("a message with a file tried again: silent again", silent(post(again, "3")), true);
+check("another channel can reuse a nonce without inheriting silence", silent(post({ ...again, flags: 0 }, "4")), false);
+const again2 = body("try"), typedFile = body("try file", files(["j.png"]));
+click("3"); enter("try", "3"); post(again2, "3");
+check("... a text too", silent(post(again2, "3")), true);
+click("3"); enter("try file", "3"); post(typedFile, "3");
+check("... and a file with a text", [silent(post(typedFile, "3")), isOn("3")], [true, false]);
+
+click("3");
+slot(["k.png"], "3");
+check("a voice message keeps its own flag", post(body("", { flags: 1 << 13, ...files(["k.png"]) }), "3").flags, 1 << 13 | SILENT);
+
+Silent.settings.store.autoDisable = false;
+click("3");
+slot(["l.png"], "3");
+check("without autoDisable: silent, and it stays on", [silent(post(body("", files(["l.png"])), "3")), isOn("3"), silent(text("more", "3"))], [true, true, true]);
+click("3");
+Silent.settings.store.autoDisable = true;
+
+off.delete("AnonymiseFileNames"); C.syncOne("AnonymiseFileNames");
+click("3");
+const made = slot(["secret-name.png"], "3");
+check("AnonymiseFileNames changed the name", made[0] !== "secret-name.png", true);
+click("3");   // (off again)
+const anon = post(body("", files(["secret-name.png"])), "3");
+check("... silent with it too, under the made-up name", [silent(anon), anon.attachments[0].filename], [true, made[0]]);
+off.add("AnonymiseFileNames"); C.syncOne("AnonymiseFileNames");
+
+click("5");
+enter("same words", "5"); now += 5 * 60000;
+check("a decision at Enter waits longer only for files: the same text later, without one, is asked anew", silent(post(body("same words"), "5")), false);
+
+// NoReplyMention: decided on the request, where the reply is known, with files or not.
+C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "70", channel_id: "6", type: 0, flags: 0, content: "q", author: { id: "880000000000000001", username: "someone" } } }));
+const reply = extra => ({ message_reference: { channel_id: "6", message_id: "70" }, allowed_mentions: { parse: ["users"], replied_user: true }, ...extra });
+const pings = b => b.allowed_mentions.replied_user;
+enter("answer", "6"); now += 60000;
+check("NoReplyMention: a reply with a file and a text doesn't ping", pings(post(body("answer", reply(FILE)), "6")), false);
+check("... a reply with only a file doesn't either", pings(post(body("", reply(FILE)), "6")), false);
+
+// SilentTyping: the typing request itself is blocked, whatever is sent.
+check("SilentTyping: blocked", C.http("block:POST /channels/:id/typing", "/channels/6/typing", 0, ""), "BLOCK");
+Date.now = realNow;
+done();
