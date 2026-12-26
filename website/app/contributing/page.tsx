@@ -80,7 +80,7 @@ export default function Contributing() {
             </p>
             <p className="go">
               <a href={repo + '/discussions/categories/show-and-tell'}>Show your plugin</a>
-              <a href="/developers">Developer guide</a>
+              <a href="/developers">Make a plugin or theme</a>
               <a href="/docs">Plugin reference</a>
             </p>
           </li>

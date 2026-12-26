@@ -31,8 +31,8 @@
     "picture": "og"
   },
   "/developers": {
-    "title": "Make plugins for Discord Phoenix",
-    "description": "Learn to write Cinder plugins for Discord Phoenix in TypeScript, from a first example to native C++ helpers and tests.",
+    "title": "Make plugins and themes for Discord Phoenix",
+    "description": "Make your own Cinder plugins and themes for Discord Phoenix, with a free course, a live theme preview and a plugin reference.",
     "picture": "og-developers"
   },
   "/learn": {

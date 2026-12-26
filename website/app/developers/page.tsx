@@ -1,5 +1,5 @@
 import { SiteText } from '../../components/Site';
-import CourseStart from '../../components/CourseStart';
+import { CourseCard, CourseSteps } from '../../components/CourseStart';
 import AiTools from '../../components/AiTools';
 import { ShownPage } from '../../components/Hidden';
 import content from '../../generated/content.json';
@@ -10,28 +10,30 @@ export default function Developers() {
   return (
     <article className="rail inner story developers">
       <h1>
-        <SiteText field="">Make your own plugin</SiteText>
+        <SiteText field="">Make plugins and themes</SiteText>
       </h1>
       <p className="lead">
-        Learn it step by step in your browser and try everything in a practice Discord. You don’t need to know how to
-        code.
+        What would you like to do?
       </p>
-      <CourseStart />
-      <ShownPage page="docs">
-        <section id="reference">
-          <h2>Plugin reference</h2>
-          <p>Look up every field, event, menu and import that a plugin can use, with examples and a search.</p>
-          <div className="course-start">
-            <a href="/docs">Open the reference</a>
-          </div>
-        </section>
-        <section id="themes">
-          <h2>Make a theme</h2>
-          <p>Give Discord your own colours. Start from an example, try it in the live preview and download your theme.</p>
-          <div className="course-start">
-            <a href="/docs-themes">Open the theme guide</a>
-          </div>
-        </section>
+      <div className="choice">
+        <ShownPage page="learn">
+          <CourseCard />
+        </ShownPage>
+        <ShownPage page="docs">
+          <a id="themes" href="/docs-themes">
+            <h2>Make a theme</h2>
+            <p>Give Discord your own colours. Start from an example and watch it change in a live preview.</p>
+            <strong>Open the theme guide</strong>
+          </a>
+          <a id="reference" href="/docs">
+            <h2>Plugin reference</h2>
+            <p>Search every field, event, menu and import that a plugin can use, with examples.</p>
+            <strong>Open the reference</strong>
+          </a>
+        </ShownPage>
+      </div>
+      <ShownPage page="learn">
+        <CourseSteps />
       </ShownPage>
       <section id="ai">
         <h2>Connect your AI to our docs</h2>
@@ -45,7 +47,7 @@ export default function Developers() {
         </p>
       </section>
       <section id="chapters">
-        <h2>Work with Cinder’s source</h2>
+        <h2>Write plugins in Cinder’s source</h2>
         <p>
           These chapters are for people who know TypeScript and have Cinder’s source on their computer. They take you
           from your first plugin to C++ helpers and a pull request.
