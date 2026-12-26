@@ -132,22 +132,25 @@ const EDITED_MUTED = "var(--icon-muted, #767c83)";   // the "(edited)" label; as
 const CODE_BG = "var(--background-code, #232428)";
 const DANGER = "var(--red-400, #da3e44)";   // --status-danger, render.cpp's red; by its web name, which has no colour of its own without a theme
 
-// The channel's entries, looked at once per drawing pass (MessageAccessories asks for every message, once a second
-// too) and read only when there is something new: in a channel where much is deleted they are long.
-let cache = { channel: "", at: 0, version: "", data: {} as Record<string, Entry> };
+// The entries of the channels on screen (an open one and a thread beside it), looked at once per drawing pass
+// (MessageAccessories asks for every message, once a second too) and read only when there is something new: in a
+// channel where much is deleted they are long.
+const cache = new Map<string, { at: number; version: string; data: Record<string, Entry>; }>();
 function entries(channelId: string) {
-    const now = Date.now(), same = cache.channel === channelId;
-    if (same && now - cache.at <= 100) return cache.data;
+    const now = Date.now(), had = cache.get(channelId);
+    if (had && now - had.at <= 20) return had.data;
     let version: string, data: Record<string, Entry> = {};
     try {
         version = Native.entriesVersion?.() ?? "";   // (before the entries: what changes in between is read the next time)
-        data = same && version && version === cache.version ? cache.data : Native.entries(channelId) ?? {};
+        data = had && version && version === had.version ? had.data : Native.entries(channelId) ?? {};
     } catch { version = ""; }
-    cache = { channel: channelId, at: now, version, data };
+    cache.delete(channelId);
+    if (cache.size > 1) cache.delete(cache.keys().next().value!);   // the one not asked for longest
+    cache.set(channelId, { at: now, version, data });
     return data;
 }
 function redraw() {
-    cache.at = 0;
+    cache.clear();
     (globalThis as any).__cinder?.uiSchedule?.(true);
 }
 

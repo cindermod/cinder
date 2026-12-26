@@ -687,7 +687,8 @@ int main() {
             const std::string id = std::to_string(700000 + rnd(12));
             auto files = [&](const char* t, const char* author) {
                 json at = json::array();
-                for (int k = 0; k < 2; k++) if (rnd(2)) at.push_back({{"id", std::to_string(k)}, {"filename", "a.txt"}, {"url", "https://cdn/a.txt"}, {"size", 1}});
+                if (rnd(2)) at.push_back({{"id", "0"}, {"filename", "a.txt"}, {"url", "https://cdn/a.txt"}, {"size", 1}});
+                if (rnd(2)) at.push_back({{"id", "1"}, {"filename", "a.png"}, {"url", "https://cdn/a.png"}, {"size", 1}, {"width", 10}, {"height", 10}});
                 feed(t, json({{"t", t}, {"op", 0}, {"d", {{"id", id}, {"channel_id", "900"}, {"content", "x"}, {"attachments", at}, {"author", {{"id", author}, {"username", "u"}}}}}}).dump());
             };
             switch (rnd(12)) {
@@ -725,6 +726,11 @@ int main() {
         edit("710000", "45", "newer");
         cinder_defer_drain();
         check(msglog_entries_version() != version, "an edit does");
+        version = msglog_entries_version(), was = msglog_entries_json("900");
+        for (int i = 1; i <= 5000; i++) create(std::to_string(720000 + i).c_str(), "45", "newer");
+        cinder_defer_drain();
+        check(was.find("710000") != std::string::npos && msglog_entries_json("900").find("710000") == std::string::npos && msglog_entries_version() != version,
+              "and so does a message with a history that goes for newer ones");
     }
 
     // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is

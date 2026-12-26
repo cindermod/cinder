@@ -4,11 +4,11 @@
 // Run: node runtime/test/messagelogger_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_HELPERS, ok } from "./harness.mjs";
 
-let clock = Date.now(), version = "1", log = {}, reads = 0;
+let clock = Date.now(), version = "1", log = {}, besideLog = {}, reads = 0;
 const realNow = Date.now;
 Date.now = () => clock;
 const slots = new Map();
-const helpers = { entries: channel => { reads++; return channel === "c1" ? log : {}; }, entriesVersion: () => version, historyIds: () => Object.keys(log) };
+const helpers = { entries: channel => { reads++; return channel === "c1" ? log : channel === "t1" ? besideLog : {}; }, entriesVersion: () => version, historyIds: () => Object.keys(log) };
 let names = Object.keys(helpers);
 const boot = () => bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}", messageTopSlot: () => true,
     settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,
@@ -19,13 +19,13 @@ let C = boot();
 const edited = (...old) => ({ edits: old.map(content => ({ content, timestamp: "2026-12-14T02:00:00Z" })), content: "now", deleted: false, label: false });
 const pass = ms => { for (const end = clock + ms; clock < end;) { clock += 10; C.tick(); } };
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
-const message = id => ({ id, channel_id: "c1", content: "now", author: { id: "2", username: "bob" }, mentions: [] });
+const message = (id, channel_id = "c1") => ({ id, channel_id, content: "now", author: { id: "2", username: "bob" }, mentions: [] });
 const drawn = id => [...(slots.get(`message-top:${id}`) ?? "").matchAll(/"s":"([^"]*)"/g)].map(m => m[1]).filter(s => s !== " (edited)");
 const start = async () => {
     const plugin = (await bundle("plugins/messageLogger/index.tsx", { imports: BOOT_IMPORTS })).default;
     C.sync();
     ok("the plugin is on", plugin.started);
-    flux("READY", { user: { id: "1", username: "alice" }, session_id: "s", guilds: [{ id: "g", name: "g", channels: [{ id: "c1", type: 0 }, { id: "c2", type: 0 }] }] });
+    flux("READY", { user: { id: "1", username: "alice" }, session_id: "s", guilds: [{ id: "g", name: "g", channels: [{ id: "c1", type: 0 }, { id: "c2", type: 0 }], threads: [{ id: "t1", type: 11, parent_id: "c1" }] }] });
     C.paneChannel("c1");
     for (const id of ["11", "12", "13"]) flux("MESSAGE_CREATE", message(id));
     pass(1500);
@@ -52,6 +52,22 @@ check("in another channel nothing of it is there", [drawn("11"), drawn("12")], [
 C.paneChannel("c1");
 pass(1100);
 check("and it is there again when the first one opens", drawn("11"), ["before", "then"]);
+
+// A thread beside the open channel: two logs are on screen.
+flux("MESSAGE_CREATE", message("21", "t1"));
+besideLog = { 21: edited("in the thread") };
+version = "4";
+C.openChannel("c1");
+C.paneChannel("t1");
+pass(1100);
+check("a thread beside it has its own", [drawn("11"), drawn("21")], [["before", "then"], ["in the thread"]]);
+reads = 0;
+pass(10_000);
+check("neither is read again while nothing changes", reads, 0);
+log = { 11: edited("newer") };
+version = "5";
+pass(1100);
+check("and a change is drawn beside the thread too", [drawn("11"), drawn("21")], [["newer"], ["in the thread"]]);
 
 // A host whose native side has no version: read every time, as nobody says when it changed.
 names = names.filter(n => n !== "entriesVersion");
