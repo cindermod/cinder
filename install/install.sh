@@ -7,7 +7,7 @@
 #
 # Options (sh install.sh --help lists them all):
 #   --update            install the newest Cinder release (and the tested Phoenix, if this script
-#                       downloaded Phoenix) without questions
+#                       downloaded Phoenix) without questions, except whether to close an open Discord
 #   --repair            reinstall the current release; with --mode, switch modes
 #   --uninstall         remove Cinder and put back everything it changed (--purge: also settings,
 #                       --keep-phoenix: keep a Phoenix this script downloaded; also when an
@@ -200,6 +200,7 @@ cleanup() {
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
    remove_brotli_venv
+   reopen_discord   # (closed for a run that then stopped)
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -514,6 +515,7 @@ step_line() {
 }
 
 draw_plan() {
+   plan_title=$1
    cols_cache=''
    cols_cache=$(cols)
    section "$1"
@@ -627,6 +629,7 @@ run_step() {
       end_plan
       printf '\n'
       tail -n 15 "$log" | sed 's/^/    /' >&2
+      [ ! -s "$work/step.why" ] || die "$(cat "$work/step.why")"
       die "$(eval "printf %s \"\$st_title_$rs_n\"") failed"
    fi
    return 0
@@ -1281,9 +1284,10 @@ kept_note() {
 }
 
 # clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. What the user put into it is kept in a
-# folder called like the app with .kept at the end. 1: something is still there.
+# folder called like the app with .kept at the end. 1: something is still there, also while a program runs from it.
 clear_old() {
    there "$1" || return 0
+   [ -z "$(programs_in "$1")" ] || return 1
    if cinders_phoenix "$1"; then
       co_rc=0; take_phoenix "$1" || co_rc=$?
       if [ "$co_rc" = 2 ]; then
@@ -2369,6 +2373,7 @@ get_phoenix() {
       mkdir -p "$(dirname "$gp_pkg")" || die "could not create $(dirname "$gp_pkg")"
    fi
    download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha"
+   quit_discord "${s_quit:-}"
    run_step "$2" install_phoenix "$gp_pkg"
    [ "$gp_pkg" = "$work/phoenix.distro" ] || rm -f "$gp_pkg"
 }
@@ -2493,6 +2498,159 @@ untar_files() {
    cat >/dev/null
 }
 
+# ===================================================================== a Discord that is open
+# It loads files from its folder as long as it runs, so that folder is never replaced or deleted then (patcher/linux_discord.py
+# in_use has the same rule for Cinder's own renewal). As on Windows, where somebody can answer: Cinder asks, closes Discord and
+# opens it again at the end. Else it stops before anything is changed.
+
+QUIT_SECS=15   # how long Discord may take to close (it takes about one second)
+quit_first="Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed."
+
+# programs_in DIR...: the ids of this user's programs that run from one of these folders, one on a line. Also those whose
+# file is deleted by now.
+programs_in() {
+   pi_n=$#
+   while [ "$pi_n" -gt 0 ]; do   # (/proc has the real paths)
+      if pi_d=$(cd "$1" 2>/dev/null && pwd -P); then set -- "$@" "$pi_d"; fi
+      shift; pi_n=$((pi_n - 1))
+   done
+   [ $# -gt 0 ] || return 0
+   for pi_p in /proc/[0-9]*; do
+      [ -O "$pi_p" ] && pi_exe=$(readlink "$pi_p/exe" 2>/dev/null) || continue
+      for pi_d in "$@"; do case $pi_exe in "$pi_d"/*) echo "${pi_p#/proc/}"; break ;; esac; done
+   done
+   return 0
+}
+
+# discord_in_way: does a program run from a folder that this run replaces or deletes? $open_pids: which ones. Without the marker
+# neither happens (install_phoenix, remove_owned_phoenix): what runs there is something else, and is left alone.
+discord_in_way() {
+   open_pids=
+   [ "$os" = linux ] || return 1
+   set --
+   for dw in ${want_phoenix:+"$(phoenix_home)"} ${remove_owned:+"$remove_owned"}; do
+      for dw_in in "$dw" "$(phoenix_aside "$dw")"; do [ ! -f "$dw_in/.cinder-phoenix" ] || set -- "$@" "$dw_in"; done
+   done
+   [ $# -gt 0 ] || return 1
+   open_pids=$(programs_in "$@")
+   [ -n "$open_pids" ]
+}
+
+# cinders_discord_open: does the Discord that Cinder starts run now? Only its own program counts: --phoenix can name one that
+# lies among others. In the folder of Discord's own package also another build: after an update the old one runs on (linux.py
+# discord_running). $open_pids as above.
+cinders_discord_open() {
+   open_pids=
+   [ "$os" = linux ] && [ -n "$phx" ] && co_exe=$(readlink -f "$phx") && [ -n "$co_exe" ] || return 1
+   co_dir=$(dirname "$co_exe")
+   ! linux_official "$phx" >/dev/null || co_dir=${co_exe%/phoenix-*}
+   for co_p in $(programs_in "$co_dir"); do
+      co_is=$(readlink "/proc/$co_p/exe" 2>/dev/null)
+      case ${co_is%" (deleted)"} in "$co_exe" | "$co_dir"/phoenix-*/bin/discord-phoenix) open_pids="$open_pids $co_p" ;; esac
+   done
+   [ -n "$open_pids" ]
+}
+
+# discord_open: what this run has to have closed. An uninstall also closes the Discord with Cinder in it when its folder
+# stays: Cinder would go on writing its link handler.
+discord_open() {
+   discord_in_way || { [ "$action" = uninstall ] && [ -n "$tty_in" ] && [ "$phx_how" != search ] && cinders_discord_open; }
+}
+
+# ask_quit: may Discord be closed? Asked before anything is downloaded or changed. $quit_ok: yes.
+ask_quit() {
+   quit_ok=
+   discord_open || return 0
+   if [ -n "$dry_run" ]; then say "  Discord is open. A real run would ask whether to close it."; quit_ok=1; return 0; fi
+   aq_text="Discord is open. Close it, and open it again when this is done?"
+   if ! can_open || { [ "$action" = uninstall ] && [ -n "$remove_owned" ]; }; then aq_text="Discord is open. Close it to go on?"; fi
+   aq_rc=2
+   if [ -n "$tty_in$gui" ]; then quit_question "$aq_text If you are in a call, it ends." "Close Discord"; aq_rc=$?; fi
+   case $aq_rc in
+      0) quit_ok=1 ;;
+      1) die "cancelled" ;;
+      *) [ -z "$gui" ] || gui_note "Discord is open, so it was not updated. Quit Discord completely (also in the tray), then open it again."
+         die "$quit_first" ;;
+   esac
+}
+
+# quit_question TEXT YES: under the step list when that is on the screen, which is drawn again after a yes.
+quit_question() {
+   qq_drawn=${plan_drawn:-}
+   if [ -n "$qq_drawn" ]; then status_line ''; printf '\033[?25h'; plan_drawn=; fi
+   ask_update "$1" "$2" Cancel
+   qq_rc=$?
+   [ -z "$qq_drawn" ] || [ $qq_rc != 0 ] || draw_plan "$plan_title"
+   return $qq_rc
+}
+
+# quit_discord [STEP]: closes Discord, right before its folder is replaced or deleted. Asks when it was opened only now.
+quit_discord() {
+   if ! discord_open; then   # (closed by hand meanwhile)
+      [ -z "${1:-}" ] || skip_step "$1"
+      return 0
+   fi
+   [ -n "$quit_ok" ] || ask_quit
+   discord_closed=1
+   if [ -n "${1:-}" ]; then run_step "$1" close_discord; else close_discord >>"$log" 2>&1; fi
+   [ -z "$dry_run" ] || return 0
+   if discord_open; then
+      if quit_question "Discord is still open. End it by force? Anything it has not saved yet is lost." "End Discord"; then
+         discord_open && for qd_p in $open_pids; do act kill -KILL "$qd_p"; done
+         wait_closed 5
+      fi
+      if discord_open; then discord_closed=; die "$quit_first"; fi
+   fi
+   return 0
+}
+
+# close_discord: SIGTERM to Discord's main program, which it takes like its own Quit: Discord and Cinder save, and its
+# helper programs go with it. Never more than that here.
+close_discord() {
+   discord_open || return 0
+   cd_all=" $(printf '%s' "$open_pids" | tr '\n' ' ') "
+   cd_main=''   # (all found first: a helper program has another parent once the main program is gone)
+   for cd_p in $open_pids; do
+      cd_up=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$cd_p/status" 2>/dev/null)
+      case $cd_all in *" ${cd_up:-none} "*) ;; *) cd_main="$cd_main $cd_p" ;; esac
+   done
+   for cd_p in $cd_main; do act kill -TERM "$cd_p"; done
+   [ -n "$dry_run" ] || wait_closed "$QUIT_SECS"
+   return 0
+}
+
+# wait_closed SECS: until the programs in $open_pids have ended. (One that has ended and only waits for its parent has no exe.)
+wait_closed() {
+   wc_end=$(($(date +%s) + $1))
+   for wc_p in $open_pids; do
+      while [ -e "/proc/$wc_p/exe" ] && [ "$(date +%s)" -lt "$wc_end" ]; do sleep 0.2 2>/dev/null || sleep 1; done
+   done
+}
+
+# reopen_discord: once, the Discord that this run closed. With Cinder when that is installed.
+reopen_discord() {
+   [ -n "${discord_closed:-}" ] || return 0
+   discord_closed=
+   [ -z "${CINDERLAUNCH_CHECKED:-}" ] || return 0   # (the launcher that runs this opens it)
+   ! cinders_discord_open || return 0
+   rd=$bindir/cinder
+   launcher_of "$rd" "$state_dir" || rd=$(linux_phoenix_binary "$phx") || return 0   # (the user can have a `cinder` of their own)
+   open_detached "$rd"
+}
+
+# can_open: is there a desktop to open Discord on?
+can_open() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
+
+# open_detached PROGRAM: on its own, so that it outlives this script and its terminal.
+open_detached() {
+   if [ -n "$dry_run" ]; then vlog "would open $1"; return 0; fi
+   # (fd 9: cinder-setup's lock, which Discord must not keep. The inner sh: when this script is all that a terminal window
+   # runs, the window's end would else also end what isn't in a session of its own yet.)
+   # shellcheck disable=SC2016
+   if can_open; then (cd / && setsid sh -c '"$1" &' sh "$1" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&-) || :; fi
+   return 0
+}
+
 # install_phoenix PACKAGE: unpacked beside its target, then swapped in. Only replaces what this
 # script installed before (the .cinder-phoenix marker); dry run: unpacks into the temp folder only.
 # Linux unpacks into a hidden folder next to the target (phoenix_stage), not the temp folder: that is
@@ -2534,6 +2692,11 @@ install_phoenix() {
          act mv "$un" "$target"
          act rm -rf "$old"
          return 0
+      fi
+      # (quit_discord closed it before this step: opened again since)
+      if [ -n "$(programs_in "$target" "$old")" ]; then
+         echo "$quit_first" | tee "$work/step.why"
+         remove_tree "$un"; fail_step; return 1
       fi
       # (one that could not be deleted would take the folder inside it at the rename below)
       if ! clear_old "$old"; then
@@ -2734,8 +2897,12 @@ do_install() {
    fi
 
    # ---- the plan
-   steps=0
-   [ -n "$want_phoenix" ] && { step "Download Discord's new app from Discord"; s_pdl=$steps; step "Set up Discord's new app"; s_pin=$steps; }
+   steps=0 s_quit=''
+   if [ -n "$want_phoenix" ]; then
+      step "Download Discord's new app from Discord"; s_pdl=$steps
+      if discord_open; then step "Close Discord"; s_quit=$steps; fi
+      step "Set up Discord's new app"; s_pin=$steps
+   elif discord_open; then step "Close Discord"; s_quit=$steps; fi   # (the copy that is no longer used)
    asset "$(main_role)" || die "the manifest lists no $(main_role) for $osarch"
    step "Download Cinder $release"; s_dl=$steps
    step "Download Cinder's updater"; s_self=$steps
@@ -2747,7 +2914,9 @@ do_install() {
       step "Unpack Cinder"; s_unpack=$steps
       step "Install Cinder and get it ready for your Discord"; s_inst=$steps
    fi
-   [ -n "$remove_owned" ] && { step "Remove the copy of Discord's app Cinder no longer uses"; s_px=$steps; }
+   if [ -n "$remove_owned" ]; then
+      step "Remove the copy of Discord's app Cinder no longer uses"; s_px=$steps
+   fi
    step "Finish"; s_rec=$steps
 
    if [ -n "$verbose" ] && [ -z "$yes" ] && [ "$action" = install ]; then
@@ -2780,8 +2949,9 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
 
 If you choose No, they keep opening as they do now." --default-cancel --ok-label=Yes --cancel-label=No; then links=on; else links=off; fi
       fi
-      win_open
    fi
+   ask_quit
+   if [ -n "$win" ] && [ "$action" = install ]; then win_open; fi
    [ -z "$links" ] || vlog "discord:// links open in Discord with Cinder: $links"
 
    draw_plan "Installing"
@@ -2794,7 +2964,7 @@ If you choose No, they keep opening as they do now." --default-cancel --ok-label
          { [ -n "$prev_owned" ] && [ -f "$prev_owned/.cinder-phoenix" ]; } || conf_set phoenix_owned "$phx_owned"
       else phx=$owned_default/Discord.app phx_owned=$phx; fi
       phx_version=$pick_version phx_channel=${pick_channel:-pinned}
-   fi
+   else quit_discord "$s_quit"; fi
    asset "$(main_role)"
    download "$s_dl" "$a_url" "$work/$a_name" "$a_size" "$a_sha"
    main_file=$work/$a_name
@@ -2811,7 +2981,11 @@ If you choose No, they keep opening as they do now." --default-cancel --ok-label
       prog_begin
       run_step "$s_inst" mac_install
    fi
-   [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
+   if [ -n "$remove_owned" ]; then
+      # (opened again since: it stays, and install.conf goes on naming it, as after a "Keep it")
+      if [ -z "$dry_run" ] && discord_in_way; then kept_owned=$remove_owned; skip_step "$s_px" "Discord is open"
+      else run_step "$s_px" remove_owned_phoenix "$remove_owned"; fi
+   fi
    run_step "$s_rec" save_record
    end_plan
    [ "$os" = linux ] && patch_source
@@ -3818,6 +3992,17 @@ summary_install() {
    if [ "$os" = linux ]; then
       if [ "$mode" = replace ]; then open_line="Open Discord from your app menu, as always."
       else open_line="Open Cinder from your app menu."; fi
+      # (without this, Discord would say at its next start that it was open already: linux.py say_without_cinder)
+      su_open=
+      if [ -n "${discord_closed:-}" ]; then
+         if can_open; then open_line="Discord opens again now, with Cinder." su_open=1; fi
+      elif cinders_discord_open; then
+         su_open=1
+         if [ -z "$installed_version" ]; then open_line="Quit Discord first, also in the tray. $open_line"
+         elif [ "$mode" = replace ]; then open_line="Quit Discord and open it again to use the new version."
+         else open_line="Quit Discord and open Cinder again to use the new version."; fi
+      fi
+      reopen_discord
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
    [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
@@ -3836,6 +4021,7 @@ summary_install() {
          "Phoenix:   ${phx_version:-?}${phx_foreign:+ (build id)} at $(tilde "$phx")" \
          "Where:     $where" \
          "Start:     $start" \
+         ${su_open:+"Now:       $open_line"} \
          "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
          "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
       [ -n "$win" ] && win_done
@@ -3858,7 +4044,9 @@ summary_install() {
 # --window: the result, with a button that opens Discord (or Cinder) right away.
 win_done() {
    [ "$mode" = replace ] && wd_open="Open Discord" || wd_open="Open Cinder"
-   win_dialog --question "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}
+   wd_type=--question wd_cancel=Close
+   [ -z "${su_open:-}" ] || wd_type=--info wd_open=Close wd_cancel=''   # (Discord is open, or opens now)
+   win_dialog "$wd_type" "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}
 ${win_result:+
 $win_result
 }
@@ -3866,11 +4054,8 @@ $open_line${login_line:+
 $login_line}
 
 To remove Cinder later, run $(cinder_cmd) --uninstall in a terminal.${CINDER_SETUP_VERSION:+
-(Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" --cancel-label=Close || return 0
-   [ -n "$dry_run" ] && { vlog "would open $bindir/cinder"; return 0; }
-   # (fd 9: cinder-setup's lock, which Discord must not keep)
-   (cd / && setsid "$bindir/cinder" </dev/null >/dev/null 2>&1 9>&- &)
-   return 0
+(Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" ${wd_cancel:+"--cancel-label=$wd_cancel"} || return 0
+   [ -n "${su_open:-}" ] || open_detached "$bindir/cinder"
 }
 
 # The Discord build that is installed now (best effort, for the update check).
@@ -3887,7 +4072,7 @@ discord_build_now() {
 # ===================================================================== uninstall
 
 do_uninstall() {
-   undo_all=1
+   undo_all=1 remove_owned='' want_phoenix='' s_quit=''
    banner "uninstall · $os"
    unproven='' own_cinder=$bindir/cinder
    if [ "$os" = linux ]; then
@@ -3925,12 +4110,21 @@ do_uninstall() {
       [ "$ro" = 1 ] && remove_owned=$prev_owned
    fi
    steps=0
+   ask_quit
+   [ -z "$quit_ok" ] || { step "Close Discord"; s_quit=$steps; }
    step "Remove Cinder${purge:+ and its settings} and give Discord back its entry points"; s_rm=$steps
    [ -n "$remove_owned" ] && { step "Remove Phoenix installed by Cinder"; s_px=$steps; }
    step "Remove the installer's files"; s_files=$steps
    draw_plan "Uninstalling"
+   [ -z "$s_quit" ] || quit_discord "$s_quit"
    if [ "$os" = linux ]; then run_step "$s_rm" linux_uninstall; else run_step "$s_rm" mac_uninstall; fi
-   if [ -n "$remove_owned" ]; then run_step "$s_px" remove_owned_phoenix "$remove_owned"
+   if [ -n "$remove_owned" ]; then
+      if [ -z "$dry_run" ] && discord_in_way; then   # (opened again since)
+         end_plan
+         die "Cinder is removed, but Discord was opened again, so its files are still there. Quit Discord completely (also in the tray), then run this again: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+      fi
+      run_step "$s_px" remove_owned_phoenix "$remove_owned"
+      discord_closed=   # (there is nothing left to open)
    elif [ "$os" = linux ] && [ -n "$prev_owned" ]; then remove_phoenix_spares "$prev_owned" || :; fi
    run_step "$s_files" remove_installer_files
    end_plan
@@ -4280,6 +4474,11 @@ ask_unsupported() {
             else echo "Skip: leave Cinder on (Discord can still update itself)"; fi)" \
          "Update Discord and uninstall Cinder"
    fi
+   s_quit=
+   case $choice in 1 | 3)
+      # (before the pause is written or anything is downloaded)
+      if [ -n "$offered" ] && [ "$offered" != "$current" ]; then want_phoenix=1; ask_quit; fi ;;
+   esac
    case $choice in
       1)
          # Stock Discord runs this build; the launcher keeps its place in Discord's entry points, so
@@ -4315,6 +4514,7 @@ install_offered() {
    pick_channel=$channel
    steps=0
    step "Download Phoenix $pick_version from Discord"
+   [ -z "$quit_ok" ] || { step "Close Discord"; s_quit=$steps; }
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (brotli when nothing here
    # can decode the package), so it stops before downloading, not while unpacking.
@@ -4323,7 +4523,7 @@ install_offered() {
    phoenix_room
    dry_downloads
    draw_plan "Updating Phoenix"
-   get_phoenix 1 2
+   get_phoenix 1 "$steps"
    end_plan
    if [ "$os" = linux ] && [ -f "$state_dir/paused" ] && [ -z "$dry_run" ]; then
       # the pause names the binary; it is a new one now
@@ -4360,9 +4560,9 @@ repatch() {
    else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
 }
 
-# ask_update "question": 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a
+# ask_update "question" [YES NO]: 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a
 # terminal [y/N]; with --yes (no --gui) the user said yes already; from a launcher (--gui) a window
-# with Update / Not now (Not now the default where the tool lets us choose). A dry run says what it would ask and takes yes (it changes nothing). The
+# with Update / Not now, or these two (the second the default where the tool lets us choose). A dry run says what it would ask and takes yes (it changes nothing). The
 # text may hold manifest values: it goes to osascript as an argument, never into the script.
 ask_update() {
    if [ -n "$dry_run" ]; then say "would ask: $1 (dry run: taking yes)"; return 0; fi
@@ -4378,9 +4578,9 @@ ask_update() {
          -e 'end run' "$1" 2>/dev/null) || return 1
       [ "$au_r" = Update ] || return 1
    elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-      win_zenity --question --title=Cinder --width=420 --text="$(printf '%s' "$1" | win_esc)" --ok-label=Update --cancel-label="Not now" --default-cancel </dev/null >/dev/null 2>&1 || return 1
+      win_zenity --question --title=Cinder --width=420 --text="$(printf '%s' "$1" | win_esc)" --ok-label="${2:-Update}" --cancel-label="${3:-Not now}" --default-cancel </dev/null >/dev/null 2>&1 || return 1
    elif need kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-      kdialog --title Cinder --yes-label Update --no-label "Not now" --yesno "$1" </dev/null >/dev/null 2>&1 || return 1
+      kdialog --title Cinder --yes-label "${2:-Update}" --no-label "${3:-Not now}" --yesno "$1" </dev/null >/dev/null 2>&1 || return 1
    else
       return 2
    fi
