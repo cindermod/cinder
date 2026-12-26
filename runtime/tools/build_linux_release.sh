@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the release runtime/out/libcinder.so so that it loads wherever Phoenix runs: JS is
-# bundled here (node), the C/C++ is compiled in Ubuntu 22.04 (glibc 2.35, gcc 12), Phoenix's own
+# bundled here (node), the C/C++ is compiled in Ubuntu 22.04 (glibc 2.35, g++ 11.4), Phoenix's own
 # floor, and the result is checked with check_linux_abi.py. A plain ./build.sh on a newer distro
 # binds symbols to that distro's glibc, and older systems then refuse to load the lib.
 # The debug data, nine tenths of a build, goes into runtime/out/libcinder.so.debug: it is kept with the
