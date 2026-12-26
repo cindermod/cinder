@@ -135,6 +135,11 @@
     "description": "Meet the team behind Cinder, see how Vencord plugins get to Discord Phoenix and find the projects it builds on.",
     "picture": "og"
   },
+  "/changelog": {
+    "title": "Cinder changelog",
+    "description": "What’s new and what’s fixed in each version of Cinder, the mod for Discord Phoenix, and what is planned for the next one.",
+    "picture": "og"
+  },
   "/security": {
     "title": "Is Cinder for Discord safe?",
     "description": "The risks of a Discord client mod, bans included: what Cinder changes on your computer, what plugins can access and how to report problems.",

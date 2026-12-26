@@ -63,7 +63,8 @@ export default function Install() {
         <p className="lead">
           {windows ? (
             <>
-              <strong>Out now</strong> Cinder {release.version} is here for {outFor}. {comesLater}
+              <strong>Out now</strong> Cinder {release.version} is here for {outFor}. {comesLater}{' '}
+              <a href="/changelog">What’s new</a>
             </>
           ) : (
             <>
