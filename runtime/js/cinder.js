@@ -168,7 +168,7 @@
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
-        ["theme", "themeTokens themePluginColors", "Read and change the client’s colours"],
+        ["theme", "themeTokens themePluginColors themeColor", "Read and change the client’s colours"],
         ["assets", "assetOverrides assetOverridesPlatform", "Replace pictures of Discord’s own"],
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
@@ -277,7 +277,7 @@
     // look whether they are there and have their own way without them.
     const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
         themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
-    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad", "themeColor"]);
     const missingTold = new Set();
     function standIn(feature, name) {
         const fn = function () {
@@ -1835,9 +1835,8 @@
         }
         return `<${node.type}${attrs}>${svgMarkup(p.children, false, mask)}</${node.type}>`;
     }
-    // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)" -> 0xRRGGBBAA; anything else (currentColor,
-    // var(--...)) -> 0, the text's own colour.
-    // Discord's CSS colour variables plugins use, as Phoenix's dark theme draws them.
+    // Discord's CSS colour variables plugins use, as a dark theme has them: where the theme on screen can't be
+    // asked (N.themeColor: macOS, a build it isn't found on), and for names it doesn't have.
     const CSS_VARS = {
         "--text-normal": "#dbdee1", "--text-default": "#dbdee1", "--text-muted": "#949ba4", "--text-link": "#00a8fc",
         "--header-primary": "#f2f3f5", "--header-secondary": "#b5bac1", "--interactive-normal": "#b5bac1",
@@ -1847,11 +1846,27 @@
         "--background-primary": "#313338", "--background-secondary": "#2b2d31", "--background-secondary-alt": "#232428",
         "--background-tertiary": "#1e1f22", "--modal-background": "#313338", "--background-modifier-accent": "#3f4147",
     };
-    function parseColor(c) {
+    const themeColors = new Map();   // "--text-muted" -> its colour in the theme on screen, or null; until that changes
+    function themeColor(name) {
+        let c = themeColors.get(name);
+        if (c === undefined) themeColors.set(name, c = N.themeColor?.(name.slice(2)) ?? null);
+        return c;
+    }
+    // From the native side: another theme, or other colours in it. Elements are described again (cinder/ui.js); icons in
+    // texts follow on their own (iconMarker's last argument).
+    function themeChanged() {
+        themeColors.clear();
+        globalThis.__cinder.uiSchedule?.(true);
+    }
+    const CSS_VAR = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/;
+    // "#rgb", "#rrggbb", "#rrggbbaa", "rgb(a)(...)", "var(--text-muted, #949ba4)" -> 0xRRGGBBAA; anything else
+    // (currentColor, a variable nobody knows) -> 0, the text's own colour.
+    // themed false: what a variable is where the theme isn't known.
+    function parseColor(c, themed = true) {
         if (typeof c === "number") return c >>> 0;
         if (typeof c !== "string") return 0;
-        const v = c.trim().match(/^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/);
-        if (v) return CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2]) : 0;
+        const v = c.trim().match(CSS_VAR);
+        if (v) return (themed ? themeColor(v[1]) : null) ?? (CSS_VARS[v[1]] ? parseColor(CSS_VARS[v[1]]) : v[2] ? parseColor(v[2], themed) : 0);
         let m = c.trim().match(/^#([0-9a-f]{3,8})$/i);
         if (m) {
             let h = m[1];
@@ -1866,6 +1881,16 @@
         }
         return 0;
     }
+    // An icon's colour for iconMarker: [the colour where the theme isn't known, the theme's name for it or ""].
+    // In "var(--mine, var(--text-muted))" that is text-muted when the theme has no --mine.
+    function iconColor(c) {
+        let name = "";
+        for (let v, at = c; typeof at === "string" && (v = at.trim().match(CSS_VAR)); at = v[2]) {
+            name ||= v[1];
+            if (themeColor(v[1]) !== null) { name = v[1]; break; }
+        }
+        return [parseColor(c, false), name.slice(2)];
+    }
     // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
     // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
     // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
@@ -1876,13 +1901,14 @@
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
         const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
         let marker = "";
+        const [color, theme] = iconColor(node.type === "phoenix-icon" ? p.color : p.fill ?? p.color);
         if (node.type === "phoenix-icon") {
             const name = String(p.name ?? "");
-            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", parseColor(p.color), +p.size || 0, tip) ?? "";
+            if (/^[A-Za-z0-9]+$/.test(name)) marker = N.iconMarker?.(`icons/${name}.svg`, "", color, +p.size || 0, tip, theme) ?? "";
         } else {
             const scale = parseFloat(p.style?.scale ?? p.style?.transform?.match?.(/scale\(([\d.]+)\)/)?.[1]) || 1;   // CSS scale
             const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
-            marker = N.iconMarker?.("", svgMarkup(node, true), parseColor(p.fill ?? p.color), size, tip) ?? "";
+            marker = N.iconMarker?.("", svgMarkup(node, true), color, size, tip, theme) ?? "";
         }
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
@@ -2802,7 +2828,7 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
-        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
+        plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
@@ -3462,6 +3488,7 @@
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
+        themeChanged,
         accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
 
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
