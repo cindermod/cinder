@@ -104,9 +104,13 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
 lacks linux-uninstall "Remove Phoenix installed by Cinder"
 has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
+has linux-uninstall "Remove Cinder and put back what it changed"
+has macos-uninstall "Remove Cinder and give Discord back its entry points"
 has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
 lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
+lacks linux-no-phoenix " functions)"   # (--verbose has the count)
+has macos-no-phoenix "Cinder works with this version of Discord (found $((total - 2)) of $total functions)"
 lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
@@ -958,7 +962,7 @@ has linux-window "▸ Get Cinder ready for your Discord (a few seconds)\n      L
 has linux-window "\n· Finish"
 has linux-window "PROGRESS 100"
 has linux-window "is ready (dry run: nothing changed)"
-has linux-window "Cinder works with this version of Discord (found"
+has linux-window "Cinder works with this version of Discord"
 has linux-window "--ok-label=Open Discord"
 lacks linux-window "ZENITY --error"
 lacks linux-window "Open discord://"   # (replace: the links open in Discord, which is Cinder's then)
