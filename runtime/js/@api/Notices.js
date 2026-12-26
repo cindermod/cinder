@@ -76,7 +76,8 @@ C.noticeAccount = noticeAccount;
 
 // onShown (Cinder's): the notice reached the front and was handed to Discord. That doesn't say that it was on the screen:
 // what must be remembered as seen goes by onClosed and the button. Nobody can click or close a
-// toast: onToast runs when the notice became one, for a notice that would else come at every start.
+// toast: onToast runs when the notice became one, for a notice that would else come at every start. onNotified: it became a
+// notification, also after it was in the bar for a while.
 function delivered(n) {
     if (n.cinderShown) return;   // (once, also when it moves from the bar to a notification)
     n.cinderShown = true;
@@ -113,7 +114,7 @@ function withoutBar(n) {
     });
     console.info(`[Cinder] notice #${n.cinderId}: there is no notice bar, sent as a ${toast ? "toast" : "notification"}`);
     delivered(n);
-    if (toast) run(n, n.onToast);
+    run(n, toast ? n.onToast : n.onNotified);
 }
 
 C.noticeEvent = (id, what) => {

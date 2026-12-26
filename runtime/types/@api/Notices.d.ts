@@ -40,6 +40,8 @@ export interface NoticeData {
     onShown?(...args: any[]): void;
     /** Only in Cinder. For systems that show a small message instead of the bar. */
     onToast?(...args: any[]): void;
+    /** Only in Cinder. For systems that show a notification instead of the bar. */
+    onNotified?(...args: any[]): void;
     /** Only in Cinder. */
     onNotificationClick?(...args: any[]): void;
     /** Only in Cinder. */

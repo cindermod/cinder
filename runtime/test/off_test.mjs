@@ -140,6 +140,20 @@ check("no bar: a notification, told with it", [s.notifications.length, saved.get
 s = await session(undefined, { bar: false, useNative: "always", states: { ...states, "notice": "no" } });
 s.ready();
 check("... and not again", s.notifications, []);
+// The bar turned out to be one that Cinder can't use, after the notice was in it (core/notice.cpp give_up).
+fresh({ "Unused.enabled": "false" });
+s = await session(undefined, { useNative: "always", states: { ...states, "notice": "yes" } });
+s.ready();
+const inBar = [s.notices.length, s.notifications.length, saved.get("Cinder.absentTold")];
+globalThis.__native.noticeShow = () => false;
+s.C.noticeEvent(s.ids[0], "off");
+check("the bar went off: a notification instead, told with it", [inBar, s.notifications.length, saved.get("Cinder.absentTold")], [[1, 0, undefined], 1, '["Dots"]']);
+fresh();
+s = await session({ plugins: { Pins: "" } }, { useNative: "always" });
+s.ready();
+globalThis.__native.noticeShow = () => false;
+s.C.noticeEvent(s.ids[0], "off");
+check("... but what a new Cinder brings back is said until it is clicked", [s.notifications.length, saved.get("Cinder.offTold")], [1, undefined]);
 {
     const { absentText } = await bundle("cinder/offNotice");
     check("several, one of them protects something", absentText([{ name: "A", protects: "", yet: true }, { name: "B", protects: "file names", yet: true }]),
