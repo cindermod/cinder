@@ -173,6 +173,7 @@ int main() {
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
         std::map<std::string, std::string> own_versions, may;   // Cinder's; what the file that ran last may replace
+        std::vector<std::string> before;             // ... and whose place it takes
         std::string note;                            // user-plugins-running.json
         bool crashed = false;                        // ... which a normal quit takes away
         double clock = 100;
@@ -189,6 +190,7 @@ int main() {
                 log.push_back("run " + p.key);
                 notes_at_run.push_back(note);
                 may = p.replaces;
+                before = p.before;
                 if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
                 about = json::array();
@@ -209,12 +211,23 @@ int main() {
             l.host.changed = [this] { changed++; };
             l.host.write_note = [this](const std::string& s) { note = s; return true; };
             l.host.now = [this] { return clock; };
+            l.host.unload = [this](const std::vector<std::string>& names) { for (const std::string& n : names) log.push_back("unload " + n); };
+            l.host.clock = [this] { return 1.8e9 + clock; };
+            l.host.dev = [this] { return dev; };
+            const Disk d = look();
+            l.load(d, loaded, failed);
+        }
+        bool dev = false;
+        Disk look() {
             Disk d;
             d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.ask = ask;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
-            l.load(d, loaded, failed);
+            return d;
         }
+        // The files are other ones, while Discord runs.
+        bool change(std::map<std::string, std::string> to) { files = std::move(to); log.clear(); const Disk d = look(); return l.refresh(begin(d, l.host.on), d); }
+        std::string logged() const { std::string s; for (const std::string& x : log) if (x != "record" && x != "settings") s += (s.empty() ? "" : ", ") + x; return s; }
         void crash() { end(); crashed = true; }
         void left(const char* text) { end(); note = text; crashed = true; }
         void end() { if (!settings_full && !settings_linked) disk = now; }   // Discord is closed
@@ -390,6 +403,103 @@ int main() {
         check("an odd list of replacements: a damaged entry", parse(bent.dump()).plugins.empty());
         n.end(); n.files["/u/x.js"] = "const n = 'Ours'; definePlugin({ name: n })"; n.start(); n.say("x.js", true); n.end(); n.start();
         check("a name that isn't written there: it may replace nothing", n.ran("x.js") && n.may.empty() && n.l.is_own("Ours"));
+    }
+
+    {
+        // The folder changes while Discord runs.
+        using Files = std::map<std::string, std::string>;
+        Machine t;
+        t.files = {{"/u/a.js", "1"}};
+        t.start(); t.say("a.js", true);
+        check("a yes: it waits for its turn", t.l.waits() && !t.ran("a.js"));
+        auto s = t.l.step();
+        check("... and runs without a restart, on, with its own name on the page", s.any && s.ok && !s.live && s.names == std::vector<std::string>{"A"} && t.ran("a.js") && t.now["A"] && t.l.stubs.empty() && !t.l.waits());
+        check("... once", !t.l.step().any && t.l.questions().empty());
+        check("nothing has changed: nothing happens", !t.change({{"/u/a.js", "1"}}) && t.logged().empty());
+
+        check("changed: asked, and the old one keeps running", t.change({{"/u/a.js", "2"}}) && t.asks("a.js") && t.logged().empty() && !t.l.waits() && t.l.page_note("A").find("keep running") != std::string::npos);
+        const std::string second = t.l.questions()[0]["sha256"];
+        t.change({{"/u/a.js", "3"}});
+        check("changed again: one question, for the newest files", t.l.questions().size() == 1 && t.asks("a.js"));
+        check("... an answer for the ones before counts for nothing", !t.l.answer("a.js", second, true));
+        t.say("a.js", true); s = t.l.step();
+        check("allowed: the new one takes over", s.ok && t.logged() == "run a.js" && t.before == std::vector<std::string>{"A"} && t.now["A"] && t.l.page_note("A").empty() && t.l.page(json::array(), json::array({{{"name", "A"}}})).size() == 1);
+        t.change({{"/u/a.js", "4"}}); t.change({{"/u/a.js", "3"}});
+        check("changed and back: no question", t.l.questions().empty() && t.l.page_note("A").empty());
+        t.change({{"/u/a.js", "4"}}); t.say("a.js", false);
+        check("refused: the old one stops too, and the file has a card", t.logged() == "unload A" && !t.now["A"] && !t.stub("A").is_null() && !t.l.waits() && t.l.refreshed);
+        t.flip("A", true);
+        check("... switched on: asked", t.asks("a.js"));
+        t.say("a.js", true); s = t.l.step();
+        check("... allowed: runs", s.ok && t.ran("a.js") && t.now["A"] && t.l.stubs.empty());
+
+        t.change({{"/u/a.js", "5"}}); t.cut = {"a.js"}; t.say("a.js", true); s = t.l.step();
+        check("the new files have an error: the old ones keep running, and the page says it", s.any && !s.ok && s.kept && s.name == "A" && t.logged() == "run a.js" && t.l.page_note("A").find("have an error. The ones from before keep running. index.tsx, line 12") != std::string::npos);
+        t.cut.clear(); t.change({{"/u/a.js", "6"}}); t.say("a.js", true); s = t.l.step();
+        check("... repaired", s.ok && t.l.page_note("A").empty());
+
+        check("a new file: asked", t.change({{"/u/a.js", "6"}, {"/u/b.js", "b"}}) && t.asks("b.js") && !t.stub("b.js").is_null() && t.logged().empty());
+        t.say("b.js", true); t.l.step();
+        check("... allowed: runs beside the other", t.logged() == "run b.js" && t.now["B"]);
+        check("files are gone: the plugin is", t.change({{"/u/b.js", "b"}}) && t.logged() == "unload A" && t.now["A"] && !parse(t.record).plugins.contains("a.js"));
+        t.l.sync("A");
+        check("... back again: a new one, asked", t.change({{"/u/a.js", "6"}, {"/u/b.js", "b"}}) && t.asks("a.js"));
+        t.listed = false;
+        check("the folder can't be read: nothing goes", !t.change({}) && t.logged().empty());
+        t.listed = true;
+        t.flip("B", false);
+        t.change({{"/u/b.js", "b2"}});
+        check("changed while it is off: no question, and the old code is gone", t.l.questions().empty() && t.logged() == "unload B" && !t.stub("B").is_null());
+        t.flip("B", true);
+        check("... switched on: asked", t.asks("b.js"));
+        t.end(); t.start();
+        check("the next start agrees", !t.ran("b.js") && t.asks("b.js"));
+
+        // In place of one of Cinder's.
+        Machine o; o.own = {"Ours"}; o.defines = {{"x.js", {"Ours"}}}; o.files = {};
+        o.start();
+        o.change({{"/u/x.js", "definePlugin({ name: \"Ours\", version: \"1.1.0\" })"}});
+        check("a file for one of Cinder's: asked", o.asks("x.js") && o.l.is_own("Ours"));
+        o.say("x.js", true); o.l.step();
+        check("... allowed: in its place at once", o.may.count("Ours") && !o.l.is_own("Ours"));
+        o.l.cut("Ours", "x");
+        check("... switched off after errors: the page says how Cinder's own comes back", o.l.page_note("Ours").find("Yours is 1.1.0") != std::string::npos && o.l.page_note("Ours").find("take the file out of the plugins folder") != std::string::npos);
+        check("... gone: Cinder's is back", o.change({}) && o.logged() == "unload Ours" && o.l.is_own("Ours"));
+
+        // Live reload.
+        Machine v; v.dev = true;
+        const char* key = "my/index.js";
+        v.defines = {{key, {"My"}}, {"a.js", {"A"}}};
+        auto now = [](const char* src) { return Files{{"/u/my/index.js", src}, {"/u/a.js", "1"}}; };
+        v.files = now("1"); v.start(); v.say(key, true); v.l.step(); v.say("a.js", true); v.l.step();
+        check("live reload: for a folder, not for a single file", v.l.can_live("My") && !v.l.can_live("A") && !v.l.set_live("A", true) && !v.l.live("My") && !v.l.can_live("Other"));
+        check("... switched on", v.l.set_live("My", true) && v.l.live("My"));
+        v.change(now("2"));
+        check("a change runs without a question", v.l.questions().empty() && v.l.waits() && (s = v.l.step()).ok && s.live && s.name == "My" && v.logged() == "run my/index.js" && v.now["My"]);
+        v.cut = {key}; v.change(now("3")); s = v.l.step();
+        check("... with an error: the one before keeps running", !s.ok && s.live && s.kept && !s.problem.empty() && v.l.live("My"));
+        v.cut.clear(); v.change(now("4")); v.l.step();
+        v.clock += 13 * 86400; check("13 days later it is still on", v.l.live("My"));
+        v.change(now("5")); v.l.step(); v.clock += 13 * 86400;
+        check("... and a change counts anew", v.l.live("My"));
+        v.end(); v.files = now("6"); v.start();
+        check("changed while Discord was closed: runs", v.ran(key) && v.l.questions().empty());
+        v.dev = false; v.change(now("7"));
+        check("development mode off: asked", !v.l.live("My") && !v.l.can_live("My") && v.asks(key) && !v.l.waits());
+        v.dev = true; v.clock += 15 * 86400;
+        check("two weeks without a change: off", !v.l.live("My"));
+        v.l.set_live("My", true);
+        check("switched on while a change waits for its answer: that is the answer", v.l.questions().empty() && v.l.waits());
+        v.l.step(); v.l.set_live("My", false); v.change(now("8"));
+        check("switched off: asked", v.asks(key));
+        v.say(key, true); v.l.step(); v.l.set_live("My", true); v.own = {"Ours"}; v.l.own = v.own;
+        v.change(now("definePlugin({ name: \"Ours\", version: \"2.0.0\" })"));
+        check("a change that would replace one of Cinder's: asked all the same", v.asks(key) && !v.l.waits());
+        json r = json::parse(v.record); r["plugins"][key]["link"] = "https://example.com/my.zip"; v.record = r.dump(); v.end(); v.start();
+        check("one from a link: never", !v.l.can_live("My"));
+
+        const Plugin m = moved({"my/index.js", "/u/my/index.js", {{"/u/my/index.js", "1"}, {"/u/lib.js", "2"}}, "h", 1}, "/u", 3);
+        check("newer files have paths of their own", m.entry == "/u\x01" "3/my/index.js" && m.files.count("/u\x01" "3/lib.js") && m.files.size() == 2 && m.key == "my/index.js");
     }
 
     Machine m;
