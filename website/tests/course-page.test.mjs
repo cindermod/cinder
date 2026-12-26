@@ -122,6 +122,7 @@ const VIEW = `((element) => {
 })`;
 const view = (id) => `${VIEW}(document.getElementById('${id}').querySelector('.bench-live'))`;
 const EDITOR = "document.activeElement.matches('.cm-content, .code-box textarea')";
+const LOADED = "document.activeElement.matches('.cm-content')"; // not the text field that is there until the editor is
 
 async function pressOn(what, touch) {
   await browser.until(`!!${what} && !${what}.disabled`, 45000);
@@ -918,13 +919,36 @@ test('a known name is explained, a mistake is underlined, and undo stays in its 
   assert.equal(await browser.run(`${view(id)}.text`), ours, 'undo goes on where it was');
 });
 
+// The letter comes after the page has noted where the cursor is, and before React would draw the editor by itself.
+test('a letter typed while the editor takes the place of the text field stays in order', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  const id = 'some-send';
+  await open(id);
+  await browser.run(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionEnd');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'selectionEnd', { configurable: true, get() {
+      const at = get.call(this);
+      if (!window.swapped && document.activeElement === this) {
+        window.swapped = { text: this.value, at };
+        queueMicrotask(() => document.execCommand('insertText', false, 'm'));
+      }
+      return at;
+    } });
+  })()`);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(LOADED);
+  await letters('essage.');
+  const { text, at } = await browser.run('window.swapped');
+  assert.equal(await browser.run(`${view(id)}.text`), `${text.slice(0, at)}message.${text.slice(at)}`);
+});
+
 test('the list on a phone', { skip, timeout: 60000 }, async () => {
   await use(390);
   await browser.run('localStorage.clear()');
   const id = 'some-send';
   await open(id);
   await pressOn(button(id, 'Change this line'), true);
-  await browser.until(EDITOR, 4000);
+  await browser.until(LOADED);
   await writeOwn(id);
   await letters('message.');
   await browser.until(`${inStep(id, LIST)}.length === 4`, 4000);

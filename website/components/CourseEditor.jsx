@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { newLines } from '../course/course.mjs';
 import { about, walkOf } from '../course/explain.mjs';
 import { close, enter, indent } from '../course/typing.mjs';
@@ -125,7 +126,8 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
             const target = field.current;
             if (composing.current) return void target.addEventListener('compositionend', () => setTimeout(swap), { once: true });
             if (target && document.activeElement === target) plain.current = [target.selectionStart, target.selectionEnd];
-            setEditor(made);
+            // At once: a letter typed before the next drawing would be in the text, but behind the cursor.
+            flushSync(() => setEditor(made));
           };
           swap();
         },
