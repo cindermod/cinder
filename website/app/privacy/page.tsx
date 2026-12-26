@@ -150,6 +150,11 @@ export default function Privacy() {
                   use. <a href="https://discord.com/privacy">Discord’s privacy policy</a> covers what Discord
                   does.
                 </li>
+                <li>
+                  <strong>PyPI</strong>, on Linux, only when nothing on your computer can unpack the Discord that
+                  Cinder downloads. PyPI is where Python’s add-ons come from. It sees your IP address, your Python
+                  version, your system and your processor type.
+                </li>
               </ul>
               <p>
                 The <a href="https://github.com/cindermod/cinder#privacy">README</a> lists when that happens
