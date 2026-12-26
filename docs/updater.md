@@ -537,6 +537,7 @@ There is no question
 as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
+It stops when Cinder is uninstalled, and waits while an uninstall runs (a lock on the data folder).
 
 Cinder's own updates (`patcher/linux_update.py`, for a release install only: the one-line
 installer's, `install.sh` saved in the data folder, no checkout in `linux.json`). The same

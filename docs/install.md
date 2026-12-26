@@ -165,7 +165,7 @@ The installer with `--yes` stops there and shows the command to run.
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
 - If you used the package, also remove `cinder-setup` in your software app or with `sudo apt remove cinder-setup`.
 
-If something doesn't work, run `cinder --status` and `cinder --doctor`. The installer's log is
+If something doesn't work, run `cinder --status` and `cinder --doctor`. `cinder --version` prints which Cinder you have. The installer's log is
 `~/.local/share/cinder/install.log`.
 
 ### Plugins that don't work yet
