@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -446,14 +447,21 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         size_t close = s.find('}', open);
         if (close == std::string::npos) break;
         std::string body = s.substr(open + 1, close - open - 1);
-        std::vector<int> bases;
-        if (sel.find(".theme-light") != std::string::npos) bases.push_back(1);
-        if (sel.find(".theme-darker") != std::string::npos) bases.push_back(3);
-        if (sel.find(".theme-midnight") != std::string::npos) bases.push_back(2);
-        if (sel.find(".theme-dark") != std::string::npos && sel.find(".theme-darker") == std::string::npos) bases.insert(bases.end(), {0, 2, 3});
-        if (bases.empty() && (sel.find(":root") != std::string::npos || sel == "html" || sel == "body" ||
-                              sel.find(".visual-refresh") != std::string::npos))
-            bases = {0, 1, 2, 3};
+        std::set<int> covered;
+        std::stringstream list(sel);   // each selector of a list for itself: ":root, .theme-light" is every base
+        for (std::string one; std::getline(list, one, ',');) {
+            one = trim(one);
+            std::set<int> of;
+            if (one.find(".theme-light") != std::string::npos) of.insert(1);
+            if (one.find(".theme-darker") != std::string::npos) of.insert(3);
+            if (one.find(".theme-midnight") != std::string::npos) of.insert(2);
+            if (one.find(".theme-dark") != std::string::npos && one.find(".theme-darker") == std::string::npos) of.insert({0, 2, 3});
+            if (of.empty() && (one.find(":root") != std::string::npos || one == "html" || one == "body" ||
+                               one.find(".visual-refresh") != std::string::npos))
+                of = {0, 1, 2, 3};
+            covered.merge(of);
+        }
+        const std::vector<int> bases(covered.begin(), covered.end());
         bool any = false, other = false;
         std::stringstream ds(body);
         std::string d;
