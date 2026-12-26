@@ -972,6 +972,7 @@
             entry.proxy = savingProxy(obj, () => {
                 N.settingSet(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                namesSaved(s.pluginName);
             });
             cache.set(key, entry);
             return entry.proxy;
@@ -996,6 +997,7 @@
                     N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
+                    namesSaved(s.pluginName);
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -1775,6 +1777,8 @@
             tellNames(!all);   // a presence: with Discord's next frame, it isn't woken for each
         }, Math.max(0, rowsAt + 1000 - globalThis.__native.now()));
     }
+    // A plugin saved something itself, in a window of its own (EditUsers): it may show other names now.
+    function namesSaved(plugin) { if (nameUses.has(plugin)) rowsChanged(); }
     function tellNames(canWait = false) {
         let used = decorationsFactories.size ? 1 : 0;
         for (const bits of nameUses.values()) used |= bits;
