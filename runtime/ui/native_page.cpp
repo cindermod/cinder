@@ -83,6 +83,7 @@ extern char** environ;
 #include "core/platform.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
+#include "core/smolstr.h"
 #include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
@@ -208,7 +209,8 @@ static_assert(!text_input_size_ok(0x320) && !text_input_size_ok(0x340) && !text_
               !text_input_size_ok(-1) && !text_input_size_ok(INT64_MIN), "anything else: no text fields");
 static_assert(sizeof(InputBuf) >= 0x328, "InputBuf holds every TextInput the runtime builds");
 
-// SharedString with tag 0x18: a &'static str, never freed by Phoenix.
+// SharedString. Tag 0x18: a &'static str, never freed by Phoenix; below: a text of that many bytes, inside
+// it from +1; 0x19: an Arc<str>. What Phoenix's functions take one for (a child, a label, a placeholder) is theirs then.
 struct SStr { uint8_t tag; uint8_t pad[7]; const char* ptr; size_t len; };
 static_assert(sizeof(SStr) == 24);
 SStr sstr(const char* s, size_t n) { SStr r{}; r.tag = 0x18; r.ptr = s; r.len = n; return r; }
@@ -245,7 +247,8 @@ using UpdateEntity = void (*)(void* app, const void* entity, const char* type_na
 
 template <class T> T fn(Fn f) { return (T)g_fn[f]; }
 
-// Strings handed to Phoenix as &'static str must outlive every frame: interned, never freed.
+// Strings handed to Phoenix as &'static str must outlive every frame: interned, never freed. For what
+// Cinder's own pages show; plugins' texts are tree_text's.
 std::mutex g_pool_mu;
 std::unordered_set<std::string> g_pool_keys;
 const std::string& intern(const std::string& s) {
@@ -1198,12 +1201,12 @@ void column(DivBuf& out, float gap_token) {
     }
 }
 
-void add_text(DivBuf& parent, const char* s) {
+void add_text(DivBuf& parent, SStr str) {
     DivBuf t;
-    SStr str = sstr(s);
     fn<DivChild>(F_CHILD_STR)(t.b, parent.b, &str);
     memcpy(parent.b, t.b, kDiv);
 }
+void add_text(DivBuf& parent, const char* s) { add_text(parent, sstr(s)); }
 
 void add_div(DivBuf& parent, DivBuf& child) {
     DivBuf t;
@@ -1828,26 +1831,6 @@ std::string sstr_text(const SStr& s) {
     return std::string();
 }
 
-// Drops our reference to an Arc-backed SharedString (tag 0x19). Phoenix's own drop is a tiny
-// leaf function with many identical copies, so it cannot be found by pattern; instead the strong
-// count is decremented here. The field keeps its own reference, so the count never reaches zero
-// through us; if it would, the string is leaked rather than freed with Phoenix's allocator.
-void sstr_release(SStr& s) {
-    if (s.tag != 0x19 || !s.ptr) return;
-#ifndef __APPLE__
-    volatile LONG64* strong = (volatile LONG64*)s.ptr;
-    for (LONG64 c = *strong; c > 1;) {
-        LONG64 seen = InterlockedCompareExchange64(strong, c - 1, c);
-        if (seen == c) return;
-        c = seen;
-    }
-#else
-    int64_t* strong = (int64_t*)s.ptr;
-    for (int64_t c = __atomic_load_n(strong, __ATOMIC_RELAXED); c > 1;)
-        if (__atomic_compare_exchange_n(strong, &c, c - 1, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
-#endif
-}
-
 std::string search_text() {
     if (!g_text_fields || !g_search_made || !g_app) return std::string();
     uint32_t id_lo, id_hi;
@@ -1858,7 +1841,7 @@ std::string search_text() {
     SStr t{};
     fn<FieldText>(F_FIELD_TEXT)(&t, field, g_app);
     std::string r = sstr_text(t);
-    sstr_release(t);
+    cinder_smolstr_drop(&t);   // the field makes a new one for every caller
     return r;
 }
 
@@ -1898,7 +1881,7 @@ bool entity_field_text(void* app, const uint8_t* entity, std::string& out) {
     SStr t{};
     fn<FieldText>(F_FIELD_TEXT)(&t, field, app);
     out = sstr_text(t);
-    sstr_release(t);
+    cinder_smolstr_drop(&t);   // the field makes a new one for every caller
     return true;
 }
 std::string field_text(const StringField& f) {
@@ -3756,13 +3739,33 @@ void native_page_request_page_redraw() {
 // built from the same Div functions as the pages.
 namespace {
 
+// Texts that are never freed: what Discord's own avatars and styled names in an element tree show (ui/user_look.h), and long
+// texts on a build where SmolStr::new wasn't found. "" for a new one that there is no room for.
 TextPool g_tree_texts{16 << 20};
-const char* tree_text(const std::string& s) {
+const char* tree_kept(const std::string& s) {
     if (const char* p = g_tree_texts.get(s)) return p;
     static bool said = false;
     if (!said) vp_log("native page: plugins have shown so many different texts that new ones stay empty until Discord is restarted");
     said = true;
     return "";
+}
+
+// A plugin's text, for one element: made by Phoenix's own SmolStr::new and Phoenix's from then on. Up to 23
+// bytes are inside it, a longer one is counted memory that goes with the last element or line layout that shows
+// it, so a plugin can show another text every second for days. Call it only where the text is handed over at
+// once: one that isn't is never freed.
+SStr tree_text(const std::string& s) {
+    const char* p = s.c_str();
+    const size_t n = strlen(p);
+    SStr t{};
+    if (cinder_smolstr_make(&t, p, n)) return t;
+    if (n < 0x18) {   // inside, as in the element ids below
+        t.tag = (uint8_t)n;
+        memcpy((char*)&t + 1, p, n);
+        return t;
+    }
+    const char* kept = tree_kept(s);
+    return *kept ? sstr(kept) : t;   // no room for it: none at all, which spoken_as tells from a text
 }
 
 // What a screen reader is told about an element that is clicked: its role (above) and its name; without a name the text in
@@ -3778,9 +3781,8 @@ void spoken_as(DivBuf& d, uint8_t role, const std::string& eid, const std::strin
         memcpy(inter + kElementId + 9, eid.data(), eid.size());
     }
     inter[kA11yRole] = role;
-    const char* text = tree_text(label);
-    if (!*text) return;   // none, or too many texts already: the text in it counts
-    const SStr l = sstr(text);
+    const SStr l = tree_text(label);
+    if (!l.tag) return;   // none, or no room for it: the text in it counts
     memcpy(inter + kA11yLabel, &l, sizeof l);
 }
 
@@ -3852,7 +3854,7 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     }
     InputBuf a, b;
     fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr phs = sstr(tree_text(ph));
+    SStr phs = tree_text(ph);
     fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
     DivBuf box, t;
     column(box, 0);
@@ -3886,7 +3888,7 @@ void tree_look(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(ui
         const uint8_t* inter = *(uint8_t**)(d.b + 8);
         return kElementId && inter && inter[kElementId] == 0xff;
     }();
-    if (!named || id.empty() || !user_look_element(n, moves, tree_text, any.b, &early)) { build_tree(out, n, depth, click); return; }
+    if (!named || id.empty() || !user_look_element(n, moves, tree_kept, any.b, &early)) { build_tree(out, n, depth, click); return; }
     g_tree_moving++;
     const float size = n.value("size", 0.0f);
     const bool face = !early && n.value("k", std::string()) == "avatar" && n.contains("c") && n["c"].is_array() && !n["c"].empty() &&
@@ -3959,9 +3961,10 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
-            if (scroll) { outer["bg"] = *h; outer.erase("themeBg"); }
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+            if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
+        }
 #endif
     }
     if (!scroll) return;
@@ -4010,9 +4013,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
-        uint32_t bg = st["bg"].get<uint32_t>();
-        if (st.value("themeBg", 0)) bg = window_background(themes_token(g_tree_app, "background-surface-high", bg), bg);
-        put_hsla(S + kBackground + 8, bg);
+        put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
     if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
     if (st.value("center", 0)) {

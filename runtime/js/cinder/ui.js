@@ -37,9 +37,6 @@ function box(v) {
     return [t, r, b, l];
 }
 
-// The background of a plugin's window (@utils/modal).
-const MODAL_BG = "var(--modal-background)";
-
 function styleOf(type, p) {
     const s = p.style ?? {};
     const st = {};
@@ -47,7 +44,6 @@ function styleOf(type, p) {
     if (color) st.color = color;
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
     if (bg) st.bg = bg;
-    if (s.background === MODAL_BG) st.themeBg = 1;   // the current theme's instead, where the native side knows it
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
@@ -436,6 +432,8 @@ export function removeSlotRenderer(slot, fn) {
     schedule();
 }
 
+// A plugin's window, and its components among its settings (Cinder shows those in a window).
+const IN_A_WINDOW = /^(modal|setting):/;
 const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 
 function renderSlot(name, s) {
@@ -448,6 +446,9 @@ function renderSlot(name, s) {
         }
         return describe(trees, clicks, prefix);
     });
+    // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
+    const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
+    if (text) d.st.color ??= text;
     const json = d ? JSON.stringify(d) : "";
     const now = new Set(clicks);
     for (const id of s.clicks) if (!now.has(id)) forgetClick(id);

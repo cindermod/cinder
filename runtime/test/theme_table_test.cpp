@@ -52,6 +52,15 @@ int main() {
     check("read-only memory is refused, not written", !pin(2, text, off, 8));
     check("memory nobody owns is refused", !pin(1, (uint8_t*)0x1000, off, bytes));
     check("an address no program has is refused", !pin(1, (uint8_t*)0xfffffffffffff000ull, off, bytes));
+
+    // Pages that differ are separate regions, though all of them can be written.
+    DWORD old = 0;
+    check("a table over two writable regions is pinned", VirtualProtect(g_mem + 4096, 4096, PAGE_EXECUTE_READWRITE, &old) &&
+          writable(g_mem + 4000, 200) && pin(1, p, 4096, bytes) && now() == 8);
+    check("not when one of them can only be read", VirtualProtect(g_mem + 4096, 4096, PAGE_READONLY, &old) &&
+          !writable(g_mem + 4000, 200) && writable(g_mem + 3000, 1096) && !pin(1, p, 4096, bytes) && now() == 8);
+    VirtualProtect(g_mem + 4096, 4096, PAGE_READWRITE, &old);
+    check("or at the end of all memory", !writable((void*)~(uintptr_t)100, 200));
     printf("\n%d/%d passed\n", n - bad, n);
     return bad ? 1 : 0;
 }

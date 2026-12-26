@@ -24,6 +24,8 @@ int32_t role_colors_name(const char*, const char*, size_t) { return -1; }
 bool shiki_active() { return false; }
 bool shiki_code_color(const float*, float*) { return false; }
 std::string themes_header_color(uint32_t) { return {}; }
+bool themes_colour(const std::string&, uint32_t*) { return false; }
+void themes_on_colours(void (*)()) {}
 void native_page_request_redraw() {}
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
