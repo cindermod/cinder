@@ -185,6 +185,17 @@ export function dataFrom(file, say = () => {}) {
   return { look, data: () => current };
 }
 
+// The owner's plans for the next version: { version, items }, null for none, or undefined for the list that was built.
+function plansFrom(planned) {
+  if (!isObject(planned) || !['own', 'none'].includes(planned.show)) return undefined;
+  if (planned.show === 'none') return null;
+  const { version, points } = planned;
+  const good = ({ start, text }) => typeof start === 'string' && typeof text === 'string' && start.length + text.length <= 200;
+  if (!/^\d{1,4}(\.\d{1,4}){2}$/.test(version) || !Array.isArray(points) || !points.length || points.length > 12) return undefined;
+  if (!points.every((point) => isObject(point) && good(point))) return undefined;
+  return { version, items: points.map(({ start, text }) => `**${start}**${text && !/^[,.:;!?]/.test(text) ? ' ' : ''}${text}`) };
+}
+
 // What the owner hides or describes in their own words on the admin page. The site gets it from the same address, for everybody.
 export function siteFrom(port, say = () => {}) {
   let current;
@@ -209,7 +220,7 @@ export function siteFrom(port, say = () => {}) {
             const { settings } = JSON.parse(Buffer.concat(parts).toString('utf8'));
             if (res.statusCode !== 200 || !isObject(settings) || !Array.isArray(settings.hiddenPages)) throw Error();
             const notes = Object.entries(isObject(settings.pluginNotes) ? settings.pluginNotes : {}).filter(([, text]) => typeof text === 'string');
-            current = { pages: strings(settings.hiddenPages), plugins: strings(settings.hiddenPlugins), notes: Object.fromEntries(notes) };
+            current = { pages: strings(settings.hiddenPages), plugins: strings(settings.hiddenPlugins), notes: Object.fromEntries(notes), planned: plansFrom(settings.planned) };
             resolve();
           } catch {
             failed();

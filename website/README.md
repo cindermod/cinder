@@ -108,7 +108,7 @@ site. `llms-full.txt` comes from the same data. `docs/plugin-status.md` stays ou
 - `mcp/clients.mjs` has the steps for each AI tool on /developers, each with the official page that they come from.
 - `mcp/start.md` is the text of `start_here`. Its example is Wave from the developer guide.
 - `mcp/text.mjs` turns the pages into Markdown. The build fails at a tag that it doesn't know.
-- What the owner hides or describes at /admin applies here too: the server asks /api/site once a minute. The guides from
+- What the owner hides, describes or plans at /admin applies here too: the server asks /api/site once a minute. The guides from
   the repository, static/mcp.txt and llms-full.txt can still name a hidden plugin.
 - It logs when it starts and when it loads new data, but never what somebody asks.
 
@@ -159,7 +159,12 @@ until you press Back to automatic. If a release came out after you wrote the tex
 the editor asks whether it is still true, and the home page shows the automatic
 text until you press Keep it. An empty text means no pin.
 
-Publish changes together or restore a revision in History. An owner review
+**Planned** is the box on top of /changelog. At first it shows the list from `docs/releases/next.txt`. You can write
+your own list instead, or show no plans. Your own starts with the words of that file. It has a version and up to 12
+points, each with a bold start and at most 200 characters. `**bold**`, `` `code` `` and `[text](https://...)` work in
+the text, and everything else is plain text. The box goes away by itself once its version is out.
+
+Publish changes together or restore one of the last 50 revisions in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
 Display settings cannot change map files, signing or executable releases.
 Only the single Discord ID configured on the origin can open the editor.
@@ -169,7 +174,7 @@ Deploy the admin service before publishing an export that uses new settings.
 
 The pages are built with the default settings. nginx puts the current ones in while it sends a page, with its
 `ssi` module. `admin/parts.mjs` makes the places in the page and also what the service puts there: the settings as
-data and the announcement on every page, and the pin on the home page. So they are right in the first picture. The
+data and the announcement on every page, the pin on the home page and the plans on /changelog. So they are right in the first picture. The
 menu, the hidden plugins, the colour and the scenery follow from the data before anything is visible
 (`components/paint.mjs`). Names, notes and texts of your own change as soon as the page's scripts run.
 
@@ -179,14 +184,15 @@ happens without nginx, for example in `npm run dev`. A changed setting reaches o
 nginx needs `ssi on` for the pages and a location `/page/` that only it can use, with short time limits. It must
 not pass on anything from the visitor. check_export.py makes sure that the pages have exactly these places.
 
-The service needs four files on the origin: `server.mjs`, `settings.mjs`, `pin.mjs` and `parts.mjs` from `admin/`.
-They belong together.
+The service needs five files on the origin: `server.mjs`, `settings.mjs`, `pin.mjs`, `planned.mjs` and `parts.mjs` from
+`admin/`. They belong together. The check of a new site on the origin has a list of the places that nginx fills in. A new
+place has to be on it before the export.
 
 1. Copy `history.json` and the present files to a backup.
 2. Replace all of them and restart the service. Saved revisions keep working, and
    so does an editor from before the change.
-3. Publish the export. If it is published first, the pin stays automatic and the
-   editor says that the service needs the update. Everything else can be saved.
+3. Publish the export. If it is published first, the pin stays automatic, /changelog
+   shows the list from the file, and the editor says that the service needs the update. Everything else can be saved.
 
 To go back, stop the service, restore the files and start it again. If something
 was published in the meantime, restore the copied `history.json` too: the older
@@ -226,7 +232,7 @@ release and an old "in testing" sentence after it.
 `tools/release.py --notes`. `<version>.md` has the same words with marks for the page: `**bold**`, `` `code` `` and
 `[text](/page)`, nothing else. The build stops when the words differ. Start every point with its key words in bold.
 Without the .md the page shows the plain text. Both can be there before the release: `release.json` decides, and the
-date is the one of the tag. The box on top is `docs/releases/next.txt`: a heading with the version and a short list,
+date is the one of the tag. The box on top is `docs/releases/next.txt`, unless the owner chose something else at /admin: a heading with the version and a short list,
 without dates. Once that version is out, the box is gone until the file has new plans.
 
 ## Version history and announcements

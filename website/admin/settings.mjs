@@ -1,3 +1,5 @@
+import { marked } from './planned.mjs';
+
 export const pages = {
   home: 'Home',
   library: 'Plugins',
@@ -26,6 +28,9 @@ export const notices = { info: 'Info', success: 'Success', warning: 'Warning', c
 // Colours of the pin on the home page: the accent, or the one of an announcement.
 export const pinTones = { accent: 'Accent colour', info: 'Blue', success: 'Green', warning: 'Yellow', critical: 'Red' };
 export const pinLimits = { pinWord: 30, pinText: 80 };
+// The plans on /changelog. A point has at most `text` characters, the bold start and the rest together.
+export const plannedChoices = { built: 'The list that comes with the site', own: 'My own list', none: 'Show no plans' };
+export const plannedLimits = { points: 12, text: 200 };
 export const defaults = {
   announcement: '',
   announcementType: 'info',
@@ -56,6 +61,7 @@ export const defaults = {
   pinText: '',
   pinTone: 'accent',
   pinRelease: '', // the release that was out when the owner wrote the text
+  planned: { show: 'built', version: '', points: [] }, // each point is {start, text}
 };
 // Older published revisions include the default button labels of their time.
 // Keep custom labels and stored revision history intact.
@@ -64,11 +70,12 @@ export function publishedSettings(saved) {
   if (['Install Cinder', 'Preview installation'].includes(view.homeButton)) view.homeButton = defaults.homeButton;
   return view;
 }
-// A service from before the pin refuses settings with its fields, so it doesn't get them back.
+// A service from before the pin or the plans refuses settings with their fields, so it doesn't get them back.
 export const knowsPin = (saved) => Object.hasOwn(saved, 'pinEnabled');
+export const knowsPlanned = (saved) => Object.hasOwn(saved, 'planned');
 export function settingsFor(saved, draft) {
-  if (knowsPin(saved)) return draft;
-  return Object.fromEntries(Object.entries(draft).filter(([key]) => !key.startsWith('pin')));
+  const known = (key) => (key === 'planned' ? knowsPlanned(saved) : knowsPin(saved) || !key.startsWith('pin'));
+  return Object.fromEntries(Object.entries(draft).filter(([key]) => known(key)));
 }
 
 // Each returns what is wrong, or nothing. The editor shows it, the server refuses the settings.
@@ -100,6 +107,24 @@ export function linkProblem(link) {
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 300) return wrong;
 }
+export function pointProblem({ start, text }) {
+  const { text: limit } = plannedLimits;
+  const problem = pinProblem(start, limit) || pinProblem(text, limit);
+  if (problem) return problem;
+  if (!start.trim()) return 'Write the bold start.';
+  if (start.length + text.length > limit) return `Use at most ${limit} characters for both together.`;
+  for (const { kind, text: words, to } of marked(text))
+    if (kind === 'link' ? linkProblem(to) : kind === 'text' && /\[[^\][]+\]\(/.test(words))
+      return 'A link needs a full address: [text](https://example.org)';
+}
+export const plannedVersionProblem = (version) =>
+  /^\d{1,4}(\.\d{1,4}){2}$/.test(version) ? undefined : 'Use a version like 1.0.2.';
+/** Whether the plans can't be saved. A list that isn't shown may still be empty. */
+export const plannedIsWrong = ({ show, version, points }) =>
+  points.length > plannedLimits.points ||
+  points.some((point) => !!pointProblem(point)) ||
+  ((show === 'own' || version !== '') && !!plannedVersionProblem(version)) ||
+  (show === 'own' && !points.length);
 const cleanLink = (link) => link.trim() && new URL(link.trim()).href;
 
 export function settings(input) {
@@ -153,6 +178,15 @@ export function settings(input) {
           return { name: credit.name.trim(), link: cleanLink(credit.link) };
         });
       }
+      continue;
+    }
+    if (key === 'planned') {
+      const fields = ['show', 'version', 'points'];
+      ensure(isMap(value, fields.length) && fields.every((field) => Object.hasOwn(value, field)));
+      const { show, version, points } = value;
+      ensure(typeof show === 'string' && Object.hasOwn(plannedChoices, show) && typeof version === 'string');
+      ensure(Array.isArray(points) && points.every((point) => only(point, ['start', 'text'])) && !plannedIsWrong(value));
+      result[key] = { show, version, points: points.map(({ start, text }) => ({ start: start.trim(), text: text.trim() })) };
       continue;
     }
     if (Object.hasOwn(pinLimits, key)) {

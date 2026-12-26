@@ -75,10 +75,12 @@ class SiteTests(unittest.TestCase):
         both = place('settings') + place('announcement')
         pin = place('pin', '?release=1.0.0')
         check_places('index.html', both + '<p>' + pin)
+        plans = place('planned', '?release=1.0.0')
+        check_places('changelog.html', both + plans)
         check_places('install.html', both)
         check_places('admin.html', '<!-- a comment -->')
         check_places('index.txt', '')
-        for page, text in (('index.html', both), ('index.html', both + pin + pin), ('install.html', ''),
+        for page, text in (('index.html', both), ('changelog.html', both), ('index.html', both + plans), ('index.html', both + pin + pin), ('install.html', ''),
                            ('install.html', both + '<!--# echo var="uri" -->'), ('admin.html', both), ('index.txt', pin),
                            ('install.html', both.replace('/page/settings', '/api/admin')),
                            ('index.html', both + pin.replace('1.0.0', '$arg_x'))):
