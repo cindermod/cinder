@@ -526,6 +526,8 @@ int main() {
     m.end();
     m.files["/u/a.js"] += " ";
     m.start();
+    check("... its page says so", m.l.page_note("A").find("have changed since you allowed them") != std::string::npos);
+    check("... and which file it is", m.l.item_of("A") == "a.js" && m.l.beside("A").empty() && m.l.item_of("Nobody").empty());
     check("changed: asked, not run", !m.ran("a.js") && m.asks("a.js") && m.l.questions()[0]["changed"] == true && m.l.questions()[0]["name"] == "A");
     m.flip("A", false); m.flip("A", true);
     check("switched on during the session: asked again, not run", !m.ran("a.js") && m.l.questions()[0]["count"] == 2);

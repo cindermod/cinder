@@ -37,7 +37,7 @@ async function session(questions, { modal = true, draws = true, bar = true, save
     const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
     const long = async () => { for (const ms of [100, 1600, 100]) await wait(ms); };   // the window is drawn, may be answered, is drawn again
     const pass = async ms => { for (const end = clock + ms; clock < end;) await wait(50); };   // time passes in steps
-    return { cuts, long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
+    return { slots, cuts, long, pass, C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
@@ -362,6 +362,8 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
 // core/plugin_notes.h says it itself (user_plugins_test.cpp runs that), and goes by the file, not by describe().
 {
     const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
+    const powers = [...notes.match(/kPowers\[\] = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase());
+    check("the page and the question say the same about what a plugin can do", powers, [...src("js/cinder/userplugins.js").match(/POWERS = \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase()));
     ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
     // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
     ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
@@ -451,5 +453,33 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.beginUser(); C.definePlugin({ name: "Mine", authors: [] });
     check("... and its name is free again", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
     settings.delete("Mine.enabled");
+}
+// The two questions of a plugin's page: live reload, and Remove.
+{
+    const removed = [], live = [];
+    let works = true;
+    const s = await session([]);
+    globalThis.__native.userPluginRemove = name => { removed.push(name); return works; };
+    globalThis.__native.userPluginLive = (name, on) => { live.push([name, on]); return true; };
+    const at = key => ({ C: s.C, tree: () => JSON.parse(s.slots.get("modal:" + key) || "null") });
+    const q = at("cinder-user-plugin-remove"), l = at("cinder-user-plugin-live");
+    s.ready();
+    s.C.askRemove("A\u202eB", "AB", `["C"]`); await s.long();
+    ok("Remove: says what happens", text(q.tree()).includes("Remove AB?") && text(q.tree()).includes("never deletes") && text(q.tree()).includes("also removes C"));
+    check("... and waits for the answer", removed, []);
+    click(q, "Keep it"); await s.long();
+    check("Keep it: nothing", [removed, q.tree()], [[], null]);
+    s.C.askRemove("A\u202eB", "AB", "[]"); await s.long();
+    click(q, "Remove", 2); await s.long();
+    check("Remove: once, under its real name", [removed, s.toasts.at(-1)], [["A\u202eB"], "AB is removed."]);
+    works = false;
+    s.C.askRemove("X", "X", "[]"); await s.long(); click(q, "Remove"); await s.long();
+    ok("a file that is in use", s.toasts.at(-1).includes("couldn't be moved"));
+    s.C.askLive("X", "X"); await s.long();
+    ok("live reload: the question", text(l.tree()).includes("Every change in this folder runs without asking."));
+    click(l, "Keep asking"); await s.long();
+    check("... no", live, []);
+    s.C.askLive("X", "X"); await s.long(); click(l, "Run every change"); await s.long();
+    check("... yes", live, [["X", true]]);
 }
 done();

@@ -78,6 +78,7 @@ struct PluginDef {
     const char* unchecked = nullptr;
     // The plugin of a file that isn't in the plugins folder any more. It keeps its place in the list and is shown nowhere.
     bool gone = false;
+    const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
     int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
 };
 

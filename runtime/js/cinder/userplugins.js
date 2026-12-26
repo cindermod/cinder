@@ -175,12 +175,13 @@ function wait() {
 // The switch for live reload on a plugin's page (development mode).
 export const LIVE = "Every change in this folder runs without asking. Only do this with a plugin that you write yourself: whatever " +
     "a program or another person puts into the folder runs too, and can read your messages and act as you.";
-C.askLive = name => {
+// key: its name as it is. name: as it is shown.
+C.askLive = (key, name) => {
     let replied = false;
     const on = close => {
         if (replied) return;
         replied = true;
-        if (!N.userPluginLive(name, true)) showToast("Live reload couldn't be switched on.", Toasts.Type.FAILURE);
+        if (!N.userPluginLive(key, true)) showToast("Live reload couldn't be switched on.", Toasts.Type.FAILURE);
         close?.();
     };
     openModalWhenReady(props => h(ModalRoot, {},
@@ -191,6 +192,33 @@ C.askLive = name => {
             h(Button, { onClick: () => props.onClose(), style: { background: "#ffb76b", color: "#16182c" } }, "Keep asking"))), {
         modalKey: "cinder-user-plugin-live",
         onUnavailable: () => showNotice({ message: `Working on ${name}? ${LIVE}`, color: NoticeColors.WARNING, buttonText: "Run every change", callback: ({ dismiss }) => on(dismiss) }),
+    });
+};
+
+// "Remove" on a plugin's page. others: the plugins in the same file.
+export const removing = (name, others) => [
+    `Its files move out of your plugins folder, into the folder userplugins-removed beside it. Cinder never deletes them.`,
+    ...others.length ? [`This also removes ${others.join(", ")}, from the same files.`] : [],
+    "Its settings stay, in case you put it back.",
+];
+C.askRemove = (key, name, others) => {
+    const lines = removing(name, JSON.parse(others || "[]"));
+    let replied = false;
+    const remove = close => {
+        if (replied) return;
+        replied = true;
+        if (N.userPluginRemove(key)) showToast(`${name} is removed.`, Toasts.Type.SUCCESS);
+        else showToast(`The files of ${name} couldn't be moved. Close the programs that have them open, then try again.`, Toasts.Type.FAILURE);
+        close?.();
+    };
+    openModalWhenReady(props => h(ModalRoot, {},
+        h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, `Remove ${name}?`)),
+        h(ModalContent, { style: { gap: 12 } }, ...lines.map(l => h("span", {}, l))),
+        h(ModalFooter, {},
+            h(Button, { variant: "secondary", onClick: () => remove(props.onClose) }, "Remove"),
+            h(Button, { onClick: () => props.onClose() }, "Keep it"))), {
+        modalKey: "cinder-user-plugin-remove",
+        onUnavailable: () => showNotice({ message: `Remove ${name}? ${lines.join(" ")}`, color: NoticeColors.WARNING, buttonText: "Remove", callback: ({ dismiss }) => remove(dismiss) }),
     });
 };
 

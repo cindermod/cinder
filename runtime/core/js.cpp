@@ -78,6 +78,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_plugins.h"
 #include <fstream>
 #include "core/user_zips.h"
+#include "core/user_remove.h"
 #include "core/dev_files.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
@@ -1315,6 +1316,7 @@ JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);  
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_live(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_remove(JSContext*, JSValueConst, int, JSValueConst*);
 // readyMissed(): the user is signed in, but READY came before Cinder's hooks, so no CONNECTION_OPEN comes.
 JSValue n_ready_missed(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, cinder_gateway_ready_missed()); }
 
@@ -1341,7 +1343,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"readyMissed", n_ready_missed, 0},
+        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1794,6 +1796,20 @@ JSValue n_user_plugin_cut(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, argc >= 2 && g_user_plugins.cut(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
 }
 
+// userPluginRemove(name): the user said yes. Whether its files are out of the plugins folder now; the plugin goes with the
+// next look at the folder.
+std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new
+JSValue n_user_plugin_remove(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    const std::string item = argc ? g_user_plugins.item_of(arg_str(ctx, argv[0])) : "";
+    const bool ok = !item.empty() && user_remove::move_away(g_user_dir.parent_path(), item);
+    vp_log("js: a user plugin was removed by the user: %s", ok ? "its files are in userplugins-removed" : "its files couldn't be moved");
+    if (ok) {
+        g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
+        user_plugins_work();
+    }
+    return JS_NewBool(ctx, ok);
+}
+
 // userPluginLive(name, on): the user's answer about live reload.
 JSValue n_user_plugin_live(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const bool ok = argc >= 2 && g_user_plugins.set_live(arg_str(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0);
@@ -1903,11 +1919,13 @@ void list_plugins(bool start) {
         const std::string name = p.value("name", "?");
         there.insert(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live);
+        const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
+        if (!file.empty()) d.file = keep(plugin_notes::short_name(file));
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
@@ -2084,7 +2102,6 @@ void dev_reload() {
 }
 
 // ---- the plugins folder changes while Discord runs ---------------------------------------------------
-std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new
 std::atomic<bool> g_folder_watched{false};
 constexpr uint64_t kFolderQuietMs = 500;     // whoever saves, copies or unpacks something is done then
 
@@ -2298,9 +2315,15 @@ void cinder_watch_user_plugins() {
     // (what came between the start's look at the folder and now)
     g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
 }
+void cinder_user_plugin_remove(const std::string& name) {
+    post([name] { json others = json::array();
+        for (const std::string& n : g_user_plugins.beside(name)) others.push_back(plugin_notes::short_name(n));
+        call_cinder("askRemove", {name, plugin_notes::short_name(name), others.dump(-1, ' ', false, json::error_handler_t::replace)});
+    });
+}
 void cinder_user_plugin_live(const std::string& name, bool on) {
     post([name, on] {
-        if (on) { call_cinder("askLive", {name}); return; }
+        if (on) { call_cinder("askLive", {name, plugin_notes::short_name(name)}); return; }
         g_user_plugins.set_live(name, false);
         g_user_plugins.refreshed = true;
         user_plugins_work();

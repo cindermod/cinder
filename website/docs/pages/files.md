@@ -59,6 +59,10 @@ export default definePlugin({
 - To get Cinder's own back, take your file out of the folder, then turn the plugin on.
 - If the built-in plugin has a part in C++, that part stays Cinder's.
 
+### Remove a plugin {since: 1.0.2}
+
+Click **Remove** on its page, under Plugins. Cinder moves its files to the `userplugins-removed` folder, beside `userplugins`, and never deletes them. The settings stay too.
+
 ### Development mode {since: 1.0.2}
 
 Turn it on under Cinder Settings. It's for people who make plugins:

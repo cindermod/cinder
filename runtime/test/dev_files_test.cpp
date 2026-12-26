@@ -1,6 +1,7 @@
 // core/dev_files.h: what development mode writes for the editor of a plugin's author, and what it leaves alone.
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
+#include "core/user_remove.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
@@ -86,6 +87,29 @@ int main() {
         write(dir / "elsewhere" / "index.tsx", "x");
         fs::create_directory_symlink(dir / "elsewhere", plugins / "linked", ec);
         if (!ec) check("... and so is a plugin's folder that is one", write_all(cinder, files, config, write, false) && !fs::exists(dir / "elsewhere" / "tsconfig.json"));
+    }
+
+    // "Remove" on a plugin's page: out of the plugins folder, and nothing is lost.
+    {
+        using user_remove::move_away;
+        const fs::path me = dir / "Remove", from = me / "userplugins", to = me / "userplugins-removed";
+        fs::create_directories(from / "foo" / "ui", ec);
+        write(from / "foo" / "index.tsx", "1"); write(from / "foo" / "ui" / "a.ts", "a"); write(from / "one.js", "one"); write(from / "stays.js", "s"); write(me / "settings.json", "{}");
+        check("a folder moves with all that is in it", move_away(me, "foo") && !fs::exists(from / "foo") && at(to / "foo" / "ui" / "a.ts") == "a");
+        fs::create_directory(from / "foo", ec);
+        write(from / "foo" / "index.tsx", "2");
+        check("the next one of that name gets a number", move_away(me, "foo") && at(to / "foo" / "index.tsx") == "1" && at(to / "foo (2)" / "index.tsx") == "2");
+        check("a file", move_away(me, "one.js") && at(to / "one.js") == "one");
+        write(from / "one.js", "again");
+        check("... whose number is before its ending", move_away(me, "one.js") && at(to / "one.js") == "one" && at(to / "one (2).js") == "again");
+        bool none = true;
+        for (const char* odd : {"", ".", "..", "../settings.json", "..\\settings.json", "foo/index.tsx", "C:x", "missing.js"}) none = none && !move_away(me, odd);
+        check("nothing but what is directly in the folder", none && at(me / "settings.json") == "{}" && at(from / "stays.js") == "s");
+        check("no folder of Cinder's: nothing", !move_away(fs::path(), "stays.js"));
+        fs::create_directory(dir / "linked", ec);
+        write(dir / "linked" / "index.js", "l");
+        fs::create_directory_symlink(dir / "linked", from / "link", ec);
+        if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
     }
 
     fs::remove_all(dir, ec);   // the folder made above

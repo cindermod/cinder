@@ -267,7 +267,7 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (a plugin keeps its place in the registry), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -1043,6 +1043,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             if (toast_available()) toast_show(text, 1);
             else cinder_notify("Cinder", text, nullptr);
         });
+        return;
+    }
+    if (kind_of(a) == K_REMOVE) {
+        if (p && p->file) cinder_user_plugin_remove(p->name);
         return;
     }
     if (kind_of(a) == K_EXPAND) {
@@ -2630,8 +2634,18 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         DivBuf a;
         stack(a, 4);
         add_label(a, "Authors", 16, 600, g_look.text);
+        if (p.unchecked && std::none_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }))
+            add_label(a, "The plugin says this itself. Cinder hasn't checked it.", 13, 0, g_look.muted);   // (with profiles plugin_authors says it)
         plugin_authors(a, p, i);
         add_div(c, a);
+    }
+    if (p.unchecked) {
+        DivBuf can;
+        stack(can, 4);
+        add_label(can, "What it can do", 16, 600, g_look.text);
+        for (const char* t : plugin_notes::kPowers) add_label(can, t, 14, 0, g_look.muted);
+        if (p.authors.empty()) add_label(can, "It doesn't say who made it.", 14, 0, g_look.muted);
+        add_div(c, can);
     }
     if (!p.options.empty() || !p.components.empty()) {
         DivBuf box;
@@ -2647,6 +2661,16 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
             if (!st.hidden.count(p.options[k].key)) add_option(box, p, i, p.options[k], k, st.disabled.count(p.options[k].key) > 0);
         for (const char* key : p.components)
             if (!st.hidden.count(key)) add_component(box, p, key);
+        add_div(c, box);
+    }
+    if (p.file) {
+        DivBuf box, row;
+        stack(box, 8);
+        add_label(box, "File", 16, 600, g_look.text);
+        add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
+        hrow(row, 0);
+        add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
+        add_div(box, row);
         add_div(c, box);
     }
 }
