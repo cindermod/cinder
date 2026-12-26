@@ -41,6 +41,7 @@ globalThis.__cinderFileSaved = (id, saved, error) => {
 /** The system's "Save" dialog. Whether the file was saved: false if cancelled. */
 export function saveFile({ name, data }, { title = "Save a file" } = {}) {
     return new Promise((resolve, reject) => {
+        if (!N.saveFile) return reject(new Error("a file can't be saved from here"));
         const id = String(++seq);
         picks.set(id, { resolve, reject });
         N.saveFile(id, String(title), String(name), bytesOf(data));
