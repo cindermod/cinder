@@ -39,7 +39,8 @@ build (`theme_tokens_json`), and the runtime reads the names from there.
 
 Only custom-property declarations (`--name: colour;`) are used. `:root`, `html`, `body` and
 `.visual-refresh` apply to every base, `.theme-dark` / `.theme-darker` / `.theme-midnight` /
-`.theme-light` to theirs. `var()` works between variables of the same file. A variable is used
-when its name is a Phoenix token or one of the older Discord names Cinder maps (e.g.
-`--background-primary`, `--text-normal`, `--brand-experiment`; list in `runtime/ui/themes.cpp`).
+`.theme-light` to theirs; in a list with commas each of them counts. `var()` works between
+variables of the same file. A variable is used when its name is a Phoenix token or one of the
+older Discord names Cinder maps (e.g. `--background-primary`, `--text-normal`,
+`--brand-experiment`; list in `runtime/ui/themes.cpp`).
 Selectors, layout rules and `@import` do nothing; the Themes page says how many were skipped.

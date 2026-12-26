@@ -45,6 +45,8 @@ void cinder_tooltip_region(const float*, const std::string&, const void*, void*)
 void cinder_fetch_no_redirect(std::string, std::string, std::vector<std::pair<std::string, std::string>>, std::string, std::function<void(FetchResult)>) {}
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 const uint8_t* render_line_runs(const uint8_t*, size_t, const uint8_t* runs, size_t, const float*, float) { return runs; }
 
 static int g_checks = 0, g_failed = 0;
