@@ -161,7 +161,7 @@ export function call(tool, given, able, site) {
   if (typeof args !== 'object' || Array.isArray(args)) throw new Problem('The arguments must be an object.');
   for (const key of Object.keys(args)) {
     if (!Object.hasOwn(properties, key)) throw new Problem(`${tool.name} takes ${Object.keys(properties).join(' and ') || 'nothing'}.`);
-    if (args[key] !== null && typeof args[key] !== 'string') throw new Problem(`${key} must be a text.`);
+    if (args[key] !== null && typeof args[key] !== 'string') throw new Problem(`${key} must be text.`);
     if (args[key]?.length > 200) throw new Problem(`${key} may have at most 200 characters.`);
   }
   for (const key of required) if (!args[key]?.trim()) throw new Problem(`${tool.name} needs ${key}.`);

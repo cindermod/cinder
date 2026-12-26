@@ -280,14 +280,15 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
     return leavesRoom(`${text}\n${step.show?.code ? shownCode(level, i, text) : ''}`);
   }, [level, i, step]);
   // Only true if the browser saves it.
-  const honest = (say) => (keeps ? say : say.replace('Reload the page, your code is saved.', 'Copy your code first and then reload the page: it isn’t saved.'));
+  const honest = (say) => (keeps ? say : say.replace('Reload the page. Your code is saved.', 'Your code isn’t saved, so copy it first, then reload the page.'));
   const fileName = fileNameOf(code);
   const ready = state === 'ready' && !busy;
   const empty = (step.gaps ?? [step.gap]).some((gap) => gap && code.includes(gap));
   const main = wants[own.want]?.step[level];
   const unsaved = !keeps && (
     <p className="help" role="alert">
-      Your browser can’t save your code now, maybe because its storage is full. What you write lasts until you close this page, so copy it before you go.
+      Your browser can’t save your code right now, maybe because its storage is full. Your code will be lost when you
+      close this page, so copy it before you go.
     </p>
   );
   const choices = step.plan && (
@@ -295,7 +296,8 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
       <Choices own={own} onPick={pick} />
       {main && (
         <p className="main-part">
-          Its main part comes in step {levels[level].steps.findIndex(({ id }) => id === main) + 1}. On the way you build the other parts too.
+          Its main part comes in step {levels[level].steps.findIndex(({ id }) => id === main) +
+          1}. You’ll build the other parts along the way.
         </p>
       )}
     </>
@@ -349,12 +351,12 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
       )}
       {other !== null && other !== code && (
         <div className="tabs" role="status">
-          <p>This step is open in another tab too, and the code there is different. Only one of the two can be saved.</p>
+          <p>This step is also open in another tab, and the code there is different. Only one version can be saved.</p>
           <button type="button" onClick={() => (change(code), onOther())}>
             Keep the code here
           </button>
           <button type="button" onClick={() => (replace(other, false), onOther())}>
-            Take the other one
+            Use the other one
           </button>
         </div>
       )}
@@ -371,7 +373,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
           <>
             <p>This step is done. You can still change your code and press Check again.</p>
             <details>
-              <summary>What was there to do?</summary>
+              <summary>Show the task again</summary>
               <Texts>{told(step.task, words)}</Texts>
             </details>
           </>
@@ -413,13 +415,14 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
         </div>
         {mine.length > 1 && (
           <p className="help">
-            {mine.includes(code) ? `This is number ${mine.indexOf(code) + 1} of the ${mine.length} versions of your code that we saved here.` : `We saved ${mine.length} versions of your code here.`} “Bring my code back” shows the next one.
+            {mine.includes(code) ? `This is version ${mine.indexOf(code) + 1} of the ${mine.length} we saved here.` : `We saved ${mine.length} versions of your code here.`} “Bring
+            my code back” shows the next one.
           </p>
         )}
         <div role="status">
           {state === 'failed' && (
             <p className="answer">
-              The practice Discord could not be fetched. Check your connection.{' '}
+              The practice Discord couldn’t be loaded. Check your connection.{' '}
               <button type="button" className="quiet" onClick={begin}>
                 Try again
               </button>
@@ -428,7 +431,7 @@ export default function CourseBench({ level, i, step, opened, before, lost, prog
           {result && (
             <p className={result.ok ? 'answer good' : 'answer'}>
               <strong>{result.ok ? 'That’s it.' : 'Not there yet.'}</strong> {honest(result.say)}
-              {!result.ok && result.number && ` The line to look at is line ${result.number}.`}
+              {!result.ok && result.number && ` Take a look at line ${result.number}.`}
             </p>
           )}
         </div>

@@ -42,7 +42,7 @@ function Setting({ setting, chosen, onChange }) {
         <Switch id={id} on={value === true} describedBy={about} onChange={change} />
       </div>
     );
-  let field = <p className="pd-only">This kind of setting only shows in the real Discord.</p>;
+  let field = <p className="pd-only">This kind of setting only appears in the real Discord.</p>;
   if (type === STRING)
     field = <input id={id} aria-describedby={about} value={String(value ?? '')} maxLength={300} onChange={({ target }) => change(target.value)} />;
   if (type === NUMBER || type === SLIDER) field = <NumberField id={id} value={value} describedBy={about} onChange={change} />;
@@ -157,7 +157,7 @@ export default function PracticeSettings({ list, open, ready, onOpen, values, on
           <p className="pd-entry" aria-current="page">
             <Icon name="piece" /> Plugins
           </p>
-          <small>Discord’s own settings are only in the real Discord.</small>
+          <small>Discord’s own settings are only available in the real Discord.</small>
         </div>
         <div className="pd-settings-main">
           <header>

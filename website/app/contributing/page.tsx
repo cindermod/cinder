@@ -19,9 +19,9 @@ export default function Contributing() {
         <SiteText field="">Let’s grow Cinder together</SiteText>
       </h1>
       <p className="lead">
-        Cinder is meant to grow with the people who use it. Everybody can help, also without programming.
+        Cinder gets better with help from the people who use it. You don’t need to know how to code.
       </p>
-      <p className="thanks">Thank you, truly, for every bit of help: it makes Cinder better for everyone.</p>
+      <p className="thanks">Thank you for every bit of help. It makes Cinder better for everyone.</p>
 
       <section id="ways">
         <h2>Ways to help</h2>
@@ -29,8 +29,9 @@ export default function Contributing() {
           <li>
             <h3>Use it and tell us what breaks</h3>
             <p>
-              Say what happened, how we can make it happen too, and your versions of Cinder and Discord. Cinder’s is at
-              the bottom of Discord’s settings. Leave out private messages and other people’s names.
+              Tell us what happened, the steps to make it happen again, and which versions of Cinder and Discord you use.
+              You’ll find Cinder’s version at the bottom of Discord’s settings. Please leave out private messages and other
+              people’s names.
             </p>
             <p className="go">
               <a href={repo + '/issues/new/choose'}>Report a bug on GitHub</a>
@@ -40,8 +41,8 @@ export default function Contributing() {
           <li>
             <h3>Share an idea</h3>
             <p>
-              Is there a plugin you miss, or something that could be easier? Write it down, or give a 👍 to somebody
-              else’s idea.
+              Is there a plugin you’d like to see, or something that could be easier? Post your idea, or give someone else’s
+              a 👍.
             </p>
             <p className="go">
               <a href={repo + '/discussions/categories/ideas'}>Ideas on GitHub</a>
@@ -51,8 +52,7 @@ export default function Contributing() {
           <li className="wide">
             <h3>Help with plugins</h3>
             <p>
-              We’re always porting more plugins and making new ones. That takes time, and with your help we get there
-              faster.
+              We’re always porting Vencord plugins and making new ones. That takes time, and your help speeds it up.
             </p>
             <ul>
               <li>
@@ -60,33 +60,35 @@ export default function Contributing() {
                 one is.
               </li>
               <li>
-                <b>Finish one</b> that only works in part. <a href={repo + '/blob/develop/PROGRESS.md'}>The progress
-                table</a> has a note about what’s left.
+                <b>Finish one</b> that only partly works. <a href={repo + '/blob/develop/PROGRESS.md'}>The progress
+                table</a> shows what’s left to do.
               </li>
               <li>
-                <b>Port one from Vencord.</b> <a href="/docs-vencord">The guide for ports</a> shows how. Keep its
-                authors, copyright lines and licence.
+                <b>Port one from Vencord.</b> <a href="/docs-vencord">The porting guide</a> shows you how. Keep the original
+                authors, copyright notices and licence.
               </li>
               <li>
-                <b>Make a new one.</b> Never programmed? <a href="/learn">The course</a> starts from zero, in your
-                browser.
+                <b>Make a new one.</b> If you’ve never written code before, <a href="/learn">our course</a> teaches you from scratch, right in your browser.
+              </li>
+              <li>
+                <b>Make a theme.</b> Try out your colours in our <a href="/docs-themes">theme guide</a>. You don’t need to write code.
               </li>
             </ul>
             <p>
-              It works? Open a pull request, and we look at it together. You can also show it to us first, unfinished
-              ones too.
+              Once your plugin works, open a pull request and we’ll review it with you. You can also show us a plugin that
+              isn’t finished yet and get feedback.
             </p>
             <p className="go">
               <a href={repo + '/discussions/categories/show-and-tell'}>Show your plugin</a>
-              <a href="/developers">Guide for developers</a>
+              <a href="/developers">Developer guide</a>
               <a href="/docs">Plugin reference</a>
             </p>
           </li>
           <li>
             <h3>Work on Cinder itself</h3>
             <p>
-              Code, tests, guides, clearer texts: small changes count too. The contribution guide says where a change
-              goes and what to check before you send it.
+              You can help with code, tests, guides or clearer wording, and small changes count too. The contribution guide
+              explains where to send a change and what to check first.
             </p>
             <p className="go">
               <a href={repo + '/blob/develop/CONTRIBUTING.md'}>Read the contribution guide</a>
@@ -95,21 +97,21 @@ export default function Contributing() {
           <li>
             <h3>Help with other systems</h3>
             <p>
-              {release.released && `Cinder is out for ${outFor}. `}Linux, Mac and Windows on ARM are being worked on. If
-              you have such a computer, you can help by testing or by writing code.
+              {release.released && `Cinder is out for ${outFor}. `}We’re working on Linux, Mac and Windows on ARM. If you have
+              one of those, you can help by testing or writing code.
             </p>
             <p className="go">
-              <a href={links.discord}>Ask on Discord what to try</a>
+              <a href={links.discord}>Ask on Discord what needs testing</a>
             </p>
           </li>
           <li className="wide">
-            <h3>Tell others about it</h3>
+            <h3>Spread the word</h3>
             <p>
-              Do you know somebody who misses their plugins in Discord’s new app? Show them Cinder, and tell them about
-              the risk of client mods too.
+              Do you know someone who misses their plugins in Discord’s new app? Show them Cinder, and let them know about the
+              risks of client mods too.
             </p>
             <p className="go">
-              <a href="/">The page to share</a>
+              <a href="/">Share our home page</a>
             </p>
           </li>
         </ol>
@@ -118,14 +120,14 @@ export default function Contributing() {
       <section id="board">
         <h2>What we’re working on</h2>
         <p>
-          New features are always being developed. The <a href={repo + '/issues'}>open issues on GitHub</a> show what’s
-          broken and what’s planned. The team also keeps a todo board for what’s next and who is working on what.
+          We’re always working on new features. The <a href={repo + '/issues'}>open issues on GitHub</a> show what’s broken and what’s planned.
+          The team also has a to-do board that shows what’s next and who is working on it.
           {board && ' '}
-          {board && <a href={board}>Open the todo board</a>}
+          {board && <a href={board}>Open the to-do board</a>}
         </p>
         <p>
-          Pick something from the issues: the label “enhancement” marks new things to build. Write under the issue or
-          tell us on <a href={links.discord}>Discord</a> before you start, so nobody does the same work twice.
+          Pick an issue you’d like to work on. New features have the label “enhancement”. Before you start, comment on the
+          issue or tell us on <a href={links.discord}>Discord</a>, so two people don’t work on the same thing.
         </p>
       </section>
 
@@ -133,23 +135,23 @@ export default function Contributing() {
         <h2>What you can expect from us</h2>
         <ul className="expect">
           <li>
-            <b>We look at everything you send.</b> Not every change can go in, but none is ignored.
+            <b>We look at everything you send.</b> We can’t accept every change, but we won’t ignore any.
           </li>
           <li>
-            <b>Your plugin carries your name.</b> Cinder names the author of a plugin, if you like.
+            <b>You get credit for your work.</b> Cinder shows your name as the plugin’s author, if you want that.
           </li>
           <li>
-            <b>AI may help you.</b> You should understand what you send and have tested it yourself. There’s{' '}
-            <a href={repo + '/blob/develop/AGENTS.md'}>a guide for your AI</a>, too.
+            <b>You can use AI.</b> Make sure you understand what you send, and test it yourself. We also have{' '}
+            <a href={repo + '/blob/develop/AGENTS.md'}>a guide for your AI</a>.
           </li>
         </ul>
         <p>
-          Everyone who takes part follows our <a href={repo + '/blob/develop/CODE_OF_CONDUCT.md'}>code of conduct</a>.
+          Everyone who contributes needs to follow our <a href={repo + '/blob/develop/CODE_OF_CONDUCT.md'}>code of conduct</a>.
         </p>
         <p className="actions">
           <a className="primary" href={links.discord}>
             <DiscordIcon />
-            Come and say hello
+            Come say hi
           </a>
         </p>
       </section>

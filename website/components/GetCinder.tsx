@@ -24,7 +24,7 @@ function Waiting({ children }: { children: React.ReactNode }) {
       <div className="get-text">{children}</div>
       <a className="big-button" href={links.discord}>
         <DiscordIcon />
-        Hear about it on our Discord
+        Get updates on our Discord
       </a>
     </>
   );
@@ -109,7 +109,7 @@ export default function GetCinder() {
         </div>
         <p className="needs">
           Cinder needs Discord’s new app, and only some accounts have access to it.{' '}
-          <a href="#access">What that means for you</a>
+          Read <a href="#access">Do I need access to Discord’s new app?</a>
         </p>
         <Platforms prefix="get-" />
 
@@ -153,7 +153,9 @@ export default function GetCinder() {
             </li>
             <li>
               <h4>Open Discord</h4>
-              <p>Use your usual icon, unless you gave Cinder its own. Pick your plugins in Discord’s settings.</p>
+              <p>
+                Use your usual icon, unless you gave Cinder its own. Then choose your plugins in Discord’s settings.
+              </p>
             </li>
           </ol>
         </Demo>
@@ -193,10 +195,10 @@ export default function GetCinder() {
         </div>
         <p className="get-more">
           <a className="textlink" href="/install">
-            The whole install guide
+            Full install guide
           </a>
           <a className="textlink" href="/builds">
-            Which Discord versions fit
+            Supported Discord versions
           </a>
         </p>
       </GetPicker>
