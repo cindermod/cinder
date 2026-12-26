@@ -2943,6 +2943,15 @@ do_install() {
       die "--window needs zenity and a desktop session (Linux)"
    fi
    if [ "$action" = install ]; then discord_can_run; fi   # (before anything is downloaded or asked)
+   # The release's signature is checked with ssh-keygen or Python. With neither, the packages Cinder needs come first: Python is one.
+   # (all of them in one question: with no Discord chosen or used before, it will be downloaded)
+   if [ "$os" = linux ] && ! need python3 && ! can_ssh_verify; then
+      case $CINDER_BASE_URL in https://*)
+         want_phoenix=1
+         [ -z "$prev_phoenix$phoenix_arg" ] || want_phoenix=
+         linux_preflight ;;
+      esac
+   fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
    if older_release; then

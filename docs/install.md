@@ -89,7 +89,8 @@ Discord's app or Cinder can't run on some systems, whatever you install. The ins
 Cinder keeps using Python later. It takes the system's own (`/usr/bin/python3`) when that one is new enough, also when you run
 the installer in a virtual environment.
 
-`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that. With neither, the
+installer offers to install the packages it needs first, Python among them, and then checks the release.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. It asks for `brotli`
