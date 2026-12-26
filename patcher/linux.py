@@ -32,7 +32,8 @@ downloaded (mode auto, or asked for) is installed before Discord starts, with th
 put back if it fails.
 
 Discord's builds stop connecting 14 days after they were made. The launcher warns before, and renews
-the copy the one-line installer downloaded (linux_discord.py, docs/updater.md).
+the copy the one-line installer downloaded, by itself or after a yes, as --updates says (linux_discord.py,
+docs/updater.md).
 
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
@@ -79,6 +80,7 @@ NOT_LINUX = frozenset(name + ".py" for name in (
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+NOTIFY_SECS = 5   # how long a notification may take
 START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
@@ -106,7 +108,7 @@ Commands:
   cinder --phoenix FOLDER      use the Discord in this folder from now on, and open it
   cinder --update              install the newest Cinder (in a source checkout: pull and rebuild)
   cinder --update-now          download the newest Cinder; it goes in at the next start
-  cinder --updates MODE        new versions: auto (install), notify (only say so) or off
+  cinder --updates MODE        new versions: auto (the default: install), notify (only say) or off
   cinder --links on            open discord:// links with Cinder (off: no longer)
   cinder --uninstall           remove Cinder and keep your settings
   cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins
@@ -195,8 +197,9 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        # (many desktops read the text as markup)
-        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
 
 
 @contextlib.contextmanager
@@ -3353,11 +3356,12 @@ def status(root):
         except (OSError, ValueError):
             u = {}
         if isinstance(u, dict) and u:
-            mode = "notify"
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
+            import linux_update
+            mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
-                    "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
+                    "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
+                              f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
             last = u.get("last")

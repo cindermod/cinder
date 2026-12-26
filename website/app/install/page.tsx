@@ -686,6 +686,10 @@ export default function Install() {
             </On>
             <On systems="linux">
               <h3>Linux</h3>
+              <p>
+                Cinder updates itself: it downloads a new release while you use Discord and puts it in the next time
+                Discord starts. To get one now:
+              </p>
               <ol>
                 <li>
                   Open <strong>Plugins → Updater</strong>.
@@ -702,16 +706,18 @@ export default function Install() {
               </ol>
               <Option text={cinder + ' --update'}>Or quit Discord and run this in a terminal.</Option>
               <details>
-                <summary>To update by itself, or never</summary>
+                <summary>To be asked first, or never update</summary>
                 <p>
-                  When you open Discord, Cinder looks for a new release if it hasn’t in the last six hours. It tells you
-                  about one and waits for you.
+                  Cinder looks for a new release about every six hours while you use Discord. What you choose here also
+                  counts for new versions of Discord, if Cinder downloaded yours (about 340 MB each).
                 </p>
-                <Option text={cinder + ' --updates auto'}>By itself: new releases go in when Discord starts.</Option>
+                <Option text={cinder + ' --updates notify'}>
+                  Ask first: Cinder tells you about a new release and waits for you.
+                </Option>
                 <Option text={cinder + ' --updates off'}>
                   Never: Cinder stops looking, and the Updater can’t update either.
                 </Option>
-                <Option text={cinder + ' --updates notify'}>Back to asking you.</Option>
+                <Option text={cinder + ' --updates auto'}>Back to updating by itself.</Option>
               </details>
             </On>
             <On systems="mac" as="details">
@@ -829,8 +835,8 @@ export default function Install() {
               <summary>A message says that Discord stops connecting</summary>
               <p>
                 Discord stops every version of its new app 14 days after it was made. If Cinder downloaded yours, it
-                asks you a few days before and gets the new one. That goes in the next time you start Discord, and you
-                stay logged in.
+                gets the new one before that by itself. That goes in the next time you start Discord, and you stay
+                logged in. The message comes when Cinder couldn’t get it yet, or when you turned updates off.
               </p>
               <p>
                 Discord’s own package updates itself. If you unpacked the app yourself, get a newer one from the same
@@ -880,6 +886,8 @@ export default function Install() {
               <p>It restores the launch entries it changed and removes Cinder and its copies of Discord.</p>
             </On>
             <On systems="linux">
+              <h3>Regular Discord on Linux</h3>
+              <Option text={cinder + ' --stock'}>Opens Discord once without Cinder. Quit Discord first.</Option>
               <h3>Uninstall on Linux</h3>
               <ol>
                 <li>Export a backup from Cinder settings.</li>

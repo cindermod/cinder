@@ -3343,6 +3343,8 @@ plain_plan() {
    [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$links" = on ] && plan_line "open discord:// links"
    [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
+   [ "$os" = linux ] && [ "$(updates_mode)" = auto ] &&
+      plan_line "look for new versions of itself${want_phoenix:+ and of this app}, and put them in when Discord starts"
    return 0
 }
 # dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
@@ -4147,12 +4149,16 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
-   else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
+   later_too=
+   if [ "$os" != linux ]; then later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."
+   elif [ "$(updates_mode)" = auto ]; then
+      later="Cinder updates itself. If it should ask first, run $(cinder_cmd) --updates notify."
+      later_too="Run $(cinder_cmd) --uninstall to remove it."
+   else later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
       ${login_line:+"$login_line"} \
-      "$later"
+      "$later" ${later_too:+"$later_too"}
    [ -n "$win" ] && win_done
    return 0
 }
@@ -4456,6 +4462,16 @@ remove_installer_files() {
 
 # ===================================================================== Discord update check
 
+# updates_mode (Linux): what counts for updates, as patcher/linux_update.py mode_now has it: auto when nothing was chosen, and
+# notify for a value nobody knows or a launcher.json that can't be read.
+updates_mode() {
+   [ -e "$state_dir/launcher.json" ] || [ -L "$state_dir/launcher.json" ] || { echo auto; return 0; }
+   python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    mode = {**json.load(f)}.get("updates", "auto")
+print(mode if mode in ("auto", "off") else "notify")' "$state_dir/launcher.json" 2>/dev/null || echo notify
+}
+
 # Is the Discord build that is installed (or that Discord offers) supported by a Cinder release?
 #   supported:      update Cinder to that release if needed (and an owned Phoenix), then repatch
 #   not supported:  ask (default first): pause Cinder until a release supports it / skip this
@@ -4522,7 +4538,11 @@ do_check_update() {
          mine=${installed_version%%[+-]*}
          if [ -n "$cp_cinder" ] && ! version_ge "$mine" "$cp_cinder"; then
             pause_for "$target"
-            if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
+            if [ "$os" = linux ]; then su_mode=$(updates_mode)
+            elif grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then su_mode=off
+            elif grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null; then su_mode=auto
+            else su_mode=notify; fi
+            if [ "$su_mode" = off ]; then
                say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
             else
                # The request names the release and its exact build: the updater installs only that
@@ -4531,16 +4551,19 @@ do_check_update() {
                rq_build=${release_build:-$release}
                case "$release/$rq_build" in
                   /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
-                  *) # Also with a signed release the updater is asked only after the user's yes
-                     # (as check_run_update asks), unless the user set "updates": "auto".
+                  *) # In "notify" the updater is asked only after the user's yes (as check_run_update asks),
+                     # also with a signed release.
                      su_rc=0
-                     grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
+                     [ "$su_mode" = auto ] ||
                         { ask_update "Update Cinder to $release for Discord $target?"; su_rc=$?; }
                      if [ "$su_rc" = 0 ]; then
                         rq="{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"version\": \"$release\", \"build\": \"$rq_build\"}"
                         vlog "asking the updater: $rq"
                         write_file "$state_dir/update-request.json" 644 "$rq"
                         say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+                        # (no promise about a release that the updater gave up here)
+                        [ "$su_mode" = auto ] && ! grep -Eq "\"error\": \"Cinder $release (could not be installed|was taken back)" "$state_dir/update.json" 2>/dev/null &&
+                           gui_note "Your version of Discord needs a newer Cinder. Cinder downloads it now and puts it in the next time you start Discord. Until then Discord opens without Cinder."
                      else
                         say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
                         [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."
