@@ -132,6 +132,45 @@ def test_checkout_ignores_stale_installer_record(home, monkeypatch, capsys):
     assert {"Cinder: 0.60.3+1291f79", "Discord: unknown", "Dialogs: pass"} <= set(text.splitlines())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux folders and owners")
+def test_the_version_is_of_the_discord_that_cinder_starts(home, monkeypatch, capsys):
+    """Its folder says it; the installer's record can be about another one, or from before an update."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
+    own, discords, other = (home / d / "bin/discord-phoenix" for d in ("app", "config/discord/phoenix-2.0.102204", "other"))
+    for program in (own, discords, other):
+        program.parent.mkdir(parents=True)
+        program.write_text("")
+    marker, listed = home / "app/.cinder-phoenix", home / "app/.cinder-phoenix-files"
+    marker.write_text("2.0.102204\npinned\n")
+    listed.write_text("4294967295 0 ./bin/discord-phoenix\ndir ./bin\n")
+    no_actions(monkeypatch)
+
+    def version(phoenix, record="", **conf):
+        (home / "linux.json").write_text(json.dumps({"phoenix": str(phoenix), **conf}))
+        (home / "install.conf").write_text(f"discord_build=2.0.101989\n{record}")
+        code, text, err = invoke(monkeypatch, capsys, "--doctor", "--share")
+        assert code == 0 and not err
+        return next(line for line in text.splitlines() if line.startswith("Discord: "))[9:]
+
+    before = f"phoenix={home}/config/discord/phoenix-2.0.101989/bin/discord-phoenix\n"
+    assert version(own) == version(own, before) == version(own, source="/private/src") == "2.0.102204"
+    assert version(discords, before) == "2.0.102204"
+    assert version(other, f"phoenix={other}\n") == "2.0.101989"   # (the installer looked at that one)
+    (home / "link").symlink_to(home / "other")
+    assert version(other, f"phoenix={home}/link/bin/discord-phoenix\n") == "2.0.101989"   # (the same one)
+    assert version(other, before) == "unknown"
+    recorded = f"phoenix={own}\n"
+    own.write_text("another Discord, put there by hand")
+    assert version(own, recorded) == version(own, before) == "unknown"
+    own.write_text("")
+    assert version(own, recorded) == "2.0.102204"
+    listed.unlink()
+    assert version(own, recorded) == "unknown"
+    listed.write_text("4294967295 0 ./bin/discord-phoenix\n")
+    marker.write_text("private 2.0.102204\n")
+    assert version(own, before) == "unknown"
+
+
 @pytest.mark.parametrize("args", [("--share",), ("--share=private",), ("--update", "--share"),
                                   ("--update-now", "--share"), ("--updates", "--share"),
                                   ("--install", "--doctor", "--share"), ("--purge", "--share"),

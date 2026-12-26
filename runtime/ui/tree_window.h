@@ -1,5 +1,5 @@
-// A plugin's window (@utils/modal's ModalRoot) and the window of Discord it is in: how high it may be, and which colour
-// it has. Pure logic, so test/tree_window_test.cpp can run it. The rest is in ui/native_page.cpp (tree_style).
+// A plugin's window (@utils/modal's ModalRoot) and the window of Discord it is in: how high it may be.
+// Pure logic, so test/tree_window_test.cpp can run it. The rest is in ui/native_page.cpp (tree_style).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@ inline float window_max_height(float discord) { return discord > 0 ? (std::max)(
 // Whether a style of the box (js/cinder/ui.js, styleOf) belongs to the outer one: its place, its size and its background.
 // The rest (padding, gap, how its children stand, the scrolling itself) belongs to the inner one.
 inline bool scroll_outer_style(std::string_view k) {
-    for (std::string_view o : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "themeBg", "radius"})
+    for (std::string_view o : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "radius"})
         if (k == o) return true;
     return false;
 }
@@ -70,12 +70,4 @@ inline float end_step(ScrollToEnd& t, float offset, float most) {
     t.put = true;
     t.at = t.most = most;
     return most;
-}
-
-// theme: what Discord's own windows have in the current theme, 0xRRGGBBAA. The text and the cards that plugins put into
-// their windows have the colours of the dark theme, so a light background would hide them: then it stays own.
-inline uint32_t window_background(uint32_t theme, uint32_t own) {
-    const uint32_t r = theme >> 24, g = theme >> 16 & 0xff, b = theme >> 8 & 0xff;
-    const bool dark = r * 299 + g * 587 + b * 114 < 96 * 1000;
-    return dark && (theme & 0xff) == 0xff ? theme : own;
 }

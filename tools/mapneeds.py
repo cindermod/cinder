@@ -84,6 +84,9 @@ NEEDS = {
         "events": EVENTS,
     },
     ("linux", "x64"): {
+        # Discord's live connection, both ways, and the switch without which no hook goes in (core/vpcore.cpp session_hooks)
+        "base": "crash_reports_gate_branch gateway_utf8_got gateway_utf8_ret_a gateway_utf8_ret_b gateway_on_message gateway_decode_text "
+                "ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone",
         "settings": f"{ENTRY} settings_page_changed #settings_page_off #settings_prev_off #settings_category_table #settings_jump_table",
         "pages": f"{LINUX} {LINUX_WIDGETS}",
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
