@@ -126,14 +126,14 @@ export default function GetCinder() {
                   <div>
                     <Installer />
                     <a className="textlink" href="/install#windows-other">
-                      Every step with the installer
+                      Installer guide, step by step
                     </a>
                   </div>
                   <div>
                     <p>Paste this into PowerShell:</p>
                     <PowerShellCommand />
                     <a className="textlink" href="/install#windows-primary">
-                      Every step with PowerShell
+                      PowerShell guide, step by step
                     </a>
                   </div>
                 </HaveApp>
@@ -151,7 +151,7 @@ export default function GetCinder() {
             <li>
               <h4>Start the install</h4>
               <p>
-                Answer the question above to see which way is yours. The window shown here is the installer.
+                Open the installer, or paste the command into PowerShell. The window shown here is the installer.
               </p>
             </li>
             <li>

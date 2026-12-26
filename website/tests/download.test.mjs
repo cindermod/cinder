@@ -141,8 +141,8 @@ test('a slow answer about an earlier file is dropped', { skip }, async () => {
 test('without scripts there is the download and the checksum, but no check', { skip }, async () => {
   await open('/plain', 'true');
   const card = await browser.run('document.querySelector(".download").innerText');
-  assert.ok(card.includes(wanted.sha256) && card.includes('Check it by hand'));
-  assert.doesNotMatch(card, /Check your download|Pick the file/);
+  assert.ok(card.includes(wanted.sha256) && card.includes('Check it yourself with PowerShell'));
+  assert.doesNotMatch(card, /Check your download|Choose the file/);
   assert.equal(await browser.run('document.querySelector(".download .big-button").href'), `https://example.org/dl/1.2.3/${NAME}`);
 });
 

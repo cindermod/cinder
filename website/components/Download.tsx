@@ -40,17 +40,17 @@ export default function Download({ version, address, size, sha256, page }: Props
     ),
     other: (
       <>
-        <strong>This isn’t the installer.</strong> Pick {name}.
+        <strong>This isn’t the installer.</strong> Choose {name}.
       </>
     ),
     unreadable: (
       <>
-        <strong>The file couldn’t be read.</strong> Nothing was checked. Pick it again.
+        <strong>This file couldn’t be read,</strong> so it wasn’t checked. Please choose it again.
       </>
     ),
     several: (
       <>
-        <strong>That’s more than one file.</strong> Pick only the installer.
+        <strong>You chose more than one file.</strong> Choose only the installer.
       </>
     ),
   };
@@ -85,16 +85,16 @@ export default function Download({ version, address, size, sha256, page }: Props
         Download the installer
       </a>
       <a className="textlink" href={page}>
-        The same file on GitHub
+        Download it from GitHub instead
       </a>
       <div className="download-sum">
         <h4>SHA-256</h4>
         <Copy text={sha256} label="Copy the SHA-256 checksum" />
-        <p>With this value you can see that your file arrived complete and unchanged. GitHub’s release page lists the same one, after “sha256:”.</p>
+        <p>This checksum shows whether your download is complete and unchanged. GitHub’s release page shows the same one after “sha256:”.</p>
       </div>
       <div className="download-check" hidden={!ready}>
         <h4>Check your download</h4>
-        <p>Pick the file here or drop it on this card. It stays on your PC.</p>
+        <p>Choose the file you downloaded, or drop it on this card. It stays on your PC.</p>
         <label>
           <input
             className="sr"
@@ -105,7 +105,7 @@ export default function Download({ version, address, size, sha256, page }: Props
               event.target.value = ''; // so that the same name can be picked again after a new download
             }}
           />
-          Pick the file
+          Choose the file
         </label>
         <div className="download-result" role="status" data-result={state || undefined}>
           {state && (
@@ -117,10 +117,10 @@ export default function Download({ version, address, size, sha256, page }: Props
         </div>
       </div>
       <details>
-        <summary>Check it by hand</summary>
-        <p>Paste this into PowerShell. It has to show the same value as above, but in capital letters.</p>
+        <summary>Check it yourself with PowerShell</summary>
+        <p>Paste this command into PowerShell. It should show the same SHA-256 checksum as this card, but in capital letters.</p>
         <Copy text={`Get-FileHash "$HOME\\Downloads\\${name}"`} label="Copy the command that shows the checksum" />
-        <p>Is your Downloads folder somewhere else? Then change the path.</p>
+        <p>If you saved the file somewhere else, change the path in the command.</p>
       </details>
     </div>
   );

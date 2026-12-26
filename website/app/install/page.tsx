@@ -91,18 +91,18 @@ export default function Install() {
                   <li>
                     <h3>Open Discord’s new app once</h3>
                     <p>
-                      Have it installed and opened once before. The installer finds the Discord apps on your PC.
+                      Make sure you’ve opened it at least once. The installer looks for the Discord apps on your PC.
                     </p>
                     <p className="note">
-                      <strong>Don’t have it?</strong> <a href="#windows-primary">Use the PowerShell way</a>. It gets the
-                      app for you.
+                      <strong>Don’t have it?</strong> <a href="#windows-primary">Install Cinder with PowerShell</a> instead.
+                      The command also downloads the app for you.
                     </p>
                   </li>
                   <li>
                     <h3>Open the installer</h3>
                     <p>
                       {windows ? (
-                        'Download it here and open it.'
+                        'Download the installer and open it.'
                       ) : (
                         <>
                           Once the release is available, open <code>CinderInstaller.exe</code>.
@@ -168,7 +168,7 @@ export default function Install() {
                     <p className="note">
                       <strong>The box about “No Access” is ticked.</strong> With it, Cinder changes that check in
                       its own copy of Discord. Untick it first if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
+                      <a href="/#access">What Cinder does with “No Access”</a>.
                     </p>
                   </li>
                 </ol>
@@ -207,7 +207,7 @@ export default function Install() {
                     <p className="note">
                       <strong>It also asks about “No Access”.</strong> The suggested answer is yes: Cinder then changes
                       that check in its own copy of Discord. Choose no if you don’t want that.{' '}
-                      <a href="/#access">What that means</a>.
+                      <a href="/#access">What Cinder does with “No Access”</a>.
                     </p>
                   </li>
                   <li>
@@ -227,7 +227,7 @@ export default function Install() {
                   <p>
                     Use PowerShell 5.1 or 7. Keep Stable for regular Discord. Channels share settings and plugins.
                   </p>
-                  {windows && <Option text={withOptions}>Start with this longer command. Put the options behind it.</Option>}
+                  {windows && <Option text={withOptions}>Start with this longer command and add the options after it.</Option>}
                   <Option text="-Channel ptb">For Discord PTB. Cinder always gets its own icon there.</Option>
                   <Option text="-Channel canary">For Discord Canary. Cinder always gets its own icon there, too.</Option>
                   <Option text="-Mode Replace">
