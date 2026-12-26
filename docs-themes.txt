@@ -1,0 +1,206 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/page-7b06eb7ab2b72cf2.js"
+3:I[2486,["974","$2"],"Site"]
+4:"static/chunks/app/layout-adaf4ce10cc5c285.js"
+5:I[3786,["177","$4"],"default"]
+6:I[2486,["974","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+17:I[7123,[],"default",1]
+:HL["/_next/static/css/b3374df516133abd.css","style"]
+:HL["/_next/static/css/49db1d474842fff9.css","style"]
+:HL["/static/camp.svg","image"]
+9:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
+<path fill="#fff0d2" d="M561 98h1v1h1v1h-1v1h-1v-1h-1v-1h1zM419 74h1v1h1v1h-1v1h-1v-1h-1v-1h1zM435 41h1v1h1v1h-1v1h-1v-1h-1v-1h1zM63 37h1v1h1v1h-1v1h-1v-1h-1v-1h1zM505 7h1v1h1v1h-1v1h-1v-1h-1v-1h1zM124 92h1v1h1v1h-1v1h-1v-1h-1v-1h1z"/>
+</svg>
+<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
+<path fill="#fff0d2" d="M408 103h1v1h1v1h-1v1h-1v-1h-1v-1h1zM529 76h1v1h1v1h-1v1h-1v-1h-1v-1h1zM424 46h1v1h1v1h-1v1h-1v-1h-1v-1h1zM582 106h1v1h1v1h-1v1h-1v-1h-1v-1h1zM430 27h1v1h1v1h-1v1h-1v-1h-1v-1h1zM426 104h1v1h1v1h-1v1h-1v-1h-1v-1h1z"/>
+</svg>
+<svg class="glow" viewBox="0 0 600 284" shape-rendering="crispEdges"><defs><radialGradient id="warm"><stop stop-color="#ff8a3d" stop-opacity=".34"/><stop offset=".5" stop-color="#c64d48" stop-opacity=".16"/><stop offset="1" stop-color="#c64d48" stop-opacity="0"/></radialGradient></defs>
+<ellipse cx="300" cy="258" rx="78" ry="34" fill="url(#warm)"/>
+</svg>
+<svg class="coals" viewBox="0 0 600 284" shape-rendering="crispEdges">
+<path fill="#ffb331" d="M273 246h1v1H273zM275 246h1v1H275zM277 246h1v1H277zM281 248h1v1H281zM284 248h1v1H284zM317 248h1v1H317zM316 249h1v1H316zM313 251h1v1H313zM291 256h1v1H291zM305 256h1v1H305zM275 257h2v1H275zM295 257h1v1H295zM306 257h1v1H306zM293 258h1v1H293zM313 258h1v1H313zM317 258h1v1H317zM277 259h1v1H277zM320 260h1v1H320zM325 260h1v1H325zM284 261h1v1H284zM294 261h3v1H294zM300 261h1v1H300zM310 261h1v1H310zM283 262h1v1H283zM304 262h1v1H304zM290 263h1v1H290zM302 263h1v1H302z"/>
+<path fill="#ff643c" d="M274 246h1v1H274zM276 246h1v1H276zM283 248h1v1H283zM321 248h1v1H321zM296 253h1v1H296zM311 253h1v1H311zM288 255h1v1H288zM294 255h1v2H294zM302 255h1v1H302zM315 255h1v1H315zM279 256h1v1H279zM287 256h1v1H287zM320 256h1v1H320zM283 257h1v1H283zM290 257h1v1H290zM301 257h1v2H301zM303 257h2v1H303zM309 257h1v1H309zM305 258h1v1H305zM311 258h1v1H311zM319 258h1v1H319zM280 259h2v1H280zM291 259h1v1H291zM293 260h1v1H293zM295 260h1v1H295zM297 260h1v1H297zM300 260h1v1H300zM303 261h1v1H303zM313 261h1v1H313zM293 262h1v1H293zM313 262h2v1H313zM293 264h1v1H293z"/>
+<path fill="#ff8a3d" d="M278 247h1v1H278zM311 250h1v1H311zM289 251h1v1H289zM310 251h1v1H310zM294 252h1v1H294zM301 254h1v1H301zM300 255h1v1H300zM299 256h1v1H299zM308 256h1v1H308zM297 257h1v1H297z"/>
+</svg>
+<svg class="coals" viewBox="0 0 600 284" shape-rendering="crispEdges">
+<path fill="#ff643c" d="M290 251h1v1H290zM312 251h1v1H312zM293 255h1v1H293zM296 256h1v1H296zM307 256h1v1H307zM293 257h1v1H293zM295 257h2v1H295zM298 257h1v1H298zM301 257h1v1H301zM324 257h1v1H324zM283 258h1v2H283zM292 258h1v1H292zM278 259h1v1H278zM301 259h1v1H301zM306 259h2v1H306zM276 260h1v1H276zM292 260h3v1H292zM297 260h1v1H297zM300 260h1v1H300zM305 260h1v1H305zM297 261h2v1H297zM312 261h1v1H312zM322 261h1v1H322zM283 262h1v1H283zM293 262h1v1H293zM279 263h1v1H279zM298 264h2v1H298zM308 264h1v1H308z"/>
+<path fill="#ffb331" d="M280 248h1v1H280zM318 248h1v1H318zM320 248h1v1H320zM282 249h1v1H282zM285 249h1v1H285zM288 251h1v1H288zM295 253h1v1H295zM302 253h1v1H302zM300 254h1v1H300zM312 256h1v1H312zM280 257h1v1H280zM311 257h1v1H311zM312 258h1v1H312zM320 258h1v1H320zM293 259h1v1H293zM296 259h1v1H296zM278 260h1v1H278zM285 261h2v1H285zM305 261h1v1H305zM303 262h1v1H303zM298 263h1v1H298zM307 263h1v1H307z"/>
+<path fill="#ff8a3d" d="M322 247h1v1H322zM299 253h1v1H299zM301 254h1v1H301zM311 258h1v1H311zM313 259h2v1H313z"/>
+</svg>
+13:X
+14:[["children",{"s":"__PAGE__","h":512,"d":{"r":"$L15","p":false,"v":null}}]]
+11:[["children",{"s":{"n":"chapter","t":"d","k":"docs-themes","s":["_not-found","_global-error","admin","builds","changelog","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131584,"d":{"r":"$L12","p":false,"v":"$13"},"c":"$Q14"}]]
+0:{"P":null,"c":["","docs-themes"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/b3374df516133abd.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":[["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$9"}}],"$La","$Lb","$Lc"]}],"$Ld","$Le"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$Lf"]}],"$L10"]}]}]]}],"p":false,"v":null},"c":"$Q11"},"h":{"r":"$L16","p":false,"v":null}},"m":"$undefined","G":["$17",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"c367de276b761150f24b"}
+18:I[5953,["974","$2"],"ShownPage"]
+1b:I[484,[],"OutletBoundary"]
+1c:"$Sreact.suspense"
+1e:"ViewportBoundary"
+1f:I[484,[],"$1e"]
+21:"MetadataBoundary"
+22:I[484,[],"$21"]
+:HL["/static/404.svg","image"]
+:HL["/static/spark.svg","image"]
+a:["$","i",null,{"className":"puff"}]
+b:["$","i",null,{"className":"puff"}]
+c:["$","i",null,{"className":"puff"}]
+19:T42a,M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.011c3.928 1.794 8.18 1.794 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.007.128 12.3 12.3 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.363 1.225 1.993a.076.076 0 0 0 .084.029 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.055c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029ZM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419Zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419Zd:["$","div",null,{"className":"welcome","children":[["$","h1",null,{"id":"name","children":[["$","img",null,{"src":"/static/404.svg","alt":"404","width":"470","height":"190"}]," ",["$","span",null,{"children":"Page not found"}]]}],["$","p",null,{"className":"preview-status","children":"This fire has gone out, but the rest of Cinder is still warm."}],["$","div",null,{"className":"actions","children":["$","a",null,{"className":"primary","href":"/","children":"Go to the home page"}]}],["$","ul",null,{"className":"actions","children":[["$","$L18",null,{"page":"install","children":["$","li",null,{"children":["$","a",null,{"href":"/install","children":"Install"}]}]}],["$","$L18",null,{"page":"library","children":["$","li",null,{"children":["$","a",null,{"href":"/library","children":"Plugins"}]}]}],["$","$L18",null,{"page":"docs","children":["$","li",null,{"children":["$","a",null,{"href":"/docs","children":"Docs"}]}]}],["$","li",null,{"children":["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":[["$","svg",null,{"className":"discord-icon","width":"20","height":"20","viewBox":"0 0 24 24","aria-hidden":"true","children":["$","path",null,{"fill":"currentColor","d":"$19"}]}],"Help"]}]}]]}]]}]
+e:["$","label",null,{"className":"motion","htmlFor":"still","children":[["$","span",null,{"className":"sr","children":"Pause scenery"}],["$","svg",null,{"viewBox":"0 0 24 24","width":"18","height":"18","aria-hidden":"true","fill":"currentColor","children":[["$","path",null,{"d":"M5 4h5v16H5zM14 4h5v16h-5z"}],["$","path",null,{"d":"M6 3l15 9-15 9z"}]]}]]}]
+f:["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","div",null,{"children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}],["$","div",null,{"className":"footer-links","children":[["$","div",null,{"children":[["$","h2",null,{"id":"footer-cinder","children":"Cinder"}],["$","ul",null,{"aria-labelledby":"footer-cinder","children":[["$","li",null,{"children":["$","a",null,{"href":"/install","children":"Install"}]}],["$","li",null,{"children":["$","a",null,{"href":"/library","children":"Plugins"}]}],["$","li",null,{"children":["$","a",null,{"href":"/vencord","children":"Coming from Vencord"}]}],["$","li",null,{"children":["$","a",null,{"href":"/changelog","children":"Changelog"}]}]]}]]}],["$","div",null,{"children":[["$","h2",null,{"id":"footer-developers","children":"Developers"}],["$","ul",null,{"aria-labelledby":"footer-developers","children":[["$","$L18",null,{"page":"docs","children":["$","li",null,{"children":["$","a",null,{"href":"/docs","children":"Docs"}]}]}],["$","li",null,{"children":["$","a",null,{"href":"/contributing","children":"Contribute"}]}],["$","li",null,{"children":["$","a",null,{"href":"/project#team","children":"Contributors"}]}]]}]]}],["$","div",null,{"children":[["$","h2",null,{"id":"footer-help","children":"Help"}],["$","ul",null,{"aria-labelledby":"footer-help","children":[["$","li",null,{"children":["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":"Discord"}]}],["$","li",null,{"children":["$","a",null,{"href":"/security","children":"Security"}]}],["$","li",null,{"children":["$","a",null,{"href":"/privacy","children":"Privacy"}]}]]}]]}]]}],["$","p",null,{"className":"official","children":["The only official places for Cinder are ",["$","a",null,{"href":"/","children":"cinder.inimi.dev"}]," and"," ",["$","a",null,{"href":"https://github.com/cindermod/cinder","children":"github.com/cindermod/cinder"}],". Don’t download it from any other site."]}]]}]}]
+10:["$","script",null,{"type":"application/ld+json","dangerouslySetInnerHTML":{"__html":"{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebSite\",\"@id\":\"https://cinder.inimi.dev/#site\",\"name\":\"Cinder\",\"alternateName\":\"Cinder for Discord Phoenix\",\"url\":\"https://cinder.inimi.dev/\",\"inLanguage\":\"en\",\"about\":{\"@id\":\"https://cinder.inimi.dev/#app\"}},{\"@type\":\"SoftwareApplication\",\"@id\":\"https://cinder.inimi.dev/#app\",\"name\":\"Cinder\",\"description\":\"Cinder is a free mod for Discord Phoenix, Discord’s new native desktop app. It adds plugins and themes and is based on Vencord.\",\"url\":\"https://cinder.inimi.dev/\",\"image\":\"https://cinder.inimi.dev/static/og.png\",\"applicationCategory\":\"CommunicationApplication\",\"operatingSystem\":\"Windows (x64)\",\"softwareRequirements\":\"Discord Phoenix\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"softwareVersion\":\"1.0.0\"},{\"@type\":\"SoftwareSourceCode\",\"name\":\"Cinder\",\"codeRepository\":\"https://github.com/cindermod/cinder\",\"license\":\"https://spdx.org/licenses/GPL-3.0-or-later.html\",\"targetProduct\":{\"@id\":\"https://cinder.inimi.dev/#app\"}}]}"}}]
+12:["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}]
+15:["$","$1","c",{"children":["$L1a",[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/49db1d474842fff9.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","$L1b",null,{"children":["$","$1c",null,{"name":"Next.MetadataOutlet","children":"$@1d"}]}]]}]
+16:["$","$1","h",{"children":[null,["$","$L1f",null,{"children":"$L20"}],["$","$L22",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1c",null,{"name":"Next.Metadata","children":"$L23"}]}],null]}],null]}]
+24:"static/chunks/980-c85bd74b7c62570e.js"
+25:"static/chunks/app/%5Bchapter%5D/page-f250355ea0aa2c23.js"
+26:I[7310,["980","$24","96","$25"],"default"]
+27:I[5577,["980","$24","96","$25"],"default"]
+13:C
+28:T5273,<h1>Make a theme</h1><p class="lead">A theme gives Discord your own colours. It’s one small text file, and you can try it out right here before you use it.</p><section id="what-a-theme-can-do"><h2>What a theme can do</h2><p>A theme changes Discord’s colours: backgrounds, text, buttons, links and mentions.</p><p><strong>Coming from Vencord?</strong> Discord’s new app has no CSS. A theme can’t move or hide things, and it can’t change fonts or add pictures.</p><p>The colours from a Vencord theme can still work. See <a href="#a-css-theme">A .css theme</a>.</p><p>Cinder never runs a theme. It only reads the colours from it.</p></section>
+<section id="try-it-here"><h2>Try it here</h2><p>Start with an example, change a colour and see what happens. You can use the colour fields or edit the text.</p><p>This is our practice Discord, so the real one can look a little different.</p><div id="theme-lab"><p class="theme-wait">The preview needs JavaScript. You can still copy <a href="#the-examples">the examples</a> without it.</p></div></section>
+<section id="use-your-theme-in-discord"><h2>Use your theme in Discord</h2><ol><li>Copy the theme above, or press <strong>Download</strong>.</li><li>In Discord, open <strong>User Settings → Cinder Settings → Themes</strong>.</li><li>Press <strong>Open Themes Folder</strong>.</li><li>Put the file in that folder. If you copied the text, paste it into a new file there, such as <code>my-theme.json</code>.</li><li>Press <strong>Reload Themes</strong>. Your theme is now in the list.</li><li>Turn it on.</li></ol><p>If you change the file, save it and press <strong>Reload Themes</strong> again.</p><p>Windows may hide file extensions. If your theme isn’t in the list, the file may really be called <code>my-theme.json.txt</code>.</p></section>
+<section id="the-smallest-theme"><h2>The smallest theme</h2><p>One colour is enough. This theme turns Discord’s blue into a warm red.</p><figure class="listing"><figcaption>my-theme.json</figcaption><pre tabindex="0"><code>{
+  &quot;name&quot;: &quot;My theme&quot;,
+  &quot;author&quot;: &quot;Alice&quot;,
+  &quot;colors&quot;: {
+    &quot;brand&quot;: &quot;#c4472b&quot;
+  }
+}</code></pre></figure><p><code>brand</code> changes everything that’s blue in Discord’s dark theme. Cinder adjusts the lighter and darker shades to match.</p></section>
+<section id="a-json-theme"><h2>A .json theme</h2><p>Use this format for a new theme. This one has a dark and a light part:</p><figure class="listing"><figcaption>my-theme.json</figcaption><pre tabindex="0"><code>{
+  &quot;name&quot;: &quot;My theme&quot;,
+  &quot;author&quot;: &quot;Alice&quot;,
+  &quot;description&quot;: &quot;Warm evenings, bright mornings&quot;,
+  &quot;themes&quot;: [
+    {
+      &quot;base&quot;: &quot;dark&quot;,
+      &quot;colors&quot;: {
+        &quot;chat-background&quot;: &quot;#2b2430&quot;,
+        &quot;text-default&quot;: &quot;#f0e6ea&quot;
+      }
+    },
+    {
+      &quot;base&quot;: &quot;light&quot;,
+      &quot;colors&quot;: {
+        &quot;chat-background&quot;: &quot;#fff8f2&quot;,
+        &quot;text-default&quot;: &quot;#3b2c33&quot;
+      }
+    }
+  ]
+}</code></pre></figure><ul><li><strong>name, author, description:</strong> shown on the Themes page. If there’s no name, you’ll see the file name.</li><li><strong>themes:</strong> the parts of your theme, one for each base. If you only have one part, you can leave this out and put <code>base</code> and <code>colors</code> at the top.</li><li><strong>colors:</strong> colour names and their values. See <a href="#what-each-name-colours">What each name colours</a>.</li></ul><p>You can add comments with <code>//</code>. Otherwise, the usual JSON rules apply: use double quotes, and don’t put a comma after the last entry.</p><section class="part" id="which-base"><h3>Which base?<a class="anchor" href="#which-base" aria-label="Link to this part">#</a></h3><p>The base is the Discord theme your colours are for.</p><ul><li><strong>dark:</strong> all dark themes, including midnight and darker. This is also what you get if you leave the base out.</li><li><strong>light:</strong> only the light theme.</li><li><strong>midnight</strong> or <strong>darker:</strong> only that theme. Put this part after the one for <code>dark</code>, because the later one wins.</li></ul><p>If your theme has no <code>light</code> part, it won’t change anything while Discord uses its light theme.</p></section><section class="part" id="ways-to-write-a-colour"><h3>Ways to write a colour<a class="anchor" href="#ways-to-write-a-colour" aria-label="Link to this part">#</a></h3><ul><li><strong>With #:</strong> <code>#fa5</code> or <code>#ffaa55</code>. With transparency, <code>#fa58</code> or <code>#ffaa5580</code>.</li><li><strong>rgb:</strong> <code>rgb(255, 170, 85)</code>, <code>rgb(255 170 85 / 50%)</code> or <code>rgba(255, 170, 85, 0.5)</code>.</li><li><strong>hsl:</strong> <code>hsl(30, 100%, 67%)</code>. You can add transparency the same way as with rgb.</li><li><strong>Words:</strong> only <code>white</code>, <code>black</code> and <code>transparent</code>. Other names, such as <code>red</code>, don’t work.</li></ul></section></section>
+<section id="a-css-theme"><h2>A .css theme</h2><p>Cinder can also read Vencord theme files. It uses the colour variables and ignores the rest.</p><figure class="listing"><figcaption>my-theme.css</figcaption><pre tabindex="0"><code>/**
+ * @name My theme
+ * @author Alice
+ * @description Warm evenings
+ */
+:root {
+  --accent: #c4472b;
+  --brand-experiment: var(--accent);
+}
+
+.theme-dark {
+  --chat-background: #2b2430;
+  --text-default: #f0e6ea;
+}</code></pre></figure><ul><li><strong>For every base:</strong> <code>:root</code> and <code>.visual-refresh</code>. <code>html</code> and <code>body</code> work too, but not together in one selector.</li><li><strong>For one base:</strong> <code>.theme-dark</code>, <code>.theme-midnight</code>, <code>.theme-darker</code> and <code>.theme-light</code>. As in a .json theme, <code>.theme-dark</code> applies to all dark themes. Give darker its own block, because <code>.theme-dark, .theme-darker</code> only applies to darker.</li><li><strong>var():</strong> works with variables from the same file. You can add a fallback: <code>var(--accent, #c4472b)</code>.</li><li><strong>@media:</strong> Cinder ignores the condition, so the colours inside always apply.</li><li><strong>@import:</strong> does nothing. Copy the variables you need into your own file.</li></ul><p>If your theme is just one <code>@import</code> line, open that address and look for the variables there.</p><section class="part" id="older-names"><h3>Older names<a class="anchor" href="#older-names" aria-label="Link to this part">#</a></h3><p>Many Vencord themes use names that Discord has since replaced. Cinder translates them to the new ones. These are our closest matches, so some parts can look different than in Vencord.</p><div class="scroll-table" tabindex="0"><table><thead><tr><th>Older name</th><th>What it changes in Cinder</th></tr></thead><tbody><tr><td><code>background-primary</code></td><td><code>chat-background</code>, <code>background-base-lower</code>, <code>chat-background-default</code></td></tr><tr><td><code>background-secondary</code></td><td><code>background-base-lowest</code>, <code>channel-background-default</code></td></tr><tr><td><code>background-secondary-alt</code></td><td><code>background-secondary-alt</code>, <code>background-base-low</code></td></tr><tr><td><code>background-tertiary</code></td><td><code>app-frame-background</code>, <code>background-base-lowest</code></td></tr><tr><td><code>background-floating</code></td><td><code>background-surface-higher</code>, <code>modal-background</code></td></tr><tr><td><code>background-modifier-hover</code></td><td><code>interactive-background-hover</code>, <code>background-mod-subtle</code></td></tr><tr><td><code>background-modifier-selected</code></td><td><code>interactive-background-selected</code>, <code>background-mod-normal</code></td></tr><tr><td><code>background-modifier-active</code></td><td><code>interactive-background-active</code>, <code>background-mod-normal</code></td></tr><tr><td><code>text-normal</code></td><td><code>text-default</code></td></tr><tr><td><code>header-primary</code></td><td><code>text-strong</code></td></tr><tr><td><code>header-secondary</code></td><td><code>text-subtle</code></td></tr><tr><td><code>interactive-normal</code></td><td><code>interactive-text-default</code>, <code>interactive-icon-default</code></td></tr><tr><td><code>interactive-hover</code></td><td><code>interactive-text-hover</code>, <code>interactive-icon-hover</code></td></tr><tr><td><code>interactive-active</code></td><td><code>interactive-text-active</code>, <code>interactive-icon-active</code></td></tr><tr><td><code>input-background</code></td><td><code>input-background-default</code></td></tr><tr><td><code>text-positive</code></td><td><code>text-feedback-positive</code></td></tr><tr><td><code>text-danger</code></td><td><code>text-feedback-critical</code></td></tr><tr><td><code>text-warning</code></td><td><code>text-feedback-warning</code></td></tr></tbody></table></div><p>These names work in a .json theme too. <code>--brand-experiment</code> and <code>--brand-500</code> both mean <code>brand</code>.</p></section></section>
+<section id="what-each-name-colours"><h2>What each name colours</h2><p>Discord has more than 700 colour names. These are the most useful ones.</p><p><strong>Checked</strong> means that Cinder’s own code uses this colour, so we know what it does. We’ve described the others based on their names. If one does something else, please <a href="https://github.com/cindermod/cinder/issues">open an issue on GitHub</a>.</p><h3>Backgrounds</h3><div class="scroll-table" tabindex="0"><table><thead><tr><th>Name</th><th>What it colours</th></tr></thead><tbody><tr><td><code>app-frame-background</code></td><td>The window frame and your server list.</td></tr><tr><td><code>background-base-lowest</code></td><td>The channel list.</td></tr><tr><td><code>background-base-lower</code></td><td>The large area next to the channel list. In Discord’s dark theme it’s the same colour as the chat, so change both.</td></tr><tr><td><code>chat-background</code></td><td>The chat.</td></tr><tr><td><code>background-surface-high</code></td><td>Windows and cards that appear on top. <strong>Checked.</strong></td></tr><tr><td><code>background-surface-higher</code></td><td>The next layer up, such as menus.</td></tr><tr><td><code>background-surface-highest</code></td><td>The top layer.</td></tr><tr><td><code>modal-background</code></td><td>Windows that ask you something.</td></tr><tr><td><code>border-normal</code></td><td>Thin lines around things. <strong>Checked.</strong></td></tr></tbody></table></div><h3>Text</h3><div class="scroll-table" tabindex="0"><table><thead><tr><th>Name</th><th>What it colours</th></tr></thead><tbody><tr><td><code>text-default</code></td><td>Normal text, such as messages. <strong>Checked.</strong></td></tr><tr><td><code>text-strong</code></td><td>Headings and names.</td></tr><tr><td><code>text-subtle</code></td><td>Slightly less important text.</td></tr><tr><td><code>text-muted</code></td><td>Less noticeable text, such as times. <strong>Checked.</strong></td></tr><tr><td><code>text-link</code></td><td>Links. <strong>Checked.</strong></td></tr></tbody></table></div><h3>Buttons and lists</h3><div class="scroll-table" tabindex="0"><table><thead><tr><th>Name</th><th>What it colours</th></tr></thead><tbody><tr><td><code>background-brand</code></td><td>Filled buttons. <code>brand</code> changes this too, along with all its shades.</td></tr><tr><td><code>interactive-text-default</code></td><td>Things you can click, such as a channel.</td></tr><tr><td><code>interactive-text-active</code></td><td>The one that’s currently open.</td></tr><tr><td><code>interactive-background-hover</code></td><td>The background of whatever your mouse is on.</td></tr><tr><td><code>interactive-background-selected</code></td><td>The background of the one that’s currently open.</td></tr></tbody></table></div><h3>Chat</h3><div class="scroll-table" tabindex="0"><table><thead><tr><th>Name</th><th>What it colours</th></tr></thead><tbody><tr><td><code>mention-foreground</code></td><td>The text in a mention, such as @Alice. <code>brand</code> doesn’t change it. <strong>Checked.</strong></td></tr><tr><td><code>message-mentioned-background-default</code></td><td>The background of a message that mentions you.</td></tr><tr><td><code>message-background-hover</code></td><td>The background of the message your mouse is on.</td></tr><tr><td><code>channeltextarea-background</code></td><td>The message box.</td></tr></tbody></table></div><p>Names that aren’t listed here can still work. After you press <strong>Reload Themes</strong>, the Themes page tells you if Discord doesn’t know one.</p></section>
+<section id="the-examples"><h2>The examples</h2><p>We made all of these ourselves, and you can use and change them however you like.</p><details><summary>Ember Line: A warm red instead of Discord’s blue.</summary><figure class="listing"><figcaption>ember-line.json</figcaption><pre tabindex="0"><code>{
+  &quot;name&quot;: &quot;Ember Line&quot;,
+  &quot;author&quot;: &quot;Cinder&quot;,
+  &quot;description&quot;: &quot;A warm red instead of Discord's blue.&quot;,
+  &quot;colors&quot;: {
+    &quot;brand&quot;: &quot;#c4472b&quot;
+  }
+}</code></pre></figure></details><details><summary>Night Harbour: Dark sea blue with lamp light.</summary><figure class="listing"><figcaption>night-harbour.json</figcaption><pre tabindex="0"><code>{
+  &quot;name&quot;: &quot;Night Harbour&quot;,
+  &quot;author&quot;: &quot;Cinder&quot;,
+  &quot;description&quot;: &quot;Dark sea blue with lamp light.&quot;,
+  &quot;themes&quot;: [
+    {
+      &quot;base&quot;: &quot;dark&quot;,
+      &quot;colors&quot;: {
+        &quot;brand&quot;: &quot;#1f7a8c&quot;,
+        &quot;app-frame-background&quot;: &quot;#0b1620&quot;,
+        &quot;background-base-lowest&quot;: &quot;#0f1e2b&quot;,
+        &quot;background-base-lower&quot;: &quot;#142737&quot;,
+        &quot;chat-background&quot;: &quot;#142737&quot;,
+        &quot;background-surface-high&quot;: &quot;#1b3346&quot;,
+        &quot;background-surface-higher&quot;: &quot;#214059&quot;,
+        &quot;background-surface-highest&quot;: &quot;#284b67&quot;,
+        &quot;channeltextarea-background&quot;: &quot;#1b3346&quot;,
+        &quot;modal-background&quot;: &quot;#1b3346&quot;,
+        &quot;text-strong&quot;: &quot;#fff4dc&quot;,
+        &quot;text-default&quot;: &quot;#dbe7ee&quot;,
+        &quot;text-subtle&quot;: &quot;#b3c7d3&quot;,
+        &quot;text-muted&quot;: &quot;#93abb9&quot;,
+        &quot;text-link&quot;: &quot;#ffc56b&quot;,
+        &quot;mention-foreground&quot;: &quot;#ffd899&quot;
+      }
+    }
+  ]
+}</code></pre></figure></details><details><summary>Paper Garden: A light theme in cream and leaf green.</summary><figure class="listing"><figcaption>paper-garden.json</figcaption><pre tabindex="0"><code>{
+  &quot;name&quot;: &quot;Paper Garden&quot;,
+  &quot;author&quot;: &quot;Cinder&quot;,
+  &quot;description&quot;: &quot;A light theme in cream and leaf green.&quot;,
+  &quot;themes&quot;: [
+    {
+      &quot;base&quot;: &quot;light&quot;,
+      &quot;colors&quot;: {
+        &quot;brand&quot;: &quot;#3d7a4e&quot;,
+        &quot;app-frame-background&quot;: &quot;#e6dcc6&quot;,
+        &quot;background-base-lowest&quot;: &quot;#efe7d5&quot;,
+        &quot;background-base-lower&quot;: &quot;#faf6ec&quot;,
+        &quot;chat-background&quot;: &quot;#faf6ec&quot;,
+        &quot;background-surface-high&quot;: &quot;#fffdf7&quot;,
+        &quot;background-surface-higher&quot;: &quot;#fffdf7&quot;,
+        &quot;background-surface-highest&quot;: &quot;#ffffff&quot;,
+        &quot;channeltextarea-background&quot;: &quot;#fffdf7&quot;,
+        &quot;modal-background&quot;: &quot;#fffdf7&quot;,
+        &quot;text-strong&quot;: &quot;#23301f&quot;,
+        &quot;text-default&quot;: &quot;#3a4236&quot;,
+        &quot;text-subtle&quot;: &quot;#535c4d&quot;,
+        &quot;text-muted&quot;: &quot;#626a5b&quot;,
+        &quot;text-link&quot;: &quot;#1f6b75&quot;,
+        &quot;mention-foreground&quot;: &quot;#2c5c39&quot;
+      }
+    }
+  ]
+}</code></pre></figure></details><details><summary>Plum Evening: Plum and rose, using older names like a Vencord theme.</summary><figure class="listing"><figcaption>plum-evening.css</figcaption><pre tabindex="0"><code>/**
+ * @name Plum Evening
+ * @author Cinder
+ * @description Plum and rose, using older names like a Vencord theme.
+ */
+:root {
+  --rose: #a83a68;
+  --brand-experiment: var(--rose);
+}
+
+.theme-dark {
+  --background-tertiary: #1a1020;
+  --background-secondary: #22162a;
+  --background-primary: #2b1d35;
+  --background-floating: #3a2847;
+  --channeltextarea-background: #362542;
+  --header-primary: #fff0f6;
+  --text-normal: #ecdff0;
+  --text-muted: #b9a3c2;
+  --text-link: hsl(330, 90%, 80%);
+}
+
+.theme-light {
+  --background-tertiary: #ead9e6;
+  --background-secondary: #f3e6ef;
+  --background-primary: #fdf7fb;
+  --header-primary: #35152a;
+  --text-normal: #4a2f42;
+  --text-muted: #74596c;
+  --text-link: #a02560;
+}</code></pre></figure></details></section>
+<section id="when-it-doesn-t-work"><h2>When it doesn’t work</h2><p>The Themes page shows how many colours each theme has and what Cinder couldn’t use.</p><ul><li><strong>not valid JSON:</strong> there’s a small mistake, often a comma or a quote. Paste the text under <a href="#try-it-here">Try it here</a> to see which line it’s on.</li><li><strong>unknown colour name:</strong> Discord doesn’t have this name. Check for a typo.</li><li><strong>colour that could not be read:</strong> see <a href="#ways-to-write-a-colour">Ways to write a colour</a>. The Themes page doesn’t show this for .css themes, but you’ll see it under <a href="#try-it-here">Try it here</a>.</li><li><strong>variable Phoenix has no colour for:</strong> the same as an unknown colour name, but in a .css theme. Variables you only use with <code>var()</code> are counted too, and that’s fine.</li><li><strong>CSS rule not supported on Phoenix:</strong> Cinder skipped a rule that does more than set colours.</li><li><strong>@import is not supported:</strong> copy the variables you need into your own file.</li></ul><section class="part" id="files-cinder-can-t-read"><h3>Files Cinder can’t read<span class="tag next">from the next version</span><a class="anchor" href="#files-cinder-can-t-read" aria-label="Link to this part">#</a></h3><ul><li><strong>larger than 4 MB, not read:</strong> a theme only needs a few kilobytes. Remove everything that isn’t a colour.</li><li><strong>not a file:</strong> this name belongs to something else, such as a broken link to a file.</li><li><strong>could not be read:</strong> another program may be using the file. Close it and press <strong>Reload Themes</strong>.</li></ul></section><section class="part" id="my-theme-isn-t-in-the-list"><h3>My theme isn’t in the list<a class="anchor" href="#my-theme-isn-t-in-the-list" aria-label="Link to this part">#</a></h3><p>The file name has to end in <code>.json</code> or <code>.css</code>. Put the file directly in the themes folder, because Cinder doesn’t look in subfolders.</p></section><section class="part" id="two-themes-at-once"><h3>Two themes at once<a class="anchor" href="#two-themes-at-once" aria-label="Link to this part">#</a></h3><p>You can use several themes at once. If two of them set the same colour, the one you turned on last wins. To give a theme priority, turn it off and on again.</p><p>Themes also override plugins that change colours, such as ClientTheme.</p></section><section class="part" id="two-lines-set-the-same-colour"><h3>Two lines set the same colour<a class="anchor" href="#two-lines-set-the-same-colour" aria-label="Link to this part">#</a></h3><ul><li>In a .css theme, the later line wins.</li><li>In a .json theme, the order of the lines doesn’t matter. Cinder goes through the names alphabetically, and the last one wins. That’s why you shouldn’t use an older name together with the new one, or <code>brand</code> together with <code>background-brand</code>.</li></ul></section></section>
+<section id="share-your-theme"><h2>Share your theme</h2><p>Send people the file and tell them to put it in their themes folder. You can also show it on our Discord server. You’ll find the link on the <a href="/contributing#ways">Contributing page</a>.</p><ul><li>Add your name as the <code>author</code>. People will see it with your theme.</li><li>Tell people what they’re allowed to do with it. You can add a line such as <code>&quot;license&quot;: &quot;MIT&quot;</code>, or <code>@license MIT</code> in a .css theme. Cinder ignores it, but people who open the file will see it.</li><li>If you started from someone else’s theme, check its licence first and keep their name in your file.</li></ul></section>1a:["$","div",null,{"className":"rail inner docs","children":[["$","$L26",null,{}],["$","$L27",null,{"pages":[["/docs","Plugin reference"],["/docs-files","Files, reloading and logs"],["/docs-fields","Plugin fields"],["/docs-settings","Settings"],["/docs-messages","Messages and commands"],["/docs-interface","Things on screen"],["/docs-data","Events and data"],["/docs-imports","All imports"],["/docs-native","Native C++"],["/docs-testing","Tests"],["/docs-vencord","Vencord plugins"],["/docs-themes","Make a theme"]],"current":"/docs-themes","sections":[["what-a-theme-can-do","What a theme can do"],["try-it-here","Try it here"],["use-your-theme-in-discord","Use your theme in Discord"],["the-smallest-theme","The smallest theme"],["a-json-theme","A .json theme"],["a-css-theme","A .css theme"],["what-each-name-colours","What each name colours"],["the-examples","The examples"],["when-it-doesn-t-work","When it doesn’t work"],["share-your-theme","Share your theme"]]}],["$","article",null,{"className":"lesson","children":[["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$28"}}],"$L29","$L2a"]}]]}]
+2b:I[6112,["980","$24","96","$25"],"default"]
+29:["$","$L2b",null,{}]
+2a:["$","div",null,{"className":"chapter-links","children":[["$","a",null,{"href":"/docs-vencord","children":["← ","Vencord plugins"]}],"$undefined"]}]
+20:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#ffb078"}]]
+2c:I[6869,[],"IconMark"]
+1d:null
+23:[["$","title","0",{"children":"Make a theme for Discord Phoenix · Cinder"}],["$","meta","1",{"name":"description","content":"Make your own Discord Phoenix theme for Cinder. Try out colours in a live preview, start from an example or convert a Vencord theme."}],["$","link","2",{"rel":"canonical","href":"https://cinder.inimi.dev/docs-themes"}],["$","meta","3",{"property":"og:title","content":"Make a theme for Discord Phoenix"}],["$","meta","4",{"property":"og:description","content":"Make your own Discord Phoenix theme for Cinder. Try out colours in a live preview, start from an example or convert a Vencord theme."}],["$","meta","5",{"property":"og:url","content":"https://cinder.inimi.dev/docs-themes"}],["$","meta","6",{"property":"og:site_name","content":"Cinder"}],["$","meta","7",{"property":"og:locale","content":"en_US"}],["$","meta","8",{"property":"og:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","9",{"property":"og:image:type","content":"image/png"}],["$","meta","10",{"property":"og:image:width","content":"1200"}],["$","meta","11",{"property":"og:image:height","content":"630"}],["$","meta","12",{"property":"og:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],["$","meta","13",{"property":"og:type","content":"website"}],["$","meta","14",{"name":"twitter:card","content":"summary_large_image"}],["$","meta","15",{"name":"twitter:title","content":"Make a theme for Discord Phoenix"}],["$","meta","16",{"name":"twitter:description","content":"Make your own Discord Phoenix theme for Cinder. Try out colours in a live preview, start from an example or convert a Vencord theme."}],["$","meta","17",{"name":"twitter:image","content":"https://cinder.inimi.dev/static/og-developers.png"}],["$","meta","18",{"name":"twitter:image:alt","content":"The Cinder logo over a campfire by a mountain lake at dusk, with a lit lookout tower. It says: Make your own plugins."}],["$","meta","19",{"name":"twitter:image:type","content":"image/png"}],["$","meta","20",{"name":"twitter:image:width","content":"1200"}],["$","meta","21",{"name":"twitter:image:height","content":"630"}],["$","link","22",{"rel":"icon","href":"/static/spark.svg"}],["$","$L2c","23",{}]]

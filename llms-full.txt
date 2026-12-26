@@ -22,6 +22,7 @@ Everything a Cinder plugin can use, with a short example for each part. New to t
 - **Can I use C++?** See [native C++](https://cinder.inimi.dev/docs-native).
 - **How do I test it?** See [tests](https://cinder.inimi.dev/docs-testing).
 - **How do I bring a Vencord plugin over?** See [Vencord plugins](https://cinder.inimi.dev/docs-vencord).
+- **How do I make a theme?** See [Make a theme](https://cinder.inimi.dev/docs-themes). You don’t need to write code.
 
 ## A whole plugin
 
@@ -4539,6 +4540,392 @@ You can bring your settings with you. Go to Cinder Settings, Backup & Restore, a
 
 ---
 
+From https://cinder.inimi.dev/docs-themes
+
+# Make a theme
+
+A theme gives Discord your own colours. It’s one small text file, and you can try it out right here before you use it.
+
+## What a theme can do
+
+A theme changes Discord’s colours: backgrounds, text, buttons, links and mentions.
+
+**Coming from Vencord?** Discord’s new app has no CSS. A theme can’t move or hide things, and it can’t change fonts or add pictures.
+
+The colours from a Vencord theme can still work. See [A .css theme](https://cinder.inimi.dev/docs-themes#a-css-theme).
+
+Cinder never runs a theme. It only reads the colours from it.
+
+## Try it here
+
+Start with an example, change a colour and see what happens. You can use the colour fields or edit the text.
+
+This is our practice Discord, so the real one can look a little different.
+
+The preview needs JavaScript. You can still copy [the examples](https://cinder.inimi.dev/docs-themes#the-examples) without it.
+
+## Use your theme in Discord
+
+1. Copy the theme above, or press **Download**.
+2. In Discord, open **User Settings → Cinder Settings → Themes**.
+3. Press **Open Themes Folder**.
+4. Put the file in that folder. If you copied the text, paste it into a new file there, such as `my-theme.json`.
+5. Press **Reload Themes**. Your theme is now in the list.
+6. Turn it on.
+
+If you change the file, save it and press **Reload Themes** again.
+
+Windows may hide file extensions. If your theme isn’t in the list, the file may really be called `my-theme.json.txt`.
+
+## The smallest theme
+
+One colour is enough. This theme turns Discord’s blue into a warm red.
+
+my-theme.json:
+
+```
+{
+  "name": "My theme",
+  "author": "Alice",
+  "colors": {
+    "brand": "#c4472b"
+  }
+}
+```
+
+`brand` changes everything that’s blue in Discord’s dark theme. Cinder adjusts the lighter and darker shades to match.
+
+## A .json theme
+
+Use this format for a new theme. This one has a dark and a light part:
+
+my-theme.json:
+
+```
+{
+  "name": "My theme",
+  "author": "Alice",
+  "description": "Warm evenings, bright mornings",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "chat-background": "#2b2430",
+        "text-default": "#f0e6ea"
+      }
+    },
+    {
+      "base": "light",
+      "colors": {
+        "chat-background": "#fff8f2",
+        "text-default": "#3b2c33"
+      }
+    }
+  ]
+}
+```
+
+- **name, author, description:** shown on the Themes page. If there’s no name, you’ll see the file name.
+- **themes:** the parts of your theme, one for each base. If you only have one part, you can leave this out and put `base` and `colors` at the top.
+- **colors:** colour names and their values. See [What each name colours](https://cinder.inimi.dev/docs-themes#what-each-name-colours).
+
+You can add comments with `//`. Otherwise, the usual JSON rules apply: use double quotes, and don’t put a comma after the last entry.
+
+### Which base?
+
+The base is the Discord theme your colours are for.
+
+- **dark:** all dark themes, including midnight and darker. This is also what you get if you leave the base out.
+- **light:** only the light theme.
+- **midnight** or **darker:** only that theme. Put this part after the one for `dark`, because the later one wins.
+
+If your theme has no `light` part, it won’t change anything while Discord uses its light theme.
+
+### Ways to write a colour
+
+- **With #:** `#fa5` or `#ffaa55`. With transparency, `#fa58` or `#ffaa5580`.
+- **rgb:** `rgb(255, 170, 85)`, `rgb(255 170 85 / 50%)` or `rgba(255, 170, 85, 0.5)`.
+- **hsl:** `hsl(30, 100%, 67%)`. You can add transparency the same way as with rgb.
+- **Words:** only `white`, `black` and `transparent`. Other names, such as `red`, don’t work.
+
+## A .css theme
+
+Cinder can also read Vencord theme files. It uses the colour variables and ignores the rest.
+
+my-theme.css:
+
+```
+/**
+ * @name My theme
+ * @author Alice
+ * @description Warm evenings
+ */
+:root {
+  --accent: #c4472b;
+  --brand-experiment: var(--accent);
+}
+
+.theme-dark {
+  --chat-background: #2b2430;
+  --text-default: #f0e6ea;
+}
+```
+
+- **For every base:** `:root` and `.visual-refresh`. `html` and `body` work too, but not together in one selector.
+- **For one base:** `.theme-dark`, `.theme-midnight`, `.theme-darker` and `.theme-light`. As in a .json theme, `.theme-dark` applies to all dark themes. Give darker its own block, because `.theme-dark, .theme-darker` only applies to darker.
+- **var():** works with variables from the same file. You can add a fallback: `var(--accent, #c4472b)`.
+- **@media:** Cinder ignores the condition, so the colours inside always apply.
+- **@import:** does nothing. Copy the variables you need into your own file.
+
+If your theme is just one `@import` line, open that address and look for the variables there.
+
+### Older names
+
+Many Vencord themes use names that Discord has since replaced. Cinder translates them to the new ones. These are our closest matches, so some parts can look different than in Vencord.
+
+| Older name | What it changes in Cinder |
+|---|---|
+| `background-primary` | `chat-background`, `background-base-lower`, `chat-background-default` |
+| `background-secondary` | `background-base-lowest`, `channel-background-default` |
+| `background-secondary-alt` | `background-secondary-alt`, `background-base-low` |
+| `background-tertiary` | `app-frame-background`, `background-base-lowest` |
+| `background-floating` | `background-surface-higher`, `modal-background` |
+| `background-modifier-hover` | `interactive-background-hover`, `background-mod-subtle` |
+| `background-modifier-selected` | `interactive-background-selected`, `background-mod-normal` |
+| `background-modifier-active` | `interactive-background-active`, `background-mod-normal` |
+| `text-normal` | `text-default` |
+| `header-primary` | `text-strong` |
+| `header-secondary` | `text-subtle` |
+| `interactive-normal` | `interactive-text-default`, `interactive-icon-default` |
+| `interactive-hover` | `interactive-text-hover`, `interactive-icon-hover` |
+| `interactive-active` | `interactive-text-active`, `interactive-icon-active` |
+| `input-background` | `input-background-default` |
+| `text-positive` | `text-feedback-positive` |
+| `text-danger` | `text-feedback-critical` |
+| `text-warning` | `text-feedback-warning` |
+
+These names work in a .json theme too. `--brand-experiment` and `--brand-500` both mean `brand`.
+
+## What each name colours
+
+Discord has more than 700 colour names. These are the most useful ones.
+
+**Checked** means that Cinder’s own code uses this colour, so we know what it does. We’ve described the others based on their names. If one does something else, please [open an issue on GitHub](https://github.com/cindermod/cinder/issues).
+
+### Backgrounds
+
+| Name | What it colours |
+|---|---|
+| `app-frame-background` | The window frame and your server list. |
+| `background-base-lowest` | The channel list. |
+| `background-base-lower` | The large area next to the channel list. In Discord’s dark theme it’s the same colour as the chat, so change both. |
+| `chat-background` | The chat. |
+| `background-surface-high` | Windows and cards that appear on top. **Checked.** |
+| `background-surface-higher` | The next layer up, such as menus. |
+| `background-surface-highest` | The top layer. |
+| `modal-background` | Windows that ask you something. |
+| `border-normal` | Thin lines around things. **Checked.** |
+
+### Text
+
+| Name | What it colours |
+|---|---|
+| `text-default` | Normal text, such as messages. **Checked.** |
+| `text-strong` | Headings and names. |
+| `text-subtle` | Slightly less important text. |
+| `text-muted` | Less noticeable text, such as times. **Checked.** |
+| `text-link` | Links. **Checked.** |
+
+### Buttons and lists
+
+| Name | What it colours |
+|---|---|
+| `background-brand` | Filled buttons. `brand` changes this too, along with all its shades. |
+| `interactive-text-default` | Things you can click, such as a channel. |
+| `interactive-text-active` | The one that’s currently open. |
+| `interactive-background-hover` | The background of whatever your mouse is on. |
+| `interactive-background-selected` | The background of the one that’s currently open. |
+
+### Chat
+
+| Name | What it colours |
+|---|---|
+| `mention-foreground` | The text in a mention, such as @Alice. `brand` doesn’t change it. **Checked.** |
+| `message-mentioned-background-default` | The background of a message that mentions you. |
+| `message-background-hover` | The background of the message your mouse is on. |
+| `channeltextarea-background` | The message box. |
+
+Names that aren’t listed here can still work. After you press **Reload Themes**, the Themes page tells you if Discord doesn’t know one.
+
+## The examples
+
+We made all of these ourselves, and you can use and change them however you like.
+
+Ember Line: A warm red instead of Discord’s blue.:
+
+ember-line.json:
+
+```
+{
+  "name": "Ember Line",
+  "author": "Cinder",
+  "description": "A warm red instead of Discord's blue.",
+  "colors": {
+    "brand": "#c4472b"
+  }
+}
+```
+
+Night Harbour: Dark sea blue with lamp light.:
+
+night-harbour.json:
+
+```
+{
+  "name": "Night Harbour",
+  "author": "Cinder",
+  "description": "Dark sea blue with lamp light.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#1f7a8c",
+        "app-frame-background": "#0b1620",
+        "background-base-lowest": "#0f1e2b",
+        "background-base-lower": "#142737",
+        "chat-background": "#142737",
+        "background-surface-high": "#1b3346",
+        "background-surface-higher": "#214059",
+        "background-surface-highest": "#284b67",
+        "channeltextarea-background": "#1b3346",
+        "modal-background": "#1b3346",
+        "text-strong": "#fff4dc",
+        "text-default": "#dbe7ee",
+        "text-subtle": "#b3c7d3",
+        "text-muted": "#93abb9",
+        "text-link": "#ffc56b",
+        "mention-foreground": "#ffd899"
+      }
+    }
+  ]
+}
+```
+
+Paper Garden: A light theme in cream and leaf green.:
+
+paper-garden.json:
+
+```
+{
+  "name": "Paper Garden",
+  "author": "Cinder",
+  "description": "A light theme in cream and leaf green.",
+  "themes": [
+    {
+      "base": "light",
+      "colors": {
+        "brand": "#3d7a4e",
+        "app-frame-background": "#e6dcc6",
+        "background-base-lowest": "#efe7d5",
+        "background-base-lower": "#faf6ec",
+        "chat-background": "#faf6ec",
+        "background-surface-high": "#fffdf7",
+        "background-surface-higher": "#fffdf7",
+        "background-surface-highest": "#ffffff",
+        "channeltextarea-background": "#fffdf7",
+        "modal-background": "#fffdf7",
+        "text-strong": "#23301f",
+        "text-default": "#3a4236",
+        "text-subtle": "#535c4d",
+        "text-muted": "#626a5b",
+        "text-link": "#1f6b75",
+        "mention-foreground": "#2c5c39"
+      }
+    }
+  ]
+}
+```
+
+Plum Evening: Plum and rose, using older names like a Vencord theme.:
+
+plum-evening.css:
+
+```
+/**
+ * @name Plum Evening
+ * @author Cinder
+ * @description Plum and rose, using older names like a Vencord theme.
+ */
+:root {
+  --rose: #a83a68;
+  --brand-experiment: var(--rose);
+}
+
+.theme-dark {
+  --background-tertiary: #1a1020;
+  --background-secondary: #22162a;
+  --background-primary: #2b1d35;
+  --background-floating: #3a2847;
+  --channeltextarea-background: #362542;
+  --header-primary: #fff0f6;
+  --text-normal: #ecdff0;
+  --text-muted: #b9a3c2;
+  --text-link: hsl(330, 90%, 80%);
+}
+
+.theme-light {
+  --background-tertiary: #ead9e6;
+  --background-secondary: #f3e6ef;
+  --background-primary: #fdf7fb;
+  --header-primary: #35152a;
+  --text-normal: #4a2f42;
+  --text-muted: #74596c;
+  --text-link: #a02560;
+}
+```
+
+## When it doesn’t work
+
+The Themes page shows how many colours each theme has and what Cinder couldn’t use.
+
+- **not valid JSON:** there’s a small mistake, often a comma or a quote. Paste the text under [Try it here](https://cinder.inimi.dev/docs-themes#try-it-here) to see which line it’s on.
+- **unknown colour name:** Discord doesn’t have this name. Check for a typo.
+- **colour that could not be read:** see [Ways to write a colour](https://cinder.inimi.dev/docs-themes#ways-to-write-a-colour). The Themes page doesn’t show this for .css themes, but you’ll see it under [Try it here](https://cinder.inimi.dev/docs-themes#try-it-here).
+- **variable Phoenix has no colour for:** the same as an unknown colour name, but in a .css theme. Variables you only use with `var()` are counted too, and that’s fine.
+- **CSS rule not supported on Phoenix:** Cinder skipped a rule that does more than set colours.
+- **@import is not supported:** copy the variables you need into your own file.
+
+### Files Cinder can’t read - from the next version
+
+- **larger than 4 MB, not read:** a theme only needs a few kilobytes. Remove everything that isn’t a colour.
+- **not a file:** this name belongs to something else, such as a broken link to a file.
+- **could not be read:** another program may be using the file. Close it and press **Reload Themes**.
+
+### My theme isn’t in the list
+
+The file name has to end in `.json` or `.css`. Put the file directly in the themes folder, because Cinder doesn’t look in subfolders.
+
+### Two themes at once
+
+You can use several themes at once. If two of them set the same colour, the one you turned on last wins. To give a theme priority, turn it off and on again.
+
+Themes also override plugins that change colours, such as ClientTheme.
+
+### Two lines set the same colour
+
+- In a .css theme, the later line wins.
+- In a .json theme, the order of the lines doesn’t matter. Cinder goes through the names alphabetically, and the last one wins. That’s why you shouldn’t use an older name together with the new one, or `brand` together with `background-brand`.
+
+## Share your theme
+
+Send people the file and tell them to put it in their themes folder. You can also show it on our Discord server. You’ll find the link on the [Contributing page](https://cinder.inimi.dev/contributing#ways).
+
+- Add your name as the `author`. People will see it with your theme.
+- Tell people what they’re allowed to do with it. You can add a line such as `"license": "MIT"`, or `@license MIT` in a .css theme. Cinder ignores it, but people who open the file will see it.
+- If you started from someone else’s theme, check its licence first and keep their name in your file.
+
+---
+
 From https://cinder.inimi.dev/dev-first-plugin
 
 # Your first plugin
@@ -7299,12 +7686,15 @@ From https://raw.githubusercontent.com/cindermod/cinder/main/docs/themes.md
 
 # Themes
 
-Cinder themes recolour Phoenix. To add one, open **Cinder Settings → Themes**:
+Cinder themes recolour Phoenix. This file is the short version. For a step-by-step guide with a live preview, examples
+and the most useful names, see [Make a theme](https://cinder.inimi.dev/docs-themes).
+
+To add a theme, open **Cinder Settings → Themes**:
 
 1. Choose **Open Themes Folder** (on Windows `%LOCALAPPDATA%\Cinder\themes`) and put the theme file there.
 2. Choose **Reload Themes**, which reads the folder again.
-3. Switch the theme on. The list is saved as `Cinder.enabledThemes` in settings.json; later themes win where two
-   set the same colour.
+3. Turn the theme on. The list is saved as `Cinder.enabledThemes` in settings.json, in the order you turned them on.
+   If two themes set the same colour, the one you turned on last wins.
 
 A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
 JSON", "2 colours that could not be read"). Files of more than 4 MB aren't read, and neither is anything that isn't a plain file.
@@ -7316,18 +7706,23 @@ works inside: [themes-research.md](https://raw.githubusercontent.com/cindermod/c
 ## Phoenix theme files (.json)
 
 Phoenix's own format. `base` is `dark`, `light`, `midnight` or `darker`; `dark` (or no base) also
-covers midnight and darker. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()`.
+covers midnight and darker. Colours: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`, `white`,
+`black` and `transparent`. No other names of colours, and no newer forms such as `oklch()`.
 
 ```json
 {
   "name": "My theme", "author": "me", "description": "...",
   "themes": [
-    { "base": "dark", "colors": { "chat-background": "#1e1e2e", "text-default": "#cdd6f4" } }
+    { "base": "dark", "colors": { "chat-background": "#142737", "text-default": "#dbe7ee" } }
   ]
 }
 ```
 
-`"brand"` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
+With only one part, `base` and `colors` can stand at the top, without `themes`. Comments (`//` and `/* */`) are fine, a comma
+after the last entry isn't. The names in `colors` are used from a to z and not in the order of the file, so where two of them
+set the same token (an older name and the new one, `brand` and `background-brand`), the later one in the alphabet wins.
+
+`"brand"` in `colors` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
 token whose default is blurple or one of its shades (hover, active, lighter text) gets the new
 colour in the same shade, with its own transparency.
 
@@ -7340,7 +7735,9 @@ Only custom-property declarations (`--name: colour;`) are used. `:root`, `html`,
 `.visual-refresh` apply to every base, `.theme-dark` / `.theme-darker` / `.theme-midnight` /
 `.theme-light` to theirs. `var()` works between variables of the same file. A variable is used
 when its name is a Phoenix token or one of the older Discord names Cinder maps (e.g.
-`--background-primary`, `--text-normal`, `--brand-experiment`; list in `runtime/ui/themes.cpp`).
+`--background-primary`, `--text-normal`, `--brand-experiment`; all of them are on
+[the page](https://cinder.inimi.dev/docs-themes#older-names)). The older names work in .json files too. Where two lines set the
+same token, the later one wins. What is inside `@media` always counts, whatever its condition says.
 Selectors, layout rules and `@import` do nothing; the Themes page says how many were skipped.
 
 ---
