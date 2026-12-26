@@ -1488,6 +1488,21 @@ def test_a_linux_pin_that_is_about_to_end_stops_a_release(tmp_path):
     assert any("Discord 2.0.7, stopped connecting" in x for x in release.local_problems(release.build(args), args))
 
 
+def test_every_build_notices_a_missing_package():
+    """A folder of packages from before a package was added has to be filled again, or the build stops in the middle."""
+    runtime = os.path.join(REPO, "runtime")
+    needed = set()
+    for name in os.listdir(os.path.join(runtime, "tools")):
+        if name.startswith("build_") and name.endswith(".mjs"):
+            with open(os.path.join(runtime, "tools", name), encoding="utf-8") as f:
+                needed |= set(re.findall(r'^import .* from "(?!node:)([a-z][^"/]*)"', f.read(), re.M))
+    assert {"esbuild", "sucrase"} <= needed
+    for script in ("build.sh", "build.cmd", "platform/mac/build.sh", "tools/build_linux_release.sh"):
+        with open(os.path.join(runtime, *script.split("/")), encoding="utf-8") as f:
+            looks = "".join(x for x in f if "node_modules" in x and "exist" in x or "[ -d tools/node_modules/" in x)
+        assert not [p for p in sorted(needed) if not re.search(rf"\b{re.escape(p)}\b", looks)], script
+
+
 if __name__ == "__main__":   # without pytest
     import pathlib
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
