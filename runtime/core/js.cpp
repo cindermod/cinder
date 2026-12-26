@@ -76,6 +76,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include <fstream>
 #include "core/user_zips.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
@@ -1311,6 +1312,7 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
 // readyMissed(): the user is signed in, but READY came before Cinder's hooks, so no CONNECTION_OPEN comes.
 JSValue n_ready_missed(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, cinder_gateway_ready_missed()); }
 
@@ -1337,7 +1339,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"readyMissed", n_ready_missed, 0},
+        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"readyMissed", n_ready_missed, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1572,6 +1574,26 @@ JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 
 // ---- user plugins (core/user_plugins.h) ------------------------------------------------------------
 std::filesystem::path user_record_path() { return g_user_dir.parent_path() / "user-plugins.json"; }
+// Which of them started in the last 30 seconds (userplugins::suspects). Gone when Discord closes as usual, so one that is there
+// at the start means that Discord crashed. A fault that the JS lock caught counts as one too.
+std::filesystem::path user_running_path() { return g_user_dir.parent_path() / "user-plugins-running.json"; }
+bool g_note_there = false;
+void note_at_exit() {
+    std::error_code ec;
+    if (g_note_there && !g_mu.dead()) std::filesystem::remove(user_running_path(), ec);
+}
+// Written straight into the file: it has to survive a crash of Discord, not of the computer, and a start waits for it.
+bool write_running(const std::string& text) {
+    std::error_code ec;
+    if (text.empty()) { std::filesystem::remove(user_running_path(), ec); g_note_there = false; return !ec; }
+    static const bool once = [] { atexit(note_at_exit); return true; }();
+    (void)once;
+    g_note_there = true;
+    std::ofstream f(user_running_path(), std::ios::binary | std::ios::trunc);
+    f << text;
+    f.close();
+    return !f.fail();
+}
 
 // There while plugins load: its engine is started for the first TypeScript file, and gone with it.
 std::unique_ptr<translate::Translator> g_translator;
@@ -1633,6 +1655,8 @@ userplugins::Host user_plugin_host() {
         return !g_dev_dir.empty() || plat::write_file_atomic(user_record_path(), s);   // (nothing is asked there, so nothing is remembered)
     };
     h.changed = [] { call_cinder("userPluginsChanged", {}); };
+    h.write_note = [](const std::string& s) { return !g_dev_dir.empty() || write_running(s); };
+    h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     return h;
@@ -1719,6 +1743,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     for (const std::string& f : g_user_modules.plugins()) d.keys.push_back(f.substr(d.folder.size() + 1));
     d.record_exists = std::filesystem::exists(user_record_path(), ec) || ec;
     if (d.record_exists) read_file(user_record_path(), d.record);
+    if (g_dev_dir.empty() && std::filesystem::exists(user_running_path(), ec)) read_file(user_running_path(), d.note);
     d.ask = g_dev_dir.empty();   // whoever works on Cinder's own JavaScript changes files all the time
     d.read = [](const std::string& p, std::string& out) {
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
@@ -1738,6 +1763,11 @@ JSValue n_user_plugin_questions(JSContext* ctx, JSValueConst, int, JSValueConst*
 JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
     return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
+}
+
+// userPluginCut(name, error): cinder.js counted too many errors of this plugin. False when it is none of the user's.
+JSValue n_user_plugin_cut(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    return JS_NewBool(ctx, argc >= 2 && g_user_plugins.cut(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
 }
 
 #if defined(_M_ARM64)
@@ -1767,9 +1797,20 @@ void describe_own_plugins() {
 std::map<std::string, std::string> g_user_notes;
 std::pair<const char*, const char*> user_plugin_note(const std::string& name) {
     const std::string note = plugin_notes::short_text(g_user_plugins.page_note(name), 400, 0);
-    if (note.empty()) return {nullptr, nullptr};
     g_user_notes[name] = note;
-    return {note.find(" can't start: ") != std::string::npos ? "Can't start" : nullptr, keep(note)};
+    if (note.empty()) return {nullptr, nullptr};
+    return {note.find(" can't start: ") != std::string::npos ? "Can't start" :
+            note.find(" is switched off: ") != std::string::npos ? "Switched off by Cinder" : nullptr, keep(note)};
+}
+
+// What this Discord lacks for one of them (plugins_lack): its badge and its lines, under the plugin's own on its page.
+std::map<std::string, std::pair<std::string, std::string>> g_user_lacks;
+void show_user_note(const std::string& name) {
+    const auto [part, note] = user_plugin_note(name);
+    const auto it = g_user_lacks.find(name);
+    if (it == g_user_lacks.end()) return cinder_plugin_lacks(name, nullptr, part, note);
+    const std::string all = note ? std::string(note) + "\n" + it->second.second : it->second.second;
+    cinder_plugin_lacks(name, nullptr, part || it->second.first.empty() ? part : keep(it->second.first), all.empty() ? nullptr : keep(all));
 }
 
 void register_plugins() {
@@ -1880,13 +1921,12 @@ void sync_plugins() {
             done = true;
             g_user_plugins.sync(p.name);
             g_translated.clear();
-            // (its file may just have been read for the first time)
-            if (std::string note; users && !(note = plugin_notes::short_text(g_user_plugins.page_note(p.name), 400, 0)).empty() && g_user_notes[p.name] != note) {
-                auto [part, shown] = user_plugin_note(p.name);
-                cinder_plugin_lacks(p.name, nullptr, part, shown);
-            }
+            // (its file may just have been read for the first time, or Cinder switched it off)
+            if (users && g_user_notes[p.name] != plugin_notes::short_text(g_user_plugins.page_note(p.name), 400, 0)) show_user_note(p.name);
             bool threw = false;
+            const bool first = users && g_user_plugins.starting(p.name);
             call_cinder("syncOne", {p.name}, &threw);
+            if (first) g_user_plugins.idle();
             if (threw) vp_log("js: plugin %s did not start/stop cleanly (see the error above)", p.loaded ? p.name.c_str() : "(a user plugin)");
             g_startup.started(p.name);   // (a READY waiting for the startup: had its turn)
         }
@@ -2015,6 +2055,7 @@ void js_thread() {
             JsScope js(5000);
             next = call_cinder("tick", {});
             look_at_memory();
+            g_user_plugins.quiet();
         }
         double ms = next.empty() ? -1 : atof(next.c_str());
         wait = ms < 0 ? 1000 : (uint32_t)(ms < 1000 ? ms : 1000);
@@ -2230,8 +2271,11 @@ static void plugins_lack() {
         const auto it = std::find_if(g_js_plugins.begin(), g_js_plugins.end(), [&](const JsPlugin& j) { return j.name == name; });
         if (!cinder_switch_may_go(it != g_js_plugins.end() && it->required, cinder_plugin_blocked(name.c_str()))) why.clear();
         if (name.empty() || (why.empty() && note.empty())) continue;
-        const auto own_note = g_user_notes.find(name);   // one of the user's keeps what its page says already
-        cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(own_note == g_user_notes.end() ? note : own_note->second + "\n" + note));
+        cinder_plugin_lacks(name, text(why), text(json_str(p, "part", "")), text(note));
+        if (g_user_notes.count(name)) {   // one of the user's keeps what its page says already
+            g_user_lacks[name] = {json_str(p, "part", ""), note};
+            show_user_note(name);
+        }
         if (!why.empty()) cinder_plugin_block(name), off++;
         else part++;
         if (!g_user_plugins.own.count(name)) continue;

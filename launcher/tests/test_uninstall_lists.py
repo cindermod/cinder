@@ -617,7 +617,8 @@ def test_every_copy_of_the_settings_goes_with_the_data():
 def test_the_answers_about_user_plugins_go_with_the_data():
     src = (ROOT / "runtime/core/js.cpp").read_text(encoding="utf-8")
     assert 'parent_path() / "user-plugins.json"' in src
-    for n in ("user-plugins.json", "user-plugins.json.tmp"):
+    assert 'parent_path() / "user-plugins-running.json"' in src
+    for n in ("user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json"):
         assert gone(n, purge=True) and not gone(n), n
     assert [n for n in ("user-plugins.json.bak", "user-plugins", "my user-plugins.json") if gone(n, purge=True)] == []
 

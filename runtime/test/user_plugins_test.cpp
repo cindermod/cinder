@@ -172,15 +172,21 @@ int main() {
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
+        std::string note;                            // user-plugins-running.json
+        bool crashed = false;                        // ... which a normal quit takes away
+        double clock = 100;
+        std::vector<std::string> notes_at_run;       // the note, each time a file runs
         std::vector<std::string> log;                // what ran and what was written, in order
         int changed = 0, loaded = 0, failed = 0;
         Loader l;
         void start() {
             l = Loader();
             l.own = own;
-            now = disk; log.clear(); loaded = failed = 0;
+            if (!std::exchange(crashed, false) && !safe) note.clear();
+            now = disk; notes_at_run.clear(); log.clear(); loaded = failed = 0;
             l.host.run = [this](const Plugin& p, json& about, std::string& problem) {
                 log.push_back("run " + p.key);
+                notes_at_run.push_back(note);
                 if (cut.count(p.key)) problem = "index.tsx, line 12: x is not defined";
                 if (dead) return false;
                 about = json::array();
@@ -199,17 +205,22 @@ int main() {
             l.host.drop = [this](const std::string& n) { now.erase(n); };
             l.host.write_record = [this](const std::string& s) { if (record_full) return false; record = s; has_record = true; log.push_back("record"); return true; };
             l.host.changed = [this] { changed++; };
+            l.host.write_note = [this](const std::string& s) { note = s; return true; };
+            l.host.now = [this] { return clock; };
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.ask = ask;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.ask = ask;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             l.load(d, loaded, failed);
         }
+        void crash() { end(); crashed = true; }
+        void left(const char* text) { end(); note = text; crashed = true; }
         void end() { if (!settings_full && !settings_linked) disk = now; }   // Discord is closed
         void flip(const std::string& n, bool v) { now[n] = v; l.sync(n); }
         bool ran(const char* key) const { return std::find(log.begin(), log.end(), std::string("run ") + key) != log.end(); }
         bool asks(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return true; return false; }
         bool say(const char* key, bool yes) { for (const json& q : l.questions()) if (q["key"] == key) return l.answer(key, q["sha256"], yes); return false; }
+        std::string problem(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return q["problem"]; return ""; }
         json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
     };
 
@@ -227,6 +238,88 @@ int main() {
         for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);
         t.end(); t.cut.clear(); t.start();
         check("... also while it is off, and an error is gone with the next start", !t.ran("web.tsx") && !t.l.page_note("Web").empty() && t.l.page_note("broken.tsx").empty());
+    }
+
+    {
+        // Switched off after errors, and after a crash of Discord.
+        Machine t;
+        t.files = {{"/u/a.js", "a"}, {"/u/b.js", "b"}, {"/u/two.js", "2"}};
+        t.start();
+        for (const char* k : {"a.js", "b.js", "two.js"}) t.say(k, true);
+        t.end(); t.start();
+        check("the note names what runs, before it does", t.notes_at_run.size() == 3 && json::parse(t.notes_at_run[1])["running"] == "b.js" && json::parse(t.notes_at_run[1])["recent"].size() == 2);
+        check("... and nobody once all have run", json::parse(t.note)["running"] == "" && json::parse(t.note)["recent"].size() == 3);
+        t.clock += 29; t.l.quiet();
+        check("29 seconds are not enough", !t.note.empty());
+        t.clock += 2; t.l.quiet();
+        check("after 30 quiet seconds the note is gone, and they are remembered", t.note.empty() && json::parse(t.record)["plugins"]["a.js"]["quiet"] == true);
+        const std::string written = t.record;
+        t.end(); t.start(); t.clock += 31; t.l.quiet();
+        check("... for as long as the files stay the same, without writing again", t.record == written);
+
+        check("start() is written down once", t.l.starting("A") && json::parse(t.note)["running"] == "a.js" && (t.l.idle(), !t.l.starting("A")) && json::parse(t.note)["running"] == "");
+        t.flip("A", false); t.l.starting("A"); t.flip("A", true);
+        check("... for each time it is switched on", t.l.starting("A"));
+        t.crash(); t.start();
+        check("crashed in one's code: that one is left out, the others run", !t.ran("a.js") && t.ran("b.js") && t.ran("two.js") && !t.now["A"] && t.now["B"]);
+        check("... its page and a notice say so, and it is no question", t.l.page_note("A").find("crashed while it was starting") != std::string::npos && t.problem("a.js") == "start" && !t.l.answer("a.js", t.l.items[0].files.hash, true));
+        t.end(); t.start();
+        check("... also at the next start, where nobody is told again", !t.ran("a.js") && !t.l.page_note("A").empty() && t.problem("a.js").empty());
+        t.flip("A", true);
+        check("switched on: it runs at once, and the sentence is gone", t.ran("a.js") && t.l.page_note("A").empty());
+        t.end(); t.start();
+        check("... and stays", t.ran("a.js") && t.l.page_note("A").empty());
+
+        t.end(); t.files["/u/b.js"] = "new"; t.start(); t.say("b.js", true); t.end(); t.start();
+        t.crash(); t.start();
+        check("crashed soon after: the one that hasn't been quiet yet", t.ran("a.js") == false && !t.ran("b.js") && t.ran("two.js"));   // (a.js ran again without 30 quiet seconds, too)
+        check("... which its page says as a maybe", t.l.page_note("B").find("may be the reason") != std::string::npos && t.problem("b.js") == "soon");
+        t.clock += 31; t.l.quiet(); t.end(); t.start(); t.crash(); t.start();
+        check("crashed soon after, all were quiet before: none of them runs", !t.ran("two.js") && !t.now["T1"] && !t.now["T2"]);
+        t.flip("T2", true);
+        check("... switched on, only that plugin of the file is on", t.ran("two.js") && !t.now["T1"] && t.l.page_note("T2").empty() && !t.l.page_note("T1").empty());
+
+        Machine f;   // crashed in its very first run: nobody knows its plugins yet
+        f.start(); f.say("a.js", true); f.left(R"({"running": "a.js", "recent": ["a.js"]})"); f.start();
+        check("crashed in its first run: left out under its file's name", !f.ran("a.js") && !f.stub("a.js").is_null() && !f.l.page_note("a.js").empty() && f.problem("a.js") == "start");
+        f.end(); f.start();
+        check("... and at the next start", !f.ran("a.js") && f.problem("a.js").empty());
+        f.flip("a.js", true);
+        check("... until it is switched on", f.ran("a.js") && f.now["A"]);
+        f.end(); f.start();
+        check("... which counts from then on", f.ran("a.js") && f.now["A"] && f.l.page_note("A").empty());
+
+        f.left(R"({"running": "a.js"})"); f.settings_linked = true; f.start();
+        f.l.sync("A");
+        check("the settings can't be changed: it stays out all the same", !f.ran("a.js") && f.l.runs_next("A") == nullptr);
+        f.settings_linked = false; f.flip("A", false); f.flip("A", true);
+        check("... until its switch was off once", f.ran("a.js"));
+
+        f.left(R"({"running": "a.js"})"); f.files["/u/a.js"] = "other"; f.start();
+        check("other files than the ones that crashed: asked about as always", f.asks("a.js") && f.problem("a.js").empty() && f.note.empty());
+        f.say("a.js", true); f.left(R"({"running": "a.js"})"); f.safe = true; f.start();
+        check("a start without plugins leaves the note for the next one", !f.note.empty() && !f.ran("a.js"));
+        f.safe = false; f.crash(); f.start();
+        check("... which reads it", !f.ran("a.js") && f.note.empty());
+        for (const char* odd : {"", "{", "[]", R"({"running": 5, "recent": "a.js"})", R"({"recent": [1, null]})", R"({"running": "gone.js"})"}) {
+            Machine o; o.start(); o.say("a.js", true); o.left(odd); o.start();
+            check("a damaged note, or one about a file that is gone, blames nobody", o.ran("a.js"));
+        }
+
+        Machine e;
+        e.own = {"Own"}; e.start(); e.say("a.js", true); e.end(); e.start();
+        check("errors: only a plugin of the user's that is on", !e.l.cut("Own", "x") && !e.l.cut("None", "x") && e.now["A"]);
+        check("... it is off, on the disk, and its page has the last error", e.l.cut("A", "x is not a function\nat line 5") && !e.now["A"] && !e.disk["A"] &&
+              e.l.page_note("A") == "A is switched off: it had 5 errors or timeouts within a minute. The last one: x is not a function at line 5");
+        e.l.sync("A"); e.end(); e.start();
+        check("... at the next start too", !e.ran("a.js") && e.l.page_note("A").find("5 errors") != std::string::npos);
+        e.flip("A", true);
+        check("... until it is switched on", e.ran("a.js") && e.l.page_note("A").empty());
+        json bent = json::parse(e.record);
+        for (const char* odd : {"5", R"({"A": 5})", R"({"A": {"why": 5}})", R"({"A": {"why": "errors", "text": []}})"}) {
+            bent["plugins"]["a.js"]["cut"] = json::parse(odd);
+            check("a record with an odd reason is a damaged one", parse(bent.dump()).plugins.empty());
+        }
     }
 
     Machine m;
