@@ -216,7 +216,8 @@ which hooks went in, so a plugin works by itself once its hook does: wrap a new 
 `cinder_feature_try("<feature>", install)`. A `native.cpp` needs nothing: its hooks say it, or `cinder_feature_says`
 where it makes none at start. On Windows the same record only makes words, on the card, on the page and in
 `health.json`: there every plugin keeps its switch and starts. After porting, write the doc again:
-`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`.
+`node runtime/test/linux_features_test.mjs --doc 2> docs/linux-plugins.md`, and then
+`node tools/progress-counts.mjs --write` for the numbers in the Linux release notes.
 
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 
