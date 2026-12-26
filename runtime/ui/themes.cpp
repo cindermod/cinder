@@ -7,10 +7,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -27,6 +29,8 @@
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
+#include "core/no_throw.h"
+#include "core/platform.h"
 #include "core/hook_batch.h"
 extern std::wstring native_page_cinder_dir();
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
@@ -74,6 +78,12 @@ uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may
 // Discord may have made its theme before the resolver was hooked: themes_first_frame looks once.
 enum Start { S_LOOK, S_REPAINT, S_DONE };
 std::atomic<int> g_start{S_LOOK};
+
+// What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
+// off happens on Discord's UI thread, which must not wait for the disk.
+struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+struct ThemeFile { ThemeInfo info; Compiled c; };
+std::vector<ThemeFile> g_files;
 
 // Every colour table we have written: its base and the values it had before.
 struct Patched { int base; std::vector<std::pair<int, uint32_t>> old; };
@@ -256,9 +266,58 @@ std::vector<int> targets(const std::string& name) {
     return out;
 }
 
-// ------------------------------------------------------------------ theme files
+// ------------------------------------------------------------------ the colours on screen, for plugins (themes.h)
 
-struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+// More of Discord's CSS variables, only for reading (plugin_token): what a theme file can set stays in aliases(), and it
+// keeps saying that Phoenix has no colour for the others. Lines are drawn as those of Cinder's own page. The numbered
+// colours are the same in every theme of Discord's web client; here they are the colour that has their job.
+const std::unordered_map<std::string, const char*>& web_names() {
+    static const std::unordered_map<std::string, const char*> m = {
+        {"background-primary", "background-base-lower"},   // (chat-background, its first alias, is "dark"'s in "darker" too)
+        {"background-modifier-accent", "border-normal"},
+        {"background-nested-floating", "background-surface-highest"}, {"background-mentioned", "background-feedback-mod-warning"},
+        {"header-muted", "text-muted"}, {"text-primary", "text-default"}, {"text-secondary", "text-subtle"},
+        {"text-tertiary", "text-muted"}, {"text-low-contrast", "text-muted"}, {"icon-primary", "icon-default"},
+        {"icon-secondary", "icon-subtle"}, {"icon-tertiary", "icon-muted"}, {"border-faint", "border-subtle"},
+        {"input-border", "input-border-default"}, {"input-placeholder-text", "input-placeholder-text-default"},
+        {"brand", "control-primary-background-default"}, {"brand-500", "control-primary-background-default"},
+        {"brand-experiment", "control-primary-background-default"}, {"brand-560", "control-primary-background-hover"},
+        {"brand-experiment-560", "control-primary-background-hover"}, {"white-500", "white"},
+        {"button-filled-brand-background", "control-primary-background-default"},
+        {"button-filled-brand-text", "control-primary-text-default"},
+        {"button-secondary-background", "control-secondary-background-default"},
+        {"button-secondary-text", "control-secondary-text-default"},
+        {"button-positive-background", "control-connected-background-default"},
+        {"button-danger-background", "control-critical-primary-background-default"},
+        {"info-positive-foreground", "text-feedback-positive"}, {"info-warning-foreground", "text-feedback-warning"},
+        {"info-danger-foreground", "text-feedback-critical"}, {"info-help-foreground", "text-feedback-info"},
+        {"green-360", "status-positive"}, {"yellow-300", "status-warning"}, {"red-400", "status-danger"},
+        {"red-430", "status-danger"},
+        {"status-idle", "icon-status-idle"}, {"status-dnd", "icon-status-dnd"}, {"status-offline", "icon-status-offline"},
+        {"info-positive-background", "background-feedback-mod-positive"}, {"info-positive-text", "text-feedback-positive"},
+        {"info-warning-background", "background-feedback-mod-warning"}, {"info-warning-text", "text-feedback-warning"},
+        {"info-danger-background", "background-feedback-mod-critical"}, {"info-danger-text", "text-feedback-critical"},
+        {"info-help-background", "background-feedback-mod-info"}, {"info-help-text", "text-feedback-info"},
+        {"card-primary-bg", "card-background-default"}, {"text-link-low-saturation", "text-link"},
+    };
+    return m;
+}
+
+// The place of a variable's colour in the theme's table, or -1. Only once themes_init is done (g_ready): the names stay then.
+int plugin_token(const std::string& name) {
+    auto w = g_token_idx.count(name) ? web_names().end() : web_names().find(name);
+    std::vector<int> t = targets(w == web_names().end() ? name : w->second);
+    return t.empty() ? -1 : t[0];
+}
+
+constexpr int kLooks = 100;        // frames in which themes_look tries again when the theme can't be read
+std::atomic<int> g_look{kLooks};   // tries left. Not 0: Discord made a theme, or Cinder wrote to one, since themes_look read it
+std::mutex g_seen_mu;              // its own: JS asks for colours, and must not wait for what g_mu is held for
+std::vector<uint32_t> g_seen;      // the table on screen, as read last (g_seen_mu)
+constexpr int kListeners = 4;
+std::atomic<void (*)()> g_listeners[kListeners];
+
+// ------------------------------------------------------------------ theme files
 
 std::string utf8(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -309,7 +368,7 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
 void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
-    nlohmann::json j = nlohmann::json::parse(text, nullptr, false, true);
+    nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
@@ -389,14 +448,21 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         size_t close = s.find('}', open);
         if (close == std::string::npos) break;
         std::string body = s.substr(open + 1, close - open - 1);
-        std::vector<int> bases;
-        if (sel.find(".theme-light") != std::string::npos) bases.push_back(1);
-        if (sel.find(".theme-darker") != std::string::npos) bases.push_back(3);
-        if (sel.find(".theme-midnight") != std::string::npos) bases.push_back(2);
-        if (sel.find(".theme-dark") != std::string::npos && sel.find(".theme-darker") == std::string::npos) bases.insert(bases.end(), {0, 2, 3});
-        if (bases.empty() && (sel.find(":root") != std::string::npos || sel == "html" || sel == "body" ||
-                              sel.find(".visual-refresh") != std::string::npos))
-            bases = {0, 1, 2, 3};
+        std::set<int> covered;
+        std::stringstream list(sel);   // each selector of a list for itself: ":root, .theme-light" is every base
+        for (std::string one; std::getline(list, one, ',');) {
+            one = trim(one);
+            std::set<int> of;
+            if (one.find(".theme-light") != std::string::npos) of.insert(1);
+            if (one.find(".theme-darker") != std::string::npos) of.insert(3);
+            if (one.find(".theme-midnight") != std::string::npos) of.insert(2);
+            if (one.find(".theme-dark") != std::string::npos && one.find(".theme-darker") == std::string::npos) of.insert({0, 2, 3});
+            if (of.empty() && (one.find(":root") != std::string::npos || one == "html" || one == "body" ||
+                               one.find(".visual-refresh") != std::string::npos))
+                of = {0, 1, 2, 3};
+            covered.merge(of);
+        }
+        const std::vector<int> bases(covered.begin(), covered.end());
         bool any = false, other = false;
         std::stringstream ds(body);
         std::string d;
@@ -418,6 +484,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
         for (int depth = 0; depth < 8; depth++) {
             size_t p = v.find("var(");
             if (p == std::string::npos) break;
+            if (v.size() > 1000) return std::string();   // no colour, and many of these would take seconds
             size_t e = v.find(')', p);
             if (e == std::string::npos) break;
             std::string inner = v.substr(p + 4, e - p - 4), fallback;
@@ -465,9 +532,24 @@ void compose() {
     }
 }
 
-void load_all() {
-    std::vector<ThemeInfo> themes;
-    std::vector<Compiled> compiled;
+constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+
+// Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
+void read_theme(const std::wstring& path, bool json, ThemeFile& t) {
+    std::error_code ec;
+    const std::filesystem::path p(wpath(path));
+    if (!std::filesystem::is_regular_file(p, ec)) { t.info.notes.push_back("not a file"); return; }   // (reading a pipe would never end)
+    const uintmax_t size = std::filesystem::file_size(p, ec);
+    if (!ec && size > kMaxThemeBytes) { t.info.notes.push_back("larger than 4 MB, not read"); return; }
+    std::ifstream f(p, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.is_open() || f.bad()) { t.info.notes.push_back("could not be read"); return; }
+    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
+    if (json) load_json(text, t.info, t.c); else load_css(text, t.info, t.c);
+}
+
+std::vector<ThemeFile> read_files() {
+    std::vector<ThemeFile> files;
     std::wstring dir = themes_dir();
     if (!dir.empty()) CreateDirectoryW(dir.c_str(), nullptr);
     WIN32_FIND_DATAW fd;
@@ -478,38 +560,64 @@ void load_all() {
             std::wstring w = fd.cFileName;
             std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
             if (ext != "json" && ext != "css") continue;
-            std::ifstream f(wpath(dir + L"\\" + w), std::ios::binary);
-            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-            ThemeInfo info;
-            info.file = file;
-            info.name = file.substr(0, file.find_last_of('.'));
-            Compiled c;
-            if (ext == "json") load_json(text, info, c); else load_css(text, info, c);
-            themes.push_back(std::move(info));
-            compiled.push_back(std::move(c));
+            // A name that isn't valid text: Phoenix couldn't show it, and settings.json couldn't keep it.
+            if (utf8_repair(file) != file || file.find("\xEF\xBF\xBD") != std::string::npos) {
+                vp_log("themes: a file was left out, as its name isn't valid text");
+                continue;
+            }
+            ThemeFile t;
+            t.info.file = file;
+            t.info.name = file.substr(0, file.find_last_of('.'));
+            if (!cinder_no_throw("themes: a file", [&] { read_theme(dir + L"\\" + w, ext == "json", t); })) {
+                t.c = {};
+                t.info.notes = {"could not be read"};
+            }
+            files.push_back(std::move(t));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    // Enabled themes in the order they were turned on; later ones win.
-    std::vector<std::string> on = enabled_list();
-    std::vector<std::pair<int, uint32_t>> over[kBases];
-    for (const std::string& f : on)
-        for (size_t i = 0; i < themes.size(); i++)
-            if (themes[i].file == f) {
-                themes[i].enabled = true;
-                if (cinder_safe_start()) continue;   // listed as on, but not drawn
-                for (int b = 0; b < kBases; b++) over[b].insert(over[b].end(), compiled[i].over[b].begin(), compiled[i].over[b].end());
-            }
-    std::sort(themes.begin(), themes.end(), [](const ThemeInfo& a, const ThemeInfo& b) { return _stricmp(a.name.c_str(), b.name.c_str()) < 0; });
+    std::sort(files.begin(), files.end(), [](const ThemeFile& a, const ThemeFile& b) { return _stricmp(a.info.name.c_str(), b.info.name.c_str()) < 0; });
+    return files;
+}
+
+// Enabled themes in the order they were turned on; later ones win.
+void choose() {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_themes = std::move(themes);
-    for (int b = 0; b < kBases; b++) g_file_over[b] = std::move(over[b]);
+    const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
+    g_themes.clear();
+    for (const ThemeFile& f : g_files) {
+        g_themes.push_back(f.info);
+        g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
+    }
+    for (auto& over : g_file_over) over.clear();
+    for (const std::string& name : on)
+        for (const ThemeFile& f : g_files)
+            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
+                for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
     compose();
+}
+
+void load_all() {
+    static std::mutex one;   // (Reload Themes clicked twice)
+    std::lock_guard<std::mutex> only(one);
+    std::vector<ThemeFile> files = read_files();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_files = std::move(files);
+    }
+    choose();
 }
 
 // ------------------------------------------------------------------ writing tables
 
+// The handle that a handle leads to (only Linux builds are known to have such ones). On a fault it stays one without a table.
+void open_handle(uint64_t& tag, uint8_t*& p) {
+#ifdef __linux__
+    SEH_TRY { theme_table::follow(tag, p); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return; }
+#else
+    (void)tag, (void)p;
+#endif
+}
 uint32_t* table_of(uint64_t tag, uint8_t* p) { return theme_table::at(tag, p, kTableOff); }
 
 uint32_t read_at(const uint32_t* t, size_t i) {
@@ -627,9 +735,13 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
-    g_screen = live_table(r[0], (uint8_t*)r[1]);
+    uint64_t tag = r[0];
+    uint8_t* p = (uint8_t*)r[1];
+    open_handle(tag, p);
+    g_screen = live_table(tag, p);
     patch_table(g_screen, base);
-    tell_colors(g_screen ? g_screen : r[0] ? table_of(r[0], (uint8_t*)r[1]) : nullptr);
+    tell_colors(g_screen ? g_screen : tag ? table_of(tag, p) : nullptr);
+    g_look = kLooks;
     return r;
 }
 
@@ -639,10 +751,17 @@ uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
         uint8_t* theme = ((Current)g_fn[T_CURRENT])(app);
         tag = *(uint64_t*)(theme + 0x10);
         p = *(uint8_t**)(theme + 0x18);
+#ifdef __linux__
+        theme_table::follow(tag, p);
+#endif
         return theme;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return nullptr;
     }
+}
+
+bool read_table(uint32_t* dst, const uint32_t* t, size_t n) {
+    SEH_TRY { memcpy(dst, t, n * 4); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool repaint(void* app) {
@@ -733,11 +852,61 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     return read_token(tag, p, (size_t)it->second, fallback);
 }
 
+void themes_look(void* app) {
+    if (!g_look.load(std::memory_order_relaxed) || !g_ready || !app) return;
+    static std::vector<uint32_t> now;   // UI thread only
+    {
+        std::lock_guard<std::mutex> lk(g_mu);   // nobody writes to the table meanwhile
+        g_look--;
+        uint64_t tag = 0;
+        uint8_t* p = nullptr;
+        if (!tables_sure() || !current_handle(app, tag, p)) return;
+        const uint32_t* t = table_of(tag, p);
+        now.resize(g_tokens.size());
+        if (!t || !read_table(now.data(), t, now.size())) return;
+        g_look = 0;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_seen_mu);
+        if (now == g_seen) return;
+        g_seen = now;
+    }
+    for (auto& f : g_listeners) if (void (*fn)() = f.load()) fn();
+}
+
+bool themes_colour(const std::string& name, uint32_t* rgba) {
+    if (!g_ready) return false;
+    const int i = plugin_token(name);
+    std::lock_guard<std::mutex> lk(g_seen_mu);
+    if (i < 0 || (size_t)i >= g_seen.size()) return false;
+    *rgba = g_seen[(size_t)i];
+    return true;
+}
+
+void themes_on_colours(void (*fn)()) {
+    for (auto& f : g_listeners) {
+        void (*none)() = nullptr;
+        if (f.load() == fn || f.compare_exchange_strong(none, fn)) return;
+    }
+}
+
 void themes_reload() {
-    if (g_ready) load_all();
+    if (!g_ready) return;
+    plat::start_thread(1 << 20, [] {
+        load_all();
+        if (!modal_run_ui([](const void*, void* app, void*) { themes_apply(app); })) {   // (as in themes_set_plugin_colors)
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_builtins_done) patch_builtins();
+            for (auto& [t, p] : g_tables) patch_table(t, p.base);
+            g_look = kLooks;
+        }
+        native_page_request_redraw();
+    });
 }
 
 void themes_first_frame(void* app) {
+    // After the rest, which can write to the table. Linux looks before every frame too (ui/modal.cpp).
+    struct After { void* app; ~After() { themes_look(app); } } after{app};
     if (g_start.load(std::memory_order_relaxed) == S_DONE || !g_ready || !app) return;
     static ULONGLONG next = 0;   // UI thread only, as all of this
     if (g_start == S_LOOK) {
@@ -768,6 +937,7 @@ void themes_first_frame(void* app) {
         bool written = patch_table(g_screen, base);
         tell_colors(g_screen ? g_screen : tag ? t : nullptr);
         g_start = written && !g_over[base].empty() ? S_REPAINT : S_DONE;
+        g_look = kLooks;
         if (!written) {
             vp_log("themes: start: Discord made its theme before the hook, and its colours can't be written");
             return;
@@ -806,8 +976,10 @@ void themes_apply(void* app) {
         } else {
             vp_log("themes: reading the current theme faulted");
         }
+        g_look = kLooks;
     }
     if (!repaint(app)) vp_log("themes: repaint faulted");
+    themes_look(app);
     native_page_request_redraw();
     size_t n = 0;
     for (int b = 0; b < kBases; b++) n += g_over[b].size();
@@ -826,7 +998,7 @@ void themes_set_enabled(const std::string& file, bool on) {
     nlohmann::json arr = nlohmann::json::array();
     for (auto& f : list) arr.push_back(f);
     cinder_setting_set("Cinder", "enabledThemes", arr);
-    load_all();
+    choose();
 }
 
 // ------------------------------------------------------------------ plugin colours (ClientTheme)
@@ -902,6 +1074,7 @@ int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::p
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
         tell_colors(g_screen);
+        g_look = kLooks;
     }
     bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
     native_page_request_redraw();

@@ -355,6 +355,7 @@ export default definePlugin({
     ],
     security: [],
     requires: ["gateway.send"],
+    uses: ["image.paint"],
     dependencies: ["UserSettingsAPI"],
     requiresRestart: false,
     settings,

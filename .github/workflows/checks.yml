@@ -185,7 +185,38 @@ jobs:
       - name: The Python tests of the launcher and its updater
         run: python tools/checks.py run --base $env:BASE --only py --windows-py launcher --within 37
 
-  windows-python:      # beside windows-launcher and windows-native: together they take longer than one job should
+  windows-longest:
+    if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
+    concurrency:
+      group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-longest
+      cancel-in-progress: true
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: |
+          npm ci --no-audit --no-fund --prefix runtime/tools
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }   # pwsh only looks at the last command
+          python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: The two longest files of the launcher's Python tests
+        run: python tools/checks.py run --base $env:BASE --only py --windows-py longest --within 37
+
+  windows-python:      # beside the two above and windows-native: together they take longer than one job should
     if: ${{ !(github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base) }}
     concurrency:
       group: checks-${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base && github.run_id || github.event.pull_request.number || github.ref == 'refs/heads/main' && github.sha || github.ref }}-windows-python
@@ -326,7 +357,7 @@ jobs:
 
   checks:
     if: always()
-    needs: [lint, linux, linux-python, scanner, windows-launcher, windows-python, windows-native, windows-install, website]
+    needs: [lint, linux, linux-python, scanner, windows-launcher, windows-longest, windows-python, windows-native, windows-install, website]
     runs-on: ubuntu-24.04
     timeout-minutes: 120     # it may wait for a full run
     permissions:
@@ -339,7 +370,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          [ "$RESULTS" = "success success success success success success success success success" ]
+          [ "$RESULTS" = "success success success success success success success success success success" ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event.action == 'edited' && github.event.changes.body && !github.event.changes.title && !github.event.changes.base }}
         with:

@@ -22,6 +22,7 @@ function Write-Right([string]$Text) { $script:right++; if (-not $Quiet) { $Text 
 $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
+$env:CINDER_TEST_ARCH = 'AMD64'   # the made-up release and Discords are x64: on an ARM64 PC install.ps1 would only say that there is no release for it
 $env:CINDER_TEST_SCAN = Join-Path $Fixtures 'scan-detail.txt'   # the scan's records, replayed in First-Build
 # (-Channel asks which build, with -Update and -Repair too: nobody answers here, so those runs have -Yes)
 $runs = [ordered]@{
@@ -351,8 +352,8 @@ Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, '
     '(Windows 10: Settings > Apps > Apps & features > Cinder)')
 Lacks 'win-replace' @('can get past', "can't change that")   # not known on this build: it tells you afterwards
 # no regular Discord: the note ends with the "No Access" part, and Replace says only what it changes
-Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "ask you to log in to Discord once",
-    "Download Discord's new app from Discord", "Set up Discord's new app", "Log in once in Discord's new app",
+Has 'win-no-phoenix' @($noAccess, "download Discord's new desktop app from Discord (", "Discord will ask you to sign in once.",
+    "Download Discord's new app from Discord", "Set up Discord's new app", "Sign in once in Discord to finish setup.",
     'be in your Start Menu as "Discord", and open Discord links', 'Add Discord with Cinder to the Start Menu', 'Open Discord from the Start Menu.')
 Lacks 'win-no-phoenix' @('regular Discord', 'open whenever you open Discord', 'as always', 'gives it', 'Make Discord open with Cinder')
 Has 'win-alongside' @('Your regular Discord keeps working either way.', 'be its own app in your Start Menu', 'Add Cinder to the Start Menu',

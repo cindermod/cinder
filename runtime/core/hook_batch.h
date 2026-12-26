@@ -50,6 +50,7 @@ struct Result {
     int queued = 0, in = 0, alone = 0, removed = 0, failed = 0, partners_off = 0;
     int apply_status = 0;
     double ms = 0;
+    std::vector<void*> not_in;          // the targets of those that failed, were removed or turned off again
     std::vector<Outcome> not_at_once;   // alone, failed or turned off again, in the order they were queued
 };
 
@@ -130,10 +131,11 @@ public:
             int st = lib_.enable(q.target);
             if (st == lib_.enabled) { r.in++; state[i] = 1; }
             else if (st == lib_.ok) { r.in++; r.alone++; state[i] = 1; r.not_at_once.push_back({q.name, q.target, st, true}); }
-            else if (st == lib_.not_created) r.removed++;
+            else if (st == lib_.not_created) { r.removed++; r.not_in.push_back(q.target); }
             else {
                 r.failed++;
                 state[i] = -1;
+                r.not_in.push_back(q.target);
                 r.not_at_once.push_back({q.name, q.target, st, false});
                 // MinHook keeps a hook it couldn't write marked as queued: the next batch's MH_ApplyQueued
                 // would stop at it again (each of that batch's hooks then goes in alone) or put it in
@@ -156,6 +158,7 @@ public:
             r.in--;
             r.partners_off++;
             state[i] = -2;
+            r.not_in.push_back(queued_[i].target);
             r.not_at_once.push_back({queued_[i].name, queued_[i].target, st, false, true});
         }
         for (size_t i = 0; i < queued_.size(); i++)

@@ -172,7 +172,7 @@ def freeze(icon, ver):
                     "--paths", os.path.join(REPO, "patcher"), "--hidden-import", "update", "--hidden-import", "phxpatch", "--hidden-import", "native_patterns",
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
-                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
+                    "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors", "--hidden-import", "look_elements",
                     "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519", "--hidden-import", "net", "--hidden-import", "truststore",
                     *patcher_data(), *excluded(),
                     "--icon", icon, "--version-file", details, os.path.join(REPO, "launcher", "cinder.py")], check=True, env=env)

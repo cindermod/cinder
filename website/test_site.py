@@ -11,7 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import PreviewCheck, check_ids, check_names
+from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_release,
+                          check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -21,6 +22,126 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_nothing_offered_before_the_release(self):
+        plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
+                'powershell': 'irm https://example.org/i.ps1 | iex', 'shell': 'curl https://example.org/i.sh | sh'}
+        both = '<a href="https://example.org/setup.exe">x</a><code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', '<p>Coming soon</p>', plan)
+        for early in (both, '<code>curl https://example.org/i.sh | sh</code>'):
+            with self.assertRaisesRegex(ValueError, 'before the release'):
+                check_release('install.html', early, plan)
+        plan['released'] = True
+        command = '<code>irm https://example.org/i.ps1 | iex</code>'
+        check_release('index.html', command, plan)
+        check_release('install.html', both, plan)
+        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
+            check_release('index.html', both, plan)
+        check_release('guide.html', '<p>Steps</p>', plan)
+        with self.assertRaisesRegex(ValueError, 'after the release'):
+            check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
+        with self.assertRaisesRegex(ValueError, 'offers'):
+            check_release('install.html', '<p>Steps</p>', plan)
+        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
+            with self.assertRaisesRegex(ValueError, 'offers'):
+                check_release('index.html', wrong, plan)
+        plan['systems'].append('linux')
+        check_release('index.html', command + plan['shell'], plan)
+
+    def test_no_steps_for_a_system_that_is_not_out(self):
+        plan = {'released': True, 'systems': ['windows']}
+        both = ['<h3>Shell install</h3><code>--repair</code>', '<code>install.sh</code>', 'curl https://example.org/install.sh | sh']
+        only = {'mac': ['<input id="mac-primary">', '<h2>Install on macOS</h2>', '<h3>Uninstall on macOS</h3>',
+                        '<code>CinderInstaller.dmg</code>', '<strong>Open Cinder when Discord opens</strong>'],
+                'linux': ['<input id="linux-other">', '<h2>Install on Linux</h2>', '<code>cinder --uninstall</code>',
+                          '<code>uname -m</code>', '<code>cinder-setup_&lt;version&gt;_all.deb</code>']}
+        for page in ('install.html', 'guide.html', 'index.html', 'security.html'):
+            for text in both + only['mac'] + only['linux']:
+                with self.assertRaisesRegex(ValueError, 'not out', msg=text):
+                    check_systems(page, text, plan)
+            check_systems(page, '<h3>Cinder for <!-- -->Linux</h3><p>Coming after Windows</p><code>-Uninstall</code>', plan)
+        check_systems('dev-platforms.html', ''.join(both), plan)   # building it from source
+        for system in only:
+            plan['systems'] = ['windows', system]
+            check_systems('install.html', ''.join(both + only[system]), plan)
+            other = only['linux' if system == 'mac' else 'mac'][0]
+            with self.assertRaisesRegex(ValueError, 'not out'):
+                check_systems('install.html', other, plan)
+
+    def test_the_linux_steps_fit_the_installer(self):
+        # Everything the page tells people to paste has to be in install.sh or in the `cinder` command it installs.
+        page = (build.HERE / 'app/install/page.tsx').read_text(encoding='utf-8')
+        script = (build.REPO / 'install/install.sh').read_text(encoding='utf-8')
+        cinder = (build.REPO / 'patcher/linux.py').read_text(encoding='utf-8')
+        release = json.loads((build.HERE / 'components/release.json').read_text(encoding='utf-8'))
+
+        options = {name: [] for name in re.findall(r'^ {9}(--[\w-]+)(?: \| -\w)?\) \w', script, re.M)}
+        for name, values in re.findall(r"^ {3}case \$(\w+) in '' \| ([\w |]+)\) ;;", script, re.M):
+            options['--' + name] = values.split(' | ')
+        commands = {name: re.findall(r'"(\w+)"', values) for name, values in
+                    re.findall(r'add_argument\("(--[\w-]+)"(?:, choices=\(([^)]*)\))?', cinder)}
+        for listed in re.findall(r'^ +for option in \(("--[^)]*)\):', cinder, re.M):   # (added in a loop)
+            commands.update((name, []) for name in re.findall(r'"(--[\w-]+)"', listed))
+        for listed in re.findall(r'^ {3}(--[\w-]+(?: \| --[\w-]+)*)\)', cinder, re.M):   # (the start script handles these)
+            commands.update((name, []) for name in listed.split(' | ') if name not in commands)
+        ours = r"cinder \+ ' (--[\w-]+)(?: ([\w-]+))?'"
+        others = r'(?<![\w-])(--[\w-]+)(?: ([\w~/]+))?'
+        rest = re.sub(ours, '', page).replace('ldd --version', '')
+        for known, used in (commands, re.findall(ours, page)), (options, re.findall(others, rest)):
+            self.assertGreater(len(used), 5)
+            for name, value in used:
+                self.assertIn(name, known)
+                if known[name]:
+                    self.assertIn(value, known[name], name)
+
+        for question in ('Install Cinder?', 'Show privacy notes?'):
+            self.assertIn(f'<strong>{question}</strong>', page)
+            self.assertIn(f'"{question}"', script)
+        self.assertIn(re.findall(r'^PHOENIX_GLIBC=(.+)$', script, re.M)[0] + ' or higher', page)
+        self.assertTrue(release['shell'].startswith('curl -fsSL '))   # the page makes the command for wget from it
+
+    def test_docs_belong_to_developers(self):
+        def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
+            return f'<nav><a href="/developers"{current}>Developers</a>{menu}</nav>{more}<footer>{footer}</footer>'
+        here, entry = ' aria-current="true"', '<a href="/docs">Open</a>'
+        for page in ('docs.html', 'docs-files.html', 'dev-events.html', 'learn.html'):
+            check_menu(page, html(here))
+            with self.assertRaisesRegex(ValueError, 'not marked'):
+                check_menu(page, html())
+        check_menu('index.html', html())
+        check_menu('developers.html', html(here, more=entry))
+        for page, text, message in [('index.html', html(here), 'is marked'), ('index.html', html(menu=entry), 'no entry'),
+                                    ('index.html', html(footer=''), 'no link'), ('developers.html', html(here), 'no link')]:
+            with self.assertRaisesRegex(ValueError, message):
+                check_menu(page, text)
+
+    def test_links_of_the_plugin_reference(self):
+        blob = 'https://github.com/cindermod/cinder/blob/main/'
+        for link in (blob + 'docs/install.md', blob + 'docs/writing-plugins.md#api', 'https://github.com/cindermod/cinder/issues'):
+            self.assertTrue(is_docs_link(link), link)
+        for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
+            self.assertFalse(is_docs_link(link), link)
+
+    def test_page_not_found_works_at_any_depth(self):
+        links = ''.join(f'<a href="{link}">x</a>' for link in ('/', '/install', '/library', '/docs', DISCORD))
+        good = ('<head><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/_next/a.css"></head>'
+                f'<body><a href="#content">x</a><main id="content"><img src="/static/404.svg" alt="404">{links}</main></body>')
+        check_not_found(good)
+        for old, new in [('"/static/404.svg"', '"static/404.svg"'), ('"/_next/a.css"', '"./_next/a.css"'), ('"/docs"', '"docs"'),
+                         ('src="/static/404.svg"', 'src="/a.svg" srcset="/a.svg 1x, b.svg 2x"'), ('"/install"', '"//install"'),
+                         ('alt="404"', 'alt="404" style="background:url(a.svg)"')]:
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, 'absolute path'):
+                check_not_found(good.replace(old, new))
+        for old, new, message in [('href="/library"', 'href="/"', 'no link to /library'), ('no-referrer', 'origin', 'where the visitor was'),
+                                  ('<body>', '<body><form action="/search"></form>', 'a form'),
+                                  ('<main id="content">', f'{links}<main id="content"></main>', 'no link to /, /install')]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check_not_found(good.replace(old, new))
+
+    def test_unfinished_parts_are_counted(self):
+        page = PreviewCheck()
+        page.feed('<p data-placeholder="">Later</p><p>Now</p>')
+        self.assertEqual(page.placeholders, 1)
 
     def test_author_ids(self):
         # Saved settings refer to these. Another rule would drop every hidden or renamed author.
@@ -54,7 +175,8 @@ class SiteTests(unittest.TestCase):
             constants = Path(tmp) / 'js/@utils/constants.js'
             constants.parent.mkdir(parents=True)
             constants.write_text('const known = {\n    Dave: { name: "Dave", id: 100000000000000004n },\n};\n')
-            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
+            with mock.patch.object(build, 'SOURCE', source), mock.patch.object(build, 'in_release', return_value=None), \
+                    mock.patch.object(build, 'plugin_key', lambda folder: folder.name):
                 authors, credited = build.plugin_authors([(name, '', {}) for name in forms])
                 ids = build.discord_ids()
         self.assertEqual(set(authors.values()), {'Alice', 'Bob', 'Carol', 'Dave', 'Eve'})
@@ -80,6 +202,10 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(set(ratings), set(coverage.PORTS))
             for versions in ratings.values():
                 self.assertTrue(set(versions.values()) <= {'ok', 'partial'})
+
+    def test_plugins_that_always_run(self):
+        # The home page, the plugin list and the privacy page name these three.
+        self.assertEqual(build.always_on(), {'settings', 'updater', 'notrack'})
 
     def test_plugin_catalog(self):
         plugins = build.catalog()
@@ -107,7 +233,8 @@ class SiteTests(unittest.TestCase):
 
     def test_unfamiliar_notes(self):
         good = 'definePlugin({\n    privacy: [\n        { text: "Sends it.", contacts: ["a.example"] },\n    ],\n    security: [],\n});\n'
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'SOURCE', Path(tmp)), \
+                mock.patch.object(build, 'in_release', return_value=None):
             (Path(tmp) / 'one').mkdir()
             file = Path(tmp) / 'one' / 'index.ts'
             file.write_text(good, encoding='utf-8')
@@ -117,6 +244,22 @@ class SiteTests(unittest.TestCase):
                 file.write_text(good.replace(old, new), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'notes of One'):
                     build.plugin_notes(records)
+
+    def test_only_released_plugins(self):
+        # Without a tag this code is what comes out next. A plugin that came after the release is not in the list.
+        self.assertIsNone(build.in_release({'released': False, 'version': '1.0.0'}))
+        with mock.patch('builtins.print'):
+            self.assertIsNone(build.in_release({'released': True, 'version': '0.0.0-none'}))
+        with mock.patch.object(build, 'in_release', return_value={'messageLogger', 'secretRingTone'}):
+            plugins = build.catalog()
+            self.assertEqual([name for name, *_ in plugins], ['MessageLogger', 'SecretRingToneEnabler'])
+            self.assertEqual(set(build.plugin_authors(plugins)[1]), {'MessageLogger', 'SecretRingToneEnabler'})
+
+    def test_missing_plugins(self):
+        missing = build.missing()
+        self.assertGreater(len(missing), 5)
+        self.assertFalse({name for name, _ in missing} & {name for name, *_ in build.catalog()})
+        self.assertTrue(all(re.fullmatch(r'\w+', name) and text.endswith('.') for name, text in missing), missing)
 
     def test_plugin_name_differs_from_folder(self):
         # secretRingTone ships under its longer display name in the progress table.
@@ -151,7 +294,11 @@ class SiteTests(unittest.TestCase):
             self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
         # Every link works away from the repository, and the index names each document once.
         self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
-        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        index, listed = index.split('\n## Documentation\n')
+        self.assertIn(build.RAW + 'website/examples/plugins/wave/index.ts', index)
+        for file in re.findall(re.escape(build.RAW) + r'([^)#]+)', index):
+            self.assertTrue((build.REPO / file).is_file(), file)
+        links = re.findall(r'\((https://raw[^)]+)\)', listed)
         self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
         self.assertEqual(len(links), len(set(links)))
         self.assertIn('## Out of scope', guide)

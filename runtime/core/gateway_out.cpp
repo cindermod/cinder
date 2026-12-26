@@ -184,3 +184,5 @@ void gateway_out_install() {
     (void)a, (void)b;   // (nothing looks for the frame's layout there yet)
 #endif
 }
+// Whether everything that Discord sends to the gateway passes here (js/cinder.js's feature "gateway.send").
+bool gateway_out_on() { return g_orig_a && g_orig_b; }

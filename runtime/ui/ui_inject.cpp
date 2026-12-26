@@ -9,6 +9,7 @@
 // Each site is checked like every other hook: the symbol map first, else a fixed RVA whose first
 // 16 bytes must match this build. A site that is not found leaves its slot empty.
 #include <windows.h>
+#include "core/features.h"
 #include "core/seh.h"
 #include <algorithm>
 #include <atomic>
@@ -162,6 +163,7 @@ const Site kSites[] = {
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
 bool g_account_hooked = false;   // the account_panel site is hooked (not on 2.0.101989)
+bool g_account_cards = false;    // ... or its cards take the slot (user_panels_install)
 bool g_footer_inline = false;   // Linux: its slot goes between the build line and the links
 SiteFn g_orig[kSiteCount] = {};
 bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
@@ -225,6 +227,7 @@ const ChatKind kChatKinds[] = {
 constexpr int kChatKindCount = sizeof kChatKinds / sizeof kChatKinds[0];
 using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
+void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
 
 void chat_decorate(void* sret) {
@@ -403,6 +406,7 @@ void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
+bool modal_redraw_rail();                       // the server list
 void modal_redraw_front();
 void modal_redraw_front_from_event();
 void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
@@ -607,6 +611,10 @@ bool footer_inline_install(uint8_t* exe) {
     uint8_t* copy = cinder_symbol_opt("footer_copy_text");
     g_text_new = (TextNewFn)cinder_symbol_opt("footer_text_new");
     g_text_any = (TextAnyFn)cinder_symbol_opt("footer_text_into_any");
+    if (!at && !callee && !copy && !g_text_new && !g_text_any) {   // canary 2.0.102218: a footer made another way
+        vp_log("ui: the settings footer has no line to add to on this build, Cinder's rows go under the footer");
+        return false;
+    }
     int64_t variant = cinder_field("footer_text_variant", kNoField), colour = cinder_field("footer_text_colour", kNoField);
     int64_t off = cinder_field("footer_text_colour_off", kNoField), bytes = cinder_field("footer_text_bytes", kNoField);
     int64_t loc = cinder_field("footer_text_loc", kNoField), row = cinder_field("footer_row_bytes", kNoField);
@@ -807,12 +815,13 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #else
     (void)from_event;
     // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
-    // setting, openModal).
-    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
+    // setting, openModal, a credit's window).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0 || name.rfind("credit:", 0) == 0) modal_refresh_soon();
 #endif
-    if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
+    if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    if (name == "serverlist-above" && modal_redraw_rail()) return;
 #endif
     native_page_request_redraw();
 }
@@ -917,7 +926,19 @@ void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     }
 }
 
-bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read; }
+// The hook on the gift button starts each pass over the chat bar's buttons and has the pane at hand (chat_hook). Without it
+// the others place the slot once at most, and the message box is neither read nor written.
+static bool chat_pass_on() { return g_chat_hooked[0] && !cinder_hook_not_in(g_chat_hooked[0]); }
+
+// Whether a site of kSites took its hook, or ("chatbar") the message box's buttons, or ("account_panel") its cards.
+bool ui_inject_site_on(const char* name) {
+    if (strcmp(name, "chatbar") == 0) return chat_pass_on();
+    if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
+    for (int i = 0; i < kSiteCount; i++)
+        if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
+    return false;
+}
+bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read && chat_pass_on(); }
 
 void ui_inject_append_draft(const std::string& text) {
     {
@@ -1001,7 +1022,7 @@ bool ui_inject_install(uint8_t* exe) {
         if (!p) { vp_log("ui: chat bar %s button not found on this build", k.name); continue; }
         MH_STATUS st = MH_CreateHook(p, chat_hook_for(i), (void**)&g_chat_orig[i]);
         if (st == MH_OK) st = cinder_enable_hook(p);
-        if (st == MH_OK) chat++;
+        if (st == MH_OK) { chat++; g_chat_hooked[i] = p; }
         else vp_log("ui: chat bar %s hook: %s", k.name, MH_StatusToString(st));
     }
     if (chat) on++;
@@ -1046,7 +1067,7 @@ bool ui_inject_install(uint8_t* exe) {
     else if (!native_page_ready())
         vp_log("ui: no native page, accountpanel-above off");
     else
-        user_panels_install(exe);
+        g_account_cards = user_panels_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

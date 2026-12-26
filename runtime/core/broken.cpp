@@ -1,6 +1,7 @@
 #include "core/broken.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 #include "json.hpp"
@@ -120,12 +121,15 @@ const BrokenList& cinder_broken() { return current(); }
 void cinder_broken_apply(const std::filesystem::path& dir) {
     try {
         if (dir.empty()) return;
+        // (Linux reads this before Discord's main(): a pipe with nobody at its other end would hold it there for ever)
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(dir / "blocked.json", ec)) return;
         std::ifstream f(dir / "blocked.json", std::ios::binary);
         if (!f) return;
         std::string text(kMaxBytes + 1, '\0');
         f.read(text.data(), (std::streamsize)text.size());
         text.resize((size_t)f.gcount());
-        BrokenList list = cinder_broken_parse(text, platform_name(), cinder_build());
+        BrokenList list = cinder_broken_parse(text, platform_name(), *cinder_release() ? cinder_release() : cinder_build());
         for (const auto& p : list.plugins) cinder_plugin_block(p.first);
         for (const std::string& s : list.symbols) cinder_symbol_block(s);
         cinder_native_patches_skip(cinder_plugin_blocked);

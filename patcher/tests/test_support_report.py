@@ -3,6 +3,7 @@ import builtins
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -69,6 +70,21 @@ def test_untrusted_fields_cannot_supply_text(tmp_path, monkeypatch, value):
         "Last runtime build: unknown")
 
 
+def test_facts_are_only_fixed_words(tmp_path):
+    """The caller's word counts for nothing: render has its own list, for each line."""
+    plain = report.render(tmp_path, "Linux", checks={"Scanner": True})
+    assert report.render(tmp_path, "Linux", checks={"Scanner": True}, facts={NOTE: "yes", "Session": None}) == plain
+    for value in (*PRIVATE, NOTE, "yes\n", "yes\n" + NOTE, "x11 " + NOTE, "２.４２", "", True, 7, [NOTE], {NOTE: "yes"}):
+        text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=dict.fromkeys(report.LINUX_FACTS, value))
+        extra = [line for line in text.splitlines() if line not in plain.splitlines()]
+        assert extra == [f"{name}: unknown" for name in report.LINUX_FACTS], value
+    good = {"Starts with Cinder": "no (crashes)", "Crashes in a row": "3", "Symbols": "own scan, cached", "This Discord ends": "in 9 days",
+            "Session": "wayland", "glibc": "2.42", "Distribution": "Pop!_OS", "Desktop": "KDE Plasma"}
+    assert list(good) == list(report.LINUX_FACTS)
+    text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=good)
+    assert text.splitlines()[4:] == [f"{name}: {value}" for name, value in good.items()] + ["Scanner: pass"]
+
+
 def test_unavailable_records_are_optional(tmp_path, monkeypatch):
     monkeypatch.setattr(report.platform, "machine", lambda: "aarch64")
     baseline = report.render(tmp_path, "Linux", checks={})
@@ -131,6 +147,37 @@ def test_unverified_offsets_alone_are_not_a_failure(tmp_path):
         {"kind": "offsets", "ok": False, "why": "struct offsets checked on 2.0.101989 only"}]})
     text = report.render(tmp_path, "Windows", checks={})
     assert "Runtime offsets: 1 unverified" in text and "failed" not in text
+
+
+def test_parts_by_known_names_and_plugins_only_as_numbers(tmp_path):
+    put(tmp_path, "health.json", {
+        "features": {"toast": {"state": "yes"}, "keys": {"state": "no", "why": NOTE}, "text.dmRow": {"state": "missing", "why": NOTE},
+                     "hook.PrivatePerson42": {"state": "missing"}, NOTE: {"state": "no"}, "modal": {"state": NOTE}, "notice": NOTE},
+        "plugins": [{"name": "PrivatePerson42", "on": True, "off": NOTE}, {"name": "Translate", "on": False, "off": NOTE},
+                    {"name": NOTE, "on": True, "lacks": NOTE}, {"name": "A", "off": ["x"]}, NOTE]})
+    result = report.render(tmp_path, "Linux", checks={})
+    assert result.splitlines()[4:] == [
+        "Runtime parts working: 1", "Runtime parts not in this version of Discord: 2 (text.dmRow)",
+        "Runtime parts not on this system yet: 2 (keys)", "Cinder's plugins here: 2 can do nothing, 1 work in part"]
+
+
+@pytest.mark.parametrize("value", [None, [], NOTE, 1, {NOTE: NOTE}])
+def test_parts_of_a_wrong_shape(tmp_path, value):
+    put(tmp_path, "health.json", {"features": value, "plugins": value})
+    assert "PrivatePerson42" not in report.render(tmp_path, "Linux", checks={})
+
+
+@pytest.mark.parametrize("release, said", [("2.0.20261217224052.105", "2.0.20261217224052.105"), (NOTE, "unknown"), (None, "unknown")])
+def test_linux_has_discords_release_number(tmp_path, release, said):
+    put(tmp_path, "health.json", {"build": "linux-0123456789ab", "release": release, "entries": []})
+    assert "Last runtime build: " + said in report.render(tmp_path, "Linux", checks={}).splitlines()
+
+
+def test_the_names_of_the_parts_are_the_runtimes():
+    text = (PATCHER.parent / "runtime" / "js" / "cinder.js").read_text(encoding="utf-8")
+    table = text[text.index("const FEATURES"):]
+    names = re.findall(r'^        \["([\w.]+)", ', table[:table.index("\n    ]")], re.MULTILINE)
+    assert tuple(names) == report._FEATURES
 
 
 def test_channel_has_its_own_updates_and_shared_health(tmp_path):

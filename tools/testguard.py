@@ -76,8 +76,11 @@ def _plain(path):
     path = os.fsdecode(path)
     if path.startswith("\\\\.\\"):        # a device: os.path.abspath("nul") on Windows
         return path[4:]
-    if path.startswith("\\\\?\\") and not path.startswith("\\\\?\\UNC\\"):
-        path = path[4:]
+    # \\?\C:\x is C:\x, and \\?\UNC\pc\x is \\pc\x. (Any other, \\?\Volume{...} say, stays: without the prefix it would look relative.)
+    if path[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\") and path[5:7] == ":\\":
+        return path[4:]
     return path
 
 
@@ -105,9 +108,9 @@ def _inside(full):
     """Is the entry itself, not what it may link to, below the run's folder (or a cache of Python's)?"""
     parent, name = os.path.split(full.rstrip("/") if os.name != "nt" else full)
     if name in ("", ".", ".."):
-        entry = os.path.normcase(os.path.realpath(full))
+        entry = _real(full)
     else:
-        entry = os.path.join(os.path.normcase(os.path.realpath(parent)), os.path.normcase(name))
+        entry = os.path.join(_real(parent), os.path.normcase(name))
     if entry.startswith(_root + os.sep) or _cleaning and entry == _root:
         return True
     if not entry.startswith(_repo + os.sep):
@@ -195,7 +198,8 @@ def _refuse(event, what):
 
 
 def _real(path):
-    return os.path.normcase(os.path.realpath(path))
+    # (Windows' realpath can answer with \\?\ in front, for a file that another thread replaces at that moment)
+    return os.path.normcase(_plain(os.path.realpath(path)))
 
 
 def _content(path):
@@ -412,7 +416,7 @@ def start():
         _made_here = True
         os.environ["CINDER_TEST_DIR"] = ROOT
         atexit.register(_clean_up)
-    _root, _repo = os.path.normcase(os.path.realpath(ROOT)), os.path.normcase(os.path.realpath(REPO))
+    _root, _repo = _real(ROOT), _real(REPO)
     if os.name != "nt":
         _own_programs(ROOT)     # (before the next line, which moves HOME)
     _environment(ROOT)

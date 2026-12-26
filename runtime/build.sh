@@ -95,7 +95,7 @@ printf '%s\n' "$SANITIZE" >out/sanitize   # read by test/sanitize.inc (qjs_smoke
 if [ "${CINDER_SKIP_JS:-}" = 1 ]; then
   [ -f out/gen/js_bundle.cpp ] || { echo "CINDER_SKIP_JS=1 but out/gen/js_bundle.cpp is missing" >&2; exit 1; }
 else
-  [ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
+  [ -d tools/node_modules/esbuild ] && [ -d tools/node_modules/sucrase ] || (cd tools && npm install --silent)
   node tools/build_plugins.mjs      # rebundles only the plugins whose files changed
   python3 tools/embed_js.py         # rewrites out/gen/js_bundle.cpp only when its content changed
 fi

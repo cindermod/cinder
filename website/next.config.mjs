@@ -9,7 +9,7 @@ export default {
   devIndicators: false,
   generateBuildId: async () => {
     const hash = createHash('sha256');
-    for (const dir of ['app', 'components', 'generated', 'public']) {
+    for (const dir of ['app', 'components', 'course', 'generated', 'public']) {
       const files = readdirSync(dir, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .map((f) => join(f.parentPath, f.name))

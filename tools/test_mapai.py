@@ -1192,6 +1192,20 @@ def test_a_patch_runs_in_a_copy_without_secrets(tmp_path, monkeypatch):
         mapfix.in_copy(str(tmp_path / "tree3"), "_scan", spec, edit("x"))
 
 
+@pytest.mark.parametrize("platform, language, other", [("linux", "rust", FILE), ("win", "python", "scanner/src/finders/links.rs")])
+def test_the_ai_is_told_which_language_the_finders_are_in(tmp_path, monkeypatch, platform, language, other):
+    """Also where cinder-scan has gone since the scan. A patch in the other language wouldn't change anything."""
+    monkeypatch.setattr(am.mapplatforms.Linux, "native", lambda self: (None, "gone"))
+    reviewer = mapai.Reviewer(60, lambda text: None)
+    look = am.AiLook(am.Root(str(tmp_path)), None, None, reviewer, {}, None, None, None, None, None)
+    look.edits, look.fix, look.answer = [], "", {"stock": str(tmp_path), "error": "x"}
+    look._show({"platform": platform, "arch": "x64", "channel": "stable", "build": "2.0.9", "result": "failed", "why": "x", "notes": []}, "")
+    assert reviewer._target()["result"]["finders_are_in"] == language
+    first = mapfix.source(other).splitlines()[0]
+    with pytest.raises(mapai.Wrong, match=f"finders are in {language}"):
+        reviewer._edits({"edits": [{"file": other, "old": first, "new": first + "\n"}]})
+
+
 def test_an_address_goes_into_each_kind_of_scan(tmp_path, monkeypatch):
     import mapplatforms as mpl
     monkeypatch.setattr(mapfix, "head_at", lambda plat, stock, rva: "ab" * 16)
@@ -1200,9 +1214,9 @@ def test_an_address_goes_into_each_kind_of_scan(tmp_path, monkeypatch):
     got = json.loads((tmp_path / "symbols-cache.json").read_text())["sha"]
     assert got["symbols"]["b"] == {"rva": 0x20, "head": "ab" * 16} and [e[0] for e in got["errors"]] == ["c"]
     lin = mpl.Linux()
-    monkeypatch.setattr(mpl.Linux, "scan_python", lambda self, binary: (["a", "b"], {"a": {"rva": 1, "head": "00"}}, {}, [("b", "no"), ("fields", "x")]))
+    monkeypatch.setattr(mpl.Linux, "scan_native", lambda self, helper, binary, sha, work: (["a", "b"], {"a": {"rva": 1, "head": "00"}}, {}, [("b", "no"), ("fields", "x")]))
     mapfix._give(lin, "s", str(tmp_path), {"b": 0x20}, None)
-    assert lin.scan_python("x") == (["a", "b"], {"a": {"rva": 1, "head": "00"}, "b": {"rva": 0x20, "head": "ab" * 16}}, {}, [("fields", "x")])
+    assert lin.scan_native("cinder-scan", "x", "0" * 64, "w") == (["a", "b"], {"a": {"rva": 1, "head": "00"}, "b": {"rva": 0x20, "head": "ab" * 16}}, {}, [("fields", "x")])
     mac = mpl.Osx()
     monkeypatch.setattr(mpl.Osx, "find", lambda self, img: ({"a": 1}, {}, ["b: no", "c: no"], ["a", "b", "c"]))
     mapfix._give(mac, "s", str(tmp_path), {"b": 0x20}, None)

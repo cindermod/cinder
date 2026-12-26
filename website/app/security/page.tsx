@@ -1,6 +1,9 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
+import { out } from '../../components/systems';
+
 export const metadata = pageMetadata('/security');
 
 export default function Security() {
@@ -9,11 +12,14 @@ export default function Security() {
       <Enhancements />
       <article className="inner rail handbook">
         <h1>
-          <SiteText field="">Security</SiteText>
+          <SiteText field="">Is Cinder safe?</SiteText>
         </h1>
         <p className="lead">
           Cinder runs inside Discord alongside your signed-in account. Read what changes on your
           computer, what Cinder checks and what access you give plugins.
+        </p>
+        <p>
+          No client mod is without risk. Discord’s terms don’t allow them, so Discord can ban your account for using one.
         </p>
         <div className="notice">
           <strong>Found a problem?</strong> <a href="#report">Report it privately</a> before sharing
@@ -41,8 +47,12 @@ export default function Security() {
                 <li>
                   <strong>Windows.</strong> Cinder prepares a patched copy under{' '}
                   <code>%LOCALAPPDATA%\Cinder</code>. The copy loses Discord’s original signing
-                  certificate. Depending on your installation, Cinder also registers shortcuts, an
-                  uninstall entry and a sign-in watcher.
+                  certificate. Cinder also adds shortcuts and an entry in Windows’ list of installed apps.
+                </li>
+                <li>
+                  <strong>Windows, in the background.</strong> Nothing of Cinder starts with Windows. A small
+                  part of it runs while Discord is open and looks for updates. It ends about two minutes after
+                  you close Discord.
                 </li>
                 <li>
                   <strong>macOS.</strong> The launcher makes a separate copy of Discord, signs it locally
@@ -58,9 +68,12 @@ export default function Security() {
                 </li>
               </ul>
               <p>
-                Choosing to open Cinder in place of Discord can redirect shortcuts, sign-in items and{' '}
-                <code>discord://</code> links. The installer records changes so it can undo them. A
-                Phoenix copy downloaded by the scripts is managed separately and may be removed during
+                Choosing to open Cinder in place of Discord redirects shortcuts and <code>discord://</code>{' '}
+                links, and on a Mac also Discord’s login item. The installer records changes so it can undo
+                them.
+              </p>
+              <p>
+                A Phoenix copy downloaded by the scripts is managed separately and may be removed during
                 uninstall. See <a href="/install#remove">what to keep</a>.
               </p>
             </section>
@@ -146,8 +159,14 @@ export default function Security() {
               <p>
                 If there’s no suitable map, Cinder can scan locally. Some Windows configurations,
                 including builds with app-access changes, always scan. The Linux scanner has a 120-second
-                limit. The launcher reports whether it used a signed map or a local scan in{' '}
-                <code>cinder --status</code>. If it times out, Discord starts without Cinder. The Mac
+                limit. The launcher reports whether it used a signed map or a local scan
+                {out('linux') && (
+                  <>
+                    {' '}
+                    in <code>cinder --status</code>
+                  </>
+                )}
+                . If it times out, Discord starts without Cinder. The Mac
                 launcher currently builds its symbol information locally.
               </p>
               <h3>If the signing key is compromised</h3>
@@ -161,8 +180,10 @@ export default function Security() {
               <h2>Supported versions</h2>
               <p>
                 Only the latest public release receives security fixes. Older releases and test builds
-                are outside support. There’s no supported public release during this preview. Once
-                releases begin, update and check whether the problem still occurs before reporting it.
+                are outside support.{' '}
+                {release.released
+                  ? 'Update first and check whether the problem still occurs before reporting it.'
+                  : 'There’s no supported public release during this preview. Once releases begin, update and check whether the problem still occurs before reporting it.'}
               </p>
             </section>
             <section id="scope">

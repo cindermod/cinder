@@ -128,6 +128,7 @@ void start() {
     if (!exe) return;
     auto [fn, off] = idle_timer();
     if (!fn) {
+        cinder_symbol_unchecked("idle_timer_poll");   // (looked up once, maybe before: said again for core/features.h)
         vp_log("CustomIdle: the idle timer not found on this build (%lld)", (long long)off);
         return;
     }

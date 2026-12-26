@@ -177,6 +177,13 @@ int main() {
     fetch.finish(false, 0, now + 5min);
     assert(fetch.begin(false, now + 5min + 30s));
 
+    std::vector<uint8_t> px(40 * 40 * 4, 255);
+    assert(solid_disc(px.data(), 40, 40) && !solid_disc(px.data(), 0, 40) && !solid_disc(px.data(), 513, 1) && !solid_disc(nullptr, 40, 40));
+    for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) if ((x - 19.5) * (x - 19.5) + (y - 19.5) * (y - 19.5) > 400) px[(y * 40 + x) * 4 + 3] = 0;
+    assert(solid_disc(px.data(), 40, 40));   // round already: only the corners are empty
+    px[(20 * 40 + 20) * 4 + 3] = 100;
+    assert(!solid_disc(px.data(), 40, 40));
+
     struct Slot { int used; bool available; };
     Slot slots[] = {{1, false}, {4, true}, {2, true}};
     auto ready = [](const Slot& s) { return s.available; };

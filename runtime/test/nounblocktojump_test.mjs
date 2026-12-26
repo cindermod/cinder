@@ -11,9 +11,9 @@ import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 bootCinder({ now: () => 1000, pluginEnabled: () => true });
 const { default: Plugin } = await bundle("plugins/noUnblockToJump/index.ts");
 
-// Vencord's, plus what it means here: moderators' "Are you sure?" goes too, and Windows only.
+// Vencord's, plus what it means here: moderators' "Are you sure?" goes too, and not on macOS.
 check("Vencord's definition, with the moderator note and the platform", [Plugin.name, Plugin.description, Plugin.authors.map(a => a.name), Plugin.tags, Plugin.settings ?? null],
-    ["NoUnblockToJump", "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Windows only.", ["Rini"], ["Utility"], null]);
+    ["NoUnblockToJump", "Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them. Also skips the \"Are you sure?\" moderators get for likely spammers. Not on macOS yet.", ["Rini"], ["Utility"], null]);
 
 const native = fs.readFileSync(path.join(R, "plugins/noUnblockToJump/native.cpp"), "utf8");
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");

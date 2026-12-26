@@ -30,7 +30,7 @@ let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: () => "copy.json", settingsFlush: () => true,
+    uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: id => { queueMicrotask(() => C.settingsDone(id, "copy.json")); return true; }, settingsFlush: id => { queueMicrotask(() => C.settingsDone(id, "1")); return true; },
 }, { allowErrors: /Invalid regex in a rule$/ });   // the bad patterns the test enters
 const [{ default: Plugin, applyRules, migrateRules }, { renderAll }, { planImport, applyImport }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui", "cinder/vencordImport"],
     { imports: ["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"] });
@@ -114,7 +114,7 @@ stored.clear();
 const backup = { settings: { plugins: { TextReplace: { enabled: true, stringRules: vStr, regexRules: vRe } } } };
 const plan = planImport(JSON.stringify(backup));
 check("import: the rules are known", [plan.matched, plan.options.map(o => o.key), plan.unknownOptions], [1, ["stringRules", "regexRules"], []]);
-check("import: done", applyImport(plan, false).ok, true);
+check("import: done", (await applyImport(plan, false)).ok, true);
 check("import: rules kept as Vencord's arrays", [get("stringRules"), get("regexRules")], [vStr, vRe]);
 migrateRules();
 check("import: migration leaves them alone", [get("stringRules"), get("regexRules")], [vStr, vRe]);
