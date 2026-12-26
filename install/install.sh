@@ -2192,6 +2192,9 @@ discord_until() {
    if [ -z "$phx_owned" ] && discord_ends_soon; then printf " Cinder didn't install it: get a newer one where you got this one."; fi
 }
 
+# discord_ended: Linux: the Discord there is has stopped connecting. No when it doesn't say when it does.
+discord_ended() { [ "$os" = linux ] && [ -n "$phx" ] && de_at=$(discord_end "$phx") && [ "$de_at" -le "$(now_secs)" ]; }
+
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
 # ends within three days: then last, and not at all once it has ended. For
 # --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
@@ -3192,7 +3195,7 @@ do_install() {
    # (with --channel the user asks for a Discord build too: looked for first)
    # (with no Discord app there, there is something to do: choose_phoenix)
    if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
-      section "Up to date"
+      if discord_ended; then section "This Discord no longer connects"; else section "Up to date"; fi
       ut_what=
       [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Phoenix $phx_version is a tested build" ;; *) ut_what=" with Phoenix $phx_version" ;; esac; }
       say "  Cinder $release_build is installed$ut_what.$(discord_until)"
@@ -3207,7 +3210,7 @@ do_install() {
    fi
    [ -z "$want_phoenix" ] || download_place
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
-      section "Up to date"
+      if discord_ended; then section "No newer Discord found"; else section "Up to date"; fi
       say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"
       return 0
    fi
