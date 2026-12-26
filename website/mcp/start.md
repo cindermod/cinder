@@ -55,4 +55,4 @@ node runtime/tools/check-plugin.mjs runtime/plugins/myPlugin/index.ts
 - read_doc "docs-vencord": how to port a Vencord plugin.
 - read_doc "themes": a theme is one file with colours, without code.
 
-Only clone, install, build or run something on somebody's computer if they want you to. Don't open an issue or a pull request unless they ask for it.
+Only clone, install, build or run something on someone's computer if they want you to. Don't open an issue or a pull request unless they ask for it.

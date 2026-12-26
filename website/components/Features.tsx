@@ -102,7 +102,7 @@ export default function Features() {
     <section className="rail features" id="features">
       <h2>What you get</h2>
       <p className="lead">
-        The things Discord leaves out. Take the ones you like.
+        Features that Discord leaves out. Pick the ones you like.
         <small>The examples are recreated here, not screenshots.</small>
       </p>
       <Shown plugins={['MessageLogger']}>
@@ -124,7 +124,7 @@ export default function Features() {
           <h3>Themes in your colours</h3>
           <p>
             Load a theme file and Discord’s colours follow
-            {oneColour && <Shown plugins={['ClientTheme']}>, or pick one colour</Shown>}. Try it: click a colour.
+            {oneColour && <Shown plugins={['ClientTheme']}>, or pick one colour</Shown>}. Click a colour to try it.
           </p>
           <a className="textlink" href="/install#themes">
             Theme files
@@ -137,10 +137,10 @@ export default function Features() {
       <Shown plugins={switchPlugins}>
         <article>
           <div>
-            <h3>Only what you switch on</h3>
+            <h3>Only what you turn on</h3>
             <p>
-              Every plugin you can pick has its own switch, right inside Discord’s settings. Go ahead, these switches
-              work. Three always run: Settings, Updater and NoTrack.
+              Every plugin you can choose has its own switch, right inside Discord’s settings. Go ahead and try these
+              switches. Three always run: Settings, Updater and NoTrack.
             </p>
             <a className="textlink" href="/library">
               All plugins

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 
 import build_coverage
+import changelog
 import handbook
 import milestones
 import seo
@@ -247,7 +248,8 @@ def for_agents(output):
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
              '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)',
-             '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)', '',
+             '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)',
+             '- [Changelog: what is new in each version, and what is planned](https://cinder.inimi.dev/changelog)', '',
              '## MCP server', '', f"{mcp['address']} lets AI tools read these docs. It is read-only and doesn't need a login.",
              f"Before you write a plugin, call `{mcp['tools'][0]['name']}`.", '',
              *(f"- `{tool['name']}`: {tool['short']}" for tool in mcp['tools']), '',
@@ -315,6 +317,7 @@ def build():
             for key, entry in handbook.LESSONS.items()}
     for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
                      ('notes', plugin_notes(plugins)), ('missing', missing()), ('folders', plugin_folders(plugins)),
+                     ('changelog', changelog.changelog(REPO, seo.release())),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
