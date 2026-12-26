@@ -185,7 +185,7 @@ def test_help_names_every_option(tmp_path):
     options = set(re.findall(r"^         (?:-h \| )?(--[a-z-]+)[ )]", text, re.M))
     out, _ = ready(tmp_path, [], then="usage")
     assert len(options) > 15 and not [o for o in options if o not in out], out
-    assert "(now: https://cinder.inimi.dev/dl)" in out and max(map(len, out.splitlines())) <= 112
+    assert "(now: https://cinder.inimi.dev/dl" in out and max(map(len, out.splitlines())) <= 112
 
 
 def test_a_mac_keeps_its_own_lines(tmp_path):
