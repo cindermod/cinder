@@ -78,7 +78,7 @@
         "status": "partial",
         "cinder": "0.21.2",
         "gate": false,
-        "note": "The recommended build. Partial support, checked against a pretend Discord, not with a real account. Works: plugins, Cinder's settings pages, themes, toasts, plugin items in message menus, clicks on messages. Off: decorations on messages and on friend and member rows, voice colours, slash commands and what some plugins add (Cinder's log names each part). The access gate is never touched. Discord stops this build on 7 January 2027.",
+        "note": "The recommended build. Partial support, also tried with a real account. Works: plugins, Cinder's settings pages, themes, toasts, plugin items in message menus, clicks on messages. Off: decorations on messages and on friend and member rows, voice colours, slash commands and what some plugins add (Cinder's log names each part). The access gate is never touched. Discord stops this build on 7 January 2027.",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.102204/full.distro",
         "built": 1798081026,
         "release": "2.0.20261217224052.117",

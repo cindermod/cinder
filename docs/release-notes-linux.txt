@@ -4,12 +4,12 @@ This is the first release for Linux, and it is early. Plugins, themes, Cinder's 
 
 Of the 136 plugins that come with Cinder, 60 have all they need on Linux, 30 work in part and 46 can't do anything yet. Those 46 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
 
+A Discord update can turn more off until Cinder catches up.
+
 What is still missing:
 - Slash commands and keyboard shortcuts of plugins.
 - Icons and text that plugins put next to names and times.
 - Pictures in Cinder's own windows, such as avatars. Their place stays empty.
-
-A Discord update can turn more off until Cinder catches up.
 
 # Good to know
 
