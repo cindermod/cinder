@@ -8,7 +8,8 @@
 // is to run the regular app (relaunch.cpp starts_this_discord).
 // Only the file Phoenix writes is changed, never one of the user's: not an entry with another name, not a link (settings
 // kept in another folder), and not an entry whose Exec= somebody changed since.
-// Nothing happens without the launcher, or when Cinder leaves the menu entries alone (--desktop-id none).
+// Nothing happens without the launcher, with one whose path an entry can't name for every desktop, or when Cinder leaves
+// the menu entries alone (--desktop-id none).
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
@@ -97,6 +98,8 @@ bool settle(const std::string& path, const std::string& launcher) {
 
 // Phoenix's entries in the folder; how many were changed.
 int autostart_settle(const std::string& dir, const std::string& launcher) {
+    // (each reader undoes these in its own way, and an entry that one of them can't start opens nothing at the login)
+    if (launcher.find_first_of("%\"\\\n") != std::string::npos) return 0;
     int changed = 0;
     for (const char* n : kNames) changed += settle(dir + "/" + n + ".desktop", launcher);
     return changed;
