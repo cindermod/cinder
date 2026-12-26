@@ -2,6 +2,7 @@
 functions that print them; nothing is installed.  python3 -m pytest install/tests/test_ready_message.py
 """
 import os
+import re
 import shutil
 import subprocess
 
@@ -154,6 +155,37 @@ def test_no_colour_codes_in_the_log(tmp_path):
     for name in ("data/install.log", "dry.log"):
         text = (home / name).read_text()
         assert "Discord          not found\n" in text and "\033" not in text, text
+
+
+def test_an_uninstall_says_that_settings_stay_only_when_there_is_a_folder(tmp_path):
+    out, _ = ready(tmp_path, [], then="purge=\ndata_note\nmkdir \"$state_dir\"\ndata_note")
+    assert out.splitlines() == ["There were no settings to keep.", "Settings and plugins stay in ~/data"]
+
+
+@pytest.mark.parametrize("done, code, said, noise", [
+    ("133\\t137\\ta,b\\t-", 0, "Cinder works with this version of Discord.\n", False),
+    ("133\\t137\\ta,b\\t-", 3, "Cinder works with this version of Discord.\n", False),
+    ("133\\t137\\ta\\tb", 0, "Some of Cinder's features are off on this version of Discord. Details: ~/.local/bin/cinder --status\n", False),
+    ("133\\t137\\ta,b\\t-", 4, "! Cinder could not get ready for this version of Discord.", True)])
+def test_a_check_by_hand_keeps_the_scans_lines_for_the_log(tmp_path, done, code, said, noise):
+    then = f"""mkdir -p "$state_dir"
+log=$HOME/run.log
+printf 'scan\\t137\\ndone\\t{done}\\n' >"$state_dir/progress-detail.txt"
+printf '#!/bin/sh\\necho "  found x at 0x1" >&2\\nexit {code}\\n' >"$bindir/cinder"
+chmod +x "$bindir/cinder"
+c_warn= CINDERLAUNCH_CHECKED=
+repatch 2>&1"""
+    out, home = ready(tmp_path, [], then=then)
+    assert said in out and ("found x at 0x1" in out) == noise and "found x at 0x1" in (home / "run.log").read_text(), out
+
+
+def test_help_names_every_option(tmp_path):
+    with open(SCRIPT, encoding="utf-8") as f:
+        text = f.read()
+    options = set(re.findall(r"^         (?:-h \| )?(--[a-z-]+)[ )]", text, re.M))
+    out, _ = ready(tmp_path, [], then="usage")
+    assert len(options) > 15 and not [o for o in options if o not in out], out
+    assert "(now: https://cinder.inimi.dev/dl" in out and max(map(len, out.splitlines())) <= 112
 
 
 def test_a_mac_keeps_its_own_lines(tmp_path):

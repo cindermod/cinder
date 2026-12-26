@@ -126,6 +126,8 @@ const detail = (i) => U.describe(i).detail;
 check("staged, notify without a request: Restart installs it", detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Restart to install it now.");
 check("staged, notify and asked for: installs on close", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "notify" })), "It installs when you close Discord, or now with Restart.");
 check("off: a staged release offers no Restart", view(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" })), ["Cinder 0.5.0 is downloaded.", null, false]);
+check("off: ... and how to turn updates on, on Linux last", [{}, lx].map(l => detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "off", ...l }))),
+    ["Updates are off in launcher.json (\"updates\": \"off\"). It is not installed.", "It is not installed. Updates are off. To turn them on, run ~/.local/bin/cinder --updates auto in a terminal."]);
 check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
 check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
 check("rollback pending: not up to date", view(mk({ state: "rollback-pending", latest: "0.5.0" })), ["Cinder 0.5.0 could not be installed.", null, false]);
@@ -230,7 +232,9 @@ const says = extra => { info = mk({ state: "idle" }, extra); return text(page() 
 const WINDOWS = "install them when you close Discord.", LINUX = "install them the next time Discord starts.", TOO = "If Cinder downloaded your Discord, the same goes for its new versions";
 check("page: the switch says when updates go in, and on Linux that Cinder's copy of Discord is renewed too",
     [says({}), says(lx)].map(all => [WINDOWS, LINUX, TOO, "With this off, Cinder tells you"].map(x => all.includes(x))), [[true, false, false, true], [false, true, true, true]]);
-check("page: and off, neither", says({ mode: "off", ...lx }).includes("Updates are off in launcher.json"), true);
+const HOW = "To turn them on, run ~/.local/bin/cinder --updates auto in a terminal.";
+check("page: and off, neither; Linux names the command, the others the file",
+    [says({ mode: "off" }), says({ mode: "off", ...lx })].map(all => ["Updates are off in launcher.json (\"updates\": \"off\").", `Updates are off. ${HOW}`].map(x => all.includes(x))), [[true, false], [false, true]]);
 C.settingsExpanded("Updater", false);
 
 // round 2: wording of the ready notice, no endless spinner, the notification click
@@ -353,6 +357,8 @@ check("the line: not for a mode the user chose, not twice, not where updates ask
     [LINE, undefined, undefined, undefined, undefined, undefined, LINE]);
 check("the line without the settings pages: where to change it", line({ chosen: false, pagesReady: false }),
     'Cinder now updates by itself. You can change that with "updates": "notify" in launcher.json.');
+check("... on Linux", line({ chosen: false, pagesReady: false, ...lx }),
+    "Cinder now updates by itself. You can change that with ~/.local/bin/cinder --updates notify in a terminal.");
 {
     // Whether somebody had Cinder before is known at its start: the welcome was closed then.
     const real = [globalThis.setTimeout, globalThis.setInterval], was = stored.get("Updater.seen");

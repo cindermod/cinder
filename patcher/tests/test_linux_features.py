@@ -19,7 +19,7 @@ HEALTH = {
                  "text.dmRow": {"state": "missing", "why": "not found: dm_row_build"}},
     "plugins": [
         {"name": "QuickReply", "on": True, "off": KEYS + linux_features.LATER},
-        {"name": "PinDMs", "on": False, "off": "Does nothing on Linux yet: Cinder can't make its change inside Discord there"},
+        {"name": "PinDMs", "on": False, "off": "Does nothing on Linux yet: Cinder can't change this part of Discord"},
         {"name": "oneko", "on": False, "off": "x"},
         {"name": "ServerInfo", "on": True, "lacks": "Not available on Linux yet: pictures\nNot available on Linux yet: the bar\n"
                                                     "Doesn't work with this version of Discord: what it changes inside Discord"},
@@ -55,6 +55,12 @@ def test_the_plugins_that_are_on_come_first_with_the_reason(tmp_path):
 def test_everything_works(tmp_path):
     out = printed(tmp_path, {**HEALTH, "features": {"toast": {"state": "yes"}}, "plugins": []}, LOG)
     assert out.splitlines()[1:] == ["  plugins    every plugin has all it needs"]
+
+
+def test_after_a_start_with_plugins_off_there_is_no_list(tmp_path):
+    out = printed(tmp_path, {**HEALTH, "safe": True}, LOG)
+    assert out.splitlines()[1:] == [f"  plugins    {linux_features.SAFE}"]
+    assert "last start with Cinder " in out
 
 
 @pytest.mark.parametrize("plugins", [None, {}, "x", 1])

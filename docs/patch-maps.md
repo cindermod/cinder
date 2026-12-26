@@ -380,7 +380,7 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - **If no map applies**, the local scan runs as before. A hosted tree that is down, slow, or has no map for the build only adds a `patch map refused: hosted maps: …` line to the log; it never fails the install.
 - **What the installers report:** after their steps, both say which way was taken:
   - "Cinder used the signed patch map for this Discord build";
-  - or "Cinder scanned this Discord build itself (experimental: no signed patch map for it)".
+  - or "Cinder scanned this Discord build itself", with the reason in brackets.
 
   On Linux that line comes from `<data dir>/runtime/patch-source.txt`, and `cinder --status` and `cinder --doctor` show it too. It also says when a map was passed over for a scan because it is older than Cinder, or used although it is, with what kept Cinder from scanning.
 

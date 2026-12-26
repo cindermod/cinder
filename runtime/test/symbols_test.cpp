@@ -7,6 +7,7 @@
 #include "core/health.h"
 #include "core/hook_batch.h"
 #include "core/platform.h"
+#include "core/safe_mode.h"
 #include <MinHook.h>
 #include <cstdarg>
 #include <cstdio>
@@ -203,6 +204,10 @@ int main(int argc, char** argv) {
         CHECK(!nlohmann::json::parse(cinder_health_json()).contains("plugins"));
         cinder_health_plugins(R"([{"name": "PinDMs", "on": true, "off": "x"}])");
         CHECK(nlohmann::json::parse(cinder_health_json())["plugins"][0]["name"] == "PinDMs");
+        CHECK(!nlohmann::json::parse(cinder_health_json()).contains("safe"));
+        g_safe_mode = SafeMode::Asked;   // (not every plugin's native side is in then, so its reader has to know)
+        CHECK(nlohmann::json::parse(cinder_health_json())["safe"] == true);
+        g_safe_mode = SafeMode::Off;
     }
     // A name that is only a field, written before the symbols: the old parser found the field's
     // name, then took the next symbol's "rva" and "head" as its own.

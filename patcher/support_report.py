@@ -106,7 +106,9 @@ def _parts(health):
             named = ", ".join(n for n in _FEATURES if n in found) if word != "yes" else ""
             if found:
                 lines.append(f"Runtime parts {what}: {len(found)}" + (f" ({named})" if named else ""))
-    if isinstance(plugins, list):
+    if health.get("safe") is True:   # (fewer are listed after such a start: runtime/core/health.h)
+        lines.append("Cinder's plugins here: not known, the last start with Cinder had plugins off")
+    elif isinstance(plugins, list):
         found = [p for p in plugins if isinstance(p, dict)]
         off = sum(isinstance(p.get("off"), str) and p["off"] != "" for p in found)
         part = sum(isinstance(p.get("lacks"), str) and p["lacks"] != "" for p in found)

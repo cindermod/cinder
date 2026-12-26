@@ -494,7 +494,7 @@ and the last 8 found scroll under it, each with its id and address:
 ```
 
 At the end the list gives way to one line: install.sh says "Cinder works with this version of
-Discord (found 203 of 205 functions)", or "Some of Cinder's features are off on this version of
+Discord" (on macOS also how many functions it found), or "Some of Cinder's features are off on this version of
 Discord" when a required one is missing (then `cinder --status` has the details). With `--verbose` /
 `-Verbose` the summary names the missing ids and every function is printed. Without Unicode the marks are `+` and `x`. The records come from the patcher
 (`patcher/progress_text.py`, `ScanReport`), one tab-separated line each in `progress-detail.txt` next
