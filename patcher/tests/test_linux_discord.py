@@ -1308,7 +1308,7 @@ def in_session(sid):
         with contextlib.suppress(OSError, ValueError):
             with open(f"/proc/{pid}/stat") as f:
                 state, _, _, its = f.read().rpartition(")")[2].split()[:4]
-            if int(its) == sid and state != "Z":
+            if int(its) == sid and state not in ("Z", "X"):
                 found[pid] = [os.readlink(f"/proc/{pid}/fd/{fd}") for fd in os.listdir(f"/proc/{pid}/fd")]
     return found
 

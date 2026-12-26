@@ -688,7 +688,7 @@ def test_a_release_goes_in_for_the_discord_that_has_to_come_after_it():
 def _alive(pid):
     try:
         with open(f"/proc/{pid}/stat") as f:
-            return f.read().rpartition(")")[2].split()[0] != "Z"
+            return f.read().rpartition(")")[2].split()[0] not in ("Z", "X")   # (it ended; X: it is being cleared away)
     except OSError:
         return False
 
