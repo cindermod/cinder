@@ -151,10 +151,11 @@ inline std::vector<std::string> library_names(const std::string& src) {
     return out;
 }
 
-// The folder of a plugin that has one ("<folder>/name" of ".../name/index.tsx"), else "". entry: its main file.
-inline std::string own_folder(const std::string& entry) {
+// The folder of a plugin that has one ("<folder>/name" of "<folder>/name/index.tsx"), else "". entry: its main file. One
+// directly in the user plugins folder is a plugin in a single file, also when it is called index.tsx.
+inline std::string own_folder(const std::string& folder, const std::string& entry) {
     const size_t slash = entry.rfind('/');
-    if (slash == std::string::npos) return "";
+    if (slash == std::string::npos || entry.substr(0, slash) == folder) return "";
     const std::string file = entry.substr(slash + 1);
     return "index" + ending_of(file) == file && file != "index" ? entry.substr(0, slash) : "";
 }
@@ -212,7 +213,7 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         const std::vector<std::string> names = relative_names(src), libraries = library_names(src);
         p.files.emplace(path, std::move(src));
         for (const std::string& n : names) resolve(neighbour(dir, n), is_file);
-        for (const std::string& n : libraries) library(own_folder(p.entry), n, is_file);
+        for (const std::string& n : libraries) library(own_folder(folder, p.entry), n, is_file);
     }
     if (!p.files.count(p.entry)) return p;
     std::string all;

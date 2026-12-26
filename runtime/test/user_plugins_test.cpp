@@ -91,6 +91,11 @@ int main() {
         check("a library is a file in the plugin's folder", lib("w/index.tsx") == "/u/w/deep/lib/index.js /u/w/gif.js /u/w/late.ts ");
         d["/u/one.ts"] = "import 'gif'";
         check("... and a plugin without a folder has none", lib("one.ts").empty() && library_missing("", "gif").find("Make a folder") != std::string::npos);
+        for (const char* i : {"index.tsx", "index.ts", "index.jsx", "index.js"}) {
+            d[std::string("/u/") + i] = "import 'gif'; import 'w'";
+            check("... nor has an index file directly in the folder: others' files are no library of its", collect("/u", i, from_d).files.size() == 1);
+            d.erase(std::string("/u/") + i);
+        }
         check("... nor is anything outside of it one", library("/u/w", "x/../../gif", [](const std::string&) { return true; }).empty() && library("/u/w", "../gif", [](const std::string&) { return true; }).empty());
         d["/u/w/index.tsx"] = "import './utils'";
         const std::string before = collect("/u", "w/index.tsx", from_d).hash;

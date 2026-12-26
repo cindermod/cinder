@@ -68,7 +68,7 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else out = n;
     if (std::string text; b.rfind("user:", 0) == 0 && out == n) {
-        const std::string own = userplugins::own_folder(modules.plugin_of(b.substr(5))), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
+        const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
         if (f.empty()) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
         out = modules.name(f);
     }
@@ -188,7 +188,7 @@ int main(int argc, char** argv) {
         entries.push_back(dir + "/" + names.back() + "/" + x);
     }
     check("there are plugins", names.size() > 100);
-    modules.plugins(entries);
+    modules.plugins(entries, dir);
     // petpet's library, where its author would put it for others: a file beside index.tsx
     const std::map<std::string, std::string> added{{dir + "/petpet/gifenc.js", root + "tools/node_modules/gifenc/dist/gifenc.esm.js"}};
     auto read = [&](const std::string& p, std::string& out) {

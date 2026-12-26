@@ -1348,7 +1348,7 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     }
     // One of the user's names a library, or something with a name like a module of Cinder's that Cinder doesn't have.
     if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
-        const std::string own = userplugins::own_folder(g_user_modules.plugin_of(b.substr(5)));
+        const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
         if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
@@ -1668,7 +1668,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         }
         d.listed = !ec;
     }
-    g_user_modules.plugins(std::move(files));   // sorts and numbers them: the log says "user plugin 3" and never a name
+    g_user_modules.plugins(std::move(files), d.folder);   // sorts and numbers them: the log says "user plugin 3" and never a name
     for (const std::string& f : g_user_modules.plugins()) d.keys.push_back(f.substr(d.folder.size() + 1));
     d.record_exists = std::filesystem::exists(user_record_path(), ec) || ec;
     if (d.record_exists) read_file(user_record_path(), d.record);

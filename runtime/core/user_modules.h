@@ -11,9 +11,10 @@
 class UserModules {
 public:
     // The plugins' files, "<folder>/name.tsx" or "<folder>/name/index.tsx" (or .ts, .jsx, .js), in the order they load: by name, as Windows
-    // lists them. A folder "name" comes before "name.tsx": of two plugins with one name, the first counts.
-    void plugins(std::vector<std::string> files) {
-        auto key = [](std::string f) {
+    // lists them. A folder "name" comes before "name.tsx": of two plugins with one name, the first counts. root: that folder.
+    void plugins(std::vector<std::string> files, const std::string& root) {
+        root_ = root;
+        auto key = [&](std::string f) {
             if (const size_t n = folder_of(f)) f.resize(n - 1);
             for (char& c : f) if (c >= 'a' && c <= 'z') c = (char)(c - 32);
             return f;
@@ -45,10 +46,10 @@ public:
         return it == paths_.end() ? nullptr : &it->second;
     }
 
-    // The main file of the plugin that a file belongs to, or "".
-    std::string plugin_of(const std::string& path) const {
+    // The folder of the plugin that a file belongs to ("<folder>/name"), or "": it is a plugin in a single file, or none.
+    std::string own_folder(const std::string& path) const {
         for (const std::string& f : files_)
-            if (const size_t n = folder_of(f); f == path || (n && path.compare(0, n, f, 0, n) == 0)) return f;
+            if (const size_t n = folder_of(f); n && path.compare(0, n, f, 0, n) == 0) return f.substr(0, n - 1);
         return "";
     }
 
@@ -70,15 +71,17 @@ public:
     }
 
 private:
-    // The length of a plugin's own folder with its slash, 0 for one that is a single file.
-    static size_t folder_of(const std::string& f) {
+    // The length of a plugin's own folder with its slash, 0 for one that is a single file: also for an index.tsx that lies
+    // directly in the user plugins folder, which is everybody's.
+    size_t folder_of(const std::string& f) const {
         const size_t slash = f.rfind('/');
-        if (slash == std::string::npos || slash == 0) return 0;
+        if (slash == std::string::npos || slash == 0 || (slash == root_.size() && f.compare(0, slash, root_) == 0)) return 0;
         const std::string n = f.substr(slash + 1);
         return n == "index.tsx" || n == "index.ts" || n == "index.jsx" || n == "index.js" ? slash + 1 : 0;
     }
     void add(const std::string& path, const std::string& name) { names_[path] = name; paths_[name] = path; }
 
+    std::string root_;
     std::vector<std::string> files_;
     std::map<std::string, std::string> names_, paths_;
     std::map<std::string, int> count_;
