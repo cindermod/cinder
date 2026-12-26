@@ -2735,7 +2735,7 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "install.log", "install.log.1",
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
-DATA_FOLDERS = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+DATA_FOLDERS = ("userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed")
 
 
 def is_menu_entry(path):

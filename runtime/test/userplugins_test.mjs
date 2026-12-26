@@ -387,7 +387,7 @@ check("the code that runs is the code that was checked, under its number", [run.
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
-    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
 // One that takes the place of Cinder's own: only with the name and the version that the question had.
 {
     const C = (await session([])).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
@@ -481,6 +481,55 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     check("... no", live, []);
     s.C.askLive("X", "X"); await s.long(); click(l, "Run every change"); await s.long();
     check("... yes", live, [["X", true]]);
+}
+// native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
+{
+    const s = await session([]), C = s.C, disk = new Map(), calls = [];
+    Object.assign(globalThis.__native, {
+        pluginData: (what, plugin, name, data) => {
+            calls.push([what, plugin, name]);
+            if (what === "read") return disk.has(name) ? new TextEncoder().encode(disk.get(name)).buffer : null;
+            if (what === "write") { if (name === "full") return "all files of a plugin can have up to 50 MB"; disk.set(name, data); return ""; }
+            if (what === "remove") return disk.delete(name);
+            return JSON.stringify([...disk].map(([n, d]) => [n, d.length]));
+        },
+        saveFile: (id, title, name, data) => queueMicrotask(() => C.fileSaved(id, name === "no" ? "" : "1", name === "bad" ? "could not write the file" : "")),
+        openUrl: url => { calls.push(["open", url]); return true; },
+        copy: text => { calls.push(["copy", text]); return true; },
+    });
+    const helpers = globalThis.VencordNative.pluginHelpers, define = name => C.definePlugin({ name, description: "", start() { } });
+    const load = (native, name, before = []) => {
+        C.beginUser("{}", JSON.stringify(before));
+        if (native) C.userNative(native);
+        const own = helpers[name], first = own.add;   // as index.tsx does, before definePlugin
+        define(name);
+        C.endUser("1");
+        return { own, first };
+    };
+    const { own, first } = load({ add: (event, a, b) => [typeof event, a + b], fails() { throw new Error("no"); }, version: 1 }, "Pet");
+    check("native.ts: a function gets an event first, and answers with a promise", [await own.add(1, 2), await first(2, 2)], [["object", 3], ["object", 4]]);
+    check("... an error is a rejected promise", await own.fails().catch(e => e.message), "no");
+    check("... what is no function or isn't there: nothing", [own.version, own.gone, helpers.Nobody.add], [undefined, undefined, undefined]);
+    load({ add: () => "new" }, "Pet", ["Pet"]);
+    check("... after a change the new one answers, wherever it was kept", [await own.add(), await first()], ["new", "new"]);
+    C.beginUser("{}", JSON.stringify(["Pet"])); C.userNative({ add: () => "broken" }); C.endUser("");
+    check("... and a version with an error changes nothing", await own.add(), "new");
+    C.removeUsers(JSON.stringify(["Pet"]));
+    check("... gone with its plugin", helpers.Pet.add, undefined);
+
+    const [native, electron] = await bundle(["js/cinder/native.js", "js/cinder/electron.js"], { imports: BOOT_IMPORTS });
+    await native.writeFile("a.json", "[1]");
+    check("its own files", [await native.readText("a.json"), [...await native.readBytes("a.json")], await native.readText("b"), await native.listFiles()], ["[1]", [91, 49, 93], null, [{ name: "a.json", size: 3 }]]);
+    check("... for this plugin", new Set(calls.map(c => c[1])), new Set(["this plugin"]));
+    ok("... the core finds the place of the plugin's name, once", fs.readFileSync(path.join(R, "js/cinder/native.js"), "utf8").split('"this plugin"').length === 2);
+    check("... a full folder is an error", await native.writeFile("full", "x").catch(e => e.message), "full: all files of a plugin can have up to 50 MB");
+    check("... deleted", [await native.deleteFile("a.json"), await native.deleteFile("a.json")], [true, false]);
+    check("saved where the user wants, or not", [await native.saveFile({ name: "a.txt", data: "x" }), await native.saveFile({ name: "no", data: "x" }), await native.saveFile({ name: "bad", data: "x" }).catch(e => e.message)], [true, false, "could not write the file"]);
+    await electron.shell.openExternal("https://example.com/");
+    electron.clipboard.writeText("hi");
+    check("electron: a link and the clipboard", calls.slice(-2), [["open", "https://example.com/"], ["copy", "hi"]]);
+    const says = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
+    check("... the rest says what it wanted", [says(() => electron.clipboard.readText()), says(() => electron.shell.openPath("C:\\"))], ["This plugin wants to read your clipboard, or put more than text on it. Cinder doesn't allow that.", "This plugin wants to open files and programs on this computer. Cinder doesn't allow that."]);
 }
 // A plugin from a link: nothing goes into the folder before everything in it could be seen.
 {

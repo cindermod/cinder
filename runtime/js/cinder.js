@@ -454,9 +454,21 @@
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
     // return the value itself; `await Native.fn()` works the same.
     const helperCache = new Map();
+    // The user's own plugins have a native.ts instead, as in Vencord: its exports, which get an event (an empty object) before
+    // the arguments and answer with a promise. It is ordinary plugin code; what it can do more is "cinder/native".
+    const nativeSides = new Map();   // plugin -> the exports
+    let nativeOfFile = null;         // those of the file that is being loaded: index.tsx may ask for them before its definePlugin
+    const nativeFns = plugin => new Proxy({}, { get(_, name) {
+        const now = nativeOfFile ?? nativeSides.get(plugin);
+        if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
+        // (looked up again at each call: live reload changes it)
+        return (...args) => new Promise(done => done(runAs(plugin, (nativeSides.get(plugin) ?? now)[name], undefined, {}, ...args)));
+    } });
     function pluginHelpers(plugin) {
+        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
+        if (!names.length) return nativeFns(plugin);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -1125,6 +1137,7 @@
         if (!p || !fromUser.has(name)) return;
         forget(name);
         fromUser.delete(name);
+        nativeSides.delete(name);
         const own = covered.get(name);
         covered.delete(name);
         if (own) {
@@ -3011,6 +3024,7 @@
             usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}")));
             olds = new Set(JSON.parse(before || "[]"));
             staged = olds.size ? [] : null;
+            nativeOfFile = null;
             loadingFile = { fns: [], timers: [] };
         },
         endUser(ok) {
@@ -3028,7 +3042,11 @@
             }
             const names = new Set(defining ?? []);
             const file = { fns: new WeakSet(fns), timers: ids };
-            for (const name of names) fileOf.set(name, file);
+            for (const name of names) {
+                fileOf.set(name, file);
+                if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
+            }
+            nativeOfFile = null;
             if (next && ok !== "1") {   // nothing of it stays
                 const nobody = "\x01";   // (no plugin can have this name)
                 fileOf.set(nobody, file);
@@ -3038,6 +3056,9 @@
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
+        userNative(exports) { nativeOfFile = exports; },
+        // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
+        ourNative(name, exports) { nativeSides.set(name, exports); },
         removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
         // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
         userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
@@ -3538,6 +3559,7 @@
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
+        fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
         keyDown,
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
         themeChanged,

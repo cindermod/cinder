@@ -83,6 +83,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_link.h"
 #include "core/dev_files.h"
 #include "core/features.h"
+#include "core/plugin_data.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
 #include "core/file_writer.h"
@@ -1315,6 +1316,33 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
     return JS_UNDEFINED;
 }
 
+// saveFile(id, title, name, bytes): the system's "Save" dialog, then __cinder.fileSaved(id, "1" or "", error).
+JSValue n_save_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 4) return JS_UNDEFINED;
+    std::string name = arg_str(ctx, argv[2]);
+    name = name.substr(name.find_last_of("/\\") + 1);   // (npos + 1 is 0)
+    plat::save_file(arg_str(ctx, argv[1]), name, arg_bytes(ctx, argv[3]), [id = arg_str(ctx, argv[0])](bool saved, std::string error) {
+        vp_log("saveFile: dialog closed (%s%s%s)", saved ? "saved" : "not saved", error.empty() ? "" : ", ", error.c_str());
+        post([id, saved, error] { call_cinder("fileSaved", {id, saved ? "1" : "", error}); });
+    });
+    return JS_UNDEFINED;
+}
+
+// pluginData(what, plugin, name, bytes): the files a plugin keeps for itself (core/plugin_data.h).
+// "read": an ArrayBuffer or null. "write": "" or why not. "remove": whether. "list": [[name, size]] as JSON.
+JSValue n_plugin_data(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 2 || g_user_dir.empty()) return JS_NULL;
+    const std::string what = arg_str(ctx, argv[0]), name = argc > 2 ? arg_str(ctx, argv[2]) : "";
+    const std::filesystem::path own = plugin_data::folder(g_user_dir.parent_path(), arg_str(ctx, argv[1]));
+    if (what == "read") {
+        std::string bytes;
+        return plugin_data::read(own, name, bytes) ? JS_NewArrayBufferCopy(ctx, (const uint8_t*)bytes.data(), bytes.size()) : JS_NULL;
+    }
+    if (what == "remove") return JS_NewBool(ctx, plugin_data::remove(own, name));
+    const std::string said = what == "write" ? plugin_data::write(own, name, argc > 3 ? arg_bytes(ctx, argv[3]) : "", [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }) : json(plugin_data::list(own)).dump();
+    return JS_NewStringLen(ctx, said.data(), said.size());
+}
+
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
@@ -1333,7 +1361,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
@@ -1368,11 +1396,27 @@ UserModules g_user_modules;
 // allowed (core/user_plugins.h), TypeScript and JSX translated. A user module comes from here only, never from the disk.
 std::map<std::string, std::string> g_user_files;
 
+// "cinder/native" is another module for every plugin, one that knows which plugin's files it is for. For a user plugin it has a
+// path of its own ("<folder>/<plugin><this>"), so the engine doesn't learn the plugin's name. For Cinder's own: "<this><plugin>".
+constexpr const char* kNativeOf = "\x02native";
+constexpr const char* kOurNativeOf = "js/cinder/native of ";
+// The name of the plugin's file or folder: "<root>/pet/ui/a.ts" and "<root>\x01" "3/pet/index.ts" are pet's.
+size_t end_of_item(const std::string& path) {
+    const size_t at = path.find('/', g_user_modules.root().size());
+    return at == std::string::npos ? path.size() : std::min(path.find('/', at + 1), path.size());
+}
+std::string item_name(const std::string& path) {
+    const std::string whole = path.substr(0, end_of_item(path));
+    return whole.substr(whole.rfind('/') + 1);
+}
+
 char* module_normalize(JSContext* ctx, const char* base, const char* name, void*) {
     std::string n = name, b = base ? base : "";
     if (const std::string* p = g_user_modules.path(b)) b = "user:" + *p;
     std::string out;
-    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
+    if (n == "cinder/native" && b.rfind("user:", 0) == 0) out = b.substr(0, 5 + end_of_item(b.substr(5))) + kNativeOf;
+    else if (n == "cinder/native" && b.rfind("plugins/", 0) == 0) out = kOurNativeOf + b.substr(8, b.find('/', 8) - 8);
+    else if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
         out = "js/" + n;
         if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
     } else if (userplugins::relative(n)) {
@@ -1389,12 +1433,12 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
         const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
-        if (file.empty()) {
+        if (file.empty() && n == "electron") out = "js/cinder/electron.js";
+        else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
             else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());
             return nullptr;
-        }
-        out = "user:" + file;
+        } else out = "user:" + file;
     }
     if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
@@ -1412,7 +1456,17 @@ JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::
 
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
-    if (const std::string* p = g_user_modules.path(n)) {
+    const std::string* p = g_user_modules.path(n);
+    const bool own = p && p->size() > strlen(kNativeOf) && p->compare(p->size() - strlen(kNativeOf), std::string::npos, kNativeOf) == 0;
+    if (own || n.rfind(kOurNativeOf, 0) == 0) {
+        const std::string key = own ? item_name(p->substr(0, p->size() - strlen(kNativeOf))) : n.substr(strlen(kOurNativeOf));
+        const std::string mark = "\"this plugin\"";
+        if (!source_of("js/cinder/native.js", src) || src.find(mark) == std::string::npos) {
+            JS_ThrowReferenceError(ctx, "Cinder has no module 'cinder/native'");
+            return nullptr;
+        }
+        src.replace(src.find(mark), mark.size(), json(key).dump(-1, ' ', true, json::error_handler_t::replace));
+    } else if (p) {
         auto it = g_user_files.find(*p);
         if (it == g_user_files.end()) {   // (name: the engine's, without the path)
             JS_ThrowReferenceError(ctx, "cannot read module %s (a user plugin can import files it names in quotes, as \"./x\")", name);
@@ -1651,7 +1705,10 @@ userplugins::Host user_plugin_host() {
         JsScope one(3000);
         call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace),
                                    json(p.before).dump(-1, ' ', false, json::error_handler_t::replace)});
-        bool ok = eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
+        // native.ts first, so that index.tsx finds its functions.
+        const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
+        bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
+        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
         about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : ""})), nullptr, false);
         return ok;
     };

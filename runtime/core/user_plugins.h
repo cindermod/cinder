@@ -166,7 +166,22 @@ inline std::string library(const std::string& own, const std::string& name, cons
     const std::string path = collapse(own + "/" + name);
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
 }
+// What the names of Node's and Electron's modules let a program do, for a plugin's native.ts: Cinder has none of them, except
+// a small "electron" (js/cinder/electron.js). "" for any other name.
+inline std::string node_module(std::string name) {
+    if (name.compare(0, 5, "node:") == 0) name.erase(0, 5);
+    const std::string first = name.substr(0, name.find('/'));
+    auto wants = [](const char* what) { return std::string("This plugin wants to ") + what + ". Cinder doesn't allow that."; };
+    if (first == "child_process" || first == "cluster" || first == "worker_threads" || first == "vm") return wants("start programs");
+    if (first == "fs" || first == "original-fs") return wants("read and write any file on this computer") + " A plugin can keep files of its own with \"cinder/native\".";
+    if (first == "net" || first == "dgram" || first == "tls" || first == "dns") return wants("talk to other programs and computers directly");
+    if (first == "http" || first == "https" || first == "http2") return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have. fetch() does the same.";
+    for (const char* n : {"path", "os", "url", "util", "crypto", "buffer", "events", "stream", "zlib", "process", "querystring", "readline", "assert", "module", "timers"})
+        if (first == n) return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have.";
+    return "";
+}
 inline std::string library_missing(const std::string& own, const std::string& name) {
+    if (std::string why = node_module(name); !why.empty()) return why;
     return "it needs the library \"" + name + "\", which isn't there. " +
         (own.empty() ? "Make a folder for the plugin with its file as index.tsx, and put the library's file beside it as "
                      : "Put the library's file into the plugin's folder as ") + name + ".js";
@@ -184,6 +199,7 @@ struct Plugin {
     std::vector<std::string> before;   // run in place of its files from before: the plugins those defined
     bool zip = false;
     std::string item;    // the file, folder or zip in the plugins folder that it is
+    std::string native;  // the path of its native.ts, or ""
 };
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
@@ -298,6 +314,8 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
         return true;
     };
     is_file(p.entry);
+    // Vencord's name for the part that index.tsx reaches with VencordNative.pluginHelpers: nothing has to import it.
+    if (const std::string own = own_folder(folder, p.entry); !own.empty()) p.native = resolve(own + "/native", is_file);
     size_t bytes = 0;
     while (!todo.empty()) {
         std::string path = todo.back();
@@ -545,6 +563,7 @@ inline Plugin moved(Plugin p, const std::string& folder, int n) {
     const std::string to = folder + '\x01' + std::to_string(n);
     auto move = [&](const std::string& path) { return path.compare(0, folder.size() + 1, folder + "/") == 0 ? to + path.substr(folder.size()) : path; };
     p.entry = move(p.entry);
+    p.native = move(p.native);
     std::map<std::string, std::string> files;
     for (auto& [path, src] : p.files) files.emplace(move(path), std::move(src));
     p.files = std::move(files);

@@ -16,7 +16,7 @@ namespace plugin_notes {
 inline constexpr const char* kUnchecked = "Not checked by Cinder. It can read your messages and act as you.";
 inline constexpr const char* kSilent = "Doesn't say what it does with your data.";
 // What every plugin of the user's can do: the question says the same (js/cinder/userplugins.js, POWERS).
-inline constexpr const char* kPowers[] = {"Read your messages and what you type", "Write, change and delete things in your name", "Send what it sees to anybody on the internet"};
+inline constexpr const char* kPowers[] = {"Read your messages and what you type", "Write, change and delete things in your name", "Send what it sees to anybody on the internet", "Open links, change your clipboard and keep files of its own"};
 constexpr size_t kNotes = 5, kNoteLength = 140;   // as in js/cinder.js and tools/plugin_notes.mjs
 
 enum class CharKind {

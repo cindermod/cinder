@@ -164,6 +164,17 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
     if (!started) done("", "could not start the file dialog", "");   // (whoever asked waits for an answer)
 }
 
+void save_file(const std::string& title, const std::string& name, std::string bytes, std::function<void(bool, std::string)> done) {
+    const bool started = thread_started(256 << 10, [title, name, bytes = std::move(bytes), done] {
+        std::string error;
+        const std::string path = os_pick_file_ex(true, title, name, "", error);
+        const bool saved = !path.empty() && write_file_atomic(path, bytes);
+        if (!path.empty() && !saved) error = "could not write the file";
+        done(saved, std::move(error));
+    });
+    if (!started) done(false, "could not start the file dialog");
+}
+
 static bool thread_started(size_t stack, std::function<void()> fn) {
     auto* job = new std::function<void()>(std::move(fn));
     pthread_attr_t a;

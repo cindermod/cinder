@@ -2,6 +2,7 @@
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
 #include "core/user_remove.h"
+#include "core/plugin_data.h"
 #include "core/user_add.h"
 #include "core/user_link.h"
 #include <cstdarg>
@@ -135,6 +136,28 @@ int main() {
         check("a zip that Cinder can't use", !add("bad.zip", "no zip").ok && add("bad.zip", "no zip").text.find("can't use this zip") != std::string::npos && files(in) == 1);
         fs::create_directory(in / "dir.js", ec);
         check("a folder in its place stays", !add("dir.js", "x").ok && fs::is_directory(in / "dir.js"));
+    }
+
+    // The files a plugin keeps for itself.
+    {
+        const dev_files::Write put = write;
+        using namespace plugin_data;
+        const fs::path cinder = dir / "Data", own = folder(cinder, "Pet");
+        std::string got;
+        check("a plugin's own folder", own == cinder / "plugin-data" / "Pet" && folder(cinder, "Pet.js") == cinder / "plugin-data" / "Pet.js");
+        check("... and never another", folder(cinder, "").empty() && folder(cinder, "..").empty() && folder(cinder, "a/b").empty() && folder(cinder, "a\\b").empty() && folder(cinder, "C:").empty() && folder({}, "Pet").empty());
+        check("nothing there yet", list(own).empty() && !plugin_data::read(own, "a.json", got) && !remove(own, "a.json"));
+        check("a file comes back", plugin_data::write(own, "a.json", std::string("1\0" "2", 3), put).empty() && plugin_data::read(own, "a.json", got) && got == std::string("1\0" "2", 3));
+        bool refused = true;
+        for (const char* odd : {"", ".", "..", "../a", "a/b", "a\\b", "C:a", ".a", "a.", " a", "a ", "nul", "NUL.txt", "com1.json", "a\nb", "a:b", "\xc3\xa4", "a*"})
+            refused = refused && !good_name(odd) && !plugin_data::write(own, odd, "x", put).empty();
+        check("a name is never a path", refused && good_name("My notes (2).json") && good_name("common.txt") && good_name("nullable.txt"));
+        check("... nor something else with that name", [&] { fs::create_directories(own / "folder"); return !plugin_data::write(own, "folder", "x", put).empty() && !remove(own, "folder") && list(own).size() == 1; }());
+        check("10 MB for a file", plugin_data::write(own, "big", std::string(kFile, 'x'), put).empty() && !plugin_data::write(own, "big", std::string(kFile + 1, 'x'), put).empty());
+        bool fit = true;
+        for (const char* n : {"b2", "b3", "b4"}) fit = fit && plugin_data::write(own, n, std::string(kFile, 'x'), put).empty();
+        check("50 MB for all of them", fit && !plugin_data::write(own, "b5", std::string(kFile, 'x'), put).empty() && plugin_data::write(own, "b4", std::string(kFile, 'y'), put).empty());
+        check("removed", remove(own, "big") && !remove(own, "big") && list(own).size() == 4);
     }
 
     // "Add from a Link": which addresses, and what comes back.

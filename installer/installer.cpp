@@ -1786,10 +1786,10 @@ constexpr const wchar_t* kOurData[] = {
     L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
     L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes",
-    L"plugin-types", L"plugin-builds", L"userplugins-removed"};
+    L"plugin-types", L"plugin-builds", L"plugin-data", L"userplugins-removed"};
 // The folders among them. plugin-types: what Cinder writes for a plugin author's editor. plugin-builds: what it compiled.
-// userplugins-removed: plugins the user removed.
-constexpr const wchar_t* kDataFolders[] = {L"userplugins", L"themes", L"plugin-types", L"plugin-builds", L"userplugins-removed"};
+// plugin-data: files that plugins keep. userplugins-removed: plugins the user removed.
+constexpr const wchar_t* kDataFolders[] = {L"userplugins", L"themes", L"plugin-types", L"plugin-builds", L"plugin-data", L"userplugins-removed"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
 // What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8

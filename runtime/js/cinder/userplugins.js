@@ -33,6 +33,7 @@ export const POWERS = [
     "read your messages and what you type",
     "write, change and delete things in your name",
     "send what it sees to anybody on the internet",
+    "open links, change your clipboard and keep files of its own",
 ];
 // What it takes the place of. A plugin of Cinder's that protects something no longer does.
 export const replacing = q => (q.replaces ?? []).map(r => {

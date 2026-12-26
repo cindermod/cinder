@@ -30,6 +30,23 @@ export function openFile({ title = "Choose a file" } = {}) {
     });
 }
 
+globalThis.__cinderFileSaved = (id, saved, error) => {
+    const p = picks.get(id);
+    if (!p) return;
+    picks.delete(id);
+    if (error) p.reject(new Error(error));
+    else p.resolve(!!saved);
+};
+
+/** The system's "Save" dialog. Whether the file was saved: false if cancelled. */
+export function saveFile({ name, data }, { title = "Save a file" } = {}) {
+    return new Promise((resolve, reject) => {
+        const id = String(++seq);
+        picks.set(id, { resolve, reject });
+        N.saveFile(id, String(title), String(name), bytesOf(data));
+    });
+}
+
 const TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", mp4: "video/mp4",
     webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", txt: "text/plain", json: "application/json", pdf: "application/pdf" };
 

@@ -49,6 +49,17 @@ int main() {
     check("a file and all it imports", one.files.size() == 3 && one.files.count("/p/lib/b.js") && one.entry == "/p/one.js");
     check("a circle of imports ends, and nothing is read twice", reads == 3 + 6 + 8);   // each missing name before a .js, and all of "./gone"
     check("a folder's index.js", collect("/p", "two/index.js", read).files.size() == 2);
+    {   // its native.ts, which nothing imports
+        std::map<std::string, std::string> disk{{"/p/pet/index.tsx", "1"}, {"/p/pet/native.ts", "import \"./more\";"}, {"/p/pet/more.ts", "2"}, {"/p/one.js", "1"}, {"/p/native.ts", "3"}};
+        const Reader files = [&](const std::string& p, std::string& out) { auto it = disk.find(p); if (it == disk.end()) return false; out = it->second; return true; };
+        const Plugin pet = collect("/p", "pet/index.tsx", files);
+        check("a folder's native.ts belongs to it", pet.native == "/p/pet/native.ts" && pet.files.size() == 3);
+        check("... also after a change", moved(pet, "/p", 2).native == "/p\x01" "2/pet/native.ts");
+        disk["/p/pet/native.ts"] = "4";
+        check("... which is asked about", collect("/p", "pet/index.tsx", files).hash != pet.hash);
+        check("a single file has none", collect("/p", "one.js", files).native.empty() && collect("/p", "one.js", files).files.size() == 1);
+        check("what Node could do: said", library_missing("/p/pet", "child_process") == "This plugin wants to start programs. Cinder doesn't allow that." && library_missing("", "node:fs/promises").find("any file") != std::string::npos && library_missing("/p/pet", "gifenc").find("gifenc.js") != std::string::npos);
+    }
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
     disk["/p/lib/b.js"] = "b2";

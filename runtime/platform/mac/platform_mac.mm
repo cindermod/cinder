@@ -191,6 +191,22 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
     });
 }
 
+void save_file(const std::string& title, const std::string& name, std::string bytes, std::function<void(bool, std::string)> done) {
+    auto data = std::make_shared<std::string>(std::move(bytes));
+    auto cb = std::make_shared<std::function<void(bool, std::string)>>(std::move(done));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSSavePanel* panel = [NSSavePanel savePanel];
+        panel.message = [NSString stringWithUTF8String:title.c_str()] ?: @"Save a file";
+        panel.nameFieldStringValue = [NSString stringWithUTF8String:name.c_str()] ?: @"file";
+        NSModalResponse r = [panel runModal];
+        std::string path = r == NSModalResponseOK && panel.URL ? std::string(panel.URL.fileSystemRepresentation) : std::string();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            const bool saved = !path.empty() && write_file_atomic(path, *data);
+            (*cb)(saved, path.empty() || saved ? "" : "could not write the file");
+        });
+    });
+}
+
 void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
     @autoreleasepool {
         NSString* path = [NSString stringWithUTF8String:folder.c_str()];
