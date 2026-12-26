@@ -112,8 +112,14 @@ test('the picked file is checked', { skip }, async () => {
 });
 
 test('a file can be dropped on the card', { skip }, async () => {
-  const box = await browser.run('(() => { const card = document.querySelector(".download"); card.scrollIntoView(); const { x, y } = card.getBoundingClientRect(); return { x: x + 30, y: y + 30 } })()');
   const drop = async (...files) => {
+    // Smooth scrolling can move the card between drag events. A result can also change its height.
+    const box = await browser.run(`(() => {
+      const card = document.querySelector(".download");
+      card.scrollIntoView({ behavior: "instant", block: "start" });
+      const { x, y } = card.getBoundingClientRect();
+      return { x: x + 30, y: y + 30 };
+    })()`);
     for (const type of ['dragEnter', 'dragOver', 'drop'])
       await browser.call('Input.dispatchDragEvent', { type, ...box, data: { items: [], files, dragOperationsMask: 1 } });
   };
