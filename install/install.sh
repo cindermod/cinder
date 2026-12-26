@@ -2934,7 +2934,8 @@ install_phoenix() {
       # (now, and not only in save_record: this run can stop at any later step, and from now on Discord is there)
       own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
-      clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
+      # (one of Cinder's stays until the new one has run: linux.py --install makes it the way back, patcher/linux_discord.py put_in)
+      cinders_phoenix "$old" || clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }

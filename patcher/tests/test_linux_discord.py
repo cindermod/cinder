@@ -1255,6 +1255,76 @@ def test_ninety_seconds_of_another_discord_prove_nothing_about_this_one():
         assert "it closes right after its start" in said_by(linux.status, h.root)
 
 
+# ---------------------------------------------------------------- `cinder --update`
+
+INSTALL_SH = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+
+
+def by_hand(h, version, built=NOW - DAY):
+    """What `cinder --update` does with a new Discord: install.sh's own swap, then linux.py --install."""
+    with open(INSTALL_SH, encoding="utf-8") as f:
+        lines = f.read().rstrip("\n").split("\n")
+    assert lines[-1].startswith("main ")
+    h.put("install-lib.sh", "\n".join(lines[:-1]) + "\n")
+    h.put("work/new/bin/discord-phoenix", program(version, built), 0o755)
+    h.put("work/new/discord-packaging.json", '{"version": 2, "runtime_executable": "bin/discord-phoenix"}')
+    r = subprocess.run(["sh", "-c", """. ./install-lib.sh
+unpack_phoenix() { mkdir -p "$2" && cp -R work/new/. "$2"; }
+os=linux dry_run= verbose= work=$PWD/work log=$PWD/log home=$PWD state_dir=$1 conf=$1/install.conf dir_arg= phx_owned=$2 prev_owned=$2
+owned_default=$2 pick_version=$3 pick_channel=stable c_dim= c_reset=
+install_phoenix none""", "sh", h.root, h.folder, version], cwd=h.t, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and h.here() == version, r
+    LD.put_in(h.root, linux, h.binary, say=lambda *a: h.said.append(a))
+
+
+def test_one_that_cinder_update_put_in_has_the_same_way_back():
+    for mode in ("auto", "off"):
+        with home(mode=mode) as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), mock.patch.object(LD.time, "time", lambda: NOW):
+            by_hand(h, NEW)
+            assert h.state["state"] == LD.TRIAL and h.here(LD.aside(h.folder)) == OLD, h.state
+            with open(os.path.join(h.root, "runtime", LD.END)) as f:
+                assert int(f.read()) == NOW - DAY + LD.LIFE
+            assert linux.exited(h.root, "k", 139, 2) == 0 and h.here() == NEW
+            assert linux.exited(h.root, "k", 139, 2) == linux.EXIT_RELAUNCH
+            assert h.here() == OLD and h.beside() == [] and h.said[-1][0] == "The old Discord is back" and NEW in h.state["refused"]
+            assert linux.install_conf(h.root)["discord_build"] == OLD
+
+
+def test_one_that_cinder_update_put_in_and_that_runs_stays():
+    with home(mode="auto") as h:
+        by_hand(h, NEW)
+        linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+        assert h.here() == NEW and h.beside() == [] and h.state["state"] == ""
+
+
+def test_one_that_cinder_update_put_in_with_no_way_back_is_noted():
+    with home(mode="off", left=-1) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        by_hand(h, NEW)
+        for _ in range(3):
+            assert linux.exited(h.root, "k", 139, 2) != linux.EXIT_RELAUNCH
+        assert h.state["crashed"] == NEW and "it closes right after its start" in said_by(linux.status, h.root)
+
+
+def test_what_else_is_there_when_cinder_update_puts_one_in():
+    with home(mode="auto") as h:                        # one that waited for the next start
+        h.server.offer(NEW, fresh(NEW))
+        h.look()
+        assert h.state["state"] == LD.READY
+        by_hand(h, NEWER)
+        assert h.state["trial"]["version"] == NEWER and h.beside() == [".cinder-phoenix.cinder-old"] and "ready" not in h.state
+        linux.exited(h.root, "k", 139, 2)
+        LD.put_in(h.root, linux, h.binary)               # a new Cinder alone starts no other trial
+        assert h.state["trial"]["crashes"] == 1
+        by_hand(h, "2.0.400")                            # another one while that is tried
+        assert h.state["trial"] == {"version": "2.0.400", "from": NEWER, "old_end": NOW - DAY + LD.LIFE, "crashes": 0}
+        assert h.here(LD.aside(h.folder)) == NEWER
+    with home(mode="auto") as h:                        # the same build once more is no way back
+        by_hand(h, OLD)
+        assert h.beside() == [] and h.state.get("state") != LD.TRIAL
+        LD.put_in(h.root, linux, h.binary)
+        assert h.state.get("state") != LD.TRIAL
+
+
 def test_status_names_no_command_when_there_is_no_newer_discord():
     with mock.patch.object(LD.time, "time", lambda: NOW):
         for left in (2, -1):

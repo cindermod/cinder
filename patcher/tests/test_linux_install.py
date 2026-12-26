@@ -130,6 +130,24 @@ def test_release_install_carries_the_scanner_and_no_venv():
         assert [conf["python"], conf["cli"], "--scan-only"] in h.calls
 
 
+def test_a_discord_that_the_installer_just_put_in_is_on_trial():
+    """install.sh leaves the one before it aside for that. Cinder's own update puts no Discord in."""
+    for by_itself in (False, True):
+        with temp_home() as h:
+            for folder, version in (("phoenix", "2.0.200"), (".phoenix.cinder-old", "2.0.100")):
+                write(os.path.join(h.home, folder, ".cinder-phoenix"), f"{version}\nstable\n")
+            write(os.path.join(h.home, ".phoenix.cinder-old", "bin", "discord-phoenix"), ELF, 0o755)
+            if by_itself:
+                os.environ["CINDER_SELF_UPDATE"] = "1"
+            fake_install(h, checkout=False)
+            state = os.path.join(h.root, "discord.json")
+            assert os.path.exists(state) != by_itself
+            if not by_itself:
+                with open(state) as f:
+                    st = json.load(f)
+                assert st["state"] == "trial" and (st["trial"]["version"], st["trial"]["from"]) == ("2.0.200", "2.0.100"), st
+
+
 def old_venv(root, packages=("numpy", "capstone", "pefile")):
     write(os.path.join(root, "linux.json"), record(root))
     """<data>/venv as the Python scanner left it."""

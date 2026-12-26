@@ -501,7 +501,8 @@ install_phoenix pkg'''
 
 
 def test_an_update_keeps_the_users_files_in_the_downloaded_discord():
-    """Beside the new app, under a name that shows. Never in place of what an earlier update kept there."""
+    """Beside the new app, under a name that shows, once the old one isn't needed as the way back (here: at the installer's next run).
+    Never in place of what an earlier update kept there."""
     for listed in (False, True):
         for what in ("nothing", *MINE):
             with made_up_home() as home:
@@ -513,7 +514,7 @@ def test_an_update_keeps_the_users_files_in_the_downloaded_discord():
                 mine = add_mine(home, app, what) if what != "nothing" else None
                 if mine and not listed:
                     mine = {k: v for k, v in {**before, **mine}.items() if not k.startswith(".cinder-phoenix")}
-                r = sh(home, SWAP + "; rc=$?; kept_note; exit $rc", app)
+                r = sh(home, SWAP + "; rc=$?; phoenix_leftovers; kept_note; exit $rc", app)
                 assert r.returncode == 0 and tree(app)[".cinder-phoenix"] == "new\npinned\n", (listed, what, r)
                 assert "notes" not in tree(app) and tree(os.path.join(home, "opt", "phx.kept")) == {"earlier": "mine"}, (listed, what)
                 assert sorted(os.listdir(os.path.join(home, "opt"))) == ["phx", "phx.kept"] + ["phx.kept-2"] * bool(mine), (listed, what, r)
@@ -534,7 +535,7 @@ def test_install_sh_leaves_an_old_folder_of_the_users_alone():
             r = sh(home, "phx_owned= prev_owned= dir_arg=$1; phoenix_leftovers\n" + SWAP, target)
             assert r.returncode == 0, r
             assert tree(target)[".cinder-phoenix"] == "new\npinned\n" and tree(target + ".old") == {name: "mine"}
-            assert sorted(os.listdir(os.path.dirname(target))) == ["Discord", "Discord.old"]
+            assert sorted(os.listdir(os.path.dirname(target))) == [".Discord.cinder-old", "Discord", "Discord.old"]
 
 
 def test_install_sh_updates_only_the_app_it_put_there():
@@ -573,7 +574,8 @@ def test_install_sh_stopped_while_unpacking_leaves_the_users_copy():
 
 
 def test_install_sh_replaces_its_own_old_folder():
-    """The hidden name is the installer's. Something without its marker stays there all the same."""
+    """The hidden name is the installer's: the app it replaces goes there, as the way back. Something without its marker stays there
+    all the same."""
     for name, ours in ((".cinder-phoenix", True), ("save.dat", False)):
         with made_up_home() as home:
             target = os.path.join(home, "Discord")
@@ -582,7 +584,8 @@ def test_install_sh_replaces_its_own_old_folder():
             write(os.path.join(aside, name))
             r = sh(home, SWAP, target)
             assert (r.returncode == 0) == ours and ("not touching it" in r.stdout) != ours, r
-            assert tree(target)[".cinder-phoenix"] == ("new" if ours else "old") + "\npinned\n" and os.path.exists(aside) != ours
+            assert tree(target)[".cinder-phoenix"] == ("new" if ours else "old") + "\npinned\n"
+            assert tree(aside) == {name: "old\npinned\n" if ours else "mine"}
 
 
 def test_install_sh_on_macos_leaves_discord_app_old_alone():

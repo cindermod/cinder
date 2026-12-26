@@ -22,6 +22,9 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
    puts the old one back. When there is none that still works, and it crashed with plugins off too, the next look
    gets another build as soon as there is one ("crashed" in the state; install.sh --update reads it too).
 
+`cinder --update` is install.sh --update: it puts a new Discord in by itself, and put_in() then does for that one what
+start() does.
+
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
@@ -1158,9 +1161,7 @@ def _start(root, lx, now, say):
 
 def _swapped(root, lx, st, folder, now, say):
     r = st.pop("ready")
-    st.update(state=TRIAL, trial={"version": r["version"], "from": r.get("from"), "old_end": r.get("old_end") or 0, "crashes": 0}, error=None)
-    st.pop("warned_at", None)
-    st.pop("crashed", None)
+    _on_trial(st, r["version"], r.get("from"), r.get("old_end") or 0)
     _point_at(root, lx, folder)
     save(root, st)
     write_end(root, r.get("end"))
@@ -1169,6 +1170,37 @@ def _swapped(root, lx, st, folder, now, say):
     say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
         + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))
     return lx.EXIT_RELAUNCH
+
+def _on_trial(st, version, before, old_end):
+    st.update(state=TRIAL, trial={"version": version, "from": before, "old_end": old_end, "crashes": 0}, error=None)
+    st.pop("warned_at", None)
+    st.pop("crashed", None)
+
+
+def put_in(root, lx, binary, say=None):
+    """linux.py --install, with a Discord that install.sh may just have put in. It leaves the one before it aside
+    (install_phoenix): then the new one is on trial, like one that start() put in."""
+    folder = os.path.dirname(os.path.dirname(os.path.realpath(binary)))
+    old, new = marker(aside(folder)), marker(folder)
+    if not old or not new:
+        return
+    try:
+        with lock(root, timeout=30):   # (a download in the background stops by itself: it sees that the app is another one)
+            st = load(root)
+            if old[0] == new[0]:       # (the same build again is no way back)
+                _clear_old(root, folder, aside(folder), say or tell)
+                return
+            if st.get("state") == TRIAL and (st.get("trial") or {}).get("version") == new[0]:   # (only Cinder is new)
+                return
+            _forget(st, folder)
+            before = lx.phoenix_binary(aside(folder))
+            _on_trial(st, new[0], old[0], before and end_of(before, {}) or 0)
+            write_end(root, end_of(binary, st))
+            save(root, st)
+            _log(f"Discord {new[0]} is in (it was {old[0]})")
+    except (TimeoutError, OSError, ValueError) as e:   # (install.sh deletes the old one at its next look)
+        _log(f"the Discord before this one can't be the way back: {e}")
+
 
 
 def _point_at(root, lx, folder):

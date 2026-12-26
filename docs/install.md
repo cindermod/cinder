@@ -678,7 +678,8 @@ half done:
   as it was. So does an old app left from before that cannot be deleted: the rename would move the
   folder inside it. A stop between the two renames puts the old app back before the unpack folder
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
-  before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
+  before it looks for a Phoenix. After the swap the old app stays aside until the new one has run for 90 seconds, so that
+  Cinder can go back to it (`patcher/linux_discord.py`). Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
   yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
   when the app is missing and their finished unpack folder is there). An app with the marker counts as Cinder's only in
   `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but

@@ -370,13 +370,14 @@ def test_the_old_app_stays_while_the_new_one_is_tried(h):
 
 
 def test_a_newer_one_by_hand_takes_the_place_of_both(h):
-    """The installer replaces an app that is still tried: nothing of the two older ones stays."""
+    """The installer replaces an app that is still tried: only that one stays aside, as the way back."""
     old = h.own.parent / ".cinder-phoenix.cinder-old"
     h.copy(old)
     (old / ".cinder-phoenix").write_text("2.0.99\npinned\n")
     (h.data / "discord.json").write_text('{"state": "trial", "trial": {"version": "2.0.100", "from": "2.0.99"}}')
     code, said = h.run("phoenix_leftovers\n" + NEWER + "do_install", yes="1")
-    assert code == 0 and h.new() and list(h.own.parent.iterdir()) == [h.own], said
+    assert code == 0 and h.new() and set(h.own.parent.iterdir()) == {old, h.own}, said
+    assert (old / ".cinder-phoenix").read_text() == "2.0.100\npinned\n"
 
 
 def test_a_dry_run_only_says_it(h):

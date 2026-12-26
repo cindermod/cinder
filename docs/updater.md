@@ -685,6 +685,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
   Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
   `discord.json`. An uninstall deletes it.
+- **A new one from `cinder --update`** has the same way back: `install.sh` leaves the old one aside after its swap, and `linux.py --install`
+  writes the trial into `discord.json` (`put_in`). So does an install over the app that Cinder downloaded.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
   `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. A run of another copy (`cinder --phoenix`) doesn't.

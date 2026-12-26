@@ -547,7 +547,7 @@ int main(int c, char **v) {
 }
 CEOF
    cc -o "$nx/b/cinder-scan" "$nx/scan.c"
-   cp "$here/../../patcher/"*.py "$nx/b/patcher/"
+   cp "$here/../../patcher/"*.py "$here/../../launcher/updater.py" "$nx/b/patcher/"   # (as linux.py --collect does)
    cp "$fix/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix" "$nx/b/libcinder.so"
    printf '0.9.0+noexec\n' >"$nx/b/VERSION"
    (cd "$nx/b" && tar -czf "$nx/bundle.tar.gz" libcinder.so cinder-scan VERSION patcher)
@@ -798,6 +798,9 @@ if [ "$(uname -s)" = Linux ]; then
    sw_run v1 "$sw/src-v1"
    if [ "$sw_rc" = 0 ] && [ -f "$sw/v1/opt/cinder-phoenix/bin/DiscordDevelopment" ]; then printf 'ok    %-26s bin/DiscordDevelopment accepted\n' swap-v1
    else printf 'FAIL  %-26s exit %s, see %s\n' swap-v1 "$sw_rc" "$out/swap-v1.txt"; fail=$((fail + 1)); fi
+   # The app before it stays aside: the way back until the new one has run (patcher/linux_discord.py put_in).
+   if [ "$(sed -n 1p "$sw/v1/opt/.cinder-phoenix.cinder-old/.cinder-phoenix")" = old ]; then printf 'ok    %-26s the old app stays aside\n' swap-way-back
+   else printf 'FAIL  %-26s next to the app: %s\n' swap-way-back "$(ls -A "$sw/v1/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
    # An extracted AppImage (no discord-packaging.json): found, and nothing printed on the screen.
    sw_err=$(sh -c '. "$1"; linux_phoenix_binary "$2" >/dev/null' sh "$out/install-lib.sh" "$sw/src-appimage" 2>&1)
    if [ -z "$sw_err" ]; then printf 'ok    %-26s no "cannot open" on the screen\n' appimage-quiet

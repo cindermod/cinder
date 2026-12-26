@@ -2518,6 +2518,8 @@ def install(a, root):
         for f in SELF_UPDATE_FILES:
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(root, f))
+        import linux_discord
+        linux_discord.put_in(root, sys.modules[__name__], phoenix)
     launcher = write_launcher(conf, root)
     # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
     # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
