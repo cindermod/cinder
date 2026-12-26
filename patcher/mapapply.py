@@ -197,7 +197,7 @@ REVOKED_MAPS = frozenset({     # two maps with wrong functions
 # purpose: only the user's own setting changes who Discord lets in.
 MAP_PATCHES = ("crash-reports-off", "krisp-host-check", "entry-loader")
 ACCESS_BYTES = bytes.fromhex("0f94c0"), bytes.fromhex("b00190")   # phxpatch.ACCESS_STOCK, ACCESS_OPEN
-VERSION_FLOOR = (0, 96, 0)  # source checkout or package without version.txt
+VERSION_FLOOR = (0, 96, 0)  # source checkout or package without a version file
 
 
 def _version(v):
@@ -217,6 +217,13 @@ def _client_version():
         with open(os.path.join(folder, "version.txt"), encoding="utf-8") as f:
             return _version(f.read(128).strip().split("+", 1)[0])
     except FileNotFoundError:
+        pass
+    # Linux: a release's files and an installed Cinder have it in VERSION. An install from a checkout may have a commit or
+    # "unknown" there (linux.py's git_version), and counts as a checkout then.
+    try:
+        with open(os.path.join(folder, "VERSION"), encoding="utf-8") as f:
+            return max(VERSION_FLOOR, _version(f.read(128).strip().split("+", 1)[0]))
+    except (OSError, ValueError, MapError):
         return VERSION_FLOOR
 
 
