@@ -1281,7 +1281,7 @@ def describe(root, lx, binary, now=None):
         lines.append(f"Discord {r.get('version')} is ready: it goes in the next time Discord starts" + (f". {r['less'][:-1]}" if r.get("less") else ""))
     elif folder and st.get("error"):
         lines.append(str(st["error"])[:200])
-    if soon and not (folder and st.get("state") == READY):
+    if soon and not (folder and (st.get("state") == READY or str(st.get("error")).startswith(NO_NEWER))):
         lines.append(f"get a new one: quit Discord, then {LU.command(root, lx)} --update" if folder else
                      "Cinder didn't install this Discord: get a newer one where you got it")
     return soon, lines
