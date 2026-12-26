@@ -47,6 +47,10 @@ with a section for each. Google calls many similar pages made for searches
 instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
 missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
 
+The ratings for Windows come from the marks in PROGRESS.md, those for Linux from the three lists in `docs/linux-plugins.md`:
+nothing missing is rated as on Windows, "Work in part" is Partial and "Can't do anything yet" is Unavailable. The build stops when
+it can't read the lists or their counts don't fit.
+
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows
 sooner under a new name.

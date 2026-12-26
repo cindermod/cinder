@@ -21,7 +21,9 @@ export default function Safe() {
             All of the code is public. <a href="/project">See who makes Cinder and where the code is</a>.
           </dd>
           <dt>Easy to remove</dt>
-          <dd>The window that installs Cinder also uninstalls it.</dd>
+          <dd>
+            You can <a href="/install#remove">uninstall Cinder</a> at any time.
+          </dd>
         </dl>
         <div className="contacts">
           <h3>Who Cinder contacts on its own</h3>
@@ -34,6 +36,9 @@ export default function Safe() {
             </li>
             <li>
               <b>Discord</b> to download Discord, and as part of the app you use.
+            </li>
+            <li>
+              <b>PyPI</b>, where Python’s add-ons come from, on Linux and only if nothing on your computer can unpack Discord.
             </li>
           </ul>
           <p>They see your IP address, as with any download.</p>

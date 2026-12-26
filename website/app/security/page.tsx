@@ -119,9 +119,9 @@ export default function Security() {
               </p>
               <p>
                 These checks catch incomplete downloads and files that differ from the manifest. The
-                manifest itself comes from the release server. A matching digest alone cannot establish
-                who published it. The check also doesn’t authenticate the initial script or installer you
-                chose to run.
+                manifest itself is signed. The scripts, and Cinder when it updates itself, check the signature
+                with Cinder’s public key before they read the manifest, and stop without a good one. They
+                can’t vouch for the script or installer you run first.
               </p>
               <p>
                 The Windows installer carries its own payload. The Mac installer is not notarized. The
@@ -215,8 +215,14 @@ export default function Security() {
               <ul>
                 <li>Describe the problem, its impact and how to reproduce it.</li>
                 <li>
-                  Include the Cinder version from <code>version.txt</code>, operating system, Discord
-                  build and channel.
+                  Include the Cinder version from <code>version.txt</code>
+                  {out('linux') && (
+                    <>
+                      {' '}
+                      (on Linux, <code>cinder --version</code> prints it)
+                    </>
+                  )}
+                  , operating system, Discord build and channel.
                 </li>
                 <li>
                   Say whether the issue is already public. Remove tokens, personal information and

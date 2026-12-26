@@ -6,6 +6,7 @@ import release from '../../components/release.json';
 import plugins from '../../generated/plugins.json';
 import notes from '../../generated/notes.json';
 import { pageMetadata } from '../../components/metadata';
+import { out } from '../../components/systems';
 export const metadata = pageMetadata('/library');
 
 export default function Library() {
@@ -34,6 +35,12 @@ export default function Library() {
             “Untested” means a port still needs a live check. “Unconfirmed” means the project hasn’t
             documented a separate result on that system. “Unavailable” indicates a known gap. A plugin
             without a progress entry is “Unrated”.
+          </p>
+          <p>
+            {!out('linux') && 'Cinder isn’t out for Linux yet. '}On Linux, some plugins lack something that Cinder can’t do
+            there yet. They are “Partial” or “Unavailable”. The others have the same rating as on Windows, but not each of
+            them has been tried on Linux.{' '}
+            <a href="https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md">What each plugin lacks on Linux</a>.
           </p>
         </details>
         <Directory records={plugins} said={notes} date={content.date} />

@@ -61,9 +61,25 @@ function Option({ text, children }: { text: string; children: React.ReactNode })
 // Both ways to install on Linux say this.
 function LinuxAccess() {
   return (
-    <p className="note">
-      <strong>Discord opens its new app to some accounts only.</strong> The others see “No Access” after they log in, and
-      on Linux Cinder doesn’t change that. <a href="/#access">What that means</a>.
+    <>
+      <p className="note">
+        <strong>Discord opens its new app to some accounts only.</strong> The others see “No Access” after they log in, and
+        on Linux Cinder doesn’t change that. <a href="/#access">What that means</a>.
+      </p>
+      <p className="note">
+        <strong>Discord’s Terms of Service don’t allow client mods.</strong> Using Cinder puts your account at risk.{' '}
+        <a href="/security">What Cinder and its plugins can do</a>.
+      </p>
+    </>
+  );
+}
+
+function LinuxDownload() {
+  return (
+    <p>
+      Discord stops each version of its new app 14 days after it was made. If Cinder downloads Discord for you, it also
+      gets the newer ones by itself: about 340 MB each, usually every one to two weeks.{' '}
+      <a href="#updates">How to be asked first</a>.
     </p>
   );
 }
@@ -463,6 +479,7 @@ export default function Install() {
                       <kbd>Enter</kbd> takes the suggested answer. If you don’t have Discord’s new app, the installer
                       downloads it from Discord: about 340 MB. That needs 1.4 GB of free space.
                     </p>
+                    <LinuxDownload />
                     <details>
                       <summary>What it can ask</summary>
                       <p>Most people see two or three of these, in this order:</p>
@@ -535,6 +552,7 @@ export default function Install() {
                       asks. If you don’t have Discord’s new app, it downloads it from Discord: about 340 MB. That needs
                       1.4 GB of free space.
                     </p>
+                    <LinuxDownload />
                     <LinuxAccess />
                   </li>
                   <li>
@@ -560,7 +578,8 @@ export default function Install() {
             <p>Ubuntu 22.04, Debian 12 and Fedora 36 fit, and so do newer ones and an up-to-date Arch.</p>
             <p>ARM and systems with musl, such as Alpine, aren’t supported.</p>
             <p>
-              Slash commands, keyboard shortcuts of plugins and what plugins show next to names are still missing on Linux.
+              Slash commands, keyboard shortcuts of plugins and what plugins show next to names are still missing on Linux.{' '}
+              <a href="https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md">What each plugin can do there</a>.
             </p>
             <a className="textlink" href="/builds">
               Check Discord builds →
