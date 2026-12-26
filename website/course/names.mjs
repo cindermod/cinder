@@ -12,6 +12,7 @@ const FIELDS = {
   name: ['The name of your plugin, as people see it.', 'name: "|",'],
   description: ['One sentence that tells people what it does.', 'description: "|",'],
   authors: ['Who made it: a list with a name and an ID for each person.', 'authors: [{ name: "|", id: 0n }],'],
+  version: ['The number of your version. To replace one of Cinder’s plugins, it has to be higher than Cinder’s.', 'version: "|",'],
   privacy: ['What people should know about their privacy before they turn it on.', 'privacy: [{ text: "|" }],'],
   security: ['What people should know about their security before they turn it on.', 'security: [{ text: "|" }],'],
   settings: ['The settings you made with definePluginSettings.', 'settings,|'],
