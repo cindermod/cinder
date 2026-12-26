@@ -699,7 +699,7 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   `discord.json`. An uninstall deletes it.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
-  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that.
+  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. A run of another copy (`cinder --phoenix`) doesn't.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
