@@ -18,6 +18,9 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
                 p = os.path.join(d, n)
                 files.append((os.path.relpath(p, base).replace("\\", "/"), open(p, "rb").read()))
 
+# The translator for the user's own plugins (tools/build_translator.mjs), outside js/: no plugin can import it.
+files.append(("translator.js", open(os.path.join(root, "out", "gen", "translator.js"), "rb").read()))
+
 # js/cinder/version.js: Cinder's version and the commit it was built from (the settings footer's
 # "Cinder <version> (<hash>)" line, as Vencord's).
 import subprocess
