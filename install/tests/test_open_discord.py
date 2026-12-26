@@ -70,7 +70,9 @@ class Home:
         self.home, self.program, self.began = home, program, []
         self.own = home / ".local" / "opt" / "cinder-phoenix"
         self.exe = self.copy(self.own)
+        time.sleep(0.05)   # (the marker is the last file of an install: clearly later than the others, however coarse the clock)
         (self.own / ".cinder-phoenix").write_text("2.0.100\npinned\n")
+        time.sleep(0.05)
         record(home, self.exe)
         self.data = home / ".local" / "share" / "cinder"
         with open(self.data / "install.conf", "a") as f:

@@ -3,12 +3,16 @@ else Cinder downloads a copy of its own. Runs the script's own functions as a dr
 where it would begin to install. Nothing is downloaded, installed or removed.
 (--window and the runs without a terminal: run_sh.sh too.)  python3 -m pytest install/tests/test_found_discord.py
 """
+import glob
 import json
 import os
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -17,6 +21,7 @@ from make_fixtures import elf  # noqa: E402
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
+LIMIT = 60   # seconds a run may take (it needs one or two)
 ELF = b"\x7fELF" + b"\0" * 60
 AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/install.sh | sh -s --"
 THERE = f"""a Discord is there already, perhaps from an earlier Cinder. Nothing was changed.
@@ -50,6 +55,21 @@ def discord(folder, program="bin/discord-phoenix", late=0, **packaging):
     return exe
 
 
+def running(home):
+    """The programs that belong to this home, for a run that hangs: a line each, with what decides if a signal reaches them."""
+    lines = []
+    for p in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(p + "/cmdline", "rb") as f:
+                command = f.read().replace(b"\0", b" ").decode(errors="replace")
+            if str(home) in command:
+                with open(p + "/status", encoding="utf-8") as f:
+                    lines.append(p[6:] + " " + command + " ".join(re.findall(r"^(?:State|PPid|Sig(?:Pnd|Blk|Ign|Cgt)):.*", f.read(), re.M)))
+        except OSError:   # (it has just ended)
+            continue
+    return "\n".join(lines)
+
+
 def sh(home, tail, *args, keys=None, **given):
     """(exit code, what it said) of the script's functions with these variables, then tail. keys: typed in a terminal."""
     with open(SCRIPT, encoding="utf-8") as f:
@@ -63,7 +83,7 @@ def sh(home, tail, *args, keys=None, **given):
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "dumb", "CINDER_TEST_HOME": str(home), "CINDER_TEST_OS": "linux", "CINDER_TEST_ARCH": "x86_64"}
     command = ["sh", str(home / "work" / "run.sh"), *args]
     if keys is None:
-        r = subprocess.run(command, env=env, cwd=home, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
+        r = subprocess.run(command, env=env, cwd=home, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL, start_new_session=True)
         return r.returncode, r.stdout + r.stderr
     import pty
     pid, fd = pty.fork()
@@ -73,19 +93,27 @@ def sh(home, tail, *args, keys=None, **given):
             os.execvpe("sh", command, env)
         finally:
             os._exit(127)
-    out = b""
-    keys = list(keys)
+    out, asked, keys = b"", 0, list(keys)
+    end = time.monotonic() + LIMIT
     try:
-        while len(out) < 100_000:
+        while select.select([fd], [], [], max(0, end - time.monotonic()))[0]:
             part = os.read(fd, 4096)
             if not part:
                 break
             out += part
-            if keys and (b"(arrows, Enter)" in part or b"[Y/n]" in part or b"[y/N]" in part):
+            # (from the last answer on: a question can come in two parts)
+            if keys and re.search(rb"\(arrows, Enter\)|\[Y/n\]|\[y/N\]", out[asked:]):
+                asked = len(out)
                 os.write(fd, keys.pop(0))
+        else:
+            still = running(home)
+            os.killpg(pid, signal.SIGKILL)   # (pty.fork gave it a session of its own)
+            os.waitpid(pid, 0)
+            raise AssertionError(f"not done after {LIMIT} seconds, with {len(keys)} answers left. It said:\n{out.decode(errors='replace')}\nstill running:\n{still}")
     except OSError:     # Linux: the other end is closed
         pass
-    os.close(fd)
+    finally:
+        os.close(fd)
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode()
 
 
