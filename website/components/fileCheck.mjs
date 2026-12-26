@@ -1,6 +1,7 @@
 // What the page says about a file that the reader picked. Only 'original' is good news.
 
-export const sizeText = (bytes) => `${(bytes / 1024 ** 2).toFixed(1)} MB`; // as Windows, Edge and GitHub show it
+// As Windows, Edge and GitHub show it. The number and its unit stay on one line.
+export const sizeText = (bytes) => `${(bytes / 1024 ** 2).toFixed(1)}\u00a0MB`;
 
 const base = (name) => name.replace(/\.[^.]*$/, '').toLowerCase();
 

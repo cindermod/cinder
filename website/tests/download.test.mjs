@@ -32,7 +32,7 @@ test('only the original file is good news', async () => {
   assert.equal(await checkFile(huge, wanted), 'different');
 });
 
-test('sizes are the ones that Windows shows', () => assert.equal(sizeText(26089984), '24.9 MB'));
+test('sizes are the ones that Windows shows', () => assert.equal(sizeText(26089984), '24.9\u00a0MB'));
 
 let skip = false;
 if (!process.env.CI && !browserPath) skip = 'no Chrome or Edge here';

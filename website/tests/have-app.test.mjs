@@ -18,7 +18,8 @@ before(async () => {
   const made = await esbuild.build({
     stdin: {
       contents: `import { renderToStaticMarkup } from 'react-dom/server'; import HaveApp from './components/HaveApp.tsx';
-        export default renderToStaticMarkup(<HaveApp name="app" yes="yes" no="no"><p>installer</p><p>command</p></HaveApp>);`,
+        import PowerShellCommand from './components/PowerShellCommand.tsx';
+        export default renderToStaticMarkup(<HaveApp name="app" yes="yes" no="no"><p>installer</p><PowerShellCommand /></HaveApp>);`,
       resolveDir: here('..'),
       loader: 'tsx',
     },
@@ -55,7 +56,7 @@ test('nothing is chosen until the reader answers', { skip }, async () => {
   assert.match(await browser.run('document.querySelector(".method-main").innerText'), /installer/);
   await browser.run('document.querySelector("label[for=no]").click()');
   assert.deepEqual(await shown(), ['yes', 'no', 'method-alt']);
-  assert.match(await browser.run('document.querySelector(".method-alt").innerText'), /command/);
+  assert.match(await browser.run('document.querySelector(".method-alt").innerText'), /install\.ps1[^]*Copy button/);
   const [yes, no] = await browser.run('[...document.querySelectorAll(".asks > label")].map((one) => one.offsetWidth)');
   assert.equal(yes, no);
 });
@@ -64,4 +65,7 @@ test('without scripts both ways are there with their headings', { skip }, async 
   await browser.call('Emulation.setScriptExecutionDisabled', { value: true });
   await open();
   assert.deepEqual(await shown(), ['method-main', 'asks-heading', 'method-alt', 'asks-heading']);
+  const command = await browser.run('document.querySelector(".method-alt").innerText');
+  assert.match(command, /install\.ps1[^]*You can read the install script first/);
+  assert.doesNotMatch(command, /Copy button/);
 });

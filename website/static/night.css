@@ -654,20 +654,20 @@ ul.points { list-style:disc }
 .setup-help code { display:inline-block; max-width:100% }
 :is(.setup,.asks) kbd { border:1px solid #555976; padding:1px 5px; border-radius:5px; color:var(--text) }
 .setup-help { margin-top:52px; max-width:74ch }
-.setup details { border-top:1px solid var(--line); scroll-margin-top:24px }
+:is(.setup,.download) details { border-top:1px solid var(--line); scroll-margin-top:24px }
 .setup details p { margin:0 0 18px }
 .setup details strong,.setup-guide p strong { color:var(--text) }
-.setup summary {
+:is(.setup,.download) summary {
   display:flex; justify-content:space-between; align-items:center; gap:18px;
   padding:15px 4px; cursor:pointer; font-weight:650; list-style:none;
 }
-.setup summary::-webkit-details-marker { display:none }
-.setup summary::after {
+:is(.setup,.download) summary::-webkit-details-marker { display:none }
+:is(.setup,.download) summary::after {
   content:""; width:8px; height:8px; flex:none; border:solid var(--peach);
   border-width:0 2px 2px 0; transform:rotate(45deg); margin:-5px 6px 0 0;
 }
-.setup summary:hover { color:var(--peach) }
-.setup details[open] summary::after { transform:rotate(225deg); margin-top:4px }
+:is(.setup,.download) summary:hover { color:var(--peach) }
+:is(.setup,.download) details[open] summary::after { transform:rotate(225deg); margin-top:4px }
 .setup .note { padding-left:12px; border-left:2px solid var(--peach); font-size:.95rem }
 .option { margin:0 0 16px }
 .option p { margin:0 0 6px !important }
@@ -687,7 +687,7 @@ ul.points { list-style:disc }
 .setup-help .ask { margin-top:22px }
 @media(prefers-reduced-motion:no-preference) {
   .platforms a { transition:background-color .2s, border-color .2s, box-shadow .2s, transform .2s }
-  .platforms svg,.setup summary::after { transition:transform .28s var(--spring) }
+  .platforms svg,:is(.setup,.download) summary::after { transition:transform .28s var(--spring) }
   .platforms a:hover svg { transform:translateY(-3px) }
   .platforms a:active { transform:scale(.98) }
   .setup-guide:not([hidden]),.setup details[open] p { animation:arrive .32s var(--spring) }
@@ -961,6 +961,7 @@ ul.points { list-style:disc }
 .command button:focus-visible { outline-offset:-4px }
 .setup .command:has(+ .blockers) { margin-bottom:0 }
 .command + .blockers { margin-top:8px; font-size:.9rem; max-width:60ch }
+@media(scripting:none) { .about-copy { display:none } }
 .needs { margin:-6px 0 20px; font-size:1.07rem }
 .fine { margin-top:12px; font-size:.94rem; max-width:52ch }
 .get-more { display:flex; flex-wrap:wrap; gap:0 28px; margin-top:22px }
