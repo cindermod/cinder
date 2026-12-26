@@ -5,4 +5,4 @@
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":{"n":"chapter","t":"d","k":"docs-data","s":["_not-found","_global-error","admin","builds","changelog","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131136,"c":"$Q2"}]]
-0:{"b":"f6bd8c345f900ee4cb67","t":{"t":{"s":"","h":262160,"c":"$Q1"}}}
+0:{"b":"909f6e3dccc6896e4660","t":{"t":{"s":"","h":262160,"c":"$Q1"}}}

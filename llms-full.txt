@@ -1,6 +1,6 @@
 # All of Cinder's docs in one file
 
-For Cinder 1.0.0. The pages one by one: https://cinder.inimi.dev/llms.txt
+For Cinder 1.0.1. The pages one by one: https://cinder.inimi.dev/llms.txt
 
 ---
 
@@ -242,7 +242,7 @@ All details:
 
 `name`, `description`, `authors`, `enabledByDefault`, `required`, `hidden`: as in Vencord. No plugin that comes with Cinder is on by default, so leave `enabledByDefault` out there (`runtime/test/defaults_test.mjs` checks it).
 
-### Your Discord ID - from the next version
+### Your Discord ID
 
 An author can also have an `id`, which links their name in Cinder to their Discord profile. Everyone can see that ID, so only add your own.
 
@@ -270,7 +270,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - Cinder’s website shows names only.
 - For a plugin that doesn’t come with Cinder, its window says that Cinder hasn’t checked the profile: anybody can write any name and ID into a file. It shows its first 20 authors, 60 characters of each name.
 
-### `privacy` - from the next version
+### `privacy`
 
 What people should know about their privacy before they turn the plugin on. You can add up to 5 notes of up to 140 characters each. An empty list means there’s nothing to know.
 
@@ -322,7 +322,7 @@ Write what the plugin does, not what it "may" do. `contacts` lists the hosts tha
 
 A host in `contacts` that the code doesn’t name fails as well. The test can’t prove a plugin harmless: it doesn’t see an address that is put together while the plugin runs, or what is kept and shown. A reviewer compares the notes with the code.
 
-### `security` - from the next version
+### `security`
 
 The same for security, for example when a plugin opens other programs or runs something it downloads. Cinder always shows these notes. Plugins that come with Cinder need both lists.
 
@@ -1064,7 +1064,7 @@ A very large whole number. Cinder’s settings page has no editor for it. For an
 - `multiline`: gives a `STRING` several lines.
 - `hidden`: `true` leaves the setting off the page. If it’s a function, it decides again each time something changes.
 - `disabled()`: a function that returns `true` while the setting can’t be used.
-- `isValid(value)` - from the next version: says whether a value is allowed. Cinder only checks this when someone imports settings from Vencord, not while they type.
+- `isValid(value)`: says whether a value is allowed. Cinder only checks this when someone imports settings from Vencord, not while they type.
 - `onChange(value)`: runs after every change, even while the plugin is off.
 - `component`: the element for a `COMPONENT`.
 - `ifUnreadable`: the value to use when the saved one can’t be read. Use it if the default would show or send more than someone wanted.
@@ -1842,7 +1842,7 @@ What it has (13):
 - `noticesQueue`: the notices that are waiting.
 - `nextNotice`: shows the next one. Cinder calls it for you.
 - `noticeAccount`: tells the notices who signed in.
-- `noticeAccountNow` - from the next version: the account that is currently signed in, for a notice that is only shown after a while.
+- `noticeAccountNow`: the account that is currently signed in, for a notice that is only shown after a while.
 - `VENCORD_NOTICE_TYPE`: Vencord’s name for this kind of notice.
 - `_renderNotice` - does nothing here: Vencord’s web patches call it.
 
@@ -2199,7 +2199,7 @@ What it has (8):
 
 - `TooltipContainer`: shows `text` when the mouse is over its children.
 
-## `@components/UserLook` - from the next version
+## `@components/UserLook`
 
 Shows a person the way Discord does. Both elements take a `user` from [fetchUserLook](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) or a store, and only load the pictures.
 
@@ -2611,7 +2611,7 @@ Shows a picture in a window, with a link to open it in the browser. It takes an 
 - `openUserProfile(id)`: opens a profile. On a computer, it opens in the browser.
 - `openPrivateChannel(userId)`: does the same as `openUserProfile`.
 - `openInviteModal(code)`: opens an invite in the browser.
-- `fetchUserProfile(id)` - from the next version: asks Discord for someone’s profile, with pronouns, bio and badges. Discord often refuses if you have nothing in common with that person, and then you get `undefined`. The [limits for looking people up](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) apply here too.
+- `fetchUserProfile(id)`: asks Discord for someone’s profile, with pronouns, bio and badges. Discord often refuses if you have nothing in common with that person, and then you get `undefined`. The [limits for looking people up](https://cinder.inimi.dev/docs-imports#webpack-common-fetchuserlook) apply here too.
 - `Theme`: the names `Dark` and `Light`.
 
 What it has (2):
@@ -2627,7 +2627,7 @@ All details:
 
 ## `@utils/misc`
 
-### `redrawChannelNames` - from the next version
+### `redrawChannelNames`
 
 ```
 redrawChannelNames()
@@ -2959,7 +2959,7 @@ What it has (4):
   - `removeChangeListener(fn)`
   - `getGuildId`
   - `getLastSelectedGuildId`
-- `UserProfileStore` - from the next version: the profiles that `fetchUserProfile` got in the last 10 minutes, and no others. It never asks Discord, and it doesn’t tell you about changes.
+- `UserProfileStore`: the profiles that `fetchUserProfile` got in the last 10 minutes, and no others. It never asks Discord, and it doesn’t tell you about changes.
 
 What it has (4):
 
@@ -3162,7 +3162,7 @@ What it has (4):
   - `addChangeListener()`
   - `removeChangeListener()`
 
-### `fetchUserLook` - from the next version
+### `fetchUserLook`
 
 ```
 fetchUserLook(id, { profile, size })
@@ -3217,7 +3217,7 @@ Users from the stores and from `UserUtils.getUser` have `displayNameStyles`, `na
 What it has (1):
 
   - `getUser(id)`
-- `IconUtils` - from the next version: creates the addresses of pictures, such as avatars, banners and server icons. It doesn’t send a request.
+- `IconUtils`: creates the addresses of pictures, such as avatars, banners and server icons. It doesn’t send a request.
 
 What it has (10):
 
@@ -4227,7 +4227,7 @@ For plugins that do something later for the account that’s signed in.
 - `twoAccounts`: true while two accounts are connected, or while one is disconnecting.
 - `isConnected(id)`: tells you whether this account is connected.
 - `onAccountsChange(fn)`: runs `fn` when that changes. It gives you a function that stops it.
-- `requestTracker` - from the next version: tells you which account an answer belongs to if two ask for the same thing.
+- `requestTracker`: tells you which account an answer belongs to if two ask for the same thing.
 - `tellRefused`: tells the user that something wasn’t done.
 
 ## `cinder/version`
@@ -4242,10 +4242,10 @@ These modules can be imported as well, but they are Cinder’s own. They can cha
 - `cinder/stores`: the stores themselves. Import them from `@webpack/common`.
 - `cinder/ui`: draws the elements. For a menu on the account panel, it has `addElementContextMenu("account-panel", fn)` and `removeElementContextMenu`.
 - `cinder/rest`: `RestAPI` itself. Import it from `@webpack/common`.
-- `cinder/lookups` - from the next version: limits how fast people are looked up. `RestAPI` uses it automatically.
-- `cinder/userLook` - from the next version: `fetchUserLook` and `UserProfileStore` themselves. Import them from `@webpack/common`.
-- `cinder/credits` - from the next version: the people in the window that opens from a name on Cinder’s page. It has nothing to import.
-- `cinder/iconUtils` - from the next version: `IconUtils` itself. Import it from `@webpack/common`.
+- `cinder/lookups`: limits how fast people are looked up. `RestAPI` uses it automatically.
+- `cinder/userLook`: `fetchUserLook` and `UserProfileStore` themselves. Import them from `@webpack/common`.
+- `cinder/credits`: the people in the window that opens from a name on Cinder’s page. It has nothing to import.
+- `cinder/iconUtils`: `IconUtils` itself. Import it from `@webpack/common`.
 - `cinder/markdown`: `Parser` itself. Import it from `@webpack/common`.
 - `cinder/timers`: timers that don’t belong to a plugin. Use the normal `setTimeout`.
 - `cinder/url`: `URL` and `URLSearchParams`, which are there without an import.
@@ -4254,9 +4254,9 @@ These modules can be imported as well, but they are Cinder’s own. They can cha
 - `cinder/fallbackNames`: names for people whose name isn’t known yet.
 - `cinder/fileTypes`: file extensions.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
-- `cinder/safeMode` - from the next version: the text for safe mode.
+- `cinder/safeMode`: the text for safe mode.
 - `cinder/userplugins`: the question about new user plugins.
-- `cinder/vencordImport` - from the next version: brings settings over from Vencord.
+- `cinder/vencordImport`: brings settings over from Vencord.
 - `cinder/welcome`: the first start.
 
 ---
@@ -4895,7 +4895,7 @@ The Themes page shows how many colours each theme has and what Cinder couldn’t
 - **CSS rule not supported on Phoenix:** Cinder skipped a rule that does more than set colours.
 - **@import is not supported:** copy the variables you need into your own file.
 
-### Files Cinder can’t read - from the next version
+### Files Cinder can’t read
 
 - **larger than 4 MB, not read:** a theme only needs a few kilobytes. Remove everything that isn’t a colour.
 - **not a file:** this name belongs to something else, such as a broken link to a file.
@@ -5822,6 +5822,32 @@ node tools/private-check.mjs --range upstream/develop..HEAD  # nothing private, 
 From https://cinder.inimi.dev/changelog
 
 # Cinder changelog
+
+## Cinder 1.0.1
+
+26 December 2026
+
+From now on Cinder updates by itself. This release is for Windows on 64-bit PCs (x64).
+
+### New
+
+- **Automatic updates:** Cinder gets new versions while Discord is open and installs them when you close it. You can turn this off in the [Updater](https://cinder.inimi.dev/install#updates).
+- **Discord stops each version** of its new app after about two weeks. Cinder now warns you and gets the next one in time.
+- **Your Discord icon** keeps opening Cinder, also after Discord has changed its icons back.
+- **Who Reacted** is now one window with names and avatars.
+- **Names in Cinder's credits** show the person's avatar, decoration and colors.
+
+### Fixed
+
+- **Insert Timestamp** opens every time and no longer slows Discord down.
+- **Plugin windows** fit into a low Discord window, and the logs scroll with the mouse wheel.
+- **An update** no longer replaces Discord PTB or Canary with regular Discord.
+- **Uninstalling** leaves no icons behind that open nothing.
+
+### Good to know
+
+- **Moving avatars and name effects** also need a new [patch map](https://cinder.inimi.dev/security#maps). Cinder gets it by itself.
+- **On the newest Discord Canary,** Cinder's settings pages are hidden for now.
 
 ## Cinder 1.0.0
 
