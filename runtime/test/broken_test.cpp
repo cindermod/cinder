@@ -155,9 +155,10 @@ int main(int argc, char** argv) {
     cinder_register_plugin(def);
     cinder_plugin_lacks("Nobody", "x", "x", "x");
     cinder_plugin_lacks("Lacks", nullptr, "Works in part", "one\ntwo");
-    const PluginDef& p = cinder_plugins().back();
+    PluginDef p = cinder_plugins().back();
     CHECK(!p.off && !strcmp(p.part, "Works in part") && !strcmp(p.note, "one\ntwo"));
     cinder_plugin_lacks("Lacks", "Does nothing here", nullptr, nullptr);
+    p = cinder_plugins().back();   // (a changed plugin is a new entry)
     CHECK(!strcmp(p.off, "Does nothing here") && !p.part && !p.note);
 
     // Linux names its map after the program's hash: there the map's "release" is what a list's build is compared with
