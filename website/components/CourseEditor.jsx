@@ -94,8 +94,9 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
   const list = narrow && !writing;
   const live = !!Editor && !list;
 
+  const lineOf = (target) => target.value.slice(0, target.selectionStart).split('\n').length - 1;
   function follow({ target }) {
-    pick(target.value.slice(0, target.selectionStart).split('\n').length - 1);
+    pick(lineOf(target));
     reveal(box.current, target);
   }
   function keys(event) {
@@ -125,9 +126,13 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
             if (gone) return;
             const target = field.current;
             if (composing.current) return void target.addEventListener('compositionend', () => setTimeout(swap), { once: true });
-            if (target && document.activeElement === target) plain.current = [target.selectionStart, target.selectionEnd];
+            const writes = target && document.activeElement === target;
+            if (writes) plain.current = [target.selectionStart, target.selectionEnd];
             // At once: a letter typed before the next drawing would be in the text, but behind the cursor.
-            flushSync(() => setEditor(made));
+            flushSync(() => {
+              if (writes) pick(lineOf(target)); // the field is gone before it can say that the cursor has moved
+              setEditor(made);
+            });
           };
           swap();
         },
