@@ -64,7 +64,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/platform.h"
 #include "core/symbols.h"
 #ifdef __linux__
-#include <unistd.h>
+#include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
 #include "core/js_lock.h"
@@ -596,6 +596,15 @@ JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
+// themeColor(name): the colour the theme on screen has for a CSS variable's name without "--" (0xRRGGBBAA), or null: no
+// such colour, or the theme isn't known. __cinder.themeChanged() follows on the JS thread when they are others.
+JSValue n_theme_color(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    static std::atomic<bool> listening{false};
+    if (!listening.exchange(true)) themes_on_colours([] { post([] { call_cinder("themeChanged", {}); }); });
+    uint32_t rgba = 0;
+    if (argc < 1 || !themes_colour(arg_str(ctx, argv[0]), &rgba)) return JS_NULL;
+    return JS_NewUint32(ctx, rgba);
+}
 JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_NewInt32(ctx, -1);
     std::string plugin = arg_str(ctx, argv[0]);
@@ -618,8 +627,9 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     toast_show(arg_str(ctx, argv[0]), kind);
     return JS_TRUE;
 }
-// iconMarker(path, svg, rgba, size, tip): marker text that draws an icon inside text ("" if
-// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp).
+// iconMarker(path, svg, rgba, size, tip, theme): marker text that draws an icon inside text ("" if
+// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp);
+// theme: the name of the theme's colour it has instead of rgba (core/inline_icons.h).
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour, account) / noticeClear(id): Phoenix's notice bar (core/notice.cpp). account: the user id
 // (a text, "0" when it isn't known) of the only account that may see it; without it, whichever account is up.
@@ -809,7 +819,8 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     std::string m = inline_icon_marker(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size);
 #else
     std::string tip = argc > 4 && JS_IsString(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
-    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip);
+    std::string theme = argc > 5 && JS_IsString(argv[5]) ? arg_str(ctx, argv[5]) : std::string();
+    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip, theme);
 #endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
@@ -1171,12 +1182,12 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     const char* arch = "unknown";
 #endif
     std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"";
-    std::string program;
 #ifdef __linux__   // there the symbol map's name for the build doesn't say the version
-    char at[4096];
-    if (const ssize_t n = readlink("/proc/self/exe", at, sizeof at); n > 0 && (size_t)n < sizeof at) program.assign(at, (size_t)n);
+    static const std::string version = phoenix_folder_version();
+#else
+    const std::string version = phoenix_version(cinder_build(), "");
 #endif
-    if (const std::string v = phoenix_version(cinder_build(), program); !v.empty()) s += ", \"clientVersion\": \"" + v + "\"";
+    if (!version.empty()) s += ", \"clientVersion\": \"" + version + "\"";
     const BrokenList& off = cinder_broken();
     if (!off.plugins.empty() || !off.features.empty()) s += ", \"off\": " + json{{"plugins", off.plugins}, {"features", off.features}}.dump();
     if (const auto features = cinder_features::states(); !features.empty()) {
@@ -1293,7 +1304,7 @@ void install_native() {
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
 #ifndef __APPLE__   // there js/cinder/ui.js renders a hovered button again (platform/mac/ui_inject_mac.cpp)
         {"hoverEnd", n_hover_end, 0},

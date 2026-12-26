@@ -211,7 +211,7 @@ The Windows run without `--vm` works on any PC. It leaves out the seven tests th
 two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
 
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
-in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
+in containers of Ubuntu, Debian, Fedora, Arch and openSUSE (Tumbleweed and Leap), as a normal user, and removes it again: missing packages, status and
 doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
 data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
 it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
@@ -256,7 +256,9 @@ GitHub runs them (`.github/workflows/`). Its logs and files are public, so a tes
   `python tools/checks.py pick --base
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
-  sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also starts by hand (Actions, nightly, Run workflow).
+  sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also
+  builds Linux's release files with the scripts of a release, because their compiler (g++ 11) is older than the one of the other
+  Linux jobs. It also starts by hand (Actions, nightly, Run workflow).
 
 A picked Python test file in which every test is skipped fails, and so does a picked test that no job runs. If that is right, a
 list at the top of `tools/checks.py` needs an entry with the reason. `tools/lint_known.json` may only get shorter.

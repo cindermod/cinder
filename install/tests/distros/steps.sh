@@ -150,7 +150,7 @@ pm = linux.package_manager()
 names = [*linux.PKGS[pm].values()]
 try:
     import linux_needs      # what Discord itself needs
-    names += [*linux_needs.PKGS[pm].values(), *linux_needs.VULKAN.get(pm, {"": "mesa-vulkan-drivers"}).values()]
+    names += [*linux_needs.PKGS[pm].values(), *(linux_needs.vulkan_drivers(pm) or {"": "mesa-vulkan-drivers"}).values()]
 except ModuleNotFoundError:
     pass
 print("\n".join(p for p in names if p))' "$data/app/patcher" >>$t/names || echo FAIL
