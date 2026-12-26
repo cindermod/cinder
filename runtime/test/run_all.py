@@ -27,7 +27,7 @@ T, L, I = "runtime/test/", "runtime/plugins/messageLogger/test/", "installer/tes
 RUN = {T + n for n in """
     arm64_reasons_test broken_test composer_picker_test connections_random_test connections_test crashlog_test deleted_text_test experiment_override_test features_test fetch_policy_test
     fetch_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
-    identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
+    identify_state_test inline_images_test js_lock_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
     sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test user_plugins_test user_zips_test
 """.split()}
@@ -68,7 +68,7 @@ ELSEWHERE = {T + n for n in """
     linux_early_hooks_test
     linux_no_thread_test menu_click_test nav_menu_open_test seh_rust_test toast_test url_handler_test
     fetch_mac_test fetch_test flux_slices_test gateway_main_test grey_rules_test guarded_test held_keys_test
-    hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test js_lock_test json_get_test
+    hook_stack_args_test hover_colors_test http_guard_test image_policy_test js_budget_test json_get_test
     linux_crash_trace_test
     js_lacks_test js_busy_test
     json_head_test key_settle_test linux_image_test linux_minhook_test linux_modes_test linux_notify_test linux_spawn_test
