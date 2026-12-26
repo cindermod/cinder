@@ -285,7 +285,10 @@ The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinde
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
 (`python3`, `python3-brotli | brotli`, `curl | wget`, `openssh-client`, `tar`, `zenity`) and what Discord's app can't start
 or draw without (glibc 2.35, the libraries it is linked with, Vulkan with a driver), so the installer never has to ask for
-sudo, and apt itself says when a system is too old. The libraries of single features are Recommends. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
+sudo, and apt itself says when a system is too old. The libraries of single features are Recommends, and so is `libnotify-bin`:
+Cinder uses it for the notifications that say why Discord started without it. Cinder works without them, so with
+`--no-install-recommends` you can leave them out. The license is in `/usr/share/doc/cinder-setup/copyright`. It has no maintainer scripts: nothing runs as
+root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
   as the one-line installer:
@@ -306,7 +309,7 @@ sudo, and apt itself says when a system is too old. The libraries of single feat
 - **Later clicks:** `~/.local/bin/cinder`, Discord with Cinder. After an install that stopped halfway a click runs the installer again.
 - In alongside mode the per-user `dev.inimi.Cinder.desktop` takes this entry's place.
 - Removing the package removes the entry only. `cinder --uninstall` removes a user's Cinder, and
-  the entry goes back to installing it.
+  the entry goes back to installing it. The uninstall ends with a line that says so, with the command for the package.
 
 `cinder --uninstall` (and `--purge`) of an install made by the script runs the saved
 `<data>/install.sh --uninstall [--purge]`, as `cinder --update` runs its `--update`. It removes the
