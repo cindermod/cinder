@@ -27,7 +27,7 @@ export default definePlugin({
 });
 ```
 
-Restart Discord. Cinder asks if you want to allow the file, and your answer takes effect the next time Discord starts. Then turn on the plugin under Cinder Settings, Plugins.
+Restart Discord. Under Cinder Settings, Plugins, Cinder asks if you want to allow the file, and your answer takes effect the next time Discord starts. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
