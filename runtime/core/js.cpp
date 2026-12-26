@@ -2648,7 +2648,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         const bool dead = g_mu.dead();
         if (dead && fallback == "{}" && http_guard_user_sent(key)) say_js_stopped();
         else if (!dead && fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
-        return fallback;
+        out = std::move(fallback);
     }
     return key.rfind("res:", 0) == 0 ? json_for_phoenix(std::move(out)) : out;
 }
