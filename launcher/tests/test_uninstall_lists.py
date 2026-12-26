@@ -121,10 +121,11 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = {n for n in DATA if n in ("userplugins", "themes")}
-    assert len(folders) == 2
-    assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
-    assert 'return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&' in body(CPP, "bool is_data(const Entry& e) {")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    assert all(n in DATA for n in folders)
+    assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
+    assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP
+    assert "return e.folder() == std::any_of(std::begin(kDataFolders)," in body(CPP, "bool is_data(const Entry& e) {")
     does = body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert "if (is_data(e)) { if (purge) gone(held, e); }" in does and does.count("is_data(") == 1
 
@@ -574,7 +575,16 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     names = named | {n + ".ab_d3fgh.tmp" for n in written}   # (updater.write_json: tempfile's name beside the file)
     assert 'tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp"' in (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
 
-    src = "".join(f.read_text(encoding="utf-8") for d in ("core", "ui", "plugins") for f in sorted((ROOT / "runtime" / d).rglob("*")) if f.suffix in (".cpp", ".h"))
+    sources = {f: f.read_text(encoding="utf-8") for d in ("core", "ui", "plugins") for f in sorted((ROOT / "runtime" / d).rglob("*")) if f.suffix in (".cpp", ".h")}
+    # What dev_files.h writes one folder deeper: into plugin-types (dir), userplugins (plugins) and a plugin's own folder there.
+    dev = ROOT / "runtime/core/dev_files.h"
+    assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
+    assert gone("plugin-types", purge=True)
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+                   'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
     assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
@@ -617,7 +627,8 @@ def test_every_copy_of_the_settings_goes_with_the_data():
 def test_the_answers_about_user_plugins_go_with_the_data():
     src = (ROOT / "runtime/core/js.cpp").read_text(encoding="utf-8")
     assert 'parent_path() / "user-plugins.json"' in src
-    for n in ("user-plugins.json", "user-plugins.json.tmp"):
+    assert 'parent_path() / "user-plugins-running.json"' in src
+    for n in ("user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json"):
         assert gone(n, purge=True) and not gone(n), n
     assert [n for n in ("user-plugins.json.bak", "user-plugins", "my user-plugins.json") if gone(n, purge=True)] == []
 

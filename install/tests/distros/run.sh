@@ -157,7 +157,7 @@ one() {
       step "without the package" root package remove ;;
    esac
    root asked >"$made/asked"
-   if grep -q '^200 cinder.inimi.dev/dl/manifest.txt.sig$' "$made/asked"; then echo "ok    the signature was asked for"; else echo "FAIL  nobody asked for the signature"; fi | tee -a "$made/log"
+   if grep -q '^200 cinder.inimi.dev/dl/linux/manifest.txt.sig$' "$made/asked"; then echo "ok    the signature was asked for"; else echo "FAIL  nobody asked for the signature"; fi | tee -a "$made/log"
 }
 # the only step with a terminal: the installer runs sudo there. (timeout: a question that nobody sees would wait forever)
 terminal() { timeout 900 "$DOCKER" exec -t -u 4242:4242 -w /home/tester -e HOME=/home/tester -e USER=tester -e TERM=xterm "$box" sh /distros/steps.sh terminal; }   # private-check: ok, made up

@@ -323,6 +323,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     cur = installed_build(root)
     st.update(mode=mode_now(cfg), current=cur, checked=U.now_iso(now), checked_at=now, error=None)
     base = U.base_of(cfg, {"base_url": lx.install_conf(root).get("base_url")})
+    if base and base == U.DEFAULT_BASE:     # nothing saved, or the address of before Linux had its own: that one is for Windows now
+        base = lx.RELEASES
     if base is U.NO_BASE:
         st.update(state="idle", error="no release location is configured for this build")
         U.save_state(paths, st)
@@ -331,8 +333,12 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     U.save_state(paths, st)
     try:
         m, fbase = U.read_manifest(base, opener)
-    except Exception as e:   # network, TLS, JSON: again at the next interval
-        st.update(state="staged" if staged_latest(paths, st) else "failed", error=f"could not read the release manifest: {e}")
+        # (one key signs the releases of every system)
+        wrong = None if "linux" in (m.get("systems") or ()) else f"the release at {base} is for another system"
+    except Exception as e:   # network, TLS, JSON
+        wrong = f"could not read the release manifest: {e}"
+    if wrong:   # again at the next interval
+        st.update(state="staged" if staged_latest(paths, st) else "failed", error=wrong)
         U.save_state(paths, st)
         return st, None, None
     latest = m["version"]

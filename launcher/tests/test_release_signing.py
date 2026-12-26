@@ -18,6 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "install"), str(ROOT / "launcher"), str(ROOT / "patcher")]
+import dl_page  # noqa: E402
 import ed25519  # noqa: E402
 import make_manifest  # noqa: E402
 import sign_release as S  # noqa: E402
@@ -270,15 +271,26 @@ LINUX, MAC = "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"
 
 def test_a_system_that_would_be_left_out():
     online = release_of("1.0.0", *WINDOWS, "CinderInstaller-windows-x86_64.exe")
-    [said] = S.left_out(release_of("1.1.0", LINUX), online)
+    [said] = S.left_out(release_of("1.1.0", MAC), online)
     assert said.startswith("windows-x86_64: Cinder 1.0.0, which is online, has the files for it, and this release doesn't.")
     assert "offered an update that fails" in said and "--drop windows-x86_64" in said
     assert len(S.left_out(release_of("1.1.0", LINUX, WINDOWS[0]), online)) == 1         # half of what an install needs
-    assert S.left_out(release_of("1.1.0", LINUX), online, ["windows-x86_64"]) == []
-    assert len(S.left_out(release_of("1.1.0", LINUX), online, ["macos-arm64"])) == 1    # another one was meant
+    assert S.left_out(release_of("1.1.0", MAC), online, ["windows-x86_64"]) == []
+    assert len(S.left_out(release_of("1.1.0", MAC), online, ["linux-x86_64"])) == 1    # another one was meant
     assert S.left_out(release_of("1.1.0", LINUX, *WINDOWS), online) == []               # one more, and no window for it
-    assert S.left_out(release_of("1.1.0", LINUX), release_of("1.0.0", WINDOWS[0])) == []    # nobody could install that one
+    assert S.left_out(release_of("1.1.0", MAC), release_of("1.0.0", WINDOWS[0])) == []    # nobody could install that one
+    assert dl_page.address(release_of("1.1.0", LINUX)) == "https://cinder.inimi.dev/dl/linux"
+    assert {dl_page.address(release_of("1.1.0", *names)) for names in (WINDOWS, (MAC,), (*WINDOWS, LINUX))} == {"https://cinder.inimi.dev/dl"}
     assert [x.split(":")[0] for x in S.left_out(release_of("1.2.0", *WINDOWS), release_of("1.1.0", *WINDOWS, LINUX, MAC))] == ["linux-x86_64", "macos-arm64"]
+
+
+def test_a_release_at_the_wrong_address():
+    """One folder too high in the upload, or the wrong copy: --drop is not the answer to that."""
+    windows, linux = release_of("1.1.0", *WINDOWS), release_of("1.1.1", LINUX)
+    for new, online, says in ((windows, linux, "Cinder 1.1.1, is the one for Linux, and this one is for Windows and macOS"),
+                              (linux, windows, "Cinder 1.1.0, is the one for Windows and macOS, and this one is for Linux")):
+        [said] = S.left_out(new, online, ["windows-x86_64", "linux-x86_64"])
+        assert says in said and "--drop" not in said
 
 
 def test_what_is_online(tmp_path, monkeypatch):
@@ -333,13 +345,16 @@ def test_the_command_says_what_happened_and_never_the_key(release, monkeypatch, 
     monkeypatch.setattr(S.sign, "__defaults__", (lambda: key_text(r.seed),))
     assert S.main(["look", str(r.folder)]) == 0
     code = capsys.readouterr().out.split()[-1]
-    monkeypatch.setattr(S, "online_manifest", lambda where: None if where == "https://cinder.inimi.dev/dl" else pytest.fail(where))
+    asked = []
+    monkeypatch.setattr(S, "online_manifest", lambda where: asked.append(where))
     assert S.main(["sign", str(r.folder), "--tested", "0" * 64]) == 1
     assert capsys.readouterr().out.startswith("STOP: ") and unsigned(r.folder)
     assert S.main(["sign", str(r.folder), "--tested", code]) == 0
     out = capsys.readouterr()
     assert out.out.startswith("There is no release at https://cinder.inimi.dev/dl yet")     # (said, not only passed over)
     assert out.out.splitlines()[-1].startswith("ALL GOOD: signed") and not out.err
+    # what stands in for a release there has files for two systems, so it is no Linux release
+    assert asked == ["https://cinder.inimi.dev/dl"] and out.out.endswith(" It belongs at https://cinder.inimi.dev/dl.\n")
     assert not any(line in out.out for line in key_text(r.seed).splitlines())
     assert S.main(["check", str(r.folder), "--tested", code]) == 0
     assert capsys.readouterr().out.startswith("ALL GOOD: ")

@@ -6,7 +6,7 @@ import NotOut, { type Later } from '../../components/NotOut';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
 import { pageMetadata } from '../../components/metadata';
-import { comesLater, out, outFor } from '../../components/systems';
+import { comesLater, out, outNow } from '../../components/systems';
 
 export const metadata = pageMetadata('/install');
 
@@ -45,7 +45,7 @@ function SetupHeading({ system }: { system: string }) {
 const withOptions = '& ([scriptblock]::Create((' + release.powershell.split(' |')[0] + ')))';
 
 const shellWithOptions = release.shell + ' -s --';
-const deb = `cinder-setup_${release.version}_all.deb`;
+const deb = `cinder-setup_${release.linuxVersion}_all.deb`;
 // The full path, because many terminals only find `cinder` after the next login.
 const cinder = '~/.local/bin/cinder';
 
@@ -104,8 +104,7 @@ export default function Install() {
         <p className="lead">
           {release.released ? (
             <>
-              <strong>Out now</strong> Cinder {release.version} is here for {outFor}. {comesLater}{' '}
-              <a href="/changelog">What’s new</a>
+              <strong>Out now</strong> {outNow} {comesLater} <a href="/changelog">What’s new</a>
             </>
           ) : (
             <>
@@ -538,7 +537,7 @@ export default function Install() {
                   <li>
                     <h3>Install the package</h3>
                     <p>
-                      <a href={'https://cinder.inimi.dev/dl/' + deb}>Download the package</a> and double-click it. Choose
+                      <a href={'https://cinder.inimi.dev/dl/linux/' + deb}>Download the package</a> and double-click it. Choose
                       Install in the software app that opens. It asks for your password.
                     </p>
                     <details>

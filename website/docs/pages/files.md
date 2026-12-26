@@ -40,6 +40,16 @@ Restart Discord. Cinder asks if you want to allow the file, and your answer take
 
 Cinder asks again whenever your file, or one it imports, has changed.
 
+### Development mode {since: 1.0.2}
+
+Turn it on under Cinder Settings. It's for people who make plugins:
+
+- **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
+- **New Plugin** makes a folder with a first plugin in it.
+- When a plugin can't start, its page shows the lines around the error.
+
+A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
+
 ## A built-in plugin
 
 It lives in Cinder's source, in `runtime/plugins/<name>/`. The main file is `index.ts`, or `index.tsx` if it uses JSX. The build puts it into Cinder.
@@ -89,6 +99,13 @@ People share this file when they ask for help. Never log names, IDs or anything 
 - If its card says "Can't start", its page tells you the file, the line and what is wrong. The log only has the line.
 - If the log says that it imports a module Cinder doesn’t have, that import doesn't exist here. See [all imports](/docs-imports).
 - If it's in the list but can't be turned on, something it needs is missing in this version of Discord. Its settings page tells you what.
+
+### Cinder switched my plugin off {since: 1.0.2}
+
+Its card says "Switched off by Cinder", and its page tells you why. Switch it on to try again.
+
+- It had 5 errors or timeouts within a minute. The page shows the last one.
+- Discord crashed while it was starting, or soon after. Cinder leaves it out from then on, before any of its code runs.
 
 ### Where your data is
 

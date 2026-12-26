@@ -244,6 +244,23 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 - shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
   [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
 
+**When a user plugin misbehaves, Cinder switches it off** and says why on its page. Switched on again, it gets a new try:
+- after 5 errors or timeouts within a minute. An error counts when Cinder knows whose code it came from: `start()`, handlers,
+  clicks, timers. A promise that is rejected where nobody waits for it counts for nobody;
+- when Discord crashed while its code or its `start()` was running, or less than 30 seconds later. If several had just
+  started, the ones that never got through those 30 seconds before are switched off, or all of them if there are none. For
+  this Cinder keeps `user-plugins-running.json` next to `settings.json` during those 30 seconds. A normal quit takes it away.
+  Ending Discord with the Task Manager in that time looks like a crash.
+
+Cinder can't notice a crash that a plugin causes later, and it can't always tell which of two plugins it was.
+
+**Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
+them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
+a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
+and underlines an import that Cinder doesn't have. "New Plugin" makes `MyPlugin/index.tsx`. A plugin that can't start has the
+lines around the error on its page. A `tsconfig.json` starts with a checksum: Cinder writes one again, after an update for
+example, only while it is still exactly what Cinder wrote. The code is `core/dev_files.h`; the texts are in `types/user`.
+
 While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
 checks neither. That is what the line on the Plugins page means.
 

@@ -1,9 +1,12 @@
 #!/bin/sh
 # Cinder installer for Linux and macOS (plugins for Discord's native desktop app, "Phoenix").
 #
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --update
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --update
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --uninstall
+#
+# On macOS the address is https://cinder.inimi.dev/dl/install.sh. It is the same script: each system's
+# releases come from its own address, whichever of the two the script came from.
 #
 # Options (sh install.sh --help lists them all):
 #   --update            install the newest Cinder release (and the tested Phoenix, if this script
@@ -39,7 +42,8 @@
 # The whole script is one function called on the last line, so a download cut short never runs.
 
 release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
-CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
+CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl/linux
+[ "$(uname -s)" != Darwin ] || CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
 # (or file:///folder) with a release in it, e.g. from install/make_manifest.py. Every file is still
@@ -1909,6 +1913,15 @@ print("the signature is good")
 PY
 }
 
+# refuse WHY: stops because of what the release says. When the check before a start of Discord asked, `cinder --status`
+# shows that reason, and not the one about the connection (do_check_update).
+refuse() {
+   if [ -z "${dry_run:-}" ] && [ -n "${cu_note:-}" ] && [ -f "$cu_note" ]; then
+      printf '%s: could not use the Cinder release that is online: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$1" >"$cu_note"
+   fi
+   die "$1"
+}
+
 verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
    if can_ssh_verify; then vm_by=ssh
@@ -1920,12 +1933,12 @@ verify_manifest() {
    if [ "$vm_by" = python ]; then
       vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
       vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
-         die "Release signature verification failed"
+         refuse "Release signature verification failed"
       return 0
    fi
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
    /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
-      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || refuse "Release signature verification failed"
 }
 
 load_manifest() {
@@ -1934,7 +1947,12 @@ load_manifest() {
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt$(net_why $?)"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
-   grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   grep -q "^cinder	1$" "$man" || refuse "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   # One key signs the releases of every system, and Linux has its own address: it takes only a release that says it is
+   # for Linux. (On a Mac /dl is the right address, and a release without files for it is "Not available yet".)
+   if [ "$os" = linux ] && ! grep -q "^system	linux$" "$man"; then
+      refuse "The release at ${CINDER_BASE_URL%/} is for another system. That is a mistake on the server. Nothing was changed; try again later"
+   fi
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
    case $release in
@@ -1942,7 +1960,7 @@ load_manifest() {
       *.*.*) ;;
       *) release= ;;
    esac
-   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
+   [ -n "$release" ] || refuse "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -2464,16 +2482,29 @@ remove_parts() {
    return 0
 }
 
+# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and
+# that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a folder too many is
+# better than no way back. The next look writes the state anew.
+way_back() {
+   cinders_phoenix "$1" && [ -n "${prev_owned:-}" ] && same_folder "$1" "$prev_owned" && there "${state_dir:-}/discord.json" || return 1
+   wb_rc=0
+   python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8-sig") as f:
+    state = json.load(f)
+sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "swapping") else 0)' "$state_dir/discord.json" 2>/dev/null || wb_rc=$?
+   [ "$wb_rc" != 3 ]
+}
+
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (phoenix_aside) and the new one still in
 # the unpack folder: the old one goes back first, so there is always a Phoenix. Only one of Cinder's
-# (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over. Runs
-# before find_phoenix, which looks at the folder itself.
+# (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over, unless it is the
+# way_back (an uninstall deletes that one later: remove_phoenix_spares). Runs before find_phoenix, which looks at the folder itself.
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
    pl_old=$(phoenix_aside "$pl_t")
-   if there "$pl_t"; then clear_old "$pl_old" || :
+   if there "$pl_t"; then way_back "$pl_t" || clear_old "$pl_old" || :
    elif cinders_phoenix "$pl_old"; then mv "$pl_old" "$pl_t"
    elif cinders_phoenix "$pl_t.old" && [ -f "$(phoenix_stage "$pl_t")/.cinder-phoenix" ]; then
       mv "$pl_t.old" "$pl_t"   # (an older installer's name. It wrote that file right before its first rename: an unpack that was only stopped has none)
@@ -3198,13 +3229,16 @@ pinned_newer() {
 
 # maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
 # --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
-# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end.
+# On Linux --update and an install over Cinder's own app look on every channel once that app is about to end or crashes.
 maybe_newer() {
    pinned_newer && return 0
    renews && return 0
    [ "$action" = update ] && [ "$(own_channel)" != stable ]
 }
-renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && discord_ends_soon; }
+renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && { discord_ends_soon || discord_crashes; }; }
+
+# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran).
+discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] && [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ]; }
 
 # newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
 # newer than VERSION, else $keep.
@@ -4409,7 +4443,7 @@ package_note() {
 data_note() {
    if [ -z "$purge" ]; then echo "Settings and plugins stay in $(tilde "$state_dir")"; return; fi
    if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
-   for dn in settings.json datastore.json userplugins themes; do
+   for dn in settings.json datastore.json userplugins userplugins-removed themes; do
       if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
    done
    echo "Settings, plugins, themes and logs were deleted."

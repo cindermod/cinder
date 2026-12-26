@@ -257,7 +257,7 @@ def test_the_installer_names_everything_that_is_missing_at_once():
             os.symlink(shutil.which(n), os.path.join(tools, n))
         for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
             write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
-        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\nsystem\tlinux\n" + "".join(
             f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nphoenix\tlinux-{a}\t2.0.1\t5\t{'0' * 64}\t"
             f"https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.1/full.distro\t1\n" for a in ("x86_64", "aarch64")))
         env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}

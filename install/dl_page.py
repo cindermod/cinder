@@ -1,8 +1,8 @@
-"""The page people see at https://cinder.inimi.dev/dl/: the newest version, its files with size and
-SHA-256, the one-line command for each system, and older versions.
+"""The page people see at https://cinder.inimi.dev/dl/, and at /dl/linux/ for Linux: the newest version, its files
+with size and SHA-256, the one-line command for each system, and older versions.
 
   python install/dl_page.py TREE [--older DIR]     write (or renew) TREE/index.html
-  python install/dl_page.py --none OUT             the page for the time before the first release
+  python install/dl_page.py --none OUT             the page for /dl/linux/ before the first Linux release
 
 make_manifest.py writes the page with every release (tools/release.py --older DIR adds the older versions). It
 has to be finished before the release is tested and signed: SHA256SUMS lists it, and the signing checks that.
@@ -18,7 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "patcher"))
 from buildinfo import sha256_file  # noqa: E402
 
-BASE = "https://cinder.inimi.dev/dl"
+BASE = "https://cinder.inimi.dev/dl"      # Windows and macOS
+LINUX_BASE = BASE + "/linux"              # Linux has releases of its own (docs/maintaining.md, "Two addresses")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 SIGNATURES = ("manifest.json.sig", "manifest.txt.sig")
 KEY_RE = re.compile(r"^release_key *= *'ssh-ed25519 ", re.M)    # install.sh checks signatures: there will be some
@@ -27,7 +28,7 @@ PROJECT = "https://github.com/cindermod/cinder"
 # (heading, os-arch, script, command, how to open a terminal, what is said when it has no files)
 SYSTEMS = (
     ("Windows", "x64", "windows-x86_64", "install.ps1", f"irm {BASE}/install.ps1 | iex", "Open PowerShell and run:", ""),
-    ("Linux", "x86-64", "linux-x86_64", "install.sh", f"curl -fsSL {BASE}/install.sh | sh", "Open a terminal and run:", ""),
+    ("Linux", "x86-64", "linux-x86_64", "install.sh", f"curl -fsSL {LINUX_BASE}/install.sh | sh", "Open a terminal and run:", ""),
     ("macOS", "Apple silicon", "macos-arm64", "install.sh", f"curl -fsSL {BASE}/install.sh | sh", "Open Terminal and run:",
      " It comes when Cinder works with the version of Discord that Macs get now."),
 )
@@ -75,6 +76,16 @@ def fail(msg):
     raise ValueError(f"download page: {msg}")
 
 
+def for_linux(m):
+    """Whether this is a release for Linux alone. (The scripts are in every release.)"""
+    return {f["os"] for f in m["files"]} - {"any"} == {"linux"}
+
+
+def address(m):
+    """Where people get this release."""
+    return LINUX_BASE if for_linux(m) else BASE
+
+
 def read_manifest(path):
     """A manifest.json, with everything the page puts into links checked."""
     with open(path, encoding="utf-8") as f:
@@ -107,14 +118,18 @@ def check_files(tree, m):
 
 
 def older_manifests(folders, newest):
-    """The manifests of the versions below newest in these trees, the newest of them first."""
+    """The manifests of the versions below newest's in these trees, the newest of them first. newest: a manifest."""
     key = lambda v: tuple(map(int, v.split(".")))  # noqa: E731
     found = {}
     for folder in folders:
         for v in os.listdir(folder):
             path = os.path.join(folder, v, "manifest.json")
-            if VERSION_RE.fullmatch(v) and key(v) < key(newest) and os.path.isfile(path):
+            if VERSION_RE.fullmatch(v) and key(v) < key(newest["version"]) and os.path.isfile(path):
                 m = read_manifest(path)
+                if for_linux(m) != for_linux(newest):       # its files are at the other address
+                    kinds = "Windows and macOS", "Linux"
+                    fail(f"{path} is of a release for {kinds[for_linux(m)]}, and this one is for {kinds[for_linux(newest)]}. "
+                         "Copy what is online at this release's own address into a new folder")
                 if m["version"] != v:
                     fail(f"{path} is for version {m['version']}")
                 found[v] = m
@@ -169,21 +184,30 @@ def system_section(m, extra, title, arch, key, script, command, how, why_not):
 def page(m=None, older=(), signatures=(), extra=()):
     """The page as text. m: the newest manifest, None when nothing is out yet."""
     if m is None:
-        title, body = "No public download yet", (
-            '<h1>No public download yet</h1><p class="lead">Cinder is in testing. The first version will be here. '
-            f'Until then you can <a href="/install">read how the installation will work</a> or '
-            f'<a href="{PROJECT}/blob/main/docs/development.md">build Cinder from source</a>.</p>')
+        title, body = "No download for Linux yet", (
+            '<h1>No download for Linux yet</h1><p class="lead">Cinder for Linux is in testing. The first version will be here. '
+            f'Until then you can <a href="{PROJECT}/blob/main/docs/development.md">build it from source</a>. '
+            'Other systems have <a href="/dl/">a page of their own</a>.</p>')
     else:
-        v = m["version"]
-        title = f"Download Cinder {v}"
-        parts = [f'<h1>Download Cinder</h1><p class="lead"><strong>Version {v}</strong>, {day(m)}. '
+        v, linux = m["version"], for_linux(m)
+        name = "Cinder for Linux" if linux else "Cinder"
+        title = f"Download Cinder {v}" + (" for Linux" if linux else "")
+        parts = [f'<h1>Download {name}</h1><p class="lead"><strong>Version {v}</strong>, {day(m)}. '
                  'You need access to Phoenix, Discord’s new desktop app. '
                  '<a href="/install">How to install it</a></p>']
-        parts += [system_section(m, list(extra), *s) for s in SYSTEMS]
+        there = {f["os"] for f in m["files"]}
+        for s in SYSTEMS:
+            os_ = s[2].split("-")[0]
+            if os_ == "linux" and os_ not in there:
+                parts.append(f'<section><h2>{s[0]}<small>{s[1]}</small></h2><p>Cinder for Linux has '
+                             '<a href="/dl/linux/">a page of its own</a>.</p></section>')
+            elif os_ == "linux" or not linux:
+                parts.append(system_section(m, list(extra), *s))
         signed = "".join(f', <a href="{s}">{s}</a>' for s in signatures)
         parts.append('<section><h2>Check a download</h2><p>The long number under each file is its SHA-256. The installers '
                      'compare it by themselves. To compare it by hand:</p>'
-                     '<pre><code>Get-FileHash FILE</code></pre><p>in PowerShell, or on Linux:</p><pre><code>sha256sum FILE</code></pre>'
+                     + ("" if linux else '<pre><code>Get-FileHash FILE</code></pre><p>in PowerShell, or on Linux:</p>')
+                     + '<pre><code>sha256sum FILE</code></pre>'
                      f'<p>All of them: <a href="SHA256SUMS">SHA256SUMS</a>, <a href="manifest.json">manifest.json</a>{signed}</p></section>')
         if older:
             items = "".join(f"<details><summary>Cinder {o['version']}, {day(o)}</summary>"
@@ -250,15 +274,15 @@ def write(tree, older=None):
         path = os.path.join(tree, deb)
         extra = [{"name": deb, "os": "linux", "arch": "x86_64", "role": "setup", "size": os.path.getsize(path),
                   "sha256": sha256_file(path), "url": deb}]
-    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), v), signatures, extra))
+    write_page(tree, page(m, older_manifests([tree] + ([older] if older else []), m), signatures, extra))
     return m
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("tree", metavar="TREE", help="the /dl tree (with --none: a new or empty folder)")
-    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now, for the older versions")
-    ap.add_argument("--none", action="store_true", help="the page for the time before the first release")
+    ap.add_argument("--older", metavar="DIR", help="a copy of the tree that is online now, for the older versions")
+    ap.add_argument("--none", action="store_true", help="the page for /dl/linux/ before the first Linux release")
     a = ap.parse_args(argv)
     try:
         if a.none:

@@ -46,8 +46,8 @@ What works on main:
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
   on Windows and Linux.
 - Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
-- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
-  built by `tools/release.py`.
+- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`), and
+  `https://cinder.inimi.dev/dl/linux` for Linux, built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
   `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
   two renames.
@@ -75,14 +75,15 @@ keeps working:
 `<version>/<name>` (the `/dl` tree `install/make_manifest.py` writes):
 
 - `stable`: `https://cinder.inimi.dev/dl` (#126), the installers' default and the launcher's
-  `DEFAULT_BASE`.
+  `DEFAULT_BASE`. Linux has releases of its own at `https://cinder.inimi.dev/dl/linux` ([why](maintaining.md#two-addresses)):
+  `install.sh` takes that address there, and `linux_update.py` also uses it when `/dl` is saved, or nothing.
 - `beta` (later): another base URL with the same layout.
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
 - Without a saved base (installs by `CinderInstaller.exe`, which saves none, or an
-  install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
+  install that saved the old placeholder `https://cinder.example/dl`) the Windows launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
   The installed version is `app\version.txt` (both installers write it), else the Apps & Features
   `DisplayVersion`; `CinderInstaller.exe`'s own copy in `app\` (its uninstaller) is kept across
@@ -132,7 +133,8 @@ needs its own signature, so releases don't use it.
    out, so an old release that is offered again still has a good one: only the version keeps it out. The
    launcher compares when it checks and once more before it installs. The installers refuse an older release
    too, with `-Update` and `-CheckUpdate` (they change nothing) as well as by hand (they stop). To go back,
-   uninstall Cinder, then install the older release; the settings stay.
+   uninstall Cinder, then install the older release; the settings stay. On Linux the manifest's `systems` must also name
+   `linux`: the same key signs the releases of every system, and Linux has its own address.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
@@ -651,7 +653,7 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **Which build**: one a release was tested with (`compat.json` of the newest signed manifest, `cinder` not newer than the
   installed one, more than 3 days left) as soon as there is one; in `auto`, where nobody is asked, once the installed one has 7 days
   or less left, so that a new Cinder release doesn't mean a new Discord each time. Else Discord's newest of the same channel, but only when
-  the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
+  the installed one has 3 days or less left, has ended, is `bad` or crashes at its start. Never one that is `bad`, needs a newer Cinder or was refused
   by this Cinder's scan. One exception: once the installed one has ended, a build is taken although Cinder doesn't find all the functions
   it requires in it (`"less"` in `discord.json`, also when an earlier look refused it for that), as `cinder --update` does. Cinder says
   what is off in it. Before the end such a build is refused. One that is broken, that the scan fails on, that needs something
@@ -678,8 +680,12 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
-- **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
-  that one has ended. This Cinder then doesn't take that build again.
+- **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
+  Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
+  `discord.json`. An uninstall deletes it.
+- **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
+  (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
+  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.

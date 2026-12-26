@@ -3685,7 +3685,7 @@ function Holds-Cinder([string]$Folder) {
 # What an uninstall leaves: the runtime's log is in it, or nothing but Cinder's names. An empty folder is that too.
 function Holds-Settings($Place) {
     if ($Place.Files -contains 'cindercore.log' -or $Place.Files -contains 'vpcore.log') { return $true }   # vpcore.log: its name before 1.0.0
-    $dirs = 'userplugins', 'themes'
+    $dirs = $CinderDataFolders
     return $Place.All -and -not @($Place.Files | Where-Object { $_ -in $dirs -or -not (Is-CinderName $_ ($CinderData + 'install.json', 'install.ps1')) }).Count -and
         -not @($Place.Folders | Where-Object { $_ -notin ($dirs + $CinderLeft) }).Count
 }
@@ -3734,10 +3734,12 @@ $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', '
 $CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
-    'user-plugins.json', 'user-plugins.json.tmp', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
+    'user-plugins.json', 'user-plugins.json.tmp', 'user-plugins-running.json', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
     'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
     'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
-    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
+    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'userplugins-removed'
+# The folders among them. plugin-types: what Cinder writes for a plugin author's editor. plugin-builds: what it compiled. userplugins-removed: plugins the user removed.
+$CinderDataFolders = 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'userplugins-removed'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
 # <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
@@ -3950,7 +3952,7 @@ function Remove-Cinder {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
             if (-not (Is-CinderName $e.Name $CinderData)) { continue }
             # (a folder called settings.json, or a file called themes, is somebody else's)
-            if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
+            if ($e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)) { continue }
             if ($e.PSIsContainer) { Remove-Tree "$($script:CinderHome)\$($e.Name)" } else { Act "remove $($e.FullName)" { Remove-Ours "$($script:CinderHome)\$($e.Name)" } }
         }
         # Whether the copy this script downloaded goes was a question of its own, and has its own step. Until then it stays, as any other one
