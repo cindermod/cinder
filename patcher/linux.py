@@ -3568,12 +3568,14 @@ def doctor(root):
         print(f"  {'warn' if STALE_USED in source else 'ok  '}  Discord's functions: {source}")
     if not here:
         print(f"  MISS  Discord (Phoenix): {shown(ph) or 'none'} not found. {how_to_install()}")
-    elif phoenix_expired(ph):
-        print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
     else:
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
-        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
+        expired = phoenix_expired(ph)
+        if expired and not soon:   # (else the lines say it, and whether there is a newer one)
+            print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
+        else:
+            print(f"  {'MISS' if expired else 'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
     for line in linux_official.notes(ph):
         print(f"  --    {line}")
     launcher = launcher_path(conf)
