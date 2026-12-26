@@ -18,7 +18,7 @@ static void check(const char* what, bool pass) {
 }
 static int written = 0;
 static bool full = false;
-static bool write(const fs::path& p, const std::string& s) {
+static bool save(const fs::path& p, const std::string& s) {
     written++;
     if (full) return false;
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
@@ -36,14 +36,14 @@ int main() {
     fs::create_directories(plugins / "own", ec);
     fs::create_directories(plugins / "mine", ec);
     fs::create_directories(plugins / "notes", ec);
-    write(plugins / "own" / "index.tsx", "x"); write(plugins / "mine" / "index.js", "x"); write(plugins / "notes" / "readme.md", "x"); write(plugins / "one.tsx", "x");
-    write(plugins / "mine" / "tsconfig.json", "{}");
+    save(plugins / "own" / "index.tsx", "x"); save(plugins / "mine" / "index.js", "x"); save(plugins / "notes" / "readme.md", "x"); save(plugins / "one.tsx", "x");
+    save(plugins / "mine" / "tsconfig.json", "{}");
     const std::string config = "{\n    // It is for the plugins that are a single file in this folder.\n    \"paths\": {\n        \"@api/*\": [\"../plugin-types/@api/*\"]\n    },\n    \"include\": [\"*.ts\", \"*.tsx\", \"../plugin-types/**/*.d.ts\"]\n}\n";
     std::vector<File> files{{"@api/A.d.ts", "a"}, {"react.d.ts", "r"}, {"cinder/ui.d.ts", "u"}};
 
     written = 0;
-    check("an update: nothing is made that isn't there", write_all(cinder, files, config, write, true) && written == 0 && !fs::exists(types));
-    check("the folder is opened: all is written", write_all(cinder, files, config, write, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
+    check("an update: nothing is made that isn't there", write_all(cinder, files, config, save, true) && written == 0 && !fs::exists(types));
+    check("the folder is opened: all is written", write_all(cinder, files, config, save, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
     check("... beside the plugins, with a tsconfig.json that Cinder knows again", at(plugins / "tsconfig.json") == sign(config) && still_ours(at(plugins / "tsconfig.json")));
     const std::string own = at(plugins / "own" / "tsconfig.json");
     check("a plugin's folder has its own, a folder deeper", still_ours(own) && own.find("\"../../plugin-types/@api/*\"") != std::string::npos && own.find("\"../plugin-types") == std::string::npos);
@@ -55,41 +55,41 @@ int main() {
         check("what was written is written down", names.size() == 3 && names[0] == "@api/A.d.ts");
     }
     written = 0;
-    check("again: nothing to write", write_all(cinder, files, config, write, false) && written == 0);
+    check("again: nothing to write", write_all(cinder, files, config, save, false) && written == 0);
 
-    write(plugins / "tsconfig.json", at(plugins / "tsconfig.json") + " ");
+    save(plugins / "tsconfig.json", at(plugins / "tsconfig.json") + " ");
     fs::remove(plugins / "own" / "tsconfig.json", ec);
-    write(types / "extra.d.ts", "mine"); write(dir / "outside.d.ts", "mine");
-    write(types / "files.json", "[\"@api/A.d.ts\", \"react.d.ts\", \"cinder/ui.d.ts\", \"../../outside.d.ts\", \"files.json\", 5]");
+    save(types / "extra.d.ts", "mine"); save(dir / "outside.d.ts", "mine");
+    save(types / "files.json", "[\"@api/A.d.ts\", \"react.d.ts\", \"cinder/ui.d.ts\", \"../../outside.d.ts\", \"files.json\", 5]");
     files = {{"@api/A.d.ts", "a2"}, {"react.d.ts", "r"}};
     const std::string newer = config + "\n";
-    check("an update: the types are renewed", write_all(cinder, files, newer, write, true) && at(types / "@api" / "A.d.ts") == "a2");
+    check("an update: the types are renewed", write_all(cinder, files, newer, save, true) && at(types / "@api" / "A.d.ts") == "a2");
     check("... those of a module that is gone go, and only those", !fs::exists(types / "cinder" / "ui.d.ts") && at(types / "extra.d.ts") == "mine" && at(dir / "outside.d.ts") == "mine");
     check("... a tsconfig.json that the user changed stays", at(plugins / "tsconfig.json") == sign(config) + " ");
     check("... one that the user deleted doesn't come back", !fs::exists(plugins / "own" / "tsconfig.json"));
-    check("... until the folder is opened the next time", write_all(cinder, files, newer, write, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
-    check("... and one that Cinder wrote is renewed", write_all(cinder, files, config, write, true) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(config)));
-    write(plugins / "own" / "tsconfig.json", "// Written by Cinder (0123456789abcdef). If you change this file, Cinder leaves it alone.\n{}");
+    check("... until the folder is opened the next time", write_all(cinder, files, newer, save, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
+    check("... and one that Cinder wrote is renewed", write_all(cinder, files, config, save, true) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(config)));
+    save(plugins / "own" / "tsconfig.json", "// Written by Cinder (0123456789abcdef). If you change this file, Cinder leaves it alone.\n{}");
     check("a line that only looks like Cinder's: the user's", !still_ours(at(plugins / "own" / "tsconfig.json")) && !still_ours("") && !still_ours("{}\n"));
     for (const char* n : {"../x.d.ts", "/x.d.ts", "a/../../x.d.ts", "x.ts", "C:x.d.ts", "a\\x.d.ts", ".d.ts", ""}) check("no name of a types file", !types_name(n));
     check("a name of one", types_name("@vencord/discord-types/index.d.ts"));
 
-    check("a new plugin", new_plugin(cinder, "name: \"NEW_PLUGIN\"", config, write) == "MyPlugin" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"" && still_ours(at(plugins / "MyPlugin" / "tsconfig.json")));
-    write(plugins / "MyPlugin2.zip", "z");
-    check("... another one: a name that is free", new_plugin(cinder, "NEW_PLUGIN", config, write) == "MyPlugin3" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"");
+    check("a new plugin", new_plugin(cinder, "name: \"NEW_PLUGIN\"", config, save) == "MyPlugin" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"" && still_ours(at(plugins / "MyPlugin" / "tsconfig.json")));
+    save(plugins / "MyPlugin2.zip", "z");
+    check("... another one: a name that is free", new_plugin(cinder, "NEW_PLUGIN", config, save) == "MyPlugin3" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"");
     full = true;
-    check("the disk is full: said", new_plugin(cinder, "x", config, write).empty() && !write_all(cinder, {{"new.d.ts", "n"}}, config, write, false));
+    check("the disk is full: said", new_plugin(cinder, "x", config, save).empty() && !write_all(cinder, {{"new.d.ts", "n"}}, config, save, false));
     full = false;
-    check("no folder of Cinder's: nothing", !write_all({}, files, config, write, false) && new_plugin({}, "x", config, write).empty());
+    check("no folder of Cinder's: nothing", !write_all({}, files, config, save, false) && new_plugin({}, "x", config, save).empty());
     {
         const fs::path other = dir / "Other";
         fs::create_directories(other / "userplugins", ec); fs::create_directories(dir / "elsewhere", ec);
         fs::create_directory_symlink(dir / "elsewhere", other / "plugin-types", ec);
-        if (!ec) check("plugin-types is a link to somewhere else: left alone", !write_all(other, files, config, write, false) && fs::is_empty(dir / "elsewhere", ec));
+        if (!ec) check("plugin-types is a link to somewhere else: left alone", !write_all(other, files, config, save, false) && fs::is_empty(dir / "elsewhere", ec));
         ec.clear();
-        write(dir / "elsewhere" / "index.tsx", "x");
+        save(dir / "elsewhere" / "index.tsx", "x");
         fs::create_directory_symlink(dir / "elsewhere", plugins / "linked", ec);
-        if (!ec) check("... and so is a plugin's folder that is one", write_all(cinder, files, config, write, false) && !fs::exists(dir / "elsewhere" / "tsconfig.json"));
+        if (!ec) check("... and so is a plugin's folder that is one", write_all(cinder, files, config, save, false) && !fs::exists(dir / "elsewhere" / "tsconfig.json"));
     }
 
     // "Remove" on a plugin's page: out of the plugins folder, and nothing is lost.

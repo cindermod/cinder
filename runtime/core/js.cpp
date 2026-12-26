@@ -2440,7 +2440,8 @@ JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst
                 said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
             std::string there;
             if (update && got.problem.empty() && dev_files::read(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), there)) said["same"] = there == got.bytes;
-            vp_log("js: a plugin from a link: %s", got.problem.empty() ? "downloaded" : "can't be used");
+            const bool usable = got.problem.empty();   // (never what is wrong: it can have the address in it)
+            vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");
             post([got = std::move(got), turn, said = said.dump(-1, ' ', false, json::error_handler_t::replace)] {
                 if (turn != g_link_turn) return;
                 g_link = got;
