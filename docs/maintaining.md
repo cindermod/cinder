@@ -513,8 +513,9 @@ X-Milestone: Themes work on Linux.
 
 - **Setting the version outright:** add a `Release-As: 1.0.0` footer. It goes at the end of the message of the merge into `main`, with
   the number you want. No commit that the merge brings in may have another one.
-- **Never a number that is out already.** While a release is prepared, the merges into `main` may all carry the same
-  `Release-As`. The first merge after that release has to name a higher one, or none. Before you build, `git fetch --tags` and then
+- **Never a number that is out already.** While a release is prepared, every merge into `main` needs the same `Release-As`, a
+  late fix too. Without it the number counts on from there, for example to 1.1.1 instead of 1.1.0, and the notes and the tag no
+  longer fit. The first merge after that release has to name a higher one, or none. Before you build, `git fetch --tags` and then
   `python tools/version.py --release` on `main` says whether the number is still free. `python tools/version.py --explain`
   shows where it comes from. `release.py` checks it once more, but by then everything is built.
 - **One count for both.** After 1.1.0 for Linux, the next Windows release gets a number above it. A lower one, such as 1.0.2, works with
