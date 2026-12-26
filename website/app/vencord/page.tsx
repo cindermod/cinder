@@ -23,25 +23,25 @@ export default function Vencord() {
         so a mod for it has to be built differently. That’s why Cinder exists.
       </p>
       <p>
-        Cinder is based on <a href="https://github.com/Vendicated/Vencord">Vencord</a> but is no version of it. The
-        Vencord team doesn’t make, check or support Cinder, so please ask us when something doesn’t work.
+        Cinder is based on <a href="https://github.com/Vendicated/Vencord">Vencord</a> but isn’t a version of it. The
+        Vencord team doesn’t make, check or support Cinder, so please ask us if something doesn’t work.
       </p>
       <section id="same">
         <h2>What stays the same</h2>
         <ul className="points">
           <li>
-            <b>The plugins:</b> <PluginCount names={content.names} /> to pick from, most of them under the names you
-            know. <a href="/library">See all plugins for Discord Phoenix</a>.
+            <b>The plugins.</b> There are <PluginCount names={content.names} /> to choose from, most of them under the
+            names you know. <a href="/library">See all plugins for Discord Phoenix</a>.
           </li>
           <li>
-            <b>The settings:</b> they sit inside Discord’s own settings, and each plugin has a switch.
+            <b>The settings.</b> You’ll find them inside Discord’s own settings, and each plugin has a switch.
           </li>
           <li>
-            <b>Making plugins:</b> the code looks like Vencord’s, and many plugins need only small changes.{' '}
+            <b>Making plugins.</b> The code looks like Vencord’s, and many plugins need only small changes.{' '}
             <a href="/docs-vencord">How to bring a Vencord plugin over</a>.
           </li>
           <li>
-            <b>The risk:</b> client mods are against Discord’s Terms of Service and can put your account at risk.
+            <b>The risk.</b> Client mods are against Discord’s Terms of Service and can put your account at risk.
           </li>
         </ul>
       </section>
@@ -49,20 +49,20 @@ export default function Vencord() {
         <h2>What’s different</h2>
         <ul className="points">
           <li>
-            <b>The app:</b> Cinder needs Discord Phoenix, and Discord opens it to some accounts only.{' '}
-            <a href="/#access">What that means for you</a>.
+            <b>The app.</b> Cinder needs Discord Phoenix, and Discord only gives some accounts access to it.{' '}
+            Read <a href="/#access">Do I need access to Discord’s new app?</a>
           </li>
           <li>
-            <b>Themes:</b> a Vencord theme only changes colours here. The new app has no layout that a theme could
-            change.
+            <b>Themes.</b> A Vencord theme only changes colours here, because the new app has no layout that a theme
+            could change.
           </li>
           <li>
-            <b>Buttons:</b> some plugins put theirs in the right-click menu, because the bar over a message takes no new
-            ones.
+            <b>Buttons.</b> Some plugins put theirs in the right-click menu, because new buttons can’t be added to the
+            bar above a message.
           </li>
           {release.released && (
             <li>
-              <b>Your system:</b> Cinder {release.version} is out for {outFor}
+              <b>Your system.</b> Cinder {release.version} is out for {outFor}
               {out('windows') && ' on a 64-bit PC (x64)'}. {comesLater} There’s no browser version.
             </li>
           )}
@@ -71,8 +71,8 @@ export default function Vencord() {
       <section id="missing">
         <h2>What doesn’t work</h2>
         <p>
-          Some plugins are here with a part missing. The <a href="/library">plugin list</a> calls those “Partial” and
-          mostly says what’s missing. There’s also no cloud sync for settings.
+          Some plugins are missing a part. The <a href="/library">plugin list</a> marks them as “Partial” and usually
+          says what’s missing. There’s also no cloud sync for settings.
         </p>
         <p>These {missing.length} Vencord plugins aren’t in Cinder:</p>
         <ul className="absent">
@@ -84,13 +84,13 @@ export default function Vencord() {
         </ul>
         <p>
           Plugins that only make sense in a web app aren’t in this list. Neither are the ones for things that Discord
-          Phoenix does by itself.
+          Phoenix already does.
         </p>
       </section>
       <section id="move">
         <h2>Bring your settings</h2>
         <ol className="points">
-          <li>Export your settings in Vencord. You get a file.</li>
+          <li>Export your settings in Vencord to a file.</li>
           <li>
             <a href="/install">Install Cinder</a> and open <strong>Backup &amp; Restore</strong> in Cinder settings.
           </li>
@@ -99,12 +99,12 @@ export default function Vencord() {
           </li>
         </ol>
         <p>
-          Only plugins that Cinder has too are taken over. Discord’s own files stay as they are, and so does Vencord in
-          them.
+          Cinder only imports settings for plugins it also has. It doesn’t change Discord’s own files, so Vencord stays
+          installed there.
         </p>
         <p>
-          On Windows, your usual icon then opens Discord with Cinder. To keep both within reach, choose Alongside
-          while installing: Cinder then gets its own icon.
+          On Windows, your usual icon will then open Discord with Cinder. If you want to keep both, choose Alongside
+          during installation, and Cinder will get its own icon.
         </p>
         <a className="textlink" href={links.discord}>
           Ask us on Discord

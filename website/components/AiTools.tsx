@@ -14,7 +14,7 @@ export default function AiTools() {
       <label>
         Which AI tool do you use?
         <select value={id} onChange={(e) => setId(e.target.value)}>
-          <option value="">Another one</option>
+          <option value="">Something else</option>
           {(aiTools as Tool[]).map((one) => (
             <option key={one.id} value={one.id}>
               {one.name}
@@ -24,7 +24,7 @@ export default function AiTools() {
       </label>
       {tool ? (
         <>
-          <h3>How to add it in {tool.name}</h3>
+          <h3>How to add it to {tool.name}</h3>
           <ol>
             {tool.steps.map((step) => (
               <li key={step}>{step}</li>

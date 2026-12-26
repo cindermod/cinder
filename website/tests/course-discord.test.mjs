@@ -343,7 +343,7 @@ test('the settings: list, search, switch, and every kind of control', { skip }, 
   await key('End');
   const last = Object.fromEntries(await asked('set'));
   assert.deepEqual(last, { greeting: 'hello', howMany: 2.5, loud: true, mood: 'great', size: 4 });
-  assert.match(await textOf('.pd-modal-body'), /only shows in the real Discord/);
+  assert.match(await textOf('.pd-modal-body'), /only appears in the real Discord/);
   await key('Escape');
   await gone('.pd-modal');
   await browser.until(`document.activeElement === ${$('[data-mine] .pd-tool')}`);

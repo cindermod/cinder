@@ -126,8 +126,8 @@ export default function Directory({ records, said, date }: { records: Plugin[]; 
         Show privacy notes
       </label>
       <p id="notes-help">
-        They say what a plugin sends to others and what it keeps about people and messages. Security notes always
-        show.
+        These notes tell you what a plugin sends to others and what it keeps about people and messages. Security notes
+        are always shown.
       </p>
       <div className="meta">
         <span id="matches" role="status">
