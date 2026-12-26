@@ -73,8 +73,12 @@ export default function Questions() {
       <details>
         <summary>Does it change my normal Discord?</summary>
         <p>
-          Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own
-          copy of Discord, so you sign in there once more. On Linux it loads when you start Discord through Cinder’s launcher.
+          Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own copy of
+          Discord. On Linux, Cinder loads when you start Discord through its launcher.
+        </p>
+        <p>
+          On Windows and Mac, Discord will ask you to sign in once, because Cinder’s copy can’t see your login. Your
+          regular Discord stays signed in.
         </p>
         <p>
           On Windows, your usual Discord icon will open Discord with Cinder. If you’d rather keep that icon for regular

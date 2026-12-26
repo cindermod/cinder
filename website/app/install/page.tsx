@@ -158,6 +158,10 @@ export default function Install() {
                       Select <strong>Install</strong> and leave the window open until it says that Cinder is ready.
                       Then open Discord as usual.
                     </p>
+                    <p>
+                      Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see
+                      your login. Your regular Discord stays signed in.
+                    </p>
                     <p className="note">
                       <strong>No icon there?</strong> Open <strong>Discord</strong> in the Start menu. If you chose
                       Alongside, open <strong>Cinder</strong> there instead.
@@ -215,7 +219,11 @@ export default function Install() {
                     <h3>Open Discord</h3>
                     <p>
                       Your usual Discord icon opens it with Cinder. No icon there? Open <strong>Discord</strong> in the
-                      Start menu. If you haven’t used Discord’s new app before, log in there once.
+                      Start menu.
+                    </p>
+                    <p>
+                      Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see
+                      your login. Your regular Discord stays signed in.
                     </p>
                     <p className="note">
                       <strong>Does Discord open by itself when Windows starts?</strong> That’s your regular Discord, without
@@ -342,8 +350,11 @@ export default function Install() {
             <details>
               <summary>What happens on first launch?</summary>
               <p>
-                Cinder installs in <code>~/Applications</code> without an administrator password. Its
-                copy of Discord has separate login data, so you may need to sign in again.
+                Cinder installs in <code>~/Applications</code> without an administrator password.
+              </p>
+              <p>
+                Discord will ask you to sign in once. Cinder uses its own copy of Discord, and that copy can’t see your
+                login. Your regular Discord stays signed in.
               </p>
               <p>
                 Hold <strong>Option</strong> while starting Cinder to open regular Discord.
@@ -505,6 +516,14 @@ export default function Install() {
             <summary>Check for updates or install one</summary>
             <div data-system="windows">
               <h3>Windows</h3>
+              <p>Cinder downloads new versions while Discord is open and installs them when you close it.</p>
+              <p>
+                <strong>Still on Cinder 1.0.0?</strong> This one time, you have to click <strong>Update now</strong>{' '}
+                yourself.
+              </p>
+              <p>
+                These steps are for 1.0.0, and for later versions if you turned <strong>Automatically update</strong> off:
+              </p>
               <ol>
                 <li>
                   Open <strong>Plugins → Updater</strong>.
@@ -523,12 +542,12 @@ export default function Install() {
               <details>
                 <summary>If a window asks about an update</summary>
                 <p>
-                  While Cinder is paused, a separate window may ask <strong>Install Cinder [version] now?</strong>
+                  While Cinder is paused, a separate window may ask <strong>Install Cinder [version] now?</strong> It
+                  doesn’t ask if you turned on <strong>Automatically update</strong> yourself.
                 </p>
                 <ul>
                   <li>
-                    <strong>Yes</strong> approves only the Cinder release and Discord build shown, in the default
-                    mode.
+                    <strong>Yes</strong> approves only the Cinder release and Discord build shown.
                   </li>
                   <li>
                     <strong>No</strong> leaves Cinder paused. Run the installer to update later.
@@ -536,15 +555,12 @@ export default function Install() {
                 </ul>
               </details>
               <details>
-                <summary>To update by itself, or never</summary>
-                <p>
-                  Cinder checks about every six hours while Discord is open. In the default notification mode, it
-                  tells you about a release and waits for you.
-                </p>
+                <summary>To be asked first, or never update</summary>
+                <p>Cinder looks for a new version about every six hours while Discord is open.</p>
                 <ul>
                   <li>
-                    <strong>By itself:</strong> turn on <strong>Automatically update</strong>. Cinder downloads
-                    releases while Discord is open and installs them when you close it.
+                    <strong>Ask first:</strong> turn off <strong>Automatically update</strong> in{' '}
+                    <strong>Plugins → Updater</strong>. Cinder then tells you about a new version and waits for you.
                   </li>
                   <li>
                     <strong>Never:</strong> to stop automatic checks, set this in <code>launcher.json</code>:
