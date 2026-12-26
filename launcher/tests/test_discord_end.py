@@ -356,7 +356,9 @@ def test_only_a_failed_attempt_is_shown_as_failed(pc):
     running(pc, OLD)
 
     def why():
-        return cinder.tell_end(pc.a, pc.cfg(), lambda n: "")["why"]
+        status = cinder.tell_end(pc.a, pc.cfg(), lambda n: "")
+        assert status is not None
+        return status["why"]
 
     assert pc.round(-6 * DAY) is None and not pc.looks
     assert why() == ""
@@ -378,7 +380,9 @@ def test_no_download_failure_for_a_skipped_or_unanswered_check(pc, monkeypatch, 
     monkeypatch.setattr(cinder, "run_check_update", lambda *args, **kw: rc)
     assert pc.round(-4 * DAY) == "quiet"
     assert pc.state()["new"] == NEW
-    assert cinder.tell_end(pc.a, pc.cfg(), lambda n: "")["why"] == ""
+    status = cinder.tell_end(pc.a, pc.cfg(), lambda n: "")
+    assert status is not None
+    assert status["why"] == ""
 
 
 def test_a_different_offer_has_no_failure_yet(pc):
