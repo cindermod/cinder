@@ -788,6 +788,8 @@ def test_shell_forwards_sigterm_and_keeps_the_count():
 def test_shell_a_logout_tells_discord_once():
     """At a logout, or when a terminal closes, every process gets the signal, often both. Discord drops what it hasn't saved at the
     second one, so the launcher's own must not come on top. One for the launcher alone still reaches Discord."""
+    if sys.platform == "win32":
+        raise unittest.SkipTest("the shell launcher runs on Linux")
     term, hup = signal.SIGTERM, signal.SIGHUP
     for everybody, sent, want in ((True, (term,), ["SIGTERM"]), (True, (hup,), ["SIGHUP"]), (False, (term,), ["SIGTERM"]),
                                   (False, (hup,), ["SIGHUP"]), (False, (term, hup, term), ["SIGTERM"])):
