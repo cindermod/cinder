@@ -682,13 +682,6 @@ bool notice_install(uint8_t* exe) {
     return true;
 }
 
-// A plugin's text as the bar takes it: at most that long, and without NUL. Phoenix hands its texts to screen readers over
-// D-Bus, which has no NUL and closes the connection: from then on they are told nothing until Discord is started again.
-static std::string bar_text(std::string s, size_t max) {
-    s.erase(std::remove(s.begin(), s.end(), '\0'), s.end());
-    return utf8_cut(s, max);
-}
-
 bool notice_available() { return g_ok; }
 bool notice_was_notified() { return g_said_instead; }
 
@@ -712,7 +705,7 @@ void notice_show(uint64_t id, const std::string& text, const std::string& button
         const bool again = old != nullptr;
         if (old) g_notes.erase(g_notes.begin() + (old - g_notes.data()));
         g_ended.erase(std::remove(g_ended.begin(), g_ended.end(), id), g_ended.end());
-        g_notes.push_back({id, bar_text(text, 2000), bar_text(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
+        g_notes.push_back({id, utf8_cut(text, 2000), utf8_cut(button, 100), colour < 0 || colour > 12 ? 0 : colour, stay, account, true, again});
     }
     vp_log("notice: #%llu waits for the bar", (unsigned long long)id);
     native_page_request_redraw();   // it goes in when Discord looks the slot up

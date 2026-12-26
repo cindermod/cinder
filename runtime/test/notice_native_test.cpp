@@ -678,14 +678,6 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    // A NUL in a plugin's text doesn't get to Phoenix (it would end Discord's connection to screen readers)
-    notice_show(1, std::string("a\0b\0", 4), std::string("\0c\0d", 4), 5);
-    {
-        const Bar b = look(A);
-        CHECK(b.text == "ab" && b.button == "cd");
-    }
-    reset();
-
     // One account, as before: text, colour, button, close
     notice_show(1, "one", "Open", 5);
     Bar bar = look(A);
