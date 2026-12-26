@@ -1,7 +1,7 @@
 // The pin in the hero of the home page. Without a text of the owner's it follows release.json by itself.
 export function automaticPin(release) {
   return release.released
-    ? { word: 'Out now', text: `Cinder ${release.version}` }
+    ? { word: 'NEW RELEASE', text: `Cinder v${release.version}` }
     : { word: 'In testing', text: 'No public download yet.' };
 }
 
