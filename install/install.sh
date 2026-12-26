@@ -1,9 +1,12 @@
 #!/bin/sh
 # Cinder installer for Linux and macOS (plugins for Discord's native desktop app, "Phoenix").
 #
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --update
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --update
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --uninstall
+#
+# On macOS the address is https://cinder.inimi.dev/dl/install.sh. It is the same script: each system's
+# releases come from its own address, whichever of the two the script came from.
 #
 # Options (sh install.sh --help lists them all):
 #   --update            install the newest Cinder release (and the tested Phoenix, if this script
@@ -39,7 +42,8 @@
 # The whole script is one function called on the last line, so a download cut short never runs.
 
 release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
-CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
+CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl/linux
+[ "$(uname -s)" != Darwin ] || CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
 # (or file:///folder) with a release in it, e.g. from install/make_manifest.py. Every file is still
@@ -1909,6 +1913,15 @@ print("the signature is good")
 PY
 }
 
+# refuse WHY: stops because of what the release says. When the check before a start of Discord asked, `cinder --status`
+# shows that reason, and not the one about the connection (do_check_update).
+refuse() {
+   if [ -z "${dry_run:-}" ] && [ -n "${cu_note:-}" ] && [ -f "$cu_note" ]; then
+      printf '%s: could not use the Cinder release that is online: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$1" >"$cu_note"
+   fi
+   die "$1"
+}
+
 verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
    if can_ssh_verify; then vm_by=ssh
@@ -1920,12 +1933,12 @@ verify_manifest() {
    if [ "$vm_by" = python ]; then
       vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
       vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
-         die "Release signature verification failed"
+         refuse "Release signature verification failed"
       return 0
    fi
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
    /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
-      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || refuse "Release signature verification failed"
 }
 
 load_manifest() {
@@ -1934,7 +1947,12 @@ load_manifest() {
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt$(net_why $?)"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
-   grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   grep -q "^cinder	1$" "$man" || refuse "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   # One key signs the releases of every system, and Linux has its own address: it takes only a release that says it is
+   # for Linux. (On a Mac /dl is the right address, and a release without files for it is "Not available yet".)
+   if [ "$os" = linux ] && ! grep -q "^system	linux$" "$man"; then
+      refuse "The release at ${CINDER_BASE_URL%/} is for another system. That is a mistake on the server. Nothing was changed; try again later"
+   fi
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
    case $release in
@@ -1942,7 +1960,7 @@ load_manifest() {
       *.*.*) ;;
       *) release= ;;
    esac
-   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
+   [ -n "$release" ] || refuse "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 

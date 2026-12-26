@@ -1,6 +1,6 @@
 import { SiteText } from '../../components/Site';
 import { PluginCount } from '../../components/Hidden';
-import { comesLater, out, outFor } from '../../components/systems';
+import { comesLater, out, outNow } from '../../components/systems';
 import links from '../../components/links.json';
 import release from '../../components/release.json';
 import content from '../../generated/content.json';
@@ -62,8 +62,8 @@ export default function Vencord() {
           </li>
           {release.released && (
             <li>
-              <b>Your system.</b> Cinder {release.version} is out for {outFor}
-              {out('windows') && ' on a 64-bit PC (x64)'}. {comesLater} There’s no browser version.
+              <b>Your system.</b> {outNow} {out('windows') && 'Windows needs a 64-bit PC (x64). '}
+              {comesLater} There’s no browser version.
             </li>
           )}
         </ul>

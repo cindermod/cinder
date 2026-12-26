@@ -2,8 +2,9 @@
 """Prepares a Cinder release: the GitHub release assets, their SHA256SUMS, release notes and the
 /dl tree the one-line installers read. Publishes nothing by itself.
 
-    python tools/release.py --dist DIST [--asset PATH[=NAME] ...] [--out OUT] [--dl-out DIR]
+    python tools/release.py [--linux] --dist DIST [--asset PATH[=NAME] ...] [--out OUT] [--dl-out DIR]
     python tools/release.py --dist DIST --draft --signed DL --tested CODE     # also: a DRAFT GitHub release
+    python tools/release.py --publish v1.1.0-linux       # publishes the draft for Linux, never as GitHub's latest release
 
 DIST is what `python install/make_manifest.py --collect DIST` gathered on a build machine; --asset
 adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
@@ -11,13 +12,17 @@ adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 "What each system gets today" table are accepted, and libcinder.so.debug, the Linux runtime's debug data:
 it goes to the GitHub release only, to read the addresses in crash reports (docs/building.md).
 
+One run makes one release: the one for Windows and macOS (https://cinder.inimi.dev/dl, tag v<version>), or with
+--linux the one for Linux (https://cinder.inimi.dev/dl/linux, tag v<version>-linux). It takes the files of its systems
+from DIST and names the others. docs/maintaining.md, "Two addresses", says why there are two.
+
 OUT (default: a new temp folder) gets:
 
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
                    index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
-                   https://cinder.inimi.dev/dl serves.
+                   https://cinder.inimi.dev/dl (or /dl/linux) serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
-    OUT/notes.md   release notes from the commit titles since the previous v* tag, or the text of --notes FILE
+    OUT/notes.md   release notes from the commit titles since the previous tag of the same kind, or the text of --notes FILE
 
 The same notes go into manifest.json for the update notice: with --notes FILE that text, else the first commit
 titles that fit. The manifest is signed, so read them before the signing.
@@ -28,16 +33,20 @@ the patch maps from there. --dl-out DIR copies OUT/dl to DIR
 (token from GITHUB_TOKEN, never printed), uploads the assets and downloads each one back to check
 its size and SHA-256. It needs the /dl folder that was tested and signed (install/sign_release.py), makes
 the same release again and stops when a byte differs. Its manifests and signatures become assets too:
-CinderInstaller.exe finds a newer release through them. Publishing the draft is done by hand on GitHub. Tag: v<version>, version
-from tools/version.py.
+CinderInstaller.exe finds a newer release through them. The version is from tools/version.py.
+
+Publishing is a step of its own. The draft for Windows and macOS is published on GitHub. The one for Linux is published
+with --publish TAG: the button there would make it GitHub's latest release, and CinderInstaller.exe and the download
+links read that one. Afterwards --publish looks which release is the latest, and puts it right when it is one for
+Linux. Run it again at any time for that look alone.
 
 A draft also needs published patch maps that aren't behind this commit's finders (tools/mapbehind.py):
 --new-maps DIR has the maps made again from this commit, to compare with. A draft always reads the maps
 from the address that every Cinder uses. A dry run looks at maps only with --maps WHERE, which can be
 another address or a folder. It says what would stop a draft, and still ends with exit code 0.
 
-A draft also stops when it would take a system away: one that can be installed from the release that is online
-(https://cinder.inimi.dev/dl) and has no files in this one. Everybody there would be offered an update that fails.
+A draft also stops when it would take a system away: one that can be installed from the release that is online at the
+same address and has no files in this one. Everybody there would be offered an update that fails.
 --allow-missing doesn't cover that, only --drop SYSTEM. A dry run compares with --older DIR.
 
 Standard library only.
@@ -54,6 +63,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 sys.path.append(os.path.join(REPO, "patcher"))
 import check_linux_abi  # noqa: E402
+import dl_page  # noqa: E402
 import linux_discord  # noqa: E402
 import make_manifest  # noqa: E402
 import mapbehind  # noqa: E402
@@ -349,9 +359,10 @@ def _git(*args):
     return subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
-def previous_tag(head="HEAD"):
-    """The newest v<version> tag reachable from head, or None."""
-    r = subprocess.run(["git", "-C", REPO, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", head],
+def previous_tag(head="HEAD", linux=False):
+    """The newest v<version> tag reachable from head (v<version>-linux for Linux), or None."""
+    which = ["--match", "v[0-9]*-linux"] if linux else ["--match", "v[0-9]*", "--exclude", "*-linux"]
+    r = subprocess.run(["git", "-C", REPO, "describe", "--tags", "--abbrev=0", *which, head],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout.strip() or None if r.returncode == 0 else None
 
@@ -394,10 +405,11 @@ def group_commits(messages):
     return groups, other
 
 
-def release_notes(version, messages, prev, names, base_url="https://cinder.inimi.dev/dl"):
+def release_notes(version, messages, prev, names, linux=False):
     groups, other = group_commits(messages)
-    lines = [f"Cinder {version}.", ""]
-    lines.append(f"Changes since {prev}." if prev else "The first Cinder release; the changes below are everything so far.")
+    what = " for Linux" if linux else ""
+    lines = [f"Cinder {version}{what}.", ""]
+    lines.append(f"Changes since {prev}." if prev else f"The first Cinder release{what}; the changes below are everything so far.")
     for key, heading in GROUPS:
         if groups[key]:
             lines += ["", f"### {heading}", ""]
@@ -405,8 +417,9 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
     if other:
         lines += ["", f"Also {other} other change{'s' if other != 1 else ''} (docs, tests, build and tidying)."]
     lines += ["", "### Install", "",
-              "```", f"curl -fsSL {base_url}/install.sh | sh      # Linux (x86-64), macOS (Apple silicon)",
-              f"irm {base_url}/install.ps1 | iex          # Windows (x64)", "```", "",
+              "```", *([f"curl -fsSL {dl_page.LINUX_BASE}/install.sh | sh      # Linux (x86-64)"] if linux else
+                       [f"curl -fsSL {dl_page.BASE}/install.sh | sh      # macOS (Apple silicon)",
+                        f"irm {dl_page.BASE}/install.ps1 | iex          # Windows (x64)"]), "```", "",
               "Or download a file below: " + ", ".join(f"`{n}`" for n in names) + ".",
               "`manifest.json` and `manifest.txt` are signed. They have the checksum of every file."]
     return "\n".join(lines) + "\n"
@@ -558,7 +571,8 @@ def check_bundle(path, name):
 
 
 def build(args):
-    names = asset_names()
+    linux, every = getattr(args, "linux", False), asset_names()
+    names = [n for n in every if (make_manifest.classify(n)[0] == "linux") == linux]
     if args.version:
         version, source = args.version, "--version"
     elif os.environ.get("CINDER_VERSION", "").strip():
@@ -575,10 +589,17 @@ def build(args):
     else:
         h = cinder_version.build_hash()
         build_id = f"{version}+{h}" if h else version
-    tag = f"v{version}"
-    found = gather(args.dist, args.asset, names)
+    tag = f"v{version}" + ("-linux" if linux else "")
+    found = gather(args.dist, args.asset, every)
+    mine = [*names, make_manifest.DEBUG_FILE] if linux else names
+    others = sorted(n for n in found if n not in mine)      # (one folder can have the files of both releases)
+    for name in others:
+        del found[name]
     debug = found.pop(make_manifest.DEBUG_FILE, None)
     if not found:
+        if others:
+            raise SystemExit(f"no assets for this release, only {', '.join(others)}: " +
+                             ("leave out --linux for them" if linux else "add --linux for them"))
         raise SystemExit("no assets: give --dist DIST (from make_manifest.py --collect) and/or --asset PATH")
     for name, path in found.items():
         check_bundle(path, name)
@@ -593,7 +614,7 @@ def build(args):
         check_bundle(staged, name)
     try:
         head = _git("rev-parse", "HEAD").strip()
-        prev = previous_tag()
+        prev = previous_tag(linux=linux)
         since = prev or cinder_version.BASE_COMMIT
         messages = commit_messages(since)
     except (OSError, subprocess.CalledProcessError):
@@ -627,19 +648,28 @@ def build(args):
     # Check the exact copies to be published. A concurrent build can replace the source files.
     found = {name: os.path.join(assets, name) for name in found}
     refuse_probes(found)
-    notes = own + "\n" if own else release_notes(version, messages, prev, download + ["SHA256SUMS"])
+    notes = own + "\n" if own else release_notes(version, messages, prev, download + ["SHA256SUMS"], linux)
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
     return {
-        "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
+        "version": version, "build": build_id, "tag": tag, "title": f"Cinder {version}" + (" for Linux" if linux else ""),
+        "base": dl_page.LINUX_BASE if linux else dl_page.BASE, "linux": linux, "others": others, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
         "warnings": version_warnings(found, version, head) + linux_program_warnings(found, version, head)
                     + quickjs_warnings(found, submodule_quickjs(head or "HEAD"))
-                    + debug_warnings(found, debug) + pin_problem(manifest),
+                    + debug_warnings(found, debug) + pin_problem(manifest) + notes_warnings(notes),
         "out": out, "dl": dl, "notes": notes, "manifest": manifest,
-        "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
+        "manifest_missing": [k for k in manifest["missing"] if k.startswith("linux-") == linux], "dirty": build_id.endswith("-dirty"), "version_source": source,
         "notice": notice_line(own, short, messages),
     }
+
+
+MOST_NOTES = 125000     # characters: GitHub takes no longer text for a release
+
+
+def notes_warnings(notes):
+    return [f"the release notes have {len(notes)} characters, and GitHub takes {MOST_NOTES}: give a text of your own with --notes"] \
+        if len(notes) > MOST_NOTES else []
 
 
 def notice_line(own, short, messages):
@@ -660,6 +690,9 @@ def use_signed_options(args):
     folder, signed with Cinder's key."""
     sign_release.check(Path(REPO), Path(args.signed), args.tested)
     m = json.loads((Path(args.signed) / "manifest.json").read_bytes().decode("utf-8"))
+    if dl_page.for_linux(m) != args.linux:
+        raise ValueError("the signed folder is the release for Linux: add --linux" if dl_page.for_linux(m) else
+                         "the signed folder is not a release for Linux: leave out --linux")
     for name in ("released", "min_updater"):
         if getattr(args, name) not in (None, m.get(name)):
             raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
@@ -692,9 +725,9 @@ def copy_dl(plan, dest):
 
 def print_plan(plan, args, out=sys.stdout):
     p = lambda s="": print(s, file=out)  # noqa: E731
-    p(f"Cinder {plan['version']} (build {plan['build']}), tag {plan['tag']}")
+    p(f"{plan['title']} (build {plan['build']}), tag {plan['tag']}, for {plan['base']}")
     p(f"  commit      {plan['head'] or 'unknown'}")
-    p(f"  notes from  {plan['prev'] or 'no earlier v* tag: everything since ' + str(plan['since'])} ({plan['commits']} commits)")
+    p(f"  notes from  {plan['prev'] or 'no earlier tag of this kind: everything since ' + str(plan['since'])} ({plan['commits']} commits)")
     p(f"  out         {plan['out']}")
     p()
     p("GitHub release assets (names from docs/install.md):")
@@ -704,6 +737,8 @@ def print_plan(plan, args, out=sys.stdout):
         p(f"  {n:<38} MISSING (not in --dist / --asset)")
     r = plan["assets"][-1]
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
+    if plan["others"]:
+        p(f"  Left out, they go into the other release ({'without' if plan['linux'] else 'with'} --linux): {', '.join(plan['others'])}")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
     p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
@@ -733,7 +768,7 @@ def print_plan(plan, args, out=sys.stdout):
         p("     and the signed folder (--signed) byte by byte the release made here")
         p(f"  2. create a DRAFT release {plan['tag']} (target {(plan['head'] or '?')[:12]}, the notes above)")
         p(f"  3. upload {len(plan['assets'])} assets and the signed folder's {', '.join(SIGNED_ASSETS)}, then download each one back and check its size and sha256")
-        p("  Publishing the draft (which creates the tag) is done by hand on GitHub.")
+        p("  Publishing the draft (which creates the tag) is done by hand.")
 
 
 # ---- GitHub ----------------------------------------------------------------------------------
@@ -792,7 +827,9 @@ class GitHub:
                 msg = json.loads(e.read().decode() or "{}").get("message", "")
             except NET_ERRORS + (AttributeError,):
                 msg = ""
-            raise self.error(f"{where}: HTTP {e.code} {msg}".strip()) from None
+            hint = " (the token may lack a permission: it needs Contents and Workflows, both read and write)" \
+                if method != "GET" and e.code in (403, 404) else ""      # GitHub says "Not Found" for that too
+            raise self.error(f"{where}: HTTP {e.code} {msg}".strip() + hint) from None
         except urllib.error.URLError as e:
             raise self.error(f"{where}: {e.reason}") from None
         except NET_ERRORS as e:
@@ -1017,17 +1054,22 @@ def remote_problems(plan, args, gh, branch):
         problems.append(f"{args.repo} already has a tag {plan['tag']}")
     elif code != 404:
         problems.append(f"could not check {args.repo} for a tag {plan['tag']} (HTTP {code})")
-    page = 1
-    while True:
-        rels = gh.request("GET", f"/repos/{args.repo}/releases?per_page=100&page={page}") or []
-        for rel in rels:
-            if rel.get("tag_name") == plan["tag"]:
-                kind = "a draft" if rel.get("draft") else "a release"
-                problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
-        if len(rels) < 100:
-            break
-        page += 1
+    for rel in every_release(gh, args.repo):
+        if rel.get("tag_name") == plan["tag"]:
+            kind = "a draft" if rel.get("draft") else "a release"
+            problems.append(f"{args.repo} already has {kind} for {plan['tag']}: {rel.get('html_url')}")
     return problems
+
+
+def every_release(gh, repo):
+    """All releases of the repo, the drafts too (every page)."""
+    out, page = [], 1
+    while True:
+        rels = gh.request("GET", f"/repos/{repo}/releases?per_page=100&page={page}") or []
+        out += rels
+        if len(rels) < 100:
+            return out
+        page += 1
 
 
 def upload_and_verify(gh, release, row, out=sys.stdout):
@@ -1059,8 +1101,8 @@ def upload_and_verify(gh, release, row, out=sys.stdout):
 def make_draft(plan, args, gh, out=sys.stdout):
     """Creates the draft release and uploads every asset. Returns (release, [problems])."""
     release = gh.request("POST", f"/repos/{args.repo}/releases", body={  # nothing exists on GitHub before this
-        "tag_name": plan["tag"], "target_commitish": plan["head"], "name": f"Cinder {plan['version']}",
-        "body": plan["notes"], "draft": True, "prerelease": False})
+        "tag_name": plan["tag"], "target_commitish": plan["head"], "name": plan["title"],
+        "body": plan["notes"], "draft": True, "prerelease": False, **({"make_latest": "false"} if plan["linux"] else {})})
     if not release.get("draft"):
         raise GitHubError("GitHub did not make the release a draft; stopping before any upload")
     print(f"draft release created: {release.get('html_url')}", file=out)
@@ -1076,11 +1118,81 @@ def make_draft(plan, args, gh, out=sys.stdout):
     return release, bad
 
 
+WINDOWS_TAG, LINUX_TAG = re.compile(r"v\d+\.\d+\.\d+"), re.compile(r"v\d+\.\d+\.\d+-linux")
+LATEST_LOOKS, LATEST_WAIT = 3, 5      # how often, and the seconds in between: GitHub can take a moment to change it
+
+
+def not_whole(gh, release):
+    """What is wrong with the files of a draft, compared with its SHA256SUMS. (An upload can fail or be cut off.)"""
+    there = {a["name"]: a for a in release.get("assets") or [] if a.get("state") == "uploaded"}
+    if "SHA256SUMS" not in there:
+        return ["SHA256SUMS is not there"]
+    try:
+        with gh.request("GET", there["SHA256SUMS"]["url"], accept="application/octet-stream", raw=True) as resp:
+            lines = resp.read().decode().splitlines()
+    except NET_ERRORS as e:
+        raise gh.error(f"reading the draft's SHA256SUMS: {e.__class__.__name__}: {e}") from None
+    sums = {name: digest for digest, _, name in (line.partition("  ") for line in lines)}
+    wrong = [f"{name} is not there" for name in [*sums, *SIGNED_ASSETS] if name not in there]
+    if not any(name.startswith("cinder-linux-") for name in sums):
+        wrong.append("SHA256SUMS names no file for Linux")
+    return wrong + [f"{name} is not the file that SHA256SUMS names" for name, a in there.items()
+                    if name in sums and a.get("digest") not in (None, "sha256:" + sums[name])]
+
+
+def publish_linux(tag, repo, gh, out=None, sleep=time.sleep):
+    """Publishes the draft for Linux with this tag, or looks after one that is out already. GitHubError when the draft isn't
+    whole, or when a release for Linux is GitHub's latest one in the end or could become it."""
+    say = lambda s: print(s, file=out or sys.stdout)  # noqa: E731
+    path = f"/repos/{repo}/releases"
+    latest = lambda: (gh.request("GET", f"{path}/latest") or {}).get("tag_name")  # noqa: E731
+    releases = every_release(gh, repo)
+    mine = [r for r in releases if r.get("tag_name") == tag]
+    if len(mine) != 1:
+        raise GitHubError(f"{repo} has {len(mine) or 'no'} releases with the tag {tag}, and it has to be one. Nothing was published")
+    windows = {r["tag_name"]: r for r in releases
+               if WINDOWS_TAG.fullmatch(r.get("tag_name") or "") and not r.get("draft") and not r.get("prerelease")}
+    if not windows:
+        raise GitHubError(f"{repo} has no release for Windows, so this one would become the latest. Nothing was published")
+    before = latest()
+    stays = before if before in windows else max(windows, key=lambda t: [int(x) for x in t[1:].split(".")])
+    if mine[0].get("draft"):
+        if wrong := not_whole(gh, mine[0]):
+            raise GitHubError(f"the draft for {tag} is not complete: {'; '.join(wrong)}. Nothing was published. Delete the draft and make it again")
+        done = gh.request("PATCH", f"{path}/{mine[0]['id']}", body={"draft": False, "make_latest": "false"})
+        if done.get("draft"):
+            raise GitHubError(f"GitHub did not publish {tag}")
+        say(f"{tag} is published: {done.get('html_url')}")
+    else:
+        say(f"{tag} was published already: {mine[0].get('html_url')}")
+    # The release is out now. Whatever GitHub answers from here on, the last word has to be what is left to do.
+    now, failed = None, None
+    for look in range(LATEST_LOOKS + 1):        # (the last one only looks)
+        if 0 < look < LATEST_LOOKS:
+            sleep(LATEST_WAIT)
+        now = None
+        try:
+            now = latest()
+            if now != stays and look < LATEST_LOOKS:
+                say(f"GitHub's latest release is {now}. Making it {stays} again.")
+                gh.request("PATCH", f"{path}/{windows[stays]['id']}", body={"make_latest": "true"})
+        except GitHubError as e:
+            failed = e
+            say(f"That didn't work: {e}")
+    if now != stays:
+        raise GitHubError(f"{tag} is published, but GitHub's latest release is {now or 'unknown'}, and it has to be {stays}: CinderInstaller.exe "
+                          f'and the download links read it. Edit {stays} on GitHub now and tick "Set as the latest release". Then run '
+                          f"--publish {tag} once more: it only looks" + (f" ({failed})" if failed else ""))
+    say(f"GitHub's latest release is {stays}, as it has to be.")
+
+
 # ---- main ------------------------------------------------------------------------------------
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__.split("\n", 2)[2])
+    ap.add_argument("--linux", action="store_true", help=f"the release for Linux, for {dl_page.LINUX_BASE} (default: the one for "
+                                                         f"Windows and macOS, for {dl_page.BASE})")
     ap.add_argument("--dist", help="folder from `make_manifest.py --collect`")
     ap.add_argument("--asset", action="append", metavar="PATH[=NAME]", help="a prebuilt file to add (repeatable)")
     ap.add_argument("--out", help="new or empty folder for everything this writes (default: a new temp folder)")
@@ -1089,7 +1201,7 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
-    ap.add_argument("--older", metavar="DIR", help="a copy of the /dl tree that is online now: the download page lists its "
+    ap.add_argument("--older", metavar="DIR", help="a copy of the tree that is online now at the same address: the download page lists its "
                                                    "versions, and a dry run says whether this release can take its place")
     ap.add_argument("--notes", metavar="FILE",
                     help="the release's text (plain, UTF-8) for the update notice and the release page. Default: the commit titles")
@@ -1108,6 +1220,8 @@ def main(argv=None):
                                                     f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
     ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
     ap.add_argument("--allow-ptb-behind", action="store_true", help="--draft even when a PTB patch map is behind")
+    ap.add_argument("--publish", metavar="TAG", help="publish the draft for Linux with this tag (v1.1.0-linux), and nothing else. "
+                                                     "GitHub's latest release stays the one for Windows")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
@@ -1117,6 +1231,10 @@ def main(argv=None):
         ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
+    if args.publish is not None and not LINUX_TAG.fullmatch(args.publish):
+        ap.error("--publish is for a release for Linux (v1.1.0-linux). The one for Windows is published on GitHub")
+    if args.publish and (args.draft or args.dist or args.asset):
+        ap.error("--publish makes nothing: it can't go with --draft, --dist or --asset")
 
     if args.draft and args.maps is not None:
         ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
@@ -1129,15 +1247,23 @@ def main(argv=None):
         return 2
 
     gh = branch = None
-    if args.draft:
+    if args.draft or args.publish:
         token = os.environ.get("GITHUB_TOKEN", "").strip()
         if not token:
-            print("error: --draft needs a token in GITHUB_TOKEN", file=sys.stderr)
+            print(f"error: --{'publish' if args.publish else 'draft'} needs a token in GITHUB_TOKEN", file=sys.stderr)
             return 2
         if not re.fullmatch(r"[A-Za-z0-9_]+", token):   # GitHub tokens are; anything else could end up in an error
             print("error: GITHUB_TOKEN is not a GitHub token (only letters, digits and _); not using it",
                   file=sys.stderr)
             return 2
+    if args.publish:
+        try:
+            publish_linux(args.publish, args.repo, GitHub(args.repo, token))
+        except GitHubError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
+    if args.draft:
         early = override_problems(args)
         if early:
             print("not making the draft:", file=sys.stderr)
@@ -1166,7 +1292,7 @@ def main(argv=None):
     if args.dl_out:
         copy_dl(plan, args.dl_out)
     print_plan(plan, args)
-    online = online_problems(plan, args, sign_release.ONLINE if args.draft else args.older) if args.draft or args.older else []
+    online = online_problems(plan, args, plan["base"] if args.draft else args.older) if args.draft or args.older else []
     if not args.draft:
         print("\nIn the place of the release that is online:" + ("" if online else " nothing stops a draft." if args.older
                                                                  else " not looked at (--older does, a draft always does)."))
@@ -1210,7 +1336,12 @@ def main(argv=None):
             print(f"  {x}", file=sys.stderr)
         return 1
     print(f"\nDraft ready: {release.get('html_url')}")
-    print("Check it, then publish it by hand on GitHub (that creates the tag).")
+    if args.linux:      # CinderInstaller.exe and the links to it read GitHub's latest release: that stays the one for Windows
+        print("Check it, then publish it (that creates the tag) with this, not with the button on GitHub. It must not become "
+              f"GitHub's latest release:\n  python tools/release.py --publish {plan['tag']}"
+              + (f" --repo {args.repo}" if args.repo != GITHUB_REPO else ""))
+    else:
+        print("Check it, then publish it by hand on GitHub (that creates the tag).")
     return 0
 
 

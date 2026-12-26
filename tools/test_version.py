@@ -73,7 +73,7 @@ def test_history(tmp_path):
         _commit(repo, "plugin(NoTrack): five")                      # 1.0.1
         assert v.compute() == "1.0.1"
         # a number that is out already: nobody who has it would get this build
-        assert "no v* tag is here" in v.release_problem()
+        assert "no v* tag is here" in v.release_problem() and "no v* tag is here" in v.release_problem(linux=True)
         git("tag", "v1.0.0")
         git("tag", "v1.0.0-test")                                   # (no release)
         assert v.release_problem() == ""
@@ -89,6 +89,14 @@ def test_history(tmp_path):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             assert v.release_problem() == "" and v.main(["--release"]) == 0
         assert out.getvalue() == "1.1.0\n"
+        # Linux has releases of its own: each kind only has to be above its own last one
+        assert v.release_problem(linux=True) == ""                  # the first
+        git("tag", "v1.1.0-linux")
+        assert v.release_problem() == "" and "1.1.0 is out already" in v.release_problem(linux=True)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            assert v.main(["--release", "--linux"]) == 1 and v.main(["--release"]) == 0
+        git("tag", "v1.1.0")
+        assert "1.1.0 is out already" in v.release_problem()
         os.environ["CINDER_VERSION"] = "9.9.9"
         assert v.version() == "9.9.9"
     finally:

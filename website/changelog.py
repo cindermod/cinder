@@ -1,8 +1,8 @@
 """What /changelog shows: the versions that are out, from docs/releases, and the plans in next.txt.
 
 <version>.txt is the plain text that a release has (tools/release.py --notes). <version>.md has the same words with
-marks for the page: **bold**, `code` and [text](/page). Without it the page shows the plain text. release.json decides
-what is out, so there is nothing to do here on the day of a release.
+marks for the page: **bold**, `code` and [text](/page). Without it the page shows the plain text. Linux has releases of
+its own: <version>-linux.txt and .md. release.json decides what is out, so there is nothing to do here on the day of a release.
 """
 from datetime import date
 from pathlib import Path
@@ -11,6 +11,7 @@ import subprocess
 
 FOLDER = 'docs/releases'
 PLANNED = 'Planned for '
+LINUX = '-linux'
 MARK = re.compile(r'\*\*(?=\S)([^*]+)(?<=\S)\*\*|`([^`\s](?:[^`]*[^`\s])?)`|\[([^][]+)\]\((/(?!/)[\w./#-]*)\)')
 
 
@@ -18,6 +19,18 @@ def number(version):
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError(f'{FOLDER}: {version} is not a version such as 1.0.2')
     return tuple(map(int, version.split('.')))
+
+
+def order(name):
+    """The newest number first when reversed. With the same number, Linux comes after the other."""
+    return number(name.removesuffix(LINUX)), not name.endswith(LINUX)
+
+
+def newest(state):
+    """The versions that release.json says are the newest: {is it the one for Linux: its name}."""
+    if not state['released']:
+        return {}
+    return {False: state['version']} | ({True: state['linuxVersion'] + LINUX} if 'linux' in state.get('systems', ()) else {})
 
 
 def marked(text):
@@ -77,21 +90,24 @@ def day_of(repo, version):
 
 
 def released(repo, state):
-    if not state['released']:
+    now, shown = newest(state), []
+    if not now:
         return []
-    now, shown = number(state['version']), []
     folder = Path(repo) / FOLDER
     files = {file.stem for file in folder.iterdir() if file.suffix in ('.txt', '.md') and file.stem != 'next'}
-    if state['version'] not in files:
-        raise ValueError(f"{FOLDER}/{state['version']}.txt is missing: it has the text of that release")
-    for version in sorted(files, key=number, reverse=True):
+    for version in now.values():
+        if version not in files:
+            raise ValueError(f'{FOLDER}/{version}.txt is missing: it has the text of that release')
+    for version in sorted(files, key=order, reverse=True):
         day = day_of(repo, version)
         # A file can be there before its release. Only release.json and the tag say that people can get it.
-        if number(version) > now or version != state['version'] and not day:
+        last = now.get(version.endswith(LINUX))
+        if not last or order(version) > order(last) or version != last and not day:
             print(f'Not on the changelog: {version} is not out, or its tag is not here')
             continue
         when = date.fromisoformat(day) if day else None
-        shown.append({'version': version, 'date': day, 'day': f'{when.day} {when:%B %Y}' if when else None,
+        shown.append({'version': version, 'title': version.replace(LINUX, ' for Linux'), 'newest': version == last,
+                      'date': day, 'day': f'{when.day} {when:%B %Y}' if when else None,
                       'parts': parts(version, *text_of(folder, version))})
     return shown
 
@@ -117,8 +133,10 @@ def check(text, state):
     if not state['released']:
         return
     shown = re.findall(r'<section class="version" id="([^"]+)"', text)
-    if not shown or shown[0] != state['version'] or shown != sorted(set(shown), key=number, reverse=True):
-        raise ValueError(f"changelog.html: shows {shown}, and {state['version']} is out")
+    out = newest(state)
+    first = {linux: next((v for v in shown if v.endswith(LINUX) == linux), None) for linux in (False, True)}
+    if first != {False: None, True: None} | out or shown != sorted(set(shown), key=order, reverse=True):
+        raise ValueError(f"changelog.html: shows {shown}, and {' and '.join(out.values())} is out")
     for version in re.findall(PLANNED + r'(?:<!-- -->)?(\d[\d.]*)', text):
         if number(version) <= number(state['version']):
             raise ValueError(f'changelog.html: {version} is out and still planned')
