@@ -4188,7 +4188,7 @@ summary_install() {
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
    asks_login && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
-   [ "$os" = linux ] && [ "$action" = install ] && plugins_line="Some plugins don't work on Linux yet: see $(cinder_cmd) --status" || plugins_line=
+   [ "$os" = linux ] && [ "$action" = install ] && plugins_line="Some plugins don't work on Linux yet. Cinder's Plugins page shows which." || plugins_line=   # (cinder --status only knows after a first start)
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
          start="$(cinder_cmd) (or Discord in your app menu)"
@@ -4205,7 +4205,7 @@ summary_install() {
          "Where:     $where" \
          "Start:     $start" \
          ${su_open:+"Now:       $open_line"} \
-         ${plugins_line:+"Plugins:   some don't work on Linux yet: see $(cinder_cmd) --status"} \
+         ${plugins_line:+"Plugins:   some don't work on Linux yet. Cinder's Plugins page shows which"} \
          "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
          "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
       [ -n "$win" ] && win_done

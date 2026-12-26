@@ -59,8 +59,8 @@ def test_also_with_verbose_and_in_the_window(tmp_path):
     out, _ = ready(tmp_path, [], verbose="1", win="1")
     assert "Start:     ~/.local/bin/cinder (or Cinder in your app menu)" in out
     assert "To remove Cinder later, run ~/.local/bin/cinder --uninstall in a terminal." in out
-    assert "Plugins:   some don't work on Linux yet: see ~/.local/bin/cinder --status" in out
-    assert "Some plugins don't work on Linux yet: see ~/.local/bin/cinder --status\n\nTo remove" in out
+    assert "Plugins:   some don't work on Linux yet. Cinder's Plugins page shows which" in out
+    assert "Some plugins don't work on Linux yet. Cinder's Plugins page shows which.\n\nTo remove" in out
 
 
 @pytest.mark.parametrize("given", [{"mode": "replace"}, {"want_phoenix": "1", "dry_run": "1"}, {"installed_version": "0.8.0"}])
