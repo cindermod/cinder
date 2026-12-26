@@ -572,6 +572,10 @@ std::atomic<uint64_t> g_retry_at{0};
 uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
+// Discord's lists keep every row they built (leyline's ListRow) and draw it again as it is, whatever is
+// redrawn. A row counts as old when a counter of the UI thread has moved on since, as its own app-wide
+// redraw (a new theme or text size) makes it. This is the function that moves it (list_rows_outdate).
+void (*g_rows_outdate)() = nullptr;
 // gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity, and the views
 // they are in (notify_front: which ones). Such a frame can still take longer than 16 ms
 // (docs/modal-research.md §10), so it is asked for once per change.
@@ -743,17 +747,21 @@ void frame_hook(void* self, void* opts) {
     themes_look(shown ? shown : g_drew ? g_notify_app : nullptr);
     g_drew = true;
     if (RedrawFrame f = g_redraw.next(); f.any()) {
-        if (f.window && g_force_off >= 0 && opts) {
+        if ((f.window || f.rebuild) && g_force_off >= 0 && opts) {
             ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
             if (g_frame_diag) g_forced++;
         }
         void* app = g_app.load();
+        if (f.rebuild) {   // both, as Discord's app-wide redraw does
+            if (g_rows_outdate) g_rows_outdate();
+            if (app && g_refresh) g_refresh(app);
+        }
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
         if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
-        if (f.window) kind = 3;
+        if (f.window || f.rebuild) kind = 3;
         else g_redraw_asked = true;
     }
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
@@ -914,17 +922,23 @@ bool modal_refresh_soon() {
 #endif
 
 #ifndef _WIN32
-// native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
+// native_page_request_redraw on Linux, the whole window: from any thread, as the five below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;
     g_redraw.want_window();
     g_wake.ask(GetTickCount64());
 }
+// native_page_request_rebuild: the same with the rows of Discord's lists.
+void modal_redraw_rebuild() {
+    if (!g_frame_hooked) return;
+    g_redraw.want_rebuild();
+    g_wake.ask(GetTickCount64());
+}
 // The same for what changes all the time without anybody waiting for it: with Phoenix's next frame, and
 // an idle Phoenix is woken for it every 3 s at most (what rows show of a plugin is kept as long).
-void modal_redraw_later() {
+void modal_redraw_rebuild_later() {
     if (!g_frame_hooked) return;
-    g_redraw.want_window();
+    g_redraw.want_rebuild();
     g_wake.look_at(GetTickCount64() + 3000);
 }
 // native_page_request_page_redraw: only the view Cinder draws in. With App::notify missing on a
@@ -1018,6 +1032,8 @@ bool modal_install() {
     if (!kn) vp_log("modal: key constructor not found on this build, modals off");
 #ifndef _WIN32
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
+    g_rows_outdate = (void (*)())cinder_symbol_opt("list_rows_outdate");
+    if (!g_rows_outdate) vp_log("redraw: list_rows_outdate not found on this build, what plugins show in a list that is open comes and goes late");
     g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') g_frame_diag = true;
     if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))

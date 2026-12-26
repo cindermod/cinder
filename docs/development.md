@@ -197,7 +197,8 @@ through Phoenix's own clipboard. Notifications and file dialogs are the desktop'
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
 clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
-code themes. Instant delivery, message decorations, slash commands, keyboard shortcuts for plugins and most
+code themes. Plugins add text and icons after message times and change the names above messages. Instant
+delivery, text at names in the member and DM lists, slash commands, keyboard shortcuts for plugins and most
 plugins' own native changes are still missing. A plugin that can do nothing without them has no switch, and its
 card says why; one that lost only a part says which on its page. `cinder --status` lists both, and
 [Plugins on Linux](linux-plugins.md) has them all.

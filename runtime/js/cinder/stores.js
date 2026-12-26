@@ -302,6 +302,7 @@ function fileItems(byId, guild, before, now) {
 let presenceTimer = 0;
 // A presence isn't as it was last told: they also come with servers and member lists, which tell nobody.
 let presencesStale = false;
+const presenceUsers = new Set();   // whose, for the headers that are there (C.rowsChanged)
 function presencesChanged() {
     presencesStale = false;
     if (presenceTimer) return;
@@ -309,8 +310,14 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        if (C.decorates()) N.decorationsChanged?.(true);   // true: it can wait for a frame of Phoenix's
+        if (C.decorates()) C.decorationsOld(presenceUsers);
+        presenceUsers.clear();
     }, 300);
+}
+
+function presenceStale(uid) {
+    presencesStale = true;
+    presenceUsers.add(uid);
 }
 
 function putPresence(p) {
@@ -318,11 +325,11 @@ function putPresence(p) {
     if (!uid) return;
     const names = namesVersion;
     if (p.user?.username) putUser(p.user);
-    if (names !== namesVersion) presencesStale = true;
+    if (names !== namesVersion) presenceStale(uid);
     tooManyPeople();
     const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
     presences.set(uid, now);
-    if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
+    if (!old || JSON.stringify(old) !== JSON.stringify(now)) presenceStale(uid);
 }
 
 function putMessage(m) {
@@ -902,7 +909,7 @@ const handlers = {
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     // Discord sends one per server you share with the user: the same news several times.
     PRESENCE_UPDATE(d) { putPresence(d); if (presencesStale) presencesChanged(); },
-    SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
+    SESSIONS_REPLACE(d) { putSessions(d); if (me) presenceStale(me.id); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },

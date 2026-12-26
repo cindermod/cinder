@@ -102,8 +102,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+void native_page_request_rebuild();
 #ifdef __linux__
-void modal_redraw_later();           // ui/modal.cpp
+void modal_redraw_rebuild_later();   // ui/modal.cpp
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -1117,24 +1118,43 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_TRUE;
 }
 
-// __native.decorationsChanged(canWait): what decorators show changed (e.g. a presence, for
+// __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
-// canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
-// Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
-// which come several times a second in a big server, would redraw everything for nothing.
+// Not when no row has ever asked for a decoration: on a build without those hooks presences, which
+// come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
-JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+std::atomic<uint32_t> g_names_used{0};   // core/names_used.h
+std::atomic<bool> g_names_missed{false};
+JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
+    g_deco_gen.fetch_add(1);
+    if (g_deco_asked.load()) native_page_request_rebuild();
+    return JS_UNDEFINED;
+}
+
+// __native.namesUsed(what, canWait): what the plugins that are on show at names (core/names_used.h). The headers are
+// built again. canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
+JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    uint32_t what = 0;
+    if (argc < 1 || JS_ToUint32(ctx, &what, argv[0])) return JS_EXCEPTION;
+    g_names_used = what;
+    g_names_missed = false;
     g_deco_gen.fetch_add(1);
     if (!g_deco_asked.load()) return JS_UNDEFINED;
 #ifdef __linux__
-    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
-#else
-    (void)ctx, (void)argc, (void)argv;
+    if (argc > 1 && JS_ToBool(ctx, argv[1]) > 0) { modal_redraw_rebuild_later(); return JS_UNDEFINED; }
 #endif
-    native_page_request_redraw();
+    native_page_request_rebuild();
     return JS_UNDEFINED;
+}
+
+// A header was built while JavaScript was busy, so without what plugins show there. On Linux nothing may draw it again
+// for a while: everything is drawn once more soon after (cinder.js namesMissed).
+void names_missed() {
+#ifdef __linux__
+    if (!g_names_missed.exchange(true)) post([] { call_cinder("namesMissed", {}); });
+#endif
 }
 
 // Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
@@ -1302,7 +1322,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"namesUsed", n_names_used, 1}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -2175,15 +2195,22 @@ uint32_t cinder_deco_gen() {
     return g_deco_gen.load();
 }
 
+bool cinder_names_used(uint32_t what) {
+    // (headers are drawn, so a change must draw them again)
+    if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
+    return g_names_used.load(std::memory_order_relaxed) & what;
+}
+
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
 }
@@ -2353,12 +2380,13 @@ bool cinder_js_user_color_texts(std::string& out) {
 // The author name of a message header, from Phoenix's UI thread (ui/message_header.cpp). Like
 // cinder_js_message_decoration: never waits for JS; false when it is busy.
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
-    JsScope js(20);
+    JsScope js(20, JsWork::paint);
     out = call_cinder("messageAuthorName", {message.dump(), name});
     return true;
 }
@@ -2366,7 +2394,8 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
 // The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
 // Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     std::string id = std::to_string(message_id);
     json message = json::parse(msglog_message_json(id), nullptr, false);

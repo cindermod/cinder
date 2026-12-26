@@ -10,8 +10,14 @@
 // messages on this build, and the 0x88-byte argument 7 is not the time Div (adding a child to it
 // corrupted the heap).
 //
+// Linux: the same two functions in the System V calling convention, 19 and 10 arguments
+// (scanner/src/finders/names.rs). There the builder takes the time and the full date over by moving
+// 24 bytes out of what the arguments point to and frees them itself, so they are swapped in place too.
+// Phoenix's compact view builds the time in another function, with a fixed width: no decoration there.
+//
 // Plugins answer once per message, cached for a few seconds; the JS runtime is only asked when it
-// is free (never waited on while Phoenix draws).
+// is free (never waited on while Phoenix draws). While no plugin shows anything there
+// (core/names_used.h) the hooks hand on at once.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -26,6 +32,8 @@
 #include "MinHook.h"
 #include "core/smolstr.h"
 #include "core/compared_builds.h"
+#include "core/health.h"
+#include "core/names_used.h"
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/name_contrast.h"
@@ -178,6 +186,7 @@ u64 __fastcall time_hook(ARGS20) {
             g_clock = letters ? 12 : 24;
         }
     }
+    if (!cinder_names_used(kNamesTime)) return g_orig(PASS20);
     std::string extra = decoration_for(a1);
     if (extra.empty()) return g_orig(PASS20);
     std::string tips;
@@ -191,7 +200,7 @@ u64 __fastcall time_hook(ARGS20) {
         vp_log("header: unexpected time text layout, message decorations off");
         return g_orig(PASS20);
     }
-    std::string full = std::string(time, old.len) + "  \xc2\xb7  " + extra;   // U+00B7 middle dot
+    std::string full = std::string(time, old.len) + "  \xc2\xb7  " + utf8_cut(extra, 1000);   // U+00B7 middle dot
     char* buf = (char*)native_alloc(1, full.size());
     if (!buf) return g_orig(PASS20);
     memcpy(buf, full.data(), full.size());
@@ -263,7 +272,8 @@ bool snowflake_like(u64 id) {
 // ---- author colour -----------------------------------------------------------------------------
 // Plugins' userColor("author", ..). The producer's argument 4 points to the name's colour,
 //   { u8 set; f32 h, s, l, a at +4 }   (set 0: no role colour, the theme's is used)
-// which it only reads, once (0x5f0a0a2 on 2.0.101989). The hook passes a pointer to its own.
+// which it only reads, once (0x5f0a0a2 on 2.0.101989; Linux 0xe712526, where the scan checks it and
+// gives the field header_name_color). The hook passes a pointer to its own.
 // A name with a gradient (argument 6, a ready-made element) is drawn over it and keeps its colours.
 struct NameColor { uint8_t set, pad[3]; float h, s, l, a; };
 static_assert(sizeof(NameColor) == 20);
@@ -333,7 +343,7 @@ bool read_color(u64 p, NameColor* c) {
 
 // The colour a plugin gives this name, in *ours; false to keep Phoenix's.
 bool author_color(u64 id, const std::string& name, u64 arg, NameColor* ours) {
-    if (!g_color_on || g_color_failed) return false;
+    if (!g_color_on || g_color_failed || !cinder_names_used(kNamesColor)) return false;
     NameColor theirs;
     if (arg < 0x10000 || !read_color(arg, &theirs)) {
         g_color_failed = true;
@@ -350,6 +360,7 @@ bool author_color(u64 id, const std::string& name, u64 arg, NameColor* ours) {
 }
 
 u64 __fastcall name_hook(ARGS16) {
+    if (!cinder_names_used(kNamesAuthor | kNamesColor)) return g_name_orig(PASS16);
     if (g_name_failed || !snowflake_like(a1) || a2 < 0x10000 || !a3) return g_name_orig(PASS16);
     std::string name;
     if (!read_arc_str(a2, a3, &name)) {
@@ -359,7 +370,7 @@ u64 __fastcall name_hook(ARGS16) {
     }
     NameColor color;
     if (author_color(a1, name, a4, &color)) a4 = (u64)&color;
-    std::string ours = author_name_for(a1, name);
+    std::string ours = cinder_names_used(kNamesAuthor) ? author_name_for(a1, name) : std::string();
     if (ours.empty() || ours == name) return g_name_orig(PASS16);
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
     uint8_t* arc = (uint8_t*)native_alloc(8, size);
@@ -386,10 +397,12 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    g_color_on = cinder_build_compared();   // where argument 4 was compared
-    if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
-        g_color_on = false;
-        vp_log("header: the author name producer reads its colour in another way, plugin author colours off");
+    // Linux: the scan has read how this build's producer uses argument 4. Elsewhere: where it was compared,
+    // and looked at before the hook changes its first bytes.
+    g_color_on = cinder_field_opt("header_name_color", 0) == 4 || (cinder_build_compared() && reads_name_color(target));
+    if (!g_color_on) {
+        cinder_health("field", "header_name_color", false, "not known for this build");
+        vp_log("header: how the author name producer reads its colour isn't known on this build, plugin author colours off");
     }
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
     if (st == MH_OK) st = cinder_enable_hook(target);

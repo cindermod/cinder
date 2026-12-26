@@ -9,12 +9,13 @@
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-// The next n frames: W whole window (always with the page's view), p page, f front view, c chat pane, s Workspace, - none.
+// The next n frames: R views built again, W whole window (always with the page's view), p page, f front view, c chat pane, s Workspace, - none.
 static std::string frames(RedrawPlan& plan, int n) {
     std::string s;
     for (int i = 0; i < n; i++) {
         if (i) s += ' ';
         RedrawFrame f = plan.next();
+        if (f.rebuild) s += 'R';
         if (f.window) { CHECK(f.page && !f.front && !f.pane && !f.workspace); s += 'W'; continue; }
         if (f.page) s += 'p';
         if (f.front) s += 'f';
@@ -59,6 +60,19 @@ int main() {
     CHECK(frames(plan, 3) == "s s -");
     plan.want_window();
     CHECK(frames(plan, 3) == "W W -");
+
+    // Rows that Discord's lists keep: built again once, in the first frame, also when that one is a page's.
+    for (int i = 0; i < 5; i++) plan.want_rebuild();
+    CHECK(plan.waiting());
+    CHECK(frames(plan, 2) == "R -");
+    CHECK(!plan.waiting());
+    plan.want_rebuild();
+    plan.want_window();
+    CHECK(frames(plan, 3) == "RW W -");
+    plan.want_page();
+    plan.want_rebuild();
+    plan.want_window();
+    CHECK(frames(plan, 4) == "Rp W W -");
 
     // A click that needs both: the page alone first, then everything.
     plan.want_window();

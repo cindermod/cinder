@@ -19,6 +19,9 @@ void native_page_set_themes_inline(bool inline_);
 void native_page_set_staff_visible(bool visible);
 // Asks every GPUI window to draw again (posted, so safe from any thread and from callbacks).
 void native_page_request_redraw();
+// The same, and on Linux the rows of Discord's lists are built again too (members, DMs), which it
+// otherwise keeps as they are. It costs more: for what changes rarely, as a plugin that is turned on or off.
+void native_page_request_rebuild();
 // The same when only one of Cinder's own pages or modals shows the change (safe from the same
 // places). On Linux just that view is drawn again, which is much cheaper (ui/modal.cpp).
 void native_page_request_page_redraw();
