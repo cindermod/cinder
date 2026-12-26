@@ -238,13 +238,15 @@ class SiteTests(unittest.TestCase):
                 return build.linux_plugins()
             self.assertEqual(read(good), {'pindms': 'Unavailable', 'oneko': 'Unavailable', 'silenttyping': 'Partial',
                                           'clearurls': None, 'ilovespam': None, 'translate': None})
+            self.assertEqual(read(good + '\n## For developers\n\nThis page is written by `node a.mjs`.\n'), read(good))
             for old, new, message in [
                     ('## Work in part', '## Partly', 'Partly'),                      # a list with another name
                     ('**1** work in part', '1 work in part', 'count above says nothing'),
                     ('**3** have', '**4** have', 'reads 3 .* says 4'),
                     ('| oneko | C |', '- oneko: C', 'reads 1 .* says 2'),              # another table
                     ('Translate.', 'and others like them.', 'Have all they need'),
-                    ('ClearURLs', 'PinDMs', 'PinDMs is there twice')]:
+                    ('ClearURLs', 'PinDMs', 'PinDMs is there twice'),
+                    ('Translate.\n', 'Translate.\n\n## Tried by nobody\n\nWave.\n', 'Tried by nobody')]:   # a new list
                 self.assertIn(old, good)
                 with self.assertRaisesRegex(ValueError, message):
                     read(good.replace(old, new))

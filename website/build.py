@@ -63,10 +63,11 @@ def linux_plugins():
         "Can't do anything yet": (r"\*\*(\d+)\*\* can't do anything yet", r'^\| (?!Plugin \|)(\w+) \|', 'Unavailable'),
     }
     parts = re.split(r'^## (.+)\n', page, flags=re.M)
-    if sorted(parts[1::2]) != sorted(lists):
-        raise ValueError(f'{LINUX.name}: the lists have other names than build.py knows: {", ".join(parts[1::2])}')
+    sections = [(title, body) for title, body in zip(parts[1::2], parts[2::2]) if title != 'For developers']   # (how the page is made)
+    if sorted(title for title, _ in sections) != sorted(lists):
+        raise ValueError(f'{LINUX.name}: the lists have other names than build.py knows: {", ".join(title for title, _ in sections)}')
     found = {}
-    for title, body in zip(parts[1::2], parts[2::2]):
+    for title, body in sections:
         count, name, rating = lists[title]
         said = re.search(count, parts[0])
         names = re.findall(name, body, re.M)
