@@ -1,6 +1,10 @@
 // core/dev_files.h: what development mode writes for the editor of a plugin's author, and what it leaves alone.
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
+#include "core/user_remove.h"
+#include "core/plugin_data.h"
+#include "core/user_add.h"
+#include "core/user_link.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
@@ -73,6 +77,16 @@ int main() {
     check("a new plugin", new_plugin(cinder, "name: \"NEW_PLUGIN\"", config, save) == "MyPlugin" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"" && still_ours(at(plugins / "MyPlugin" / "tsconfig.json")));
     save(plugins / "MyPlugin2.zip", "z");
     check("... another one: a name that is free", new_plugin(cinder, "NEW_PLUGIN", config, save) == "MyPlugin3" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"");
+    std::vector<dev_files::File> with = files;
+    with.push_back({"native/core/plugins.h", "// h"});
+    check("C++ of no plugin: no files for it", write_all(cinder, with, config, save, false) && at(types / "native" / "core" / "plugins.h") == "// h" && !fs::exists(plugins / ".vscode"));
+    save(plugins / "own" / "native.cpp", "x");
+    check("a plugin with C++: the editor finds Cinder's headers from both folders", write_all(cinder, with, config, save, false) &&
+        at(plugins / "own" / ".vscode" / "c_cpp_properties.json").find("/../../plugin-types/native\"") != std::string::npos && still_ours(at(plugins / ".vscode" / "c_cpp_properties.json")) &&
+        at(plugins / "own" / "compile_flags.txt").find("-I../../plugin-types/native\n") != std::string::npos && at(plugins / "compile_flags.txt").find("-I../plugin-types/native\n") != std::string::npos &&
+        !fs::exists(plugins / "mine" / "compile_flags.txt"));
+    save(plugins / "own" / "compile_flags.txt", "-Wall\n"); save(plugins / "own" / ".vscode" / "c_cpp_properties.json", "{}");
+    check("... and the user's own stay", write_all(cinder, with, config, save, false) && at(plugins / "own" / "compile_flags.txt") == "-Wall\n" && at(plugins / "own" / ".vscode" / "c_cpp_properties.json") == "{}");
     full = true;
     check("the disk is full: said", new_plugin(cinder, "x", config, save).empty() && !write_all(cinder, {{"new.d.ts", "n"}}, config, save, false));
     full = false;
@@ -86,6 +100,104 @@ int main() {
         save(dir / "elsewhere" / "index.tsx", "x");
         fs::create_directory_symlink(dir / "elsewhere", plugins / "linked", ec);
         if (!ec) check("... and so is a plugin's folder that is one", write_all(cinder, files, config, save, false) && !fs::exists(dir / "elsewhere" / "tsconfig.json"));
+    }
+
+    // "Remove" on a plugin's page: out of the plugins folder, and nothing is lost.
+    {
+        using user_remove::move_away;
+        const fs::path me = dir / "Remove", from = me / "userplugins", to = me / "userplugins-removed";
+        fs::create_directories(from / "foo" / "ui", ec);
+        save(from / "foo" / "index.tsx", "1"); save(from / "foo" / "ui" / "a.ts", "a"); save(from / "one.js", "one"); save(from / "stays.js", "s"); save(me / "settings.json", "{}");
+        check("a folder moves with all that is in it", move_away(me, "foo") && !fs::exists(from / "foo") && at(to / "foo" / "ui" / "a.ts") == "a");
+        fs::create_directory(from / "foo", ec);
+        save(from / "foo" / "index.tsx", "2");
+        check("the next one of that name gets a number", move_away(me, "foo") && at(to / "foo" / "index.tsx") == "1" && at(to / "foo (2)" / "index.tsx") == "2");
+        check("a file", move_away(me, "one.js") && at(to / "one.js") == "one");
+        save(from / "one.js", "again");
+        check("... whose number is before its ending", move_away(me, "one.js") && at(to / "one.js") == "one" && at(to / "one (2).js") == "again");
+        bool none = true;
+        for (const char* odd : {"", ".", "..", "../settings.json", "..\\settings.json", "foo/index.tsx", "C:x", "missing.js"}) none = none && !move_away(me, odd);
+        check("nothing but what is directly in the folder", none && at(me / "settings.json") == "{}" && at(from / "stays.js") == "s");
+        check("no folder of Cinder's: nothing", !move_away(fs::path(), "stays.js"));
+        fs::create_directory(dir / "linked", ec);
+        save(dir / "linked" / "index.js", "l");
+        fs::create_directory_symlink(dir / "linked", from / "link", ec);
+        if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
+    }
+
+    // "Add Plugin": into the folder, and nothing that was there is lost.
+    {
+        const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
+        auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
+        auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
+        const user_add::Added first = add("one.tsx", "1");
+        check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);
+        const user_add::Added same = add("one.tsx", "1");
+        check("the same again: says that it is there", same.ok && !same.replaced && same.text.find("already") != std::string::npos && files(away) == 0);
+        const user_add::Added next = add("one.tsx", "2");
+        check("another version: the one before is kept", next.ok && next.replaced && at(in / "one.tsx") == "2" && at(away / "one.tsx") == "1" && files(away) == 1);
+        full = true;
+        const user_add::Added none = add("one.tsx", "3");
+        full = false;
+        check("a full disk changes nothing", !none.ok && none.text.find("disk") != std::string::npos && at(in / "one.tsx") == "2" && files(away) == 1);
+        bool refused = true;
+        for (const char* odd : {"", "a", "a.exe", "a.dll", ".js", "index.tsx", "../a.js", "b\\a.js", "C:a.js", "a\x01.js", "a?.js"}) refused = refused && !add(odd, "x").ok && !add(odd, "x").text.empty();
+        check("what is no plugin is refused, with a reason", refused && files(in) == 1 && !add("empty.js", "").ok);
+        check("a zip that Cinder can't use", !add("bad.zip", "no zip").ok && add("bad.zip", "no zip").text.find("can't use this zip") != std::string::npos && files(in) == 1);
+        fs::create_directory(in / "dir.js", ec);
+        check("a folder in its place stays", !add("dir.js", "x").ok && fs::is_directory(in / "dir.js"));
+    }
+
+    // The files a plugin keeps for itself.
+    {
+        const dev_files::Write put = save;
+        using namespace plugin_data;
+        const fs::path cinder = dir / "Data", own = folder(cinder, "Pet");
+        std::string got;
+        check("a plugin's own folder", own == cinder / "plugin-data" / "Pet" && folder(cinder, "Pet.js") == cinder / "plugin-data" / "Pet.js");
+        check("... and never another", folder(cinder, "").empty() && folder(cinder, "..").empty() && folder(cinder, "a/b").empty() && folder(cinder, "a\\b").empty() && folder(cinder, "C:").empty() && folder({}, "Pet").empty());
+        check("nothing there yet", list(own).empty() && !plugin_data::read(own, "a.json", got) && !remove(own, "a.json"));
+        check("a file comes back", plugin_data::write(own, "a.json", std::string("1\0" "2", 3), put).empty() && plugin_data::read(own, "a.json", got) && got == std::string("1\0" "2", 3));
+        bool refused = true;
+        for (const char* odd : {"", ".", "..", "../a", "a/b", "a\\b", "C:a", ".a", "a.", " a", "a ", "nul", "NUL.txt", "com1.json", "a\nb", "a:b", "\xc3\xa4", "a*"})
+            refused = refused && !good_name(odd) && !plugin_data::write(own, odd, "x", put).empty();
+        check("a name is never a path", refused && good_name("My notes (2).json") && good_name("common.txt") && good_name("nullable.txt"));
+        check("... nor something else with that name", [&] { fs::create_directories(own / "folder"); return !plugin_data::write(own, "folder", "x", put).empty() && !remove(own, "folder") && list(own).size() == 1; }());
+        check("10 MB for a file", plugin_data::write(own, "big", std::string(kFile, 'x'), put).empty() && !plugin_data::write(own, "big", std::string(kFile + 1, 'x'), put).empty());
+        bool fit = true;
+        for (const char* n : {"b2", "b3", "b4"}) fit = fit && plugin_data::write(own, n, std::string(kFile, 'x'), put).empty();
+        check("50 MB for all of them", fit && !plugin_data::write(own, "b5", std::string(kFile, 'x'), put).empty() && plugin_data::write(own, "b4", std::string(kFile, 'y'), put).empty());
+        check("removed", remove(own, "big") && !remove(own, "big") && list(own).size() == 4);
+    }
+
+    // "Add from a Link": which addresses, and what comes back.
+    {
+        using namespace user_link;
+        check("an address", bad_address("https://example.com/a.tsx").empty() && bad_address("HTTPS://example.com:8443/x/a%20b.js?raw=1#x").empty());
+        bool refused = true;
+        for (const char* odd : {"", "http://example.com/a.js", "file:///C:/a.js", "example.com/a.js", "https://", "https:///a.js", "https://you:word@example.com/a.js", "https://example.com/a b.js", "https://example.com/a\n.js", "https://example.com\\a.js", "https://ex\xc3\xa4mple.com/a.js", "javascript:alert(1)"})
+            refused = refused && !bad_address(odd).empty();
+        check("... and none that isn't https or is odd", refused && !bad_address("https://example.com/" + std::string(3000, 'a')).empty());
+        check("its server", host_of("https://example.com:8443/x/a.js") == "example.com:8443" && host_of("https://example.com?a/b") == "example.com");
+        check("the file's name", file_name("https://example.com/x/my%20plugin.tsx?x=/b.js#/c.js") == "my plugin.tsx" && file_name("https://example.com/a.ZIP") == "a.ZIP");
+        check("... or none", file_name("https://example.com/").empty() && file_name("https://example.com").empty() && file_name("https://example.com/a.exe").empty() && file_name("https://a.js").empty() && file_name("https://example.com/%zz.js").empty() && file_name("https://example.com/%ff.js").empty());
+        check("... never a path", !user_add::add(dir / "Add", file_name("https://example.com/..%2Fa.js"), "x", save).ok);
+        FetchResult r;
+        r.status = 200;
+        r.body = "export default 1;";
+        const std::string url = "https://example.com/a.ts";
+        const Got ok = take(url, "a.ts", r);
+        check("a file", ok.problem.empty() && ok.bytes == r.body && ok.files.size() == 1 && ok.files.at("a.ts") == r.body && ok.key() == "a.ts");
+        auto why = [&](int status, std::string body, const char* error = "", const char* name = "a.ts") { FetchResult f; f.status = status; f.body = std::move(body); f.error = error; const Got g = take(url, name, f); return g.bytes.empty() && g.files.empty() ? g.problem : "TAKEN"; };
+        check("nothing there", why(404, "no").find("404") != std::string::npos && why(0, "", "request failed (5)").find("didn't work") != std::string::npos && why(200, "").find("empty") != std::string::npos);
+        check("a redirect that wasn't followed", why(302, "").find("https") != std::string::npos);
+        check("more than 5 MB", why(0, "", "response too large").find("5 MB") != std::string::npos && why(200, std::string(kMost + 1, 'a')).find("5 MB") != std::string::npos);
+        check("a web page instead of the file", why(200, "\xef\xbb\xbf\n<!DOCTYPE HTML><html>").find("Raw") != std::string::npos && why(200, "<HTML>").find("web page") != std::string::npos);
+        check("a zip that is none", why(200, "PK", "", "a.zip").find("can't use this zip") != std::string::npos);
+        std::string many;
+        for (int i = 0; i < 450; i++) many += "line " + std::to_string(i) + "\n";
+        check("a long file is shown in parts", part(many, 0).more && part(many, 200).text.compare(0, 9, "line 200\n") == 0 && part(many, 200).more && !part(many, 400).more && part(many, 0).lines == 451);
+        check("nothing hides in it", part("a\xe2\x80\xae" "b\n\tif (x)\r\n" + std::string(3000, 'x'), 0).text == "ab\n    if (x)\n" + std::string(kLineLength, 'x') + "...\n");
     }
 
     fs::remove_all(dir, ec);   // the folder made above

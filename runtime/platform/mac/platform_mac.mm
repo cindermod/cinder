@@ -1,6 +1,7 @@
 // core/platform.h on macOS (Objective-C++, built with -fobjc-arc).
 #include "core/platform.h"
 #import <AppKit/AppKit.h>
+#import <CoreServices/CoreServices.h>
 #import <ImageIO/ImageIO.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -188,6 +189,37 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
             delete cb;
         });
     });
+}
+
+void save_file(const std::string& title, const std::string& name, std::string bytes, std::function<void(bool, std::string)> done) {
+    auto data = std::make_shared<std::string>(std::move(bytes));
+    auto cb = std::make_shared<std::function<void(bool, std::string)>>(std::move(done));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSSavePanel* panel = [NSSavePanel savePanel];
+        panel.message = [NSString stringWithUTF8String:title.c_str()] ?: @"Save a file";
+        panel.nameFieldStringValue = [NSString stringWithUTF8String:name.c_str()] ?: @"file";
+        NSModalResponse r = [panel runModal];
+        std::string path = r == NSModalResponseOK && panel.URL ? std::string(panel.URL.fileSystemRepresentation) : std::string();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            const bool saved = !path.empty() && write_file_atomic(path, *data);
+            (*cb)(saved, path.empty() || saved ? "" : "could not write the file");
+        });
+    });
+}
+
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
+    @autoreleasepool {
+        NSString* path = [NSString stringWithUTF8String:folder.c_str()];
+        auto* fn = new std::function<void(bool)>(std::move(changed));   // (as long as Discord runs)
+        if (!path) return (*fn)(true);
+        FSEventStreamContext context{0, fn, nullptr, nullptr, nullptr};
+        FSEventStreamRef stream = FSEventStreamCreate(nullptr, [](ConstFSEventStreamRef, void* info, size_t, void*, const FSEventStreamEventFlags*, const FSEventStreamEventId*) {
+            (*(std::function<void(bool)>*)info)(false);   // (a folder that comes back under this name is watched again by itself)
+        }, &context, (__bridge CFArrayRef)@[path], kFSEventStreamEventIdSinceNow, 0.1, kFSEventStreamCreateFlagFileEvents);
+        if (!stream) return (*fn)(true);
+        FSEventStreamSetDispatchQueue(stream, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        if (!FSEventStreamStart(stream)) { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); (*fn)(true); }
+    }
 }
 
 void start_thread(size_t stack, std::function<void()> fn) {

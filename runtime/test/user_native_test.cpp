@@ -1,0 +1,263 @@
+// core/user_native.cpp: a user plugin's C++, from its files to its hooks, with the compiler of this computer. argv[1]: the
+// runtime folder, argv[2]: a new, empty folder of the test's own; what it makes stays there.
+#include <cstdio>
+#include <cstdarg>
+#include <atomic>
+#include <cstring>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <thread>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
+#include "core/dev_files.h"
+#include "core/features.h"
+#include "core/plugins.h"
+#include "core/run_tool.h"
+#include "core/user_native.h"
+using namespace user_native;
+
+static std::string g_log;
+void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); g_log += s; g_log += '\n'; }
+#ifndef _WIN32
+void cinder_exception_stopped(const void*) noexcept {}
+#endif
+static int all = 0, bad = 0;
+static void check(const char* what, bool ok, const std::string& more = "") {
+    all++;
+    if (!ok) bad++, printf("FAIL %s\n     %s\n", what, more.c_str());
+}
+static bool save(const fs::path& p, const std::string& s) {
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    f << s;
+    f.close();
+    return !f.fail();
+}
+static size_t count_in(const fs::path& p) {
+    std::error_code ec;
+    size_t n = 0;
+    for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) n++;
+    return n;
+}
+
+// A Cinder that only writes down what it is asked.
+static std::string g_asked;
+static CinderSmolStr g_filter = nullptr;
+static CinderNativeApi fake() {
+    CinderNativeApi a{};
+    a.size = sizeof a, a.version = CINDER_NATIVE_API;
+    a.log = [](const char* s) { vp_log("%s", s); };
+    a.symbol = [](const char* name, int kind) { g_asked += std::string(name) + std::to_string(kind) + " "; return kind ? nullptr : (uint8_t*)&g_asked; };
+    a.hook = [](const char* name, void*, void**) { g_asked += std::string("hook:") + name + " "; cinder_features::hooked(&g_asked); return 1; };
+    a.plugin_enabled = [](const char* p, int) { return (int)!strcmp(p, "Mine"); };
+    a.setting = [](const char*, const char* key, int, CinderPut put, void* to) { const std::string s = key ? "\"caf\xC3\xA9\"" : "{\"a\": [1, 2]}"; put(to, s.data(), s.size()); };
+    a.setting_set = [](const char* p, const char* k, const char* json) { g_asked += std::string(p) + "." + k + "=" + json + " "; return 1; };
+    a.feature = [](int what, int value) { what == 0 ? cinder_feature_says(value != 0) : cinder_feature_none(); };
+    a.smolstr_filter = [](CinderSmolStr f) { g_filter = f; return 1; };
+    a.build = [](int) { return "phoenix-1"; };
+    return a;
+}
+
+// The C++ of Cinder's own plugins builds as a user's plugin too: "the same file works in both places". GitHub builds all of it.
+static void built_in(const fs::path& runtime, const fs::path& dir, const std::vector<Header>& headers) {
+    // These use more of Cinder than plugins are offered. One that is gone from here can't come back unnoticed.
+    const std::set<std::string> more = {"callTimer", "favoriteEmojiFirst", "messageLogger", "pictureInPicture", "showAllMessageButtons", "typingTweaks"
+#ifndef _WIN32
+        // These use Windows' own headers. Cinder's build has small ones of its own for them on Linux (platform/linux/include), plugins don't get those.
+        , "alwaysTrust", "betterGifPicker", "betterUploadButton", "disableCallIdle", "noUnblockToJump", "replyTimestamp", "secretRingTone", "vcNarrator", "volumeBooster"
+#endif
+    };
+    const bool every = getenv("GITHUB_ACTIONS") || getenv("CINDER_ALL_NATIVE");
+    std::vector<std::string> names;
+    for (const auto& e : fs::directory_iterator(runtime / "plugins")) {
+        const std::string name = e.path().filename().string();
+        if (fs::exists(e.path() / "native.cpp") && !more.count(name) && (every || name == "noPendingCount")) names.push_back(name);
+    }
+    check("Cinder's own plugins with C++ were found", names.size() >= (every ? 15u : 1u), std::to_string(names.size()));
+    std::vector<std::string> errors(names.size());
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4 && t < (int)names.size(); t++) threads.emplace_back([&, t] {
+        const fs::path builds = dir / ("built-in-" + std::to_string(t));
+        const Tools tools = find_tools(builds, headers);
+        for (size_t i; (i = next++) < names.size();) {
+            const Built b = build(builds, headers, tools, names[i], sources_in(runtime / "plugins" / names[i]));
+            if (!b.ok) errors[i] = b.errors.empty() ? "no reason" : b.errors;
+        }
+    });
+    for (auto& t : threads) t.join();
+    for (size_t i = 0; i < names.size(); i++) check((names[i] + " builds in the plugins folder too").c_str(), errors[i].empty(), errors[i]);
+}
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 2;
+    const fs::path runtime = argv[1], dir = argv[2], plugins = dir / "userplugins", builds = dir / "plugin-builds";
+    std::vector<Header> headers;
+    std::ifstream list(runtime / "native/headers.txt");
+    for (std::string line; std::getline(list, line);) {
+        std::istringstream words(line);
+        std::string path, from, text;
+        if (line.empty() || line[0] == '#' || !(words >> path >> from)) continue;
+#ifdef _WIN32
+        if (path == "linux/windows.h") continue;
+#endif
+        check(("there: " + from).c_str(), dev_files::read(runtime / from, text));
+        headers.push_back({path, text});
+    }
+
+    // the files
+    check("no C++: nothing", !sources_in(plugins / "None").any());
+    save(plugins / "Js" / "index.ts", "x"); save(plugins / "Js" / "only.h", "x"); save(plugins / "Js" / "done.dll", "x");
+    check("a header alone, or a finished library, is no C++", !sources_in(plugins / "Js").any());
+    const std::string code = R"(#include "core/plugins.h"
+#include "core/features.h"
+#include "core/log.h"
+#include "core/seh.h"
+#include "core/settings.h"
+#include "core/smolstr.h"
+#include "core/symbols.h"
+#include "plugins/My Plugin/parts/same.h"
+#include "parts/same.h"
+#include <atomic>
+#include <stdexcept>
+static int fault(volatile int* p) { SEH_TRY { return *p; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -7; } }
+static void install() {
+    vp_log("made %d on %s", kPart, cinder_build());
+    cinder_symbol_opt("not_there");
+    cinder_hook("ui_div", nullptr, nullptr);
+    cinder_smolstr_filter([](const char* s, size_t n, std::string& out) { out = std::string(s, n) + "!"; return n == 2; });
+}
+static NativePatch patch{"Mine", install, true, "text.typing"};
+static NativePatch second{"Mine", [] { throw 5; }, true};
+static NativeHelper sum{"Mine", "sum", [](const nlohmann::json& a) { return nlohmann::json(a.at(0).get<int>() + a.at(1).get<int>() + other()); }, true};
+static NativeHelper settings{"Mine", "settings", [](const nlohmann::json&) {
+    cinder_setting_set_number("Mine", "n", 4);
+    return nlohmann::json{cinder_plugin_enabled("Mine", false), cinder_plugin_enabled("Yours", true), cinder_setting("Mine", "s"), cinder_plugin_settings("Mine")};
+}, true};
+#ifndef __linux__
+static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return nlohmann::json(fault(nullptr)); }, true};
+#endif
+)";
+    const fs::path mine = plugins / "My Plugin";
+    save(mine / "native.cpp", code); save(mine / "parts" / "same.h", "#pragma once\nconstexpr int kPart = 12;\nint other();\n");
+    save(mine / "parts" / "native.cpp", "#include \"same.h\"\nint other() { return 100; }\n");
+    save(mine / ".git" / "x.cpp", "no"); save(mine / "index.ts", "x");
+    const Sources s = sources_in(mine);
+    check("the files of the folder and those under it", s.problem.empty() && s.files.size() == 3 && s.files[0].first == "native.cpp" && s.files[2].first == "parts/same.h", s.problem);
+    save(mine / "index.ts", "y");
+    check("the hash is of the C++ only", sources_in(mine).hash == s.hash);
+    save(mine / "parts" / "same.h", "#pragma once\nconstexpr int kPart = 13;\nint other();\n");
+    const Sources newer = sources_in(mine);
+    check("... and of all of it, also what else the library is made of", newer.hash != s.hash && input(newer, headers) != input(s, headers));
+
+    // what the compiler says
+    const std::string said = short_errors(
+        "u0.cpp\r\nplugins\\X\\native.cpp(12): error C2065: 'x': undeclared identifier\r\nplugins\\X\\native.cpp(13): warning C4244: possible error\r\nplugins/X/a.cpp:3:5: error: 'y' was not declared\n"
+        "native.obj : error LNK2019: unresolved external symbol \"bool __cdecl cinder_js_favorite_emojis(int)\" (?cinder_js@@YA) referenced in function \"void __cdecl f(void)\"\r\n"
+        "/usr/bin/ld: /tmp/a.o: undefined reference to `gateway_inject(std::string)'\nplugin.dll : fatal error LNK1120: 1 unresolved externals\r\n", "X");
+    check("errors: with the file and the line, and in words", said == "native.cpp(12): error C2065: 'x': undeclared identifier\na.cpp:3:5: error: 'y' was not declared\n"
+        "Cinder doesn't offer cinder_js_favorite_emojis to plugins.\nCinder doesn't offer gateway_inject to plugins.", said);
+
+    // what is remembered
+    {
+        State st(builds, save);
+        check("nothing yet", st.of("My Plugin").allowed.empty() && st.crashed().empty());
+        const std::string sha(64, 'a');
+        Entry e;
+        e.allowed = s.hash, e.built = "i", e.sha = sha;
+        e.file = std::string(16, 'b') +
+#ifdef _WIN32
+            ".dll";
+#else
+            ".so";
+#endif
+        check("kept", st.set("My Plugin", e) && State(builds, save).of("My Plugin").file == e.file);
+        save(builds / e.file, "x"); save(builds / (std::string(16, 'c') + e.file.substr(16)), "x"); save(builds / "other.dll", "x"); save(builds / "work-0123456789abcdef" / "a" / "b", "x"); save(builds / "work-mine" / "b", "x");
+        st.tidy();
+        check("tidied: only what is Cinder's and unused", count_in(builds) == 4 && fs::exists(builds / e.file) && fs::exists(builds / "work-mine" / "b"));
+        st.running({"My Plugin", "Gone"});
+        State next(builds, save);
+        check("Discord crashed: it is cut", next.crashed() == std::vector<std::string>{"My Plugin"} && next.of("My Plugin").cut && !fs::exists(builds / "running.json"));
+        save(builds / "state.json", R"({"My Plugin": {"allowed": "x", "file": "../evil.dll", "sha": "1"}, "B": 5})");
+        check("a file with another name is none", State(builds, save).of("My Plugin").file.empty() && State(builds, save).of("B").allowed.empty());
+    }
+
+    // a program
+#ifdef _WIN32
+    RunTool t;
+    wchar_t system[MAX_PATH];
+    GetSystemDirectoryW(system, MAX_PATH);
+    t.program = fs::path(system) / "cmd.exe", t.args = {"/d", "/c", "echo", "%CINDER_TEST%&exit", "3"}, t.env = {{"CINDER_TEST", "caf\xC3\xA9"}};
+#else
+    RunTool t;
+    t.program = "/bin/sh", t.args = {"-c", "echo $CINDER_TEST; exit 3"}, t.env = {{"CINDER_TEST", "x"}};
+#endif
+    RanTool r = run_tool(t);
+    check("run_tool: what it says and how it ends", r.started && r.code == 3 && r.output.size() > 1, r.output);
+#ifdef _WIN32
+    t.args = {"/d", "/c", "ping", "-n", "30", "127.0.0.1"};
+#else
+    t.args = {"-c", "sleep 30 & sleep 30"};
+#endif
+    t.seconds = 1;
+    r = run_tool(t);
+    check("run_tool: it is ended in time", r.started && r.too_long && r.code == -1);
+    t.program = dir / "nothing.exe";
+    check("run_tool: none there", run_tool(t).code != 0);
+
+    // the compiler of this computer, then the whole way
+    const Tools tools = find_tools(builds, headers);
+    printf("compiler: %s (%s)\n", tools.compiler ? tools.name.c_str() : "none", tools.ready() ? "ready" : tools.why.c_str());
+    if (kUnavailable || !tools.compiler) { printf("%d/%d checks passed, nothing built\n", all - bad, all); return bad ? 1 : 0; }
+    check("it can build and load a small file", tools.ready(), tools.why);
+    const size_t before = count_in(builds);
+    Built b = build(builds, headers, tools, "My Plugin", s);
+    check("built, and the folder of the build is gone", b.ok && b.sha.size() == 64 && count_in(builds) == before + 1, b.errors);
+    Sources wrong = s;
+    wrong.files[0].second = "#include \"core/plugins.h\"\nint a = nothing;\nvoid gateway_inject(int);\n";
+    const Built w = build(builds, headers, tools, "My Plugin", wrong);
+    check("an error in it: said with the line, and nothing is made", !w.ok && w.errors.find("native.cpp") == 0 && w.errors.find("2") != std::string::npos && count_in(builds) == before + 1, w.errors);
+    wrong.files[0].second = "#include \"core/plugins.h\"\nvoid gateway_inject(int);\nstatic NativePatch p{\"Mine\", [] { gateway_inject(1); }};\n";
+    check("a function that Cinder doesn't offer", build(builds, headers, tools, "My Plugin", wrong).errors == "Cinder doesn't offer gateway_inject to plugins.", build(builds, headers, tools, "My Plugin", wrong).errors);
+    if (!b.ok) { printf("%d/%d checks passed\n", all - bad, all); return 1; }
+
+    static const CinderNativeApi api = fake();
+    CinderNativeApi old = api;
+    old.version++;
+    check("another checksum: not loaded", load(builds / b.file, std::string(64, '0'), {"Mine"}, &api).problem == "The built file isn't the one that Cinder built.");
+    check("another plugin's name: refused", load(builds / b.file, b.sha, {"Other"}, &api).problem.find("\"Mine\"") != std::string::npos);
+    check("another version of Cinder: refused", load(builds / b.file, b.sha, {"Mine"}, &old).problem.find("another version") != std::string::npos);
+    static int ours = 0;
+    static NativePatch cinders{"Mine", [] { ours++; }, true};
+    static NativeHelper cinders_helper{"Mine", "cinders", [](const nlohmann::json& a) { return a; }, true};
+    const Loaded l = load(builds / b.file, b.sha, {"Mine"}, &api);
+    check("loaded", l.problem.empty() && l.patches == 2 && l.helpers >= 2, l.problem);
+    cinder_install_native_patches(false);
+    check("its hooks go in, with this Cinder's functions", g_log.find("made 12 on phoenix-1") != std::string::npos && g_asked == "not_there1 hook:ui_div ", g_log + g_asked);
+    const auto states = cinder_features::states();
+    check("... and count as a feature, like Cinder's own", states.count("text.typing") && states.at("text.typing").state == "yes");
+    check("one that throws does no harm", g_log.find("threw") != std::string::npos, g_log);
+    check("Cinder's own native side of that name stays out", ours == 0 && cinder_native_helper("Mine", "cinders") == nullptr && cinder_native_helper_names("Mine").size() == (size_t)l.helpers);
+    auto call = [](const char* name, const nlohmann::json& a) { const NativeHelper* h = cinder_native_helper("Mine", name); return h ? h->fn(a) : nlohmann::json("none"); };
+    check("a helper", call("sum", {1, 2}) == 103);
+    std::string why;
+    try { call("sum", {"x", 2}); } catch (const std::exception& e) { why = e.what(); }
+    check("... that throws: an error with its words", why.find("type") != std::string::npos, why);
+    g_asked.clear();
+    const std::string saved = call("settings", nlohmann::json::array()).dump();
+    check("the settings", saved == "[true,false,\"caf\xC3\xA9\",{\"a\":[1,2]}]" && g_asked == "Mine.n=4 ", saved + g_asked);
+#ifndef __linux__
+    check("a fault inside SEH_TRY is caught", call("fault", nlohmann::json::array()) == -7);
+#endif
+    std::string out;
+    auto put = [](void* to, const char* t, size_t n) { ((std::string*)to)->assign(t, n); };
+    check("a filter of short texts", g_filter && g_filter("ab", 2, put, &out) == 1 && out == "ab!" && g_filter("abc", 3, put, &out) == 0);
+
+    built_in(runtime, dir, headers);
+    printf("%d/%d checks passed\n", all - bad, all);
+    return bad ? 1 : 0;
+}

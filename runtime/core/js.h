@@ -18,6 +18,21 @@ bool cinder_js_init(const std::filesystem::path& user_dir);
 bool cinder_dev_files(bool renew);
 // Makes a plugin to begin with. The name of its folder, or "".
 std::string cinder_new_plugin();
+// The plugins folder is there: from now on Cinder notices what changes in it. Again and again is fine.
+void cinder_watch_user_plugins();
+// The switch for live reload on a user plugin's page. On: it is asked about first.
+void cinder_user_plugin_live(const std::string& name, bool on);
+// "Remove" on a user plugin's page: asks, then moves its files to userplugins-removed.
+void cinder_user_plugin_remove(const std::string& name);
+// The button of a user plugin with C++ on its page: asks there, and builds it after a yes (core/native_plugins.h).
+enum class NativeClick { build, yes, no };
+void cinder_user_plugin_native(const std::string& name, NativeClick what);
+// Before cinder_install_native_patches: loads what was built of the C++ of the user's plugins.
+void cinder_user_native_start();
+// "Add Plugin": the system's file window, then the file is in the plugins folder and Cinder asks about it.
+void cinder_add_plugin();
+// "Add from a Link", and "Check for an Update" of a plugin that came from one (name).
+void cinder_add_plugin_link(const std::string& name = "");
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted

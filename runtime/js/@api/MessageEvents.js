@@ -833,6 +833,8 @@ export function addMessagePreEditListener(listener) { editListeners.add(C.claim(
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
 
+C.removed?.add(name => { for (const set of [sendListeners, editListeners]) for (const l of [...set]) if (C.isOf(l, name)) set.delete(l); });
+
 // Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
 // clicks those get (core: __cinder.messageClick).
 const clickListeners = C.messageClickListeners;

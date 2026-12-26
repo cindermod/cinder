@@ -121,7 +121,7 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "plugin-data", "userplugins-removed")
     assert all(n in DATA for n in folders)
     assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
     assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP
@@ -580,10 +580,18 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     dev = ROOT / "runtime/core/dev_files.h"
     assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
     assert gone("plugin-types", purge=True)
-    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'ok = put(p / "tsconfig.json"',
                    'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
         assert deeper in sources[dev], deeper
         sources[dev] = sources[dev].replace(deeper, "")
+    for deeper in ('folder / ".vscode"', 'folder / "compile_flags.txt"', 'code / "c_cpp_properties.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    # Everything of user plugins with C++ is in a folder of its own.
+    own = ROOT / "runtime/core/native_plugins.cpp"
+    assert 'plugins.parent_path() / "plugin-builds"' in sources[own] and gone("plugin-builds", purge=True)
+    sources[own] = sources[own].replace('g_state->dir() / "running.json"', "")
+    del sources[ROOT / "runtime/core/user_native.cpp"]
     src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))

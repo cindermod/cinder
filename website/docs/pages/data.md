@@ -125,6 +125,7 @@ if (file) await sendFiles(channelId, [file], "Look at this");
 ### Functions
 
 - `openFile`: lets the user choose a file. You get `null` if they close the window.
+- `saveFile({ name, data })` {since: 1.0.2}: lets the user choose where to save a file. You get `false` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
 - `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages.
 - `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.

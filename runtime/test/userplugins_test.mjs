@@ -9,19 +9,30 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_NAMES, ok, R } fr
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
 async function session({ errors, has = {} } = {}) {
-    const cuts = [], toasts = [];
+    const cuts = [], toasts = [], slots = new Map();
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
         toast: text => { toasts.push(text); return true; },
+        modalOpen: key => { queueMicrotask(() => C.modalDrawn?.(key)); return true; },
+        modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
+        uiSet: (slot, json) => slots.set(slot, json),
         userPluginCut: (name, text) => { if (!settings.get(name + ".enabled")) return false; cuts.push([name, text]); settings.set(name + ".enabled", false); return true; },
         ...has,
     }, { allowErrors: errors });
     await bundle("@api/Notices", { imports: BOOT_IMPORTS });
-    return { cuts, toasts, C };
+    const long = async () => { for (const ms of [100, 1600, 100]) { clock += ms; C.tick(); await new Promise(setImmediate); } };   // a window is drawn
+    return { cuts, toasts, slots, long, C };
 }
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const text = t => nodes(t).map(x => x.s ?? "").join(" ");
+const click = (s, label, times = 1) => {
+    const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
+    ok("button: " + label, !!button);
+    if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
+};
 // ---- what a user plugin says about itself
 let s = await session();
 s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
@@ -107,12 +118,14 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
 // core/plugin_notes.h says it itself (user_plugins_test.cpp runs that), and goes by the file, not by describe().
 {
     const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
+    const powers = [...notes.match(/kPowers\[\] = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase());
+    check("the page and the question say the same about what a plugin can do", powers, [...src("core/user_questions.h").match(/s\.can = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase()));
     ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
     // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
     ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
     ok("the loader makes the page, and an entry it doesn't mark counts as a user's", /list = g_user_plugins\.page\(g_own_plugins, now\);/.test(registers) && registers.includes('const bool user = p.value("user", true);') &&
         registers.includes("plugin_notes::read(p, user)") && registers.includes("read_authors(p, user)"));
-    ok("a file whose name has a control character is left out", /if \(!userplugins::good_name\(name\)\) \{[^}]*continue;/.test(core.slice(core.indexOf("\nvoid load_user_plugins("))));
+    ok("a file whose name has a control character is left out", /if \(!userplugins::good_name\(name\)\) \{[^}]*continue;/.test(core.slice(core.indexOf("\nuserplugins::Disk look_at_folder("))));
     ok("no note is read as text before it is known to be one", !/\["(?:privacy|security)"\]/.test(registers));
     const page = src("ui/native_page.cpp"), part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
     for (const [what, text] of [["card", part("void plugin_card(", "\n}\n")], ["open plugin", part("void plugin_head(", "\n}\n")]])
@@ -130,7 +143,7 @@ check("the code that runs is the code that was checked, under its number", [run.
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
-    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
+    ['"js/boot.js"', "const std::string& name", "g_user_modules.name(p.entry)", "g_user_modules.name(start)", "p", 'path + "?reload=" + std::to_string(++gen)'].sort());
 // One that takes the place of Cinder's own: only with the name and the version that the question had.
 {
     const C = (await session()).C, tried = p => { try { C.definePlugin({ authors: [], ...p }); return "ok"; } catch (e) { return e.message; } };
@@ -149,6 +162,53 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.beginUser();
     ok("the next file may replace nothing", tried({ name: "BuiltIn", version: "2.0.0" }).includes("Cinder has its own"));
     C.endUser(); settings.delete("Swap.enabled"); C.syncOne("Swap");
+    // Its file is taken out of the folder: Cinder's own is back in its place.
+    C.removeUsers(`["Swap"]`);
+    check("Cinder's own is back", JSON.parse(C.describe()).filter(p => p.name === "Swap").map(p => p.version ?? ""), [""]);
+    runs.length = 0; settings.set("Swap.enabled", true); C.syncOne("Swap");
+    check("... and runs", runs, ["ours"]);
+    settings.delete("Swap.enabled"); C.syncOne("Swap");
+    C.removeUsers(`["BuiltIn"]`);
+    ok("Cinder's own can't be taken away", JSON.parse(C.describe()).some(p => p.name === "BuiltIn"));
+}
+// Without a restart: a file that changed, and one that is gone. What a file registers itself goes with it.
+{
+    const C = (await session()).C, log = [], has = name => JSON.parse(C.describe()).some(p => p.name === name);
+    const file = (text, more = {}) => {
+        setInterval(() => log.push(text + " tick"), 1);
+        const heard = () => log.push(text + " heard");
+        C.fluxListeners.set("SOMETHING", (C.fluxListeners.get("SOMETHING") ?? new Set()).add(C.unowned(heard)));
+        C.messageClickListeners.add(C.unowned(() => { }));
+        return C.definePlugin({ name: "Mine", authors: [], start() { log.push(text + " starts"); }, stop() { log.push(text + " stops"); },
+            flux: { SOMETHING() { log.push(text + " flux"); } }, ...more });
+    };
+    // Everything that runs now, and how many click listeners there are.
+    const alive = () => { log.length = 0; clock += 10; C.tick(); C.flux("SOMETHING", `{"d":{}}`); const l = [...log].sort(); log.length = 0; return [...l, C.messageClickListeners.size].join(); };
+    C.beginUser(); file("one"); C.endUser("1");
+    settings.set("Mine.enabled", true); C.syncOne("Mine");
+    check("the first version runs", log, ["one starts"]);
+    check("... with what it registered", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`); file("two");
+    check("the next one waits for the end of its file", log, []);
+    check("a file that breaks changes nothing", [C.endUser(""), log.length, has("Mine")], ["[]", 0, true]);
+    check("... nothing of it stays, the one before goes on", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`); file("three");
+    check("the new one is described", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
+    check("the one before stops", log, ["one stops"]);
+    C.syncOne("Mine");
+    check("... and the new one starts", log, ["one stops", "three starts"]);
+    check("... with nothing left of the one before", alive(), "three flux,three heard,three tick,1");
+    C.beginUser("{}", `["Mine"]`); C.definePlugin({ name: "Other", authors: [] }); C.endUser("1");
+    check("a name that the new file doesn't have any more is gone", [has("Mine"), has("Other"), log.join()], [false, true, "three stops"]);
+    check("... and all that it registered", alive(), "0");
+    C.beginUser("{}", `["Other"]`);
+    ok("... one that is Cinder's is refused as ever", (() => { try { C.definePlugin({ name: "Settings", authors: [] }); C.definePlugin({ name: "Settings", authors: [] }); return ""; } catch (e) { return e.message; } })().length > 0);
+    C.endUser("");
+    C.removeUsers(`["Other"]`);
+    ok("a file that is gone takes its plugin with it", !has("Other"));
+    C.beginUser(); C.definePlugin({ name: "Mine", authors: [] });
+    check("... and its name is free again", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
+    settings.delete("Mine.enabled");
 }
 // The question is Cinder's own page's (core/user_questions.h). The code of a plugin that runs has no part in it.
 {
@@ -163,11 +223,126 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.endUser();
     settings.set("Curious.enabled", true); s.C.syncOne("Curious");
     check("a plugin's JavaScript has no answer to it", answers, []);
-    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin/.test(n)), ["userPluginCut"]);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Remove|Fetch|Text|Take)$)/.test(n)), []);
     settings.delete("Curious.enabled");
     const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
     check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);
     const about = JSON.parse((await session()).C.describe());
     ok("no plugin of these tests is left", about.every(p => p.name !== "Curious"));
+}
+// The question of "Remove" on a plugin's page.
+{
+    const removed = [];
+    let works = true;
+    const s = await session();
+    globalThis.__native.userPluginRemove = name => { removed.push(name); return works; };
+    const at = key => ({ C: s.C, tree: () => JSON.parse(s.slots.get("modal:" + key) || "null") });
+    const q = at("cinder-user-plugin-remove");
+    s.C.askRemove("A\u202eB", "AB", `["C"]`); await s.long();
+    ok("Remove: says what happens", text(q.tree()).includes("Remove AB?") && text(q.tree()).includes("never deletes") && text(q.tree()).includes("also removes C"));
+    check("... and waits for the answer", removed, []);
+    click(q, "Keep it"); await s.long();
+    check("Keep it: nothing", [removed, q.tree()], [[], null]);
+    s.C.askRemove("A\u202eB", "AB", "[]"); await s.long();
+    click(q, "Remove", 2); await s.long();
+    check("Remove: once, under its real name", [removed, s.toasts.at(-1)], [["A\u202eB"], "AB is removed."]);
+    works = false;
+    s.C.askRemove("X", "X", "[]"); await s.long(); click(q, "Remove"); await s.long();
+    ok("a file that is in use", s.toasts.at(-1).includes("couldn't be moved"));
+}
+// native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
+{
+    const s = await session([]), C = s.C, disk = new Map(), calls = [];
+    Object.assign(globalThis.__native, {
+        pluginData: (what, plugin, name, data, id) => {
+            calls.push([what, plugin, name]);
+            if (what === "read") return disk.has(name) ? new TextEncoder().encode(disk.get(name)).buffer : null;
+            if (what === "write") {
+                if (name !== "full") disk.set(name, data);
+                queueMicrotask(() => C.dataWritten(id, name === "full" ? "all files of a plugin can have up to 50 MB" : ""));
+                return true;
+            }
+            if (what === "remove") return disk.delete(name);
+            return JSON.stringify([...disk].map(([n, d]) => [n, d.length]));
+        },
+        saveFile: (id, title, name, data) => queueMicrotask(() => C.fileSaved(id, name === "no" ? "" : "1", name === "bad" ? "could not write the file" : "")),
+        openUrl: url => { calls.push(["open", url]); return true; },
+        copy: text => { calls.push(["copy", text]); return true; },
+    });
+    const helpers = globalThis.VencordNative.pluginHelpers, define = name => C.definePlugin({ name, description: "", start() { } });
+    const load = (native, name, before = []) => {
+        C.beginUser("{}", JSON.stringify(before));
+        if (native) C.userNative(native);
+        const own = helpers[name], first = own.add;   // as index.tsx does, before definePlugin
+        define(name);
+        C.endUser("1");
+        return { own, first };
+    };
+    const { own, first } = load({ add: (event, a, b) => [typeof event, a + b], fails() { throw new Error("no"); }, version: 1 }, "Pet");
+    check("native.ts: a function gets an event first, and answers with a promise", [await own.add(1, 2), await first(2, 2)], [["object", 3], ["object", 4]]);
+    check("... an error is a rejected promise", await own.fails().catch(e => e.message), "no");
+    check("... what is no function or isn't there: nothing", [own.version, own.gone, helpers.Nobody.add], [undefined, undefined, undefined]);
+    load({ add: () => "new" }, "Pet", ["Pet"]);
+    check("... after a change the new one answers, wherever it was kept", [await own.add(), await first()], ["new", "new"]);
+    C.beginUser("{}", JSON.stringify(["Pet"])); C.userNative({ add: () => "broken" }); C.endUser("");
+    check("... and a version with an error changes nothing", await own.add(), "new");
+    C.removeUsers(JSON.stringify(["Pet"]));
+    check("... gone with its plugin", helpers.Pet.add, undefined);
+
+    const [native, electron] = await bundle(["js/cinder/native.js", "js/cinder/electron.js"], { imports: BOOT_IMPORTS });
+    await native.writeFile("a.json", "[1]");
+    check("its own files", [await native.readText("a.json"), [...await native.readBytes("a.json")], await native.readText("b"), await native.listFiles()], ["[1]", [91, 49, 93], null, [{ name: "a.json", size: 3 }]]);
+    check("... for this plugin", new Set(calls.map(c => c[1])), new Set(["this plugin"]));
+    ok("... the core finds the place of the plugin's name, once", fs.readFileSync(path.join(R, "js/cinder/native.js"), "utf8").split('"this plugin"').length === 2);
+    check("... a full folder is an error", await native.writeFile("full", "x").catch(e => e.message), "full: all files of a plugin can have up to 50 MB");
+    check("... deleted", [await native.deleteFile("a.json"), await native.deleteFile("a.json")], [true, false]);
+    check("saved where the user wants, or not", [await native.saveFile({ name: "a.txt", data: "x" }), await native.saveFile({ name: "no", data: "x" }), await native.saveFile({ name: "bad", data: "x" }).catch(e => e.message)], [true, false, "could not write the file"]);
+    await electron.shell.openExternal("https://example.com/");
+    electron.clipboard.writeText("hi");
+    check("electron: a link and the clipboard", calls.slice(-2), [["open", "https://example.com/"], ["copy", "hi"]]);
+    const says = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
+    check("... the rest says what it wanted", [says(() => electron.clipboard.readText()), says(() => electron.shell.openPath("C:\\"))], ["This plugin wants to read your clipboard, or put more than text on it. Cinder doesn't allow that.", "This plugin wants to open files and programs on this computer. Cinder doesn't allow that."]);
+}
+// A plugin from a link: nothing goes into the folder before everything in it could be seen.
+{
+    const s = await session([]), calls = [];
+    let why = "";
+    Object.assign(globalThis.__native, {
+        userPluginFetch: (url, key) => { calls.push(["fetch", url, key]); return why; },
+        userPluginText: (path, from) => JSON.stringify({ text: `${path} from ${from}`, more: from === 0 }),
+        userPluginTake: () => { calls.push(["take"]); return true; },
+    });
+    const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
+    s.C.askLink("", ""); await s.long();
+    ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
+    check("... and nothing is asked for yet", calls, []);
+    click(l, "Download"); await s.long();
+    ok("... nor without an address", text(l.tree()).includes("Type an address first.") && !calls.length);
+    type(" http://example.com/a.zip ");
+    why = "The address has to start with https://.";
+    click(l, "Download"); await s.long();
+    ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
+    why = "";
+    click(l, "Download"); await s.long();
+    ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
+    ok("every file is listed", ["Add a.zip?", "index.tsx (300 lines)", "b.ts (1 line)", "Cinder asks you again"].every(t => text(l.tree()).includes(t)));
+    click(l, "Show"); await s.long();
+    ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    click(l, "More lines"); await s.long();
+    ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("More lines"));
+    check("only now it can go into the folder", calls.some(c => c[0] === "take"), false);
+    click(l, "Put it into my plugins folder", 2); await s.long();
+    check("... once", calls.filter(c => c[0] === "take").length, 1);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "late.js", same: false, files: [] })); await s.long();
+    check("an answer after the window is gone does nothing", l.tree(), null);
+    calls.length = 0;
+    s.C.askLink("My\u202ePlugin", "MyPlugin"); await s.long();
+    check("an update asks the core for its address", calls.slice(0, 1), [["fetch", "", "My\u202ePlugin"]]);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, files: [] })); await s.long();
+    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Put it into"));
+    click(l, "Close"); await s.long();
+    check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
 }
 done();

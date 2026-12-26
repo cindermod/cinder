@@ -209,6 +209,39 @@ void pick_file(const std::string& title_utf8, std::function<void(std::string, st
     }).detach();
 }
 
+void save_file(const std::string& title_utf8, const std::string& name_utf8, std::string bytes, std::function<void(bool, std::string)> done) {
+    std::thread([title = widen(title_utf8), name = widen(name_utf8), bytes = std::move(bytes), done = std::move(done)] {
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool co = SUCCEEDED(hr);
+        std::wstring path;
+        IFileSaveDialog* dlg = nullptr;
+        hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
+        if (SUCCEEDED(hr)) {
+            DWORD opts = 0;
+            dlg->GetOptions(&opts);
+            dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_OVERWRITEPROMPT);
+            dlg->SetTitle(title.c_str());
+            dlg->SetFileName(name.c_str());
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(hr = dlg->Show(main_window())) && SUCCEEDED(hr = dlg->GetResult(&item))) {
+                PWSTR p = nullptr;
+                if (SUCCEEDED(hr = item->GetDisplayName(SIGDN_FILESYSPATH, &p))) { path = p; CoTaskMemFree(p); }
+                item->Release();
+            }
+            dlg->Release();
+        }
+        std::string error;
+        if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+            char buf[16]; snprintf(buf, sizeof buf, "%08lx", (unsigned long)hr);
+            error = std::string("the file dialog failed (0x") + buf + ")";
+        }
+        const bool saved = !path.empty() && write_file_atomic(path, bytes);
+        if (!path.empty() && !saved) error = "could not write the file";
+        if (co) CoUninitialize();
+        done(saved, std::move(error));
+    }).detach();
+}
+
 void start_thread(size_t stack, std::function<void()> fn) {
     auto* f = new std::function<void()>(std::move(fn));
     HANDLE t = CreateThread(nullptr, stack, [](LPVOID p) -> DWORD {
@@ -218,6 +251,22 @@ void start_thread(size_t stack, std::function<void()> fn) {
         return 0;
     }, f, 0, nullptr);
     if (t) CloseHandle(t); else delete f;
+}
+
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
+    start_thread(256 << 10, [folder, changed] {
+        HANDLE h = FindFirstChangeNotificationW(folder.c_str(), TRUE,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        if (h == INVALID_HANDLE_VALUE) return changed(true);
+        while (WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0) {
+            if (GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) break;
+            changed(false);
+            Sleep(100);   // (a program that writes a thousand files: ten times a second is enough)
+            if (!FindNextChangeNotification(h)) break;
+        }
+        FindCloseChangeNotification(h);
+        changed(true);
+    });
 }
 
 bool open_url(const std::string& url) {

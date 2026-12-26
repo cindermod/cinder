@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace userplugins {
 
@@ -16,6 +17,8 @@ public:
     const std::string& problem() const { return problem_; }
     // "index.tsx" (or .ts, .jsx, .js), lying at the top of the plugin.
     const std::string& index() const { return index_; }
+    // The code in it, by the paths read() takes, in lower case.
+    std::vector<std::string> names() const;
     // A file of the plugin, by its path in there. As on Windows and macOS, "Utils.ts" is "utils.ts" too. False: there is
     // none, or it can't be unpacked (problem()).
     bool read(const std::string& path, std::string& out);
@@ -30,5 +33,7 @@ private:
 };
 
 uint32_t crc32(const std::string& s);
+// Raw deflate, of a text whose size is known. False: it isn't that.
+bool inflate(const std::string& packed, size_t size, std::string& out);
 
 }  // namespace userplugins

@@ -54,6 +54,7 @@ export function registerCommand(command, plugin) {
     tellNames();
 }
 
+C.removed?.add(name => { for (const [id, c] of [...commands]) if (c.plugin === name || c.owner === name || C.isOf(c.command.execute, name)) unregisterCommand(id); });
 export function unregisterCommand(name) {
     const had = commands.delete(name);
     if (had) tellNames();

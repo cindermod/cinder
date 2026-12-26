@@ -232,7 +232,8 @@ Discord: after you add or remove a file, an older log counts differently. A plug
 also the one that is missing on the Plugins page.
 
 **Cinder asks before a user plugin runs**, on top of its Plugins page, once for each new file and again whenever the file or one it
-imports has changed. A yes counts from the next start of Discord. The answers are in `user-plugins.json`
+imports has changed. The system tells Cinder when something in the folder changes (`plat::watch_folder`), and
+Cinder looks once it has been quiet for half a second; a yes counts at once. The answers are in `user-plugins.json`
 next to `settings.json`; if that file is missing or damaged, Cinder asks about every file again. A user plugin:
 - is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
 - is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
@@ -243,7 +244,10 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   without a version has 1.0.0). Name and version have to stand in `definePlugin({ ... })` as plain text, and the question
   names what is replaced; without both, `definePlugin` refuses the name. Settings, Updater, NoTrack and what is `required` can't be
   replaced. The two share their settings, the page says all the time which one runs, and Cinder's comes back with an update that
-  has the same version or a higher one. The C++ of a built-in plugin stays;
+  has the same version or a higher one. The C++ of a built-in plugin stays, unless the user's plugin has some of its own;
+- can have C++ in its folder (not in a zip): `native.cpp` as below, built on the user's computer after a question and behind the
+  switches "Development mode" and "Native code (C++)", loaded at the next start (`core/user_native.h`). It works over a table of
+  plain functions (`runtime/native/api.h`), so what isn't in there can't be used;
 - can't have a name that is empty or has a control character in it;
 - is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
 - shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
@@ -259,12 +263,29 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 
 Cinder can't notice a crash that a plugin causes later, and it can't always tell which of two plugins it was.
 
+**Without a restart**: new files of a plugin run first, while the version from before goes on. Only when they got to their end
+does Cinder stop that one (`forget()` in `js/cinder.js`): `stop()`, then its timers, listeners, commands, buttons and menus. Files with
+an error change nothing. QuickJS can't unload a module, so the old code stays in memory until Discord ends, and newer files get a path
+of their own (`userplugins::moved`). Its log name is then `user plugin 3, version 2`. When a file is gone its plugin is too, its settings
+stay, and a built-in plugin that it replaced is back.
+
+**native.ts** beside `index.tsx` runs before it, in the same JavaScript engine: what it exports is
+`VencordNative.pluginHelpers.<Plugin>`, each function gets an empty event first and answers with a promise. Nothing of it is more
+trusted than the rest of the plugin. `cinder/native` (`js/cinder/native.js`) is what it has instead of Node: files of its own in
+`plugin-data/<file or folder of the plugin>` (`core/plugin_data.h`: names and no paths, 10 MB a file, 50 MB and 500 files together), the
+Open and Save dialogs, copying text, opening a link. `"electron"` is `js/cinder/electron.js` there. A module of Node's stops the plugin with a
+sentence about what it is for (`node_module()` in `core/user_plugins.h`). A `native.ts` in `runtime/plugins` works the same way
+(`tools/plugin_syntax.mjs`).
+
 **Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
 them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
 a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
 and underlines an import that Cinder doesn't have. "New Plugin" makes `MyPlugin/index.tsx`. A plugin that can't start has the
 lines around the error on its page. A `tsconfig.json` starts with a checksum: Cinder writes one again, after an update for
 example, only while it is still exactly what Cinder wrote. The code is `core/dev_files.h`; the texts are in `types/user`.
+"I'm working on this plugin", on the page of a plugin with its own folder, is live reload: what changes in that folder runs without a
+question and a toast says how it went. It is for folders only (no zip, no single file), ends after 14 days without a change or with
+Development mode, and it is asked about first.
 
 While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
 checks neither. That is what the line on the Plugins page means.
