@@ -149,7 +149,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
         case "staged":
-            if (off) return { ...base, status: `${name} is downloaded.`, detail: `${OFF} It is not installed.`, action: null, busy: false };
+            if (off) return { ...base, status: `${name} is downloaded.`, detail: linux ? `It is not installed. ${OFF}` : `${OFF} It is not installed.`, action: null, busy: false };
             return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
                 detail: error ?? (info.mode === "auto" || st.wanted
                     ? (linux ? "It installs the next time Discord starts, or now with Restart." : "It installs when you close Discord, or now with Restart.")
