@@ -32,7 +32,8 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
 - **Linking.** Only the objects of the current source list are linked, in the order the build
   always used (static initialisers run in link order), so the object of a deleted source is never
   linked. `platform/linux/init_last.cpp` always comes last: it starts Cinder's own thread, once every global is there
-  (`test/init_last_test.sh`). The link is skipped when no object is newer than `libcinder.so` and the link command is
+  (`test/init_last_test.sh`). Before that it hooks Discord's session, so that no event can come first (`test/first_events_test.sh`).
+  The link is skipped when no object is newer than `libcinder.so` and the link command is
   the same.
 
 On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
@@ -200,7 +201,7 @@ line then says not to share it.
 | What | Command |
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
-| C++ tests (Linux; `qjs_smoke`, `linux_start_test` and `init_last_test` after a build) | `sh runtime/test/<name>.sh`, each |
+| C++ tests (Linux; `qjs_smoke`, `linux_start_test`, `init_last_test`, `linux_early_hooks_test` and `first_events_test` after a build) | `sh runtime/test/<name>.sh`, each |
 | Native tests on Windows (after `runtime\build.cmd`) | `python runtime\test\run_all.py` |
 | Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_own_cinder.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
@@ -210,9 +211,10 @@ The Windows run without `--vm` works on any PC. It leaves out the seven tests th
 two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
 
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
-in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
+in containers of Ubuntu, Debian, Fedora, Arch and openSUSE (Tumbleweed and Leap), as a normal user, and removes it again: missing packages, status and
 doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
-data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
+data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Debian and Ubuntu it also installs
+the package `cinder-setup` with apt, starts its command without a desktop, and removes it. On Alpine, where Discord can't run,
 it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
 a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
 show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
@@ -255,7 +257,9 @@ GitHub runs them (`.github/workflows/`). Its logs and files are public, so a tes
   `python tools/checks.py pick --base
   origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
-  sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also starts by hand (Actions, nightly, Run workflow).
+  sanitizers. The tests of `cinder-scan` run on Linux and Windows x64, because Linux maps can be made on both. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also
+  builds Linux's release files with the scripts of a release, because their compiler (g++ 11) is older than the one of the other
+  Linux jobs. It also starts by hand (Actions, nightly, Run workflow).
 
 A picked Python test file in which every test is skipped fails, and so does a picked test that no job runs. If that is right, a
 list at the top of `tools/checks.py` needs an entry with the reason. `tools/lint_known.json` may only get shorter.

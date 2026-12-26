@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "core/token_guard.h"
+#include "core/utf8_text.h"
 using namespace token_guard;
 using Routes = std::vector<std::pair<const char*, const char*>>;
 
@@ -96,6 +97,7 @@ int main() {
     is("the same name in two spellings is one event", event(with(kReady, "\"READY\"", R"("RE\u0041DY")"), with(with(kReady, T, "x"), url, "wss://evil.test")), kReady);
 
     // ---- events plugins make up
+    ok("one that is READY without its NUL", !dispatch_ok(json_without_nul(R"({"t":"REA\u0000DY","op":0,"d":{}})")));   // (core/js.cpp json_for_phoenix)
     ok("a message is fine", dispatch_ok(R"({"t":"MESSAGE_UPDATE","op":0,"d":{}})"));
     for (const char* bad : {R"({"t":"READY","op":0,"d":{}})", R"({"t":"RE\u0041DY","op":0,"d":{}})", R"({"t":"RESUMED","op":0,"d":{}})", R"({"op":7,"d":null})", R"({"t":null,"op":10,"d":{}})", "x"})
         ok("one that starts a connection, or none", !dispatch_ok(bad), bad);

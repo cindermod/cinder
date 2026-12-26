@@ -22,11 +22,15 @@ Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and Developers links
 to the source and docs. The Discord invite is in the header, the footer and on a few
-pages; its address is in `components/links.json`. External links contact a third party only when followed.
+pages; its address is in `components/links.json`. So is `board`, the address of the todo board for
+`/contributing`. While that is empty, the page mentions the board without a link. External links contact a third party only when followed.
 Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.
 Pause scenery freezes the landscape. Reduced motion keeps the scene still.
+`app/not-found.tsx` becomes `404.html`. The server sends it for every address that doesn't exist, at any depth, so it
+only has absolute paths and works without scripts. check_export.py makes sure. `static/camp.svg` is its picture, and
+the layers in `static/embers.svg` lie on top of it and move.
 
 ## Search engines and link previews
 
@@ -36,6 +40,12 @@ metadata. Pages that nobody should find use `hiddenMetadata()`. The words under
 `released` replace the others when `components/release.json` says so.
 `seo.py` makes sitemap.txt, robots.txt and the structured data from it, and
 check_export.py compares them with the finished pages.
+
+The main heading of a page needs text, a picture alone isn't enough. `/library` is the one page about the plugins,
+with a section for each. Google calls many similar pages made for searches
+[doorway abuse](https://developers.google.com/search/docs/essentials/spam-policies), so improve that page
+instead of making one per plugin. It lists the plugins that are in the tag of the version in `release.json`. The list of
+missing plugins on `/vencord` comes from PROGRESS.md (❌ and ⌛).
 
 `node pictures.mjs` draws the link preview pictures into `static/`. Commit the
 result. Discord and others keep a picture for a while, so a new one shows
@@ -85,6 +95,30 @@ Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code
 that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends
 the worker. `tests/course-sandbox.test.mjs` tries to break out of it in Chrome or Edge, and is skipped without one.
 
+## Maintaining the MCP server
+
+`mcp/server.mjs` answers at /mcp on the origin, so that AI tools can read the docs. It is plain Node without
+packages and speaks the [current protocol](https://modelcontextprotocol.io/specification/2026-07-28) and the older ones.
+
+`mcp/build.mjs`, the last step of `build.py`, makes `static/mcp.txt` out of the finished pages, the plugin list and the
+files that llms.txt links to. The server reloads that file after each deployment, so it always matches the
+site. `llms-full.txt` comes from the same data. `docs/plugin-status.md` stays out: it can name plugins that aren't released.
+
+- `mcp/tools.json` is the one list of tools. llms.txt is made from it, and a test compares every other place that names them.
+- `mcp/clients.mjs` has the steps for each AI tool on /developers, each with the official page that they come from.
+- `mcp/start.md` is the text of `start_here`. Its example is Wave from the developer guide.
+- `mcp/text.mjs` turns the pages into Markdown. The build fails at a tag that it doesn't know.
+- What the owner hides or describes at /admin applies here too: the server asks /api/site once a minute. The guides from
+  the repository, static/mcp.txt and llms-full.txt can still name a hidden plugin.
+- It logs when it starts and when it loads new data, but never what somebody asks.
+
+```sh
+MCP_DATA=public/static/mcp.txt MCP_PORT=8790 node mcp/server.mjs
+node --test tests/mcp.test.mjs
+```
+
+The program only changes when somebody installs it on the origin. Its data is published with the site.
+
 ## Live build coverage
 
 The server reads Discord’s 18 desktop manifest feeds every 15 minutes. It
@@ -123,8 +157,9 @@ a note in the plugin, never here.
 the release and "Out now" with the version after it. A text of your own replaces it
 until you press Back to automatic. If a release came out after you wrote the text,
 the editor asks whether it is still true, and the home page shows the automatic
-text until you press Keep it. An empty text means no pin. Without scripts and until
-the settings have loaded, visitors see the automatic pin.
+text until you press Keep it. An empty text means no pin. The pin is invisible until the
+settings have loaded. Without scripts, or when that takes over 3 seconds, visitors see the
+automatic pin.
 
 Publish changes together or restore a revision in History. An owner review
 cannot promote an unsigned or experimental file into the public list.
@@ -176,6 +211,15 @@ your copy. `test_site.py` checks that their commands and options exist in
 Upload the `/dl` tree first, then merge the change and publish the site.
 `check_export.py` refuses a version that doesn't match, a download before the
 release and an old "in testing" sentence after it.
+
+## Changelog
+
+`/changelog` shows the text of every version that is out, from `docs/releases`. `<version>.txt` is the plain text for
+`tools/release.py --notes`. `<version>.md` has the same words with marks for the page: `**bold**`, `` `code` `` and
+`[text](/page)`, nothing else. The build stops when the words differ. Start every point with its key words in bold.
+Without the .md the page shows the plain text. Both can be there before the release: `release.json` decides, and the
+date is the one of the tag. The box on top is `docs/releases/next.txt`: a heading with the version and a short list,
+without dates. Once that version is out, the box is gone until the file has new plans.
 
 ## Version history and announcements
 

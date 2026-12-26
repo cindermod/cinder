@@ -42,6 +42,7 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
     entries(channelId: string): Record<string, Entry> | undefined;
+    entriesVersion?(): string;   // another one when entries() may give something else, for any channel
     ownDelete(messageId: string): void;
     remember(messages: any[]): void;
     guardOutgoing(method: string, path: string, body: string): any;
@@ -123,26 +124,33 @@ const settings = definePluginSettings({
 
 // ---- Drawing the history ----------------------------------------------------------------------
 // Vencord: each old version, parsed as markdown, in .messagelogger-edited (dark theme:
-// brightness 80%), then a small "(edited)". Phoenix's dark theme colours with that filter applied.
-const EDITED_DIM = "#afb2b4";  // --text-default #dbdee1 at 80%
-const TEXT = "#dbdee1";        // --text-default
-const EDITED_MUTED = "#767c83"; // --text-muted #949ba4 at 80%: the "(edited)" label
-const CODE_BG = "#232428";
-const DANGER = "#da3e44";      // --status-danger (render.cpp's red)
+// brightness 80%), then a small "(edited)". Phoenix has no such filter: the theme's next weaker colour
+// is about as much, in a light theme too. Behind each name: where the theme can't be read.
+const EDITED_DIM = "var(--text-subtle, #afb2b4)";
+const TEXT = "var(--text-default, #dbdee1)";
+const EDITED_MUTED = "var(--icon-muted, #767c83)";   // the "(edited)" label; as --text-muted
+const CODE_BG = "var(--background-code, #232428)";
+const DANGER = "var(--red-400, #da3e44)";   // --status-danger, render.cpp's red; by its web name, which has no colour of its own without a theme
 
-// The channel's entries, read once per drawing pass (MessageAccessories asks for every message).
-let cache = { channel: "", at: 0, data: {} as Record<string, Entry> };
+// The entries of the channels on screen (an open one and a thread beside it), looked at once per drawing pass
+// (MessageAccessories asks for every message, once a second too) and read only when there is something new: in a
+// channel where much is deleted they are long.
+const cache = new Map<string, { at: number; version: string; data: Record<string, Entry>; }>();
 function entries(channelId: string) {
-    const now = Date.now();
-    if (cache.channel !== channelId || now - cache.at > 100) {
-        let data: Record<string, Entry> = {};
-        try { data = Native.entries(channelId) ?? {}; } catch { }
-        cache = { channel: channelId, at: now, data };
-    }
-    return cache.data;
+    const now = Date.now(), had = cache.get(channelId);
+    if (had && now - had.at <= 20) return had.data;
+    let version: string, data: Record<string, Entry> = {};
+    try {
+        version = Native.entriesVersion?.() ?? "";   // (before the entries: what changes in between is read the next time)
+        data = had && version && version === had.version ? had.data : Native.entries(channelId) ?? {};
+    } catch { version = ""; }
+    cache.delete(channelId);
+    if (cache.size > 1) cache.delete(cache.keys().next().value!);   // the one not asked for longest
+    cache.set(channelId, { at: now, version, data });
+    return data;
 }
 function redraw() {
-    cache.at = 0;
+    cache.clear();
     (globalThis as any).__cinder?.uiSchedule?.(true);
 }
 

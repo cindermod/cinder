@@ -5,7 +5,7 @@ takes it for good. In a temp home, with stand-ins for the scan and for Discord.
 Run with `python -m pytest patcher/tests/test_linux_found.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, json, os, runpy, shlex, shutil, subprocess, sys, types
+import contextlib, io, json, os, runpy, shlex, shutil, signal, subprocess, sys, types
 
 import pytest
 
@@ -75,11 +75,12 @@ def test_cinder_phoenix_takes_it_for_good(monkeypatch, notices):
         started = []
 
         def execv(program, args):
+            assert signal.getsignal(signal.SIGPIPE) is signal.SIG_DFL   # (Python ignores it, and the launcher would too)
             started.append((program, args))
             raise StopIteration
         monkeypatch.setattr(os, "execv", execv)
         run_main("--phoenix", os.path.join(h.home, "Downloads", "phx"), "discord://x")
-        assert started == [(launcher, [launcher, "discord://x"])]
+        assert started == [(launcher, [launcher, "discord://x"])] and signal.getsignal(signal.SIGPIPE) is signal.SIG_IGN
         conf = linux.load_conf(h.root)
         assert conf["phoenix"] == exe and conf["version"] == "0.9.0" and f"bin={shlex.quote(exe)}\n" in open(launcher).read()
         assert scan_only(h)[:2] == (0, [exe]) and not notices

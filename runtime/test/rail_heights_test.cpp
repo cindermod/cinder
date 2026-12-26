@@ -33,6 +33,8 @@ static const void* g_noted = nullptr;
 void modal_redraw_note_rail(const void* cx) { g_noted = cx; }
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 
 static int g_bad = 0;
 static void check(const char* name, bool ok) { if (!ok) { g_bad++; printf("FAIL %s\n", name); } }

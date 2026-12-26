@@ -37,22 +37,55 @@ def program(path):
 
 def test_the_short_name_when_it_is_on_path(tmp_path):
     out, _ = ready(tmp_path, ["HOME/.local/bin"])
-    assert "Run cinder --update to update Cinder or cinder --uninstall to remove it." in out
+    assert "Cinder updates itself. If it should ask first, run cinder --updates notify." in out and "Run cinder --uninstall to remove it." in out
 
 
 def test_the_full_path_when_it_is_not_and_it_works(tmp_path):
     out, home = ready(tmp_path, [])
-    assert "Run ~/.local/bin/cinder --update to update Cinder or ~/.local/bin/cinder --uninstall to remove it." in out
+    assert "run ~/.local/bin/cinder --updates notify." in out and "Run ~/.local/bin/cinder --uninstall to remove it." in out
     program(home / ".local/bin/cinder")
-    r = subprocess.run(["sh", "-c", "~/.local/bin/cinder --update"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+    r = subprocess.run(["sh", "-c", "~/.local/bin/cinder --updates notify"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
                        capture_output=True, text=True, timeout=60)
-    assert r.stdout == "started --update\n"
+    assert r.stdout == "started --updates notify\n"
+
+
+def test_it_only_says_that_cinder_updates_itself_when_it_does(tmp_path):
+    """The user may have chosen before, and a file that says nothing may have been an "off"."""
+    for n, (text, auto) in enumerate((("{}", True), ('{"updates": "auto"}', True), ('{"updates": "notify"}', False), ('{"updates": "off"}', False),
+                                      ('{"updates": 1}', False), ('{"upd', False), ("", False), ("[]", False))):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        then = f"mkdir \"$state_dir\"\nprintf '%s' '{text}' >\"$state_dir/launcher.json\"\nsummary_install\nwant_phoenix= remove_owned= links=\nplain_plan"
+        out, _ = ready(folder, ["HOME/.local/bin"], then=then)
+        assert ("Cinder updates itself" in out, "Run cinder --update to update Cinder or cinder --uninstall to remove it." in out,
+                "look for new versions of itself, and put them in when Discord starts" in out) == (auto, not auto, auto), text
+
+
+def test_it_promises_no_release_that_was_given_up(tmp_path):
+    """Each start of a Discord that needs a newer Cinder asks the updater for it, and says so only when it can come."""
+    check = """conf=$HOME/conf gui=1 mode= other_install= installed_version=0.8.0+old installed_build= paused_build= skipped_build= phx_owned= phx_how= seen_build=
+mkdir -p "$state_dir/app/patcher"; : >"$conf"; : >"$state_dir/app/patcher/linux_update.py"
+printf '{\\n "error": "%s"\\n}' "$last_error" >"$state_dir/update.json"
+load_manifest() { :; }; older_release() { return 1; }; phoenix_leftovers() { :; }; find_phoenix() { :; }; arch_from_phoenix() { :; }
+discord_build_now() { echo 2.0.9; }; supported() { cp_cinder=0.9.0 cp_status=ok; }; pause_for() { :; }; vlog() { :; }
+gui_note() { echo "NOTE $1"; }
+do_check_update
+cat "$state_dir/update-request.json"
+"""
+    for n, (error, said) in enumerate((("", True), ("could not read the release manifest: timed out", True),
+                                       ("Cinder 0.8.1 could not be installed for Discord 2.0.9 here", True),
+                                       ("Cinder 0.9.0 could not be installed 3 times (its install exited with 1); waiting", False),
+                                       ("Cinder 0.9.0 was taken back: Discord closed 2 times", False))):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        out, _ = ready(folder, [], then=check, last_error=error)
+        assert ("NOTE Your version of Discord needs a newer Cinder." in out) == said and '"build": "0.9.0+new"' in out, (error, out)
 
 
 def test_the_full_path_when_another_cinder_comes_first(tmp_path):
     program(tmp_path / "other/cinder")
     out, _ = ready(tmp_path, [tmp_path / "other", "HOME/.local/bin"])
-    assert "Run ~/.local/bin/cinder --update" in out
+    assert "run ~/.local/bin/cinder --update" in out
 
 
 def test_also_with_verbose_and_in_the_window(tmp_path):

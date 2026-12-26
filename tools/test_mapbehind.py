@@ -248,6 +248,7 @@ def run_main(monkeypatch, tmp_path, rows, *more, signed=lambda *a: None):
     monkeypatch.setenv("GITHUB_TOKEN", "made_up")
     for name, stand_in in (("fetch_release_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
                            ("override_problems", lambda a: []), ("use_signed_options", lambda a: None), ("add_signed", signed), ("local_problems", lambda *a: []), ("remote_problems", lambda *a: []),
+                           ("online_problems", lambda *a: []),
                            ("make_draft", lambda *a: drafts.append(1) or ({"html_url": "made-up"}, []))):
         monkeypatch.setattr(release, name, stand_in)
     monkeypatch.setattr(mb, "check", lambda *a: rows)

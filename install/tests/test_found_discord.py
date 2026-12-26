@@ -3,12 +3,16 @@ else Cinder downloads a copy of its own. Runs the script's own functions as a dr
 where it would begin to install. Nothing is downloaded, installed or removed.
 (--window and the runs without a terminal: run_sh.sh too.)  python3 -m pytest install/tests/test_found_discord.py
 """
+import glob
 import json
 import os
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -17,6 +21,9 @@ from make_fixtures import elf  # noqa: E402
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
 pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
+LIMIT = 60   # seconds a run may take (it needs one or two)
+QUESTION = rb"\(arrows, Enter\)|\[Y/n\]|\[y/N\]"
+USE, INSTALL = "Use it?", "Install Cinder?"
 ELF = b"\x7fELF" + b"\0" * 60
 AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/install.sh | sh -s --"
 THERE = f"""a Discord is there already, perhaps from an earlier Cinder. Nothing was changed.
@@ -36,6 +43,8 @@ maybe_newer() { return 1; }
 asset() { a_size=1; }
 choose_phoenix() { want_phoenix=1 pick_version=2.0.200 pick_size=5; }
 draw_plan() { echo "uses=[${want_phoenix:+a download}${want_phoenix:-$phx}]"; exit 0; }
+discord_needs() { :; }   # (what this computer lacks is another question)
+run_sudo() { echo "sudo: $1" | tee "$HOME/work/sudo"; exit 99; }   # sh() fails the test then
 """
 
 
@@ -50,8 +59,24 @@ def discord(folder, program="bin/discord-phoenix", late=0, **packaging):
     return exe
 
 
+def running(home):
+    """The programs that belong to this home, for a run that hangs: a line each, with what decides if a signal reaches them."""
+    lines = []
+    for p in glob.glob("/proc/[0-9]*"):
+        try:
+            with open(p + "/cmdline", "rb") as f:
+                command = f.read().replace(b"\0", b" ").decode(errors="replace")
+            if str(home) in command:
+                with open(p + "/status", encoding="utf-8") as f:
+                    lines.append(p[6:] + " " + command + " ".join(re.findall(r"^(?:State|PPid|Sig(?:Pnd|Blk|Ign|Cgt)):.*", f.read(), re.M)))
+        except OSError:   # (it has just ended)
+            continue
+    return "\n".join(lines)
+
+
 def sh(home, tail, *args, keys=None, **given):
-    """(exit code, what it said) of the script's functions with these variables, then tail. keys: typed in a terminal."""
+    """(exit code, what it said) of the script's functions with these variables, then tail. keys: typed in a terminal, each as
+    (words of the question it is for, answer). Any other question fails the test, and so does an answer that nobody asked for."""
     with open(SCRIPT, encoding="utf-8") as f:
         lines = f.read().rstrip("\n").split("\n")
     assert re.match(r"main\b", lines[-1])       # the call that starts it
@@ -63,8 +88,8 @@ def sh(home, tail, *args, keys=None, **given):
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "dumb", "CINDER_TEST_HOME": str(home), "CINDER_TEST_OS": "linux", "CINDER_TEST_ARCH": "x86_64"}
     command = ["sh", str(home / "work" / "run.sh"), *args]
     if keys is None:
-        r = subprocess.run(command, env=env, cwd=home, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, start_new_session=True)
-        return r.returncode, r.stdout + r.stderr
+        r = subprocess.run(command, env=env, cwd=home, capture_output=True, text=True, timeout=LIMIT, stdin=subprocess.DEVNULL, start_new_session=True)
+        return no_sudo(home, r.returncode, r.stdout + r.stderr)
     import pty
     pid, fd = pty.fork()
     if pid == 0:
@@ -73,20 +98,38 @@ def sh(home, tail, *args, keys=None, **given):
             os.execvpe("sh", command, env)
         finally:
             os._exit(127)
-    out = b""
-    keys = list(keys)
+    out, asked, keys, wrong = b"", 0, list(keys), ""
+    end = time.monotonic() + LIMIT
     try:
-        while len(out) < 100_000:
+        while True:
+            if not select.select([fd], [], [], max(0, end - time.monotonic()))[0]:
+                wrong = f"not done after {LIMIT} seconds"
+                break
             part = os.read(fd, 4096)
             if not part:
                 break
             out += part
-            if keys and (b"(arrows, Enter)" in part or b"[Y/n]" in part):
-                os.write(fd, keys.pop(0))
+            if re.search(QUESTION, out[asked:]):     # (from the last answer on: a question can come in two parts)
+                if not keys or keys[0][0] not in out[asked:].decode(errors="replace"):
+                    wrong = "a question that has no answer here"
+                    break
+                asked = len(out)
+                os.write(fd, keys.pop(0)[1])
     except OSError:     # Linux: the other end is closed
         pass
+    still = running(home) if wrong else ""
+    if wrong:
+        os.killpg(pid, signal.SIGKILL)   # (pty.fork gave it a session of its own)
     os.close(fd)
-    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode()
+    code, said = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode(errors="replace")
+    assert not wrong, f"{wrong}. Answers left: {keys}. It said:\n{said}\nstill running:\n{still}"
+    assert not keys, f"nobody asked for {keys}. It said:\n{said}"
+    return no_sudo(home, code, said)
+
+
+def no_sudo(home, code, said):
+    assert not (home / "work" / "sudo").exists(), f"it would have run this as root: {(home / 'work' / 'sudo').read_text()}"
+    return code, said
 
 
 def record(home, phoenix):
@@ -98,7 +141,7 @@ def record(home, phoenix):
 
 def test_a_yes_in_the_terminal(tmp_path):
     exe = discord(tmp_path / "Downloads" / "phx")
-    code, said = sh(tmp_path, "do_install", action="install", keys=[b"\r", b"y\r"])
+    code, said = sh(tmp_path, "do_install", action="install", keys=[(USE, b"\r"), (INSTALL, b"y\r")])
     assert code == 0 and "found Discord's new app in ~/Downloads/phx. Use it?" in said, said
     plan = said[said.index("Cinder will"):]
     assert "use the Discord in ~/Downloads/phx" in plan and f"uses=[{exe}]" in plan and "download Discord" not in plan, said
@@ -106,7 +149,7 @@ def test_a_yes_in_the_terminal(tmp_path):
 
 def test_a_no_in_the_terminal(tmp_path):
     discord(tmp_path / "Downloads" / "phx")
-    code, said = sh(tmp_path, "do_install", action="install", keys=[b"2\n", b"y\r"])
+    code, said = sh(tmp_path, "do_install", action="install", keys=[(USE, b"2\n"), (INSTALL, b"y\r")])
     plan = said[said.index("Cinder will"):]
     assert code == 0 and "download Discord's new desktop app (2.0.200)" in plan and "uses=[a download" in plan, said
     assert "Downloads/phx" not in plan, said
@@ -128,7 +171,7 @@ def test_a_folder_like_discords_own(tmp_path):
     (folder.parent / "install-state").mkdir()
     code, said = sh(tmp_path, "do_install", action="install", yes="1")
     assert code == 0 and "uses=[a download" in said and "phoenix-2.0.101989 and doesn't use it without asking" in said, said
-    code, said = sh(tmp_path, "do_install", action="install", keys=[b"\r", b"y\r"])
+    code, said = sh(tmp_path, "do_install", action="install", keys=[(USE, b"\r"), (INSTALL, b"y\r")])
     assert code == 0 and "phoenix-2.0.101989. Use it?" in said and f"uses=[{exe}]" in said, said
 
 
@@ -154,7 +197,7 @@ def test_only_discords_own_folder_is_followed_to_a_newer_build(tmp_path):
         assert code == 0 and f"uses=[{exes[want]}]" in said and "found Discord's new app" not in said, said
     home = tmp_path / "searched"
     exes = builds(home / "Downloads" / "copy")
-    code, said = sh(home, "do_install", action="install", keys=[b"\r", b"y\r"])
+    code, said = sh(home, "do_install", action="install", keys=[(USE, b"\r"), (INSTALL, b"y\r")])
     assert code == 0 and f"~/Downloads/copy/phoenix-{new}. Use it?" in said and f"uses=[{exes[1]}]" in said, said
     own = tmp_path / ".config-discord" / ".config" / "discord"
     os.symlink((own / f"phoenix-{new}" / "bin" / "discord-phoenix").rename(tmp_path / "away"), own / f"phoenix-{new}" / "bin" / "discord-phoenix")
@@ -168,7 +211,7 @@ def test_a_link_is_named_by_the_folder_it_leads_to(tmp_path):
     link = tmp_path / "Downloads" / "phx"
     link.symlink_to(tmp_path / "disk" / "apps" / "phx")
     code, said = sh(tmp_path, f"draw_plan() {{ rm '{link}'; dry_run= phx_version=1; save_record; exit 0; }}\ndo_install", action="install",
-                    keys=[b"\r", b"y\r"])
+                    keys=[(USE, b"\r"), (INSTALL, b"y\r")])
     assert code == 0 and "app in ~/disk/apps/phx. Use it?" in said and "use the Discord in ~/disk/apps/phx" in said and "Downloads" not in said, said
     assert f"phoenix={exe}\n" in (tmp_path / ".local" / "share" / "cinder" / "install.conf").read_text()
     link.symlink_to(tmp_path / "disk" / "apps" / "phx")
@@ -190,7 +233,7 @@ def test_control_characters_in_a_folders_name(tmp_path):
         (home / "opt").mkdir()
         (home / "opt" / "link").symlink_to(home / "Downloads" / name / "phx")   # (by where it leads to)
         seen = discord(home / "Applications" / "Büro (1)")
-        code, said = sh(home, "do_install", action="install", keys=[b"\r", b"y\r"])
+        code, said = sh(home, "do_install", action="install", keys=[(USE, b"\r"), (INSTALL, b"y\r")])
         assert code == 0 and "app in ~/Applications/Büro (1). Use it?" in said and f"uses=[{seen}]" in said, said
         # a real run writes only to the made-up install.conf: one line for each key
         code, said = sh(home, 'draw_plan() { dry_run= phx_version=1; save_record; printf "%s" "$phx" >"$HOME/used"; exit 0; }\nload_manifest() { act echo "$phoenix_arg"; }\ndo_install',
@@ -237,7 +280,7 @@ def test_an_app_above_the_download_folder(tmp_path):
 
 def test_a_channel_is_a_download(tmp_path):
     discord(tmp_path / "Downloads" / "phx")
-    code, said = sh(tmp_path, "do_install", action="install", channel="stable", keys=[b"y\r"])
+    code, said = sh(tmp_path, "do_install", action="install", channel="stable", keys=[(INSTALL, b"y\r")])
     assert code == 0 and "uses=[a download" in said and "Use it?" not in said, said
 
 
@@ -305,7 +348,7 @@ def test_the_recorded_one_is_gone(tmp_path):
     assert code == 1 and "run ~/.local/bin/cinder --phoenix ~/'Applications/phx'" in said, said
     # Asked in a terminal, or named: installed again although this release is in, as that writes it down.
     folder = tmp_path / "Applications" / "phx"
-    for how in ({"keys": [b"\r"]}, {"phoenix_arg": folder}, {"CINDER_PHOENIX": folder}, {"dir_arg": folder}):
+    for how in ({"keys": [(USE, b"\r")]}, {"phoenix_arg": folder}, {"CINDER_PHOENIX": folder}, {"dir_arg": folder}):
         code, said = sh(tmp_path, "do_install", action="update", **how)
         assert code == 0 and f"uses=[{exe}]" in said and "Up to date" not in said, said
 
@@ -351,14 +394,14 @@ def test_cinders_own_folder_without_a_record(tmp_path, before):
         assert code == 1 and f"Nothing was changed. To use it, run {AGAIN} --{action} --phoenix ~/'.local/opt/cinder-phoenix'" in said, said
     code, said = sh(tmp_path, RECORDS, action="install", yes="1")
     assert code == 1 and THERE in said, said
-    code, said = sh(tmp_path, RECORDS, action="install", keys=[b"2\n", b"y\r"])
+    code, said = sh(tmp_path, RECORDS, action="install", keys=[(USE, b"2\n")])
     assert code == 1 and THERE in said.replace("\r\n", "\n"), said
     assert "No, change nothing" in said and "download a copy" not in said, said
     assert conf.read_text() == before
-    for how in ({"keys": [b"\r", b"y\r"]}, {"phoenix_arg": own, "yes": "1"}, {"CINDER_PHOENIX": own, "yes": "1"}, {"dir_arg": own, "keys": [b"y\r"]}):
+    for how in ({"keys": [(USE, b"\r"), (INSTALL, b"y\r")]}, {"phoenix_arg": own, "yes": "1"}, {"CINDER_PHOENIX": own, "yes": "1"}, {"dir_arg": own, "keys": [(INSTALL, b"y\r")]}):
         start_over()
         code, said = sh(tmp_path, RECORDS, action="install", **how)
-        assert code == 0 and ("cinder-phoenix. Use it?" in said) == (how.get("keys") == [b"\r", b"y\r"]), said
+        assert code == 0 and ("cinder-phoenix. Use it?" in said) == (len(how.get("keys", [])) == 2), said
         assert f"uses=[{exe}]" in said or "dir_arg" in how, said     # (--dir asks for a download)
         assert f"phoenix_owned={own}\n" in conf.read_text() and "no record of downloading" not in said, said
         code, said = sh(tmp_path, RECORDS, action="update")
@@ -451,21 +494,55 @@ def test_a_chosen_copy_is_recorded_when_cinder_is_up_to_date(tmp_path):
         assert code == 0 and "Up to date" in said and "uses=" not in said and "no record of downloading" not in said, said
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_a_run_that_stops_after_discords_download(tmp_path, named):
-    """Discord's app is in, and then a later step fails: the next run goes on with that copy, without a question."""
-    own = tmp_path / ("apps/discord" if named else ".local/opt/cinder-phoenix")
-    how = {"dir_arg": own} if named else {}
-    exe = own / "bin" / "discord-phoenix"
-    tail = f"""draw_plan() {{ dry_run=; }}
-get_phoenix() {{ mkdir -p '{own}/bin'; printf '\\177ELF' >'{exe}'; echo '{{}}' >'{own}/discord-packaging.json'; printf '2.0.200\\npinned\\n' >'{own}/.cinder-phoenix'; }}
-download() {{ echo "the download stopped"; exit 1; }}
-do_install"""
-    code, said = sh(tmp_path, tail, action="install", yes="1", **how)
-    assert code == 1 and "the download stopped" in said and exe.exists(), said
-    code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), action="install", yes="1", **how)
+# Up to the download of Cinder, with the script's own swap. What the download brings is a stand-in.
+STOPS = r"""
+trap cleanup EXIT
+trap 'cleanup 130; exit 130' INT TERM
+draw_plan() { dry_run=; }
+unpack_phoenix() { mkdir -p "$2/bin"; printf '\177ELF' >"$2/bin/discord-phoenix"; echo '{}' >"$2/discord-packaging.json"; }
+download() { [ "$1" = 1 ] || die "the download stopped"; }
+"""
+REST = f"Run the installer again to finish, or remove what is there with: {AGAIN} --uninstall"
+
+
+@pytest.mark.parametrize("how", ["error", "named", "window", "ctrl+c", "ctrl+c in the swap"])
+def test_a_run_that_stops_after_discords_download(tmp_path, how):
+    """Discord's app is in, and then a later step fails. The message says what to do, and the next run goes on with that copy."""
+    own = tmp_path / ("apps/discord" if how == "named" else ".local/opt/cinder-phoenix")
+    exe, data = own / "bin" / "discord-phoenix", tmp_path / ".local" / "share" / "cinder"
+    given = {"action": "install", "yes": "1", **({"dir_arg": own} if how == "named" else {})}
+    more = {"window": 'win_dialog() { echo "window: $*"; }\ndraw_plan() { dry_run= win=1; }\n',
+            "ctrl+c": 'download() { [ "$1" = 1 ] || { kill -INT $$; sleep 5; }; }\n',
+            "ctrl+c in the swap": 'clear_old() { [ ! -e "$HOME/.local/opt/cinder-phoenix" ] || [ -e "$HOME/once" ] || { : >"$HOME/once"; kill -INT $$; sleep 5; }; }\n'}.get(how, "")
+    code, said = sh(tmp_path, STOPS + more + "do_install", **given)
+    assert code == (130 if "ctrl" in how else 1) and said.count(REST) == (2 if how == "window" else 1) and exe.exists(), said
+    assert how != "window" or f"\n\n{REST[:20]}" in said.replace("Discord's app is downloaded already. ", ""), said
+    assert (data / "install.conf").read_text() == f"phoenix_owned={own}\n" and (data / ".cinder-folder").exists()
+    code, said = sh(tmp_path, 'conf=$HOME/.local/share/cinder/install.conf\ndo_check_update')     # (nothing takes that for a Cinder)
+    assert code == 0 and "not installed by this script" in said, said
+    code, said = sh(tmp_path, RECORDS.replace("return 0", "return 1"), **given)
     assert code == 0 and f"uses=[{exe}]" in said and "Cinder found" not in said, said
-    assert f"phoenix_owned={own}\n" in (tmp_path / ".local" / "share" / "cinder" / "install.conf").read_text()
+    assert f"phoenix_owned={own}\n" in (data / "install.conf").read_text()
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_an_uninstall_after_such_a_run(tmp_path, keep):
+    """It offers to remove the download, and names it when nobody can answer. There is no Cinder yet."""
+    own, data = tmp_path / ".local" / "opt" / "cinder-phoenix", tmp_path / ".local" / "share" / "cinder"
+    assert sh(tmp_path, STOPS + "do_install", action="install", yes="1")[0] == 1 and own.exists()
+    how = {"yes": "1"} if keep else {"keys": [("was installed by Cinder", b"\r")]}
+    code, said = sh(tmp_path, "dry_run=\ndraw_plan() { :; }\ndo_uninstall", action="uninstall", **how)
+    assert code == 0 and "Nothing to do" not in said and own.exists() == keep and not data.exists(), said
+    assert ("The Discord that Cinder downloaded is still in ~/.local/opt/cinder-phoenix." in said) == keep, said
+
+
+def test_an_update_that_stops_says_nothing_of_that(tmp_path):
+    """Cinder is installed, and stays as it was."""
+    own, exe = own_copy(tmp_path)
+    record(tmp_path, exe)
+    (tmp_path / ".local" / "share" / "cinder" / "install.conf").write_text(f"version=0.8.0\nmode=replace\nphoenix_owned={own}\n")
+    code, said = sh(tmp_path, STOPS + "maybe_newer() { return 0; }\ndo_install", action="update", yes="1")
+    assert code == 1 and "the download stopped" in said and "Run the installer again" not in said, said
 
 
 def test_the_program_is_in_its_folder(tmp_path):

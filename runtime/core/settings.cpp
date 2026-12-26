@@ -3,6 +3,7 @@
 #include "core/platform.h"
 #include "core/json_get.h"
 #include "core/log.h"
+#include "core/thread_name.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -500,6 +501,7 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
 }
 
 void writer() {
+    cinder_thread_name("cinder-settings");
     std::unique_lock<std::mutex> lk(g_mu);
     for (;;) {
         const auto failing = [] { return g_dirty && g_write_failed; };

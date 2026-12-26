@@ -188,6 +188,19 @@ def test_the_driver_is_the_one_for_the_graphics_card(system):
     assert ln.packages("pacman", "vulkan-driver") == ["nvidia-utils"]
 
 
+@pytest.mark.parametrize("who,nvidia", [('"opensuse-tumbleweed"', "libvulkan_nouveau"), ("opensuse-slowroll", "libvulkan_nouveau"),
+                                        ('"opensuse-leap"', "libvulkan_lvp"), ('"sles"', "libvulkan_lvp")])
+def test_only_tumbleweed_has_the_driver_for_nvidia(system, who, nvidia):
+    """zypper installs nothing at all when it doesn't know one of the names."""
+    system.tool("zypper", "exit 0")
+    system.file("etc/os-release", f'NAME="openSUSE"\nID={who}\nID_LIKE="suse opensuse"\n')
+    for cards, want in ((("0x10de",), nvidia), (("0x10de", "0x8086"), " ".join(p for p in (nvidia, "libvulkan_intel") if p != "libvulkan_lvp"))):
+        for i, card in enumerate(cards):
+            system.file(f"sys/class/drm/card{i}/device/vendor", card + "\n")
+        assert linux.install_hint(["vulkan-driver"]) == "sudo zypper install " + want
+        assert system.sh("is_linux_here; pkg_hint vulkan-driver; echo")[1].splitlines()[0] == "sudo zypper install " + want
+
+
 def test_the_deb_brings_what_discord_needs():
     """apt then says what is missing, or that the system is too old, before anything is installed."""
     sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
@@ -202,7 +215,16 @@ def test_the_deb_brings_what_discord_needs():
             assert set(ln.packages("apt", feature)) <= {d.split()[0] for d in depends}, feature
     control = make_deb.control("1.0.0", 1)
     assert f"Depends: {make_deb.DEPENDS}, {make_deb.DISCORD_DEPENDS}\n" in control
-    assert f"Recommends: {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert f"Recommends: {make_deb.CINDER_RECOMMENDS}, {make_deb.DISCORD_RECOMMENDS}\n" in control
+    assert make_deb.CINDER_RECOMMENDS == linux.PKGS["apt"]["notify"]      # (notify-send: without it nobody sees why Cinder is off)
+
+
+def test_the_deb_names_its_license():
+    sys.path.insert(0, os.path.join(REPO, "install", "linux-pkg"))
+    import make_deb
+    path, mode, text = make_deb.files("1.0.0")[-1]
+    assert (path, mode) == ("usr/share/doc/cinder-setup/copyright", 0o644)
+    assert b"\nLicense: GPL-3.0-or-later\n" in text
 
 
 # ------------------------------------------------------------------ what Discord can't run without

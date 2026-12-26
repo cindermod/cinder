@@ -32,7 +32,8 @@ downloaded (mode auto, or asked for) is installed before Discord starts, with th
 put back if it fails.
 
 Discord's builds stop connecting 14 days after they were made. The launcher warns before, and renews
-the copy the one-line installer downloaded (linux_discord.py, docs/updater.md).
+the copy the one-line installer downloaded, by itself or after a yes, as --updates says (linux_discord.py,
+docs/updater.md).
 
 At each start the launcher compares Phoenix and the runtime with the last scan (a stamp file) and
 starts Discord right away when nothing changed. After a Discord update it scans the new binary once
@@ -79,6 +80,7 @@ NOT_LINUX = frozenset(name + ".py" for name in (
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+NOTIFY_SECS = 5   # how long a notification may take
 START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
@@ -97,6 +99,7 @@ Cinder adds plugins and themes to Discord's new app.
 Commands:
   cinder                       open Discord with Cinder
   cinder --status              show what is installed and if Discord starts with Cinder
+  cinder --version             print Cinder's version
   cinder --doctor              check what Discord and Cinder need on this computer
   cinder --doctor --share      print a report for a bug report, without paths or names
   cinder --safe                open Discord with plugins and themes off, this once
@@ -105,13 +108,15 @@ Commands:
   cinder --phoenix FOLDER      use the Discord in this folder from now on, and open it
   cinder --update              install the newest Cinder (in a source checkout: pull and rebuild)
   cinder --update-now          download the newest Cinder; it goes in at the next start
-  cinder --updates MODE        new versions: auto (install), notify (only say so) or off
+  cinder --updates MODE        new versions: auto (the default: install), notify (only say) or off
   cinder --links on            open discord:// links with Cinder (off: no longer)
   cinder --uninstall           remove Cinder and keep your settings
   cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins
 
 Quit Discord completely before --safe and --stock. Anything else after cinder, such as a
 discord:// link, goes to Discord."""
+# A signal to the launcher goes on to Discord when that still runs this many seconds later (it closes in about one).
+QUIT_SECS = 3
 # Crash at start (docs/updater.md "Crash loop"): the launcher runs Discord as its child and reports
 # how it ended (--exited). Gone within CRASH_SECS by a crash counts one crash for the stamp (this
 # Phoenix and this runtime); linux_crash.py says what CRASH_LIMIT in a row lead to. In the end Discord
@@ -192,8 +197,21 @@ def log(msg):
 
 def notify(title, body):
     if shutil.which("notify-send"):
-        # (many desktops read the text as markup)
-        subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL)
+        # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
+
+
+@contextlib.contextmanager
+def usual_sigpipe():
+    """Around each exec of a shell script. Python ignores SIGPIPE, and so would the script and all it starts: in a pipe whose
+    last part ends early, the first one then says "Broken pipe" in the user's terminal."""
+    was = signal.signal(signal.SIGPIPE, signal.SIG_DFL) if hasattr(signal, "SIGPIPE") else None
+    try:
+        yield
+    finally:   # (nothing was started)
+        if was is not None:
+            signal.signal(signal.SIGPIPE, was)
 
 
 def load_conf(root):
@@ -1435,33 +1453,50 @@ def scan_failed(root, key, why):
     return n
 
 
+@contextlib.contextmanager
+def entries_lock(root):
+    """--relink and an uninstall wait for each other: an entry written just after the uninstall has deleted it would stay.
+    The lock is on the data folder itself, because an uninstall deletes the files in it."""
+    fd = None
+    with contextlib.suppress(ImportError, OSError):   # (another system, no such folder, or no locks on this file system)
+        import fcntl
+        fd = os.open(root, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def relink(root, secs=RELINK_SECS, poll=2.0, sleep=time.sleep, clock=time.monotonic):
     """--relink, run by the shell launcher when it starts Discord without Cinder: Phoenix points
     discord:// at itself at every start (its URL handler entry, the file the runtime keeps as
     Cinder's while Cinder runs). For secs, Cinder's entry is put back whenever it changes, so links
     keep going through the launcher, which starts Discord with Cinder again once it can. The same for
-    the entry that opens Discord at login."""
-    conf = load_conf(root)
-    if not conf or not desktop_id(conf):
-        return 0
-    apps = apps_dir()
-    name = links_handler(conf) or "" if links_kept(conf) == "on" else ""
-    path = os.path.join(apps, name)
-    want = entry_text(name, launcher_path(conf), conf)
+    the entry that opens Discord at login. It ends early once Cinder is gone, or its launcher is another Cinder's."""
     end = clock() + secs
     while True:
-        try:
-            with open(path) as f:
-                have = f.read()
-        except OSError:
-            have = None
-        if name and have != want and os.path.isdir(apps):
-            put_file(path, want)   # (two starts without Cinder can both be here)
-            log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
-            if shutil.which("update-desktop-database"):
-                subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for entry in take_autostart(conf):
-            log(f"{entry} opens Discord with Cinder at login again")
+        with entries_lock(root):
+            conf = load_conf(root)   # (each time: --links off or an uninstall can come meanwhile)
+            if not conf or not desktop_id(conf) or not is_launcher_of(launcher_path(conf), root, recorded=True):
+                return 0
+            apps = apps_dir()
+            name = links_handler(conf) or "" if links_kept(conf) == "on" else ""
+            path = os.path.join(apps, name)
+            want = entry_text(name, launcher_path(conf), conf)
+            try:
+                with open(path) as f:
+                    have = f.read()
+            except OSError:
+                have = None
+            if name and have != want and os.path.isdir(apps):
+                put_file(path, want)   # (two starts without Cinder can both be here)
+                log(f"links: discord:// handler pointed back at {launcher_path(conf)} (Discord without Cinder had taken it)")
+                if shutil.which("update-desktop-database"):
+                    subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for entry in take_autostart(conf):
+                log(f"{entry} opens Discord with Cinder at login again")
         if clock() >= end:
             return 0
         sleep(poll)
@@ -1491,7 +1526,8 @@ tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
-say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
+# (It can be gone: with an uninstall chosen in the update window, or a clock that jumped by a day, drop_cut_short.)
+say() {{ [ ! -f "$1" ] || {{ "$py" "$clean" "$data" <"$1"; rm -f "$1"; }} 2>/dev/null; }}
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
    case "$arg" in
@@ -1515,7 +1551,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe | --stock) shift ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
@@ -1532,7 +1568,7 @@ not_open() {{   # (linux.json can be damaged: this script still knows which Disc
 }}
 without=
 case "${{1:-}}" in
-   --status|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
@@ -1723,14 +1759,23 @@ case "$lib" in *" "* | *:*)
    fi ;;
 esac
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
-# (docs/updater.md "Crash loop"); signals to this script go on to it, and its exit status comes back.
+# (docs/updater.md "Crash loop"); signals to this script reach it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
 t0=$(date +%s)
 CINDER_DATA_DIR="$data" LD_PRELOAD="$pre$lib${{LD_PRELOAD:+:$LD_PRELOAD}}" CINDER_TARGET="$bin" CINDER_LAUNCHER="$0" CINDER_DESKTOP_ID={desktop_id} CINDER_DESKTOP_ICON={desktop_icon} CINDER_LINKS={links} CINDER_SAFE_MODE="$safe" \\
    "$bin" "$@" &
 pid=$!
-trap 'kill -s TERM $pid 2>/dev/null' TERM
-trap 'kill -s HUP $pid 2>/dev/null' HUP
+# At a logout, or when the terminal closes, Discord gets the signal itself too. It takes a second one as "stop at once" and
+# drops a text that was typed last. So it gets this script's only when it still runs {quit_secs} s later.
+passed=
+pass_on() {{
+   [ -z "$passed" ] || return 0
+   passed=1
+   ( n={quit_secs}; while [ $n -gt 0 ]; do sleep 1; kill -0 $pid 2>/dev/null || exit 0; n=$((n - 1)); done
+     kill -s $1 $pid ) </dev/null >/dev/null 2>&1 &
+}}
+trap 'pass_on TERM' TERM
+trap 'pass_on HUP' HUP
 trap 'kill -s TERM $pid 2>/dev/null' INT
 # While Discord runs: once it has lasted {crash_secs} s, that is reported right then (a logout or a power cut can end this
 # script without a word): it ends the crash count and what is on trial. And the checks above, when they are due.
@@ -2002,7 +2047,7 @@ def write_launcher(conf, root):
                            official=q(linux_official.root_of(conf["phoenix"])), package=q(linux_official.program(conf["phoenix"])),
                            next=linux_official.NEXT_SED, runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, found=EXIT_FOUND, desktop_id=q(desktop_id(conf)),
                            desktop_icon=q(entry_icon(conf)), links=links_kept(conf),
-                           crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
+                           crash_secs=CRASH_SECS, quit_secs=QUIT_SECS, exit_stock=EXIT_STOCK, exit_safe=EXIT_SAFE,
                            relaunch=EXIT_RELAUNCH, check_every=CHECK_EVERY, look_every=LOOK_EVERY)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
@@ -2530,6 +2575,15 @@ def discord_running(phoenix):
     return linux_official.running(phoenix, proc_exes())
 
 
+def has_terminal():
+    """Whether somebody can be asked, as install.sh finds out."""
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_CLOEXEC))
+    except OSError:
+        return False
+    return True
+
+
 def say_without_cinder(root):
     """--handed-over, run by the shell launcher when Discord ended at once: a second one only hands over to the one that is
     open. Without Cinder in that one nothing else says why Cinder is missing. Once for each such Discord."""
@@ -3033,15 +3087,18 @@ def uninstall(root, purge, force):
     other = other_install(root, conf)
     if other:
         sys.exit(f"cinder: {other}")
-    if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
+    one_line = os.path.join(root, "install.sh")
+    hand_over = proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER")
+    # (in a terminal install.sh asks whether to close it)
+    if not force and not (hand_over and has_terminal()) and conf.get("phoenix") and discord_running(conf["phoenix"]):
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
     # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
     # (install.conf, the only record of that, would go below with nothing left to find it by).
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
-    one_line = os.path.join(root, "install.sh")
-    if proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
-        os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
-                   dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+    if hand_over:
+        with usual_sigpipe():
+            os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
+                       dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))
     owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
@@ -3169,6 +3226,17 @@ def owned_phoenix(root):
     return d if d and os.path.isfile(os.path.join(d, ".cinder-phoenix")) else None
 
 
+def discord_version(ph, recorded=""):
+    """Discord's version ("2.0.102204"), from the folder of this Phoenix: one of Discord's own, or one that Cinder downloaded.
+    recorded for another: only the program tells what that is (phoenix_release). "" for one that somebody put into the folder
+    of Cinder's download. The line in User Settings goes by the same (runtime/platform/linux/phoenix_folder.h)."""
+    import linux_discord
+    if not isinstance(ph, str) or not ph:
+        return recorded
+    own = linux_discord.downloaded(ph)
+    return linux_official.version(ph) or recorded if own is None else own
+
+
 INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
 
 
@@ -3185,12 +3253,14 @@ def update(root):
     if not src and os.path.isfile(one_line):
         if not is_cinders(root):   # (it could be another program's install.sh)
             sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
-        os.execvp("sh", ["sh", one_line, "--update"])
+        with usual_sigpipe():
+            os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):
         sys.exit(f"cinder: the checkout Cinder was installed from is gone. {how_to_install()}")
     if subprocess.call(["git", "-C", src, "pull", "--ff-only"]) != 0:
         log("git pull failed; installing the checkout as it is")
-    os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
+    with usual_sigpipe():
+        os.execvp("sh", ["sh", script] + (["--dev"] if load_conf(root).get("dev") else []))
 
 
 # ------------------------------------------------------------------ status and doctor
@@ -3232,8 +3302,8 @@ def status(root):
         ph_hash = phoenix_sha256(ph, root)
         # A build without a release id (older ones say 0.1.0): the short hash names it, as in install.sh.
         rel = phoenix_release(ph) or "sha256-" + ph_hash[:12]
-        official = linux_official.version(ph)
-        print(f"             Discord build {f'{official} ({rel})' if official else rel}")
+        number = discord_version(ph)
+        print(f"             Discord build {f'{number} ({rel})' if number else rel}")
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
         for line in lines:
@@ -3286,20 +3356,29 @@ def status(root):
         except (OSError, ValueError):
             u = {}
         if isinstance(u, dict) and u:
-            mode = "notify"
-            with contextlib.suppress(OSError, ValueError, AttributeError):
-                mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
+            import linux_update
+            mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
-                    "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
+                    "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
+                              f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
-            print(f"  updates    {mode}: {line}{when}{'; ' + str(u.get('error'))[:140] if u.get('error') else ''}")
             last = u.get("last")
             last = last if isinstance(last, dict) else {}
-            if last.get("crashed"):
-                print(f"             Cinder {last.get('version')} was taken back: {last.get('why', '')}")
-            elif last.get("result") in ("retry", "rolled-back"):
-                print(f"             the install of Cinder {last.get('version')} was rolled back: {last.get('why', '')}")
+            error, undone = str(u.get("error") or ""), str(last.get("why") or "") if last.get("result") in ("retry", "rolled-back") else ""
+            import linux_update
+            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
+            if u.get("state") == "staged" and goes_in and linux_update.U.held_off(u, u.get("latest"), time.time()):
+                line = f"Cinder {u.get('latest')} is tried again at the first start after {time.strftime('%H:%M', time.localtime(float(u['retry_after'])))}"
+            if undone and undone in error and last.get("result") == "retry":
+                error = ""   # (the line below says it)
+            elif error and u.get("state") == "idle":   # (up to date it is not)
+                line, error = error[:200], ""
+            print(f"  updates    {mode}: {line}{when}{'; ' + error[:140] if error else ''}")
+            if undone and undone not in line:
+                print(f"             {'' if last.get('crashed') else 'the install of '}Cinder {last.get('version')} was "
+                      f"{'taken' if last.get('crashed') else 'rolled'} back: {undone}")
     if runs and ok and runs != os.path.realpath(ph):
         print(f"  running    yes, still Discord {linux_official.version(runs)}: close Discord to go to {linux_official.version(ph)}")
     else:
@@ -3405,10 +3484,16 @@ def share_report(root):
     # A checkout can leave a stale install.conf. Never open a configured executable to
     # infer its version for a share report.
     record = {} if conf.get("source") else install_conf(root, bounded=True)
+    # The record is from the last install or renewal: Discord's own package has moved on since, or `cinder --phoenix` chose
+    # another Discord, which the record says nothing about.
+    ph = conf.get("phoenix")
+    # (install.sh writes the path down as it was given, so also one through a link)
+    another = record.get("phoenix") and isinstance(ph, str) and os.path.realpath(record["phoenix"]) != os.path.realpath(ph)
+    build = discord_version(ph, "" if another else record.get("discord_build") or "")
     version = conf.get("version") or record.get("version")
     if isinstance(version, str) and version.endswith(" (dev)"):
         version = version[:-6]
-    return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"),
+    return render(root, "Linux", checks=checks, version=version, build=build,
                   facts=linux_report.facts(root, conf, sys.modules[__name__]))
 
 
@@ -3502,7 +3587,7 @@ def main():
     ap = argparse.ArgumentParser(prog="cinder", usage="cinder [COMMAND]", description=HELP, add_help=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-h", "--help", action="help", help=hidden)
-    for option in ("--status", "--doctor", "--update", "--update-now", "--uninstall", "--purge"):   # (in HELP)
+    for option in ("--status", "--version", "--doctor", "--update", "--update-now", "--uninstall", "--purge"):   # (in HELP)
         ap.add_argument(option, action="store_true", help=hidden)
     ap.add_argument("--phoenix", help=hidden)
     ap.add_argument("--links", choices=("on", "off"), help=hidden)
@@ -3554,9 +3639,13 @@ def main():
         return install(a, root)
     if a.uninstall:
         private_root(root)
-        return uninstall(root, a.purge, a.force)
+        with entries_lock(root):
+            return uninstall(root, a.purge, a.force)
     if a.status:
         return status(root)
+    if a.version:
+        print(f"Cinder {load_conf(root).get('version') or git_version(REPO)}")
+        return 0
     if a.doctor:
         return doctor(root)
     private_root(root)
@@ -3621,7 +3710,8 @@ def main():
             import linux_update   # the copy install.sh downloaded before it kept a record of that: it looks after it again
             linux_update.set_install_conf(root, phoenix_owned=folder)
         log(f"Cinder uses the Discord in {shown(folder)} from now on")
-        os.execv(launcher, [launcher] + a.args)
+        with usual_sigpipe():
+            os.execv(launcher, [launcher] + a.args)
     runtime = a.runtime or conf.get("runtime") or default_runtime()
     if not os.path.isfile(runtime):
         sys.exit(f"cinder: missing {runtime}. {how_to_install()}")

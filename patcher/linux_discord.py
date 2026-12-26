@@ -4,15 +4,17 @@ Discord's new app stops connecting 14 days after it was built, unless it lies in
 install, which updates it (in_discords_install). This file reads when that is, warns from WARN
 seconds before, and renews the copy that install/install.sh downloaded (install.conf phoenix_owned
 with its .cinder-phoenix marker). Any other Discord belongs to somebody else: it only gets the
-warning. The mode is Cinder's own updates' (launcher.json "updates"):
-notify asks before it downloads, auto doesn't ask, off downloads nothing and only warns.
+warning. The mode is Cinder's own updates' (launcher.json "updates", linux_update.mode_now):
+auto, the default, doesn't ask, notify asks before it downloads, off downloads nothing and only warns.
 
 1. refresh(), in the background (linux.py --update-check, which the launcher script runs every 6
    hours, also while Discord runs, and at every start once the build has ended): picks a build,
    downloads it next to the app, checks its SHA-256, unpacks it there and scans it. The installed app
    isn't touched. A build a Cinder release was tested with (the signed manifest's compat list) is
-   taken as soon as there is one; the newest one Discord offers only when the installed one has WARN
-   seconds or less left, and only when the scan finds everything Cinder needs.
+   taken as soon as there is one, or, when nobody is asked, once the installed one has EARLY seconds
+   or less left; the newest one Discord offers only when the installed one has WARN seconds or less
+   left, and only when the scan finds everything Cinder needs. The package is about 340 MB, so there
+   is a pause before a build is downloaded whole again (AGAIN).
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
    from the app's folder. The old app stays aside (.<folder>.cinder-old) until the new one has run for a while.
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times
@@ -32,11 +34,15 @@ from linux_update import U
 
 LIFE = 14 * 86400            # seconds from a build's own date until Discord refuses it
 WARN = 3 * 86400             # before the end: warn, and take a build no Cinder release was tested with
+EARLY = 7 * 86400            # before the end: from here on a tested build is downloaded without a question (each is about 340 MB)
 CHECK_EVERY = LU.CHECK_EVERY
 RETRY_EVERY = 1800           # after a failed look or download
 SAY_EVERY = 20 * 3600        # the same warning or question again
 SAY_ENDED = 600              # and once the build has ended
 ASK_SECS = 3600              # how long a question stays open
+AGAIN = (0, 86400, 3 * 86400)   # the pause before a build is downloaded whole a second, a third and any further time
+LET_START = 60               # a download that nobody asked for begins once Discord has run this long
+NOTIFY_SECS = 5              # how long a notification may take
 API = "https://discord.com/api/updates/distributions/phoenix/manifests/latest"
 # Discord's package servers, as install.sh discord_url_ok (tools/test_package_address.py compares them)
 PACKAGE = re.compile(r"https://(?:[a-z0-9-]+\.dl2|dl)\.discordapp\.net/distro/phoenix/(?!.*\.\.)[A-Za-z0-9._/-]+")
@@ -136,7 +142,7 @@ def state_path(root):
 
 def load(root):
     st = U.read_json(state_path(root))
-    for k in ("ready", "trial", "asked", "refused", "skip"):
+    for k in ("ready", "trial", "asked", "refused", "skip", "whole"):
         if not isinstance(st.get(k), dict):
             st.pop(k, None)
     return st
@@ -178,6 +184,22 @@ def marker(folder):
     if not VERSION.fullmatch(version):
         return None
     return version, channel if channel in ("ptb", "canary") else "stable"
+
+
+def downloaded(binary):
+    """The version of the Discord that Cinder downloaded, when binary is that program: the list of the download (contents) has its
+    name and size. "" when it is another one in that folder, or there is no list; None for a folder without a marker."""
+    program = os.path.realpath(binary)
+    folder = os.path.dirname(os.path.dirname(program))
+    if not os.path.lexists(os.path.join(folder, MARKER)):
+        return None
+    found = marker(folder)
+    try:
+        line = f" {os.stat(program).st_size} ./{os.path.relpath(program, folder)}\n"
+        with open(os.path.join(folder, FILES), "rb") as f:
+            return found[0] if found and os.fsencode(line) in f.read(1 << 20) else ""
+    except OSError:
+        return ""
 
 
 def own_folder(root, lx, binary):
@@ -378,9 +400,9 @@ def refused(st, version, patcher):
 
 def skipped(st, now):
     """The builds not to download again for now: {version: why}. One that has ended by this computer's clock, until the
-    clock says otherwise, and one whose package was broken, for CHECK_EVERY. Forgets the others."""
+    clock says otherwise, and one that would have to be downloaded whole again, for CHECK_EVERY or its pause. Forgets the others."""
     st["skip"] = {v: e for v, e in (st.get("skip") or {}).items() if isinstance(e, dict)
-                  and (0 < e.get("end", 0) <= now or _lately(e.get("at"), now, CHECK_EVERY))}
+                  and (0 < e.get("end", 0) <= now or _lately(e.get("at"), now, e.get("for") or CHECK_EVERY))}
     return {v: str(e.get("why")) for v, e in st["skip"].items()}
 
 
@@ -450,6 +472,27 @@ class Ended(Exception):
         self.end = end
 
 
+class Later(OSError):
+    """This build was downloaded whole before, and nothing came of it: not again yet."""
+
+
+def pause(st, version, now):
+    """How long until this build may be downloaded whole again, in seconds."""
+    w = st.get("whole") or {}
+    n = w.get("times", 0) if w.get("version") == version else 0
+    wait = AGAIN[min(n, len(AGAIN)) - 1] if n else 0
+    return max(0, w.get("at", 0) + wait - now) if _lately(w.get("at"), now, wait) else 0
+
+
+def note_whole(root, st, version, now):
+    """The download of a whole package begins. Written down first, so that one that is cut short counts as well."""
+    if pause(st, version, now):
+        raise Later("it was downloaded before, and Cinder waits before it does that again")
+    w = st.get("whole") or {}
+    st["whole"] = {"version": version, "times": (w.get("times", 0) if w.get("version") == version else 0) + 1, "at": now}
+    save(root, st)
+
+
 class Gone(Exception):
     """The app this is for was uninstalled or changed meanwhile."""
 
@@ -469,8 +512,9 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def fetch(folder, offer, opener):
-    """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped."""
+def fetch(folder, offer, opener, begins=lambda whole: None):
+    """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped. begins(whole)
+    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count."""
     path = package_path(folder, offer)
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
     if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
@@ -493,6 +537,7 @@ def fetch(folder, offer, opener):
             if not have < size <= MAX_PACKAGE:
                 raise ValueError("Discord's server doesn't say how big the package is")
             need_room(folder, size, have)
+            begins(not have)
             try:
                 with open(path, "ab" if have else "wb") as out:
                     while chunk := r.read(1 << 20):
@@ -512,7 +557,7 @@ def fetch(folder, offer, opener):
     if _sha256(path) != offer["sha256"]:
         os.remove(path)
         if resumed:   # (the half that was here can be what is wrong, after a power cut)
-            return fetch(folder, offer, opener)
+            return fetch(folder, offer, opener, begins)
         raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
@@ -643,14 +688,14 @@ def scan_problem(root, lx, binary, old=None):
     return None
 
 
-def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there):
+def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, begins=lambda whole: None):
     """The build of offer, ready next to the app, whose marker says there. ("", end) or (why it is refused, None). Raises
     when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
     drop(folder, keep=offer)
     part = beside(folder, ".part")
     try:
         decode = decoder(folder)   # (first: without one the download is for nothing)
-        package = fetch(folder, offer, opener)
+        package = fetch(folder, offer, opener, begins)
         unpack(package, decode, part)
         new = lx.phoenix_binary(part)
         if not new or not new.startswith(os.path.realpath(part) + os.sep) or not os.access(new, os.X_OK):
@@ -708,7 +753,9 @@ def tell(title, body, window=False):
     """A notification. window, or no notify-send that works: a window that nobody has to answer."""
     said = False
     if shutil.which("notify-send"):
-        said = subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL) == 0
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):   # (a start can wait for this)
+            said = subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL,
+                                   timeout=NOTIFY_SECS) == 0
     if (said and not window) or not _screen():
         return
     for cmd in (["zenity", "--info", "--title=Cinder", "--width=420", "--no-markup", f"--timeout={ASK_SECS}", f"--text={title}\n\n{body}"],
@@ -771,7 +818,7 @@ def _refresh(root, lx, opener, now, say, question):
         write_end(root, end)
         folder = own_folder(root, lx, binary)
         there = marker(folder) if folder else None
-        info, mode = release_info(root), U.mode_of(LU.config(U.Paths(root)))
+        info, mode = release_info(root), LU.mode_now(LU.config(U.Paths(root)))
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
             settle(root, st, folder, say)
@@ -814,7 +861,11 @@ def _refresh(root, lx, opener, now, say, question):
                                next(iter(skip.values()), NO_NEWER + ("" if left > 0 else CLOCK)), every=CHECK_EVERY)
             save(root, st)
             return 0
-        if mode == "notify" and st.get("wanted") != offer["version"]:
+        agreed = st.get("wanted") == offer["version"]
+        if mode == "auto" and not agreed and not bad and left > EARLY:
+            save(root, st)
+            return 0
+        if mode == "notify" and not agreed:
             asked = st.get("asked") or {}
             if asked.get("version") == offer["version"] and (not due or _lately(asked.get("at"), now, SAY_EVERY if left > 0 else SAY_ENDED)):
                 save(root, st)
@@ -823,18 +874,34 @@ def _refresh(root, lx, opener, now, say, question):
             save(root, st)
         else:
             question = None
+            if mode == "auto":
+                save(root, st)
     if question:
         if not _wanted(root, lx, offer, end, now, bad, say, question):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
+    elif left > 0:
+        time.sleep(max(0, LET_START - running_for(folder)))
     with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
         if st.get("state") in (READY, SWAPPING) or marker(folder) != (current, channel):   # changed while the question was open
             return 0
-        st["wanted"] = offer["version"]
+        if LU.mode_now(LU.config(U.Paths(root))) != mode:   # (another choice by now: the next look goes by that)
+            return 0
+        if question:   # (without one nobody said yes, and a later "notify" asks)
+            st["wanted"] = offer["version"]
         save(root, st)
+
+        def begins(whole):
+            if marker(folder) != (current, channel):   # (uninstalled meanwhile: the state isn't written again)
+                raise Gone
+            if whole:
+                note_whole(root, st, offer["version"], now)
+            if mode == "auto" and end and left <= 0 and not _lately(st.get("told_at"), now, SAY_ENDED):
+                st["told_at"] = now    # (the person sees a Discord that can't connect)
+                say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
         try:
-            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel))
+            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), begins)
         except Exception as e:   # (the network, the answer, the disk)
             if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
                 drop(folder)
@@ -843,16 +910,19 @@ def _refresh(root, lx, opener, now, say, question):
                 st.setdefault("skip", {})[offer["version"]] = {"why": str(e), "end": e.end}
                 return _failed(root, lx, st, end, now, say, due, str(e), every=CHECK_EVERY)
             error = f"could not get Discord {offer['version']}: {e}"
-            if isinstance(e, BadPackage):
-                st.setdefault("skip", {})[offer["version"]] = {"why": error, "at": now}
+            half = os.path.exists(package_path(folder, offer))
+            wait = pause(st, offer["version"], now) if not half or isinstance(e, Later) else 0
+            if isinstance(e, BadPackage) or wait:   # (skipped, so that Discord's newest gets its turn)
+                st.setdefault("skip", {})[offer["version"]] = {"why": error, "at": now, "for": max(CHECK_EVERY, wait)}
             # (soon again only when that doesn't mean the whole download again)
-            soon = isinstance(e, (NoRoom, urllib.error.URLError)) or os.path.exists(package_path(folder, offer))
+            soon = not wait and (half or isinstance(e, (NoRoom, urllib.error.URLError)))
             return _failed(root, lx, st, end, now, say, due, error,
                            RETRY_EVERY if soon else CHECK_EVERY, room=isinstance(e, NoRoom))
         if marker(folder) != (current, channel):
             drop(folder)
             return 0
         st.pop("wanted", None)
+        st.pop("whole", None)
         if why:
             st.setdefault("refused", {})[offer["version"]] = {"why": why, "patcher": patcher}
             return _failed(root, lx, st, end, now, say, due, f"Discord {offer['version']} doesn't work with this Cinder ({why})",
@@ -860,7 +930,9 @@ def _refresh(root, lx, opener, now, say, question):
         st.update(state=READY, error=None, ready={"version": offer["version"], "from": current, "end": new_end, "patcher": patcher, "old_end": end or 0})
         save(root, st)
         _log(f"Discord {offer['version']} is downloaded and scanned; it goes in at the next start of Discord")
-        _say_ready(st, say, window=left <= 0)
+        _say_ready(st, say, window=left <= 0,
+                   how=None if question or mode != "auto" else (LU.command(root, lx), "yours doesn't work with Cinder" if bad else
+                                                               f"yours stops connecting on {day(end)}" if end else "yours is old"))
     return 0
 
 
@@ -876,8 +948,12 @@ def _wanted(root, lx, offer, end, now, bad, say, question):
     return answer is True
 
 
-def _say_ready(st, say, window=False):
-    say("A new Discord is ready", f"Quit Discord and open it again to get Discord {st['ready']['version']}.", window)
+def _say_ready(st, say, window=False, how=None):
+    """how: Cinder did it by itself, and yours still connects: (Cinder's command, why it did)."""
+    version = st["ready"]["version"]
+    say("A new Discord is ready", f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
+        f"To be asked before the next download, run `{how[0]} --updates notify`." if how and not window else
+        f"Quit Discord and open it again to get Discord {version}.", window)
 
 
 def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False):
@@ -982,13 +1058,15 @@ def _start(root, lx, now, say):
     folder = lx.install_conf(root).get("phoenix_owned")
     if st.get("state") not in (READY, SWAPPING) or not folder or not os.path.isabs(folder):
         return 0
+    if st["state"] == READY and LU.mode_now(LU.config(U.Paths(root))) == "off":   # (the next look deletes it)
+        return 0
     old, new, r = aside(folder), beside(folder), st.get("ready") or {}
     if st["state"] == SWAPPING:
         if not os.path.lexists(folder) and marker(old):
             os.rename(old, folder)
         have = marker(folder)
         if have and have[0] == r.get("version"):
-            return _swapped(root, lx, st, folder)
+            return _swapped(root, lx, st, folder, now, say)
         st["state"] = READY if marker(new) else ""
         save(root, st)
     binary = lx.load_conf(root).get("phoenix")
@@ -1013,10 +1091,10 @@ def _start(root, lx, now, say):
         st["state"] = READY
         save(root, st)
         raise
-    return _swapped(root, lx, st, folder)
+    return _swapped(root, lx, st, folder, now, say)
 
 
-def _swapped(root, lx, st, folder):
+def _swapped(root, lx, st, folder, now, say):
     r = st.pop("ready")
     st.update(state=TRIAL, trial={"version": r["version"], "from": r.get("from"), "old_end": r.get("old_end") or 0, "crashes": 0}, error=None)
     st.pop("warned_at", None)
@@ -1024,6 +1102,9 @@ def _swapped(root, lx, st, folder):
     save(root, st)
     write_end(root, r.get("end"))
     _log(f"Discord {r['version']} is in (it was {r.get('from')})")
+    end = r.get("old_end") or 0
+    say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
+        + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else "."))
     return lx.EXIT_RELAUNCH
 
 

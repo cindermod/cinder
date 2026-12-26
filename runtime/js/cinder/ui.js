@@ -37,32 +37,38 @@ function box(v) {
     return [t, r, b, l];
 }
 
-// The background of a plugin's window (@utils/modal).
-const MODAL_BG = "var(--modal-background)";
+// Every element of every slot comes through here again once a second, so what doesn't depend on it is made once.
+const SIDES = [["padding", "p"], ["margin", "m"]].map(([all, short]) => ({ all, short, sides: ["Top", "Right", "Bottom", "Left"].map(side => all + side) }));
+const MARGIN_CLASS = /\bvc-margin-(top|right|bottom|left)-(\d+)\b/g;
+const JUSTIFY = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
+const ALIGN = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
 
 function styleOf(type, p) {
-    const s = p.style ?? {};
+    const s = p.style;
+    if (!s && !p.className) return BOLD.has(type) ? { weight: 700 } : {};
+    return readStyle(type, p, s ?? {});
+}
+function readStyle(type, p, s) {
     const st = {};
     const color = C.parseColor?.(s.color);
     if (color) st.color = color;
     const bg = C.parseColor?.(s.background ?? s.backgroundColor);
     if (bg) st.bg = bg;
-    if (s.background === MODAL_BG) st.themeBg = 1;   // the current theme's instead, where the native side knows it
     const size = px(s.fontSize);
     if (size) st.size = size;
     const weight = BOLD.has(type) ? 700 : parseInt(s.fontWeight);
     if (weight) st.weight = weight;
-    for (const [k, short] of [["padding", "p"], ["margin", "m"]]) {
-        const b = box(s[k]) ?? [0, 0, 0, 0];
-        let any = s[k] != null;
-        for (const [i, side] of ["Top", "Right", "Bottom", "Left"].entries()) {
-            const v = px(s[k + side]);
-            if (v !== undefined) { b[i] = v; any = true; }
+    for (let e = 0; e < 2; e++) {
+        const { all, short, sides } = SIDES[e];
+        let b = s[all] == null ? undefined : box(s[all]) ?? [0, 0, 0, 0];
+        for (let i = 0; i < 4; i++) {
+            const v = s[sides[i]] == null ? undefined : px(s[sides[i]]);
+            if (v !== undefined) (b ??= [0, 0, 0, 0])[i] = v;
         }
-        if (any) st[short] = b;
+        if (b) st[short] = b;
     }
     // Vencord's Margins classes (@components/margins)
-    for (const m of String(p.className ?? "").matchAll(/\bvc-margin-(top|right|bottom|left)-(\d+)\b/g)) {
+    if (p.className) for (const m of String(p.className).matchAll(MARGIN_CLASS)) {
         st.m ??= [0, 0, 0, 0];
         st.m[["top", "right", "bottom", "left"].indexOf(m[1])] = +m[2];
     }
@@ -82,10 +88,8 @@ function styleOf(type, p) {
     if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
     else if (ov === "hidden" || ov === "clip") st.clip = 1;
     if (s.textAlign === "center") st.center = 1;
-    const J = { start: 0, end: 1, "flex-start": 2, left: 2, "flex-end": 3, right: 3, center: 4, stretch: 5, "space-between": 6, "space-evenly": 7, "space-around": 8 };
-    const A = { start: 0, end: 1, "flex-start": 2, "flex-end": 3, center: 4, baseline: 5, stretch: 6 };
-    if (J[s.justifyContent] !== undefined) st.justify = J[s.justifyContent];
-    if (A[s.alignItems] !== undefined) st.align = A[s.alignItems];
+    if (JUSTIFY[s.justifyContent] !== undefined) st.justify = JUSTIFY[s.justifyContent];
+    if (ALIGN[s.alignItems] !== undefined) st.align = ALIGN[s.alignItems];
     const r = px(s.borderRadius);
     if (r) st.radius = r;
     const gap = px(s.gap);
@@ -170,6 +174,7 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
 // the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks) {
+    if (!p.onClick && !p.onContextMenu && !p.onMouseEnter && !p.onMouseLeave) return null;
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
@@ -436,6 +441,8 @@ export function removeSlotRenderer(slot, fn) {
     schedule();
 }
 
+// A plugin's window, and its components among its settings (Cinder shows those in a window).
+const IN_A_WINDOW = /^(modal|setting):/;
 const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 
 function renderSlot(name, s) {
@@ -448,6 +455,9 @@ function renderSlot(name, s) {
         }
         return describe(trees, clicks, prefix);
     });
+    // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
+    const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
+    if (text) d.st.color ??= text;
     const json = d ? JSON.stringify(d) : "";
     const now = new Set(clicks);
     for (const id of s.clicks) if (!now.has(id)) forgetClick(id);
