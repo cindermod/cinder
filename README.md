@@ -137,7 +137,7 @@ nothing about your account or messages.
 Plugins you turn on can contact other services. SpotifyControls and SpotifyShareCommands, for example, ask Spotify
 about what you play, with the Spotify account you connected to Discord.
 
-Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
+Cinder switches off Discord’s crash reports (Sentry) in the copy or session it starts. The built-in NoTrack plugin removes
 most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.
 
 Cinder stores settings and logs on your device. Check logs for personal information
