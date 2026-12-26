@@ -415,6 +415,15 @@ std::string arg_str(JSContext* ctx, JSValueConst v) {
 }
 // An argument made by JSON.stringify: its text, with half a surrogate pair repaired, and parsed.
 std::string arg_json_text(JSContext* ctx, JSValueConst v) { return json_from_js(arg_str(ctx, v)); }
+// An event or an answer that a plugin made up or changed, as Phoenix gets it. Before anything looks at it (core/token_guard.h):
+// "REA\u0000DY" would be a READY afterwards.
+std::string json_for_phoenix(std::string s) {
+#ifdef __linux__
+    return json_without_nul(std::move(s));
+#else
+    return s;
+#endif
+}
 json arg_json(JSContext* ctx, JSValueConst v) { return json::parse(arg_json_text(ctx, v), nullptr, false); }
 
 JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -851,7 +860,7 @@ JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
-    std::string frame = arg_str(ctx, argv[0]);
+    std::string frame = json_for_phoenix(arg_str(ctx, argv[0]));
     if (!token_guard::dispatch_ok(frame)) {
         vp_log("js: an event a plugin made up was refused (no dispatch, or one that starts a connection)");
         return JS_FALSE;
@@ -2624,7 +2633,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
         else if (!dead && fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;
     }
-    return out;
+    return key.rfind("res:", 0) == 0 ? json_for_phoenix(std::move(out)) : out;
 }
 
 // Whether a protecting plugin that is on looks at this type (under g_flux_mu).
@@ -2881,6 +2890,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs);
         res = call_cinder("intercept", {type, text});
     }
+    res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};
     if (res != "DROP") {
         if (token_guard::restore_event(std::string_view((const char*)frame, len), &res, shown)) return res;

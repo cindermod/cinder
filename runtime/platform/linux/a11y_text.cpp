@@ -2,9 +2,9 @@
 // text (core/word_mark.h) and those of icons and images (core/inline_icons.cpp). Nobody sees them, but in an element's
 // name they are read out as nothing, or stand between its letters.
 //
-// The texts lose NUL there too, whoever they come from: a plugin's toast or menu entry, a name in an event it made up.
-// They leave over D-Bus, which has no NUL and closes the connection at one: screen readers are then told nothing more
-// until Discord is started again. On the screen a NUL shows nothing, so nothing else has to change for it.
+// The texts lose NUL there too, whoever they come from: a plugin's toast or menu entry, a name in an event. They leave
+// over D-Bus, which has no NUL and closes the connection at one: screen readers are then told nothing more until Discord
+// is started again. (Discord's notifications go another way: core/js.cpp json_for_phoenix. On the screen a NUL shows nothing.)
 //
 // Every property of an accessibility node (accesskit's) goes through one function, a11y_node_set(node, property,
 // &value): its texts lose the marks there. Phoenix only makes these nodes while a screen reader (or another client of
