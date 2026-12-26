@@ -27,7 +27,7 @@ export default definePlugin({
 });
 ```
 
-Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin under Cinder Settings, Plugins.
+Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
