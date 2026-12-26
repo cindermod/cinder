@@ -341,7 +341,7 @@ check("one that can't be described isn't on by itself either", JSON.parse(s.C.en
     check("an error belongs to the innermost plugin", [...new Set(s.cuts.map(c => c[0]))], ["Neighbour"]);
     settings.set("Neighbour.enabled", true); await again();
     // A call cut off by its time budget: no finally runs, so the owner is still there (core/js.cpp after_interrupt).
-    for (let i = 0; i < 5; i++) { const it = (function* () { C.runAs("Clumsy", () => { throw new Error("stands for the cut"); }); })(); try { it.next(); } catch { } C.afterInterrupt(); }
+    for (let i = 0; i < 5; i++) { try { C.runAs("Clumsy", () => { throw new Error("stands for the cut"); }); } catch { } C.afterInterrupt(); }
     check("no owner is left: a cut that no plugin had", s.cuts, []);
     settings.delete("Neighbour.enabled"); settings.delete("Clumsy.enabled"); settings.delete("Ours.enabled");
 }
