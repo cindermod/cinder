@@ -575,7 +575,16 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     names = named | {n + ".ab_d3fgh.tmp" for n in written}   # (updater.write_json: tempfile's name beside the file)
     assert 'tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp"' in (ROOT / "launcher/updater.py").read_text(encoding="utf-8")
 
-    src = "".join(f.read_text(encoding="utf-8") for d in ("core", "ui", "plugins") for f in sorted((ROOT / "runtime" / d).rglob("*")) if f.suffix in (".cpp", ".h"))
+    sources = {f: f.read_text(encoding="utf-8") for d in ("core", "ui", "plugins") for f in sorted((ROOT / "runtime" / d).rglob("*")) if f.suffix in (".cpp", ".h")}
+    # What dev_files.h writes one folder deeper: into plugin-types (dir), userplugins (plugins) and a plugin's own folder there.
+    dev = ROOT / "runtime/core/dev_files.h"
+    assert 'dir = cinder / "plugin-types"' in sources[dev] and 'plugins = cinder / "userplugins"' in sources[dev]
+    assert gone("plugin-types", purge=True)
+    for deeper in ('dir / "files.json"', 'plugins / "tsconfig.json"', 'plugin_folders(plugins)) ok = put(p / "tsconfig.json"',
+                   'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
     assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
