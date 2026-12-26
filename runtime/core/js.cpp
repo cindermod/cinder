@@ -1631,7 +1631,7 @@ userplugins::Host user_plugin_host() {
     h.run = [](const userplugins::Plugin& p, json& about, std::string& problem) {
         if (!take_user_files(p, problem)) return false;
         JsScope one(3000);
-        call_cinder("beginUser", {});
+        call_cinder("beginUser", {json(p.replaces).dump(-1, ' ', false, json::error_handler_t::replace)});
         bool ok = eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
         about = json::parse(json_from_js(call_cinder("endUser", {})), nullptr, false);
         return ok;
@@ -1791,7 +1791,12 @@ void describe_own_plugins() {
     JS_FreeValue(g_ctx, cinder);
     JS_FreeValue(g_ctx, global);
     g_own_plugins = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
-    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) g_user_plugins.own.insert(json_str(p, "name", ""));
+    if (g_own_plugins.is_array()) for (const json& p : g_own_plugins) {
+        const std::string name = json_str(p, "name", "");
+        g_user_plugins.own.insert(name);
+        g_user_plugins.own_versions[name] = json_str(p, "version", "");
+        if (json_bool(p, "required")) g_user_plugins.fixed.insert(name);
+    }
     else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
 }
 
@@ -1918,7 +1923,7 @@ void register_plugins() {
 // Called without the JS lock held: a thread waiting for it goes first, between two plugins.
 void sync_plugins() {
     for (const JsPlugin& p : g_js_plugins) {
-        const bool users = !g_user_plugins.own.count(p.name);
+        const bool users = !g_user_plugins.is_own(p.name);
         for (bool done = false; !done;) {
             g_mu.yield();
             if (users) translate_ahead(p.name);
@@ -2305,7 +2310,7 @@ static void plugins_lack() {
         }
         if (!why.empty()) cinder_plugin_block(name), off++;
         else part++;
-        if (!g_user_plugins.own.count(name)) continue;
+        if (!g_user_plugins.is_own(name)) continue;
         json one = {{"name", name}, {"on", json_bool(p, "on", false)}};
         one[why.empty() ? "lacks" : "off"] = why.empty() ? note : why;
         report.push_back(std::move(one));

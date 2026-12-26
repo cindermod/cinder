@@ -180,7 +180,101 @@ struct Plugin {
     std::map<std::string, std::string> files;   // path -> contents: the entry and everything it imports
     std::string hash;    // over all of them, "" when it has more files than are looked at
     int number = 0;      // its place in the folder, as core/user_modules.h counts
+    std::map<std::string, std::string> replaces;   // the plugins of Cinder's that it replaces, with its version of them
 };
+
+// A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
+struct Written { std::string name, version; };
+// Goes through the object's own fields only: a name inside one of them is another thing's. Where it loses its way (a regular
+// expression with a quote in it, say), a field is not found, which costs a replacement and nothing else.
+inline std::vector<Written> written_plugins(const std::string& src) {
+    std::vector<Written> out;
+    const size_t n = src.size();
+    auto word = [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '$'; };
+    // Past white space, comments and nothing else.
+    auto skip = [&](size_t i) {
+        for (;;) {
+            while (i < n && isspace((unsigned char)src[i])) i++;
+            if (src.compare(i, 2, "//") == 0) i = std::min(src.find('\n', i), n);
+            else if (src.compare(i, 2, "/*") == 0) { const size_t e = src.find("*/", i + 2); i = e == std::string::npos ? n : e + 2; }
+            else return i;
+        }
+    };
+    auto quoted = [&](size_t i) {   // the end of the text that starts at i
+        const char q = src[i++];
+        while (i < n && src[i] != q) i += src[i] == '\\' ? 2 : 1;
+        return std::min(i + 1, n);
+    };
+    static const std::string kCall = "definePlugin";
+    for (size_t i = 0; i < n && out.size() < 100;) {
+        i = skip(i);
+        if (i >= n) break;
+        if (src[i] == '"' || src[i] == '\'' || src[i] == '`') { i = quoted(i); continue; }
+        if (!word(src[i])) { i++; continue; }
+        size_t e = i;
+        while (e < n && word(src[e])) e++;
+        const bool call = src.compare(i, e - i, kCall) == 0;
+        i = e;
+        if (!call || (e = skip(e)) >= n || src[e] != '(' || (e = skip(e + 1)) >= n || src[e] != '{') continue;
+        Written w;
+        std::string field;
+        int depth = 1;
+        for (i = e + 1; i < n && depth > 0;) {
+            i = skip(i);
+            if (i >= n) break;
+            const char c = src[i];
+            if (c == '"' || c == '\'' || c == '`') {
+                const size_t end = quoted(i);
+                const std::string text = src.substr(i + 1, end - i - 2);
+                i = skip(end);
+                if (depth != 1) continue;
+                if (field.empty()) { if (i < n && src[i] == ':') { field = text; i++; } continue; }
+                if (i < n && (src[i] == ',' || src[i] == '}') && text.find_first_of("\\$\n") == std::string::npos) {
+                    if (field == "name" && w.name.empty()) w.name = text;
+                    if (field == "version" && w.version.empty()) w.version = text;
+                }
+                field = "?";
+                continue;
+            }
+            if (word(c)) {
+                size_t end = i;
+                while (end < n && word(src[end])) end++;
+                const std::string text = src.substr(i, end - i);
+                i = skip(end);
+                if (depth == 1 && field.empty() && i < n && src[i] == ':') { field = text; i++; }
+                else if (depth == 1) field = "?";
+                continue;
+            }
+            if (c == '{' || c == '(' || c == '[') depth++;
+            else if (c == '}' || c == ')' || c == ']') depth--;
+            if (depth == 1 && c == ',') field.clear();
+            else if (field.empty() || depth == 1) field = "?";
+            i++;
+        }
+        if (!w.name.empty()) out.push_back(std::move(w));
+    }
+    return out;
+}
+
+// "1.2.0": numbers with dots between them, at most 4. Empty when it is something else.
+inline std::vector<long> version_of(const std::string& s) {
+    std::vector<long> out;
+    for (size_t i = 0; i <= s.size();) {
+        const size_t e = std::min(s.find('.', i), s.size());
+        if (e == i || e - i > 9 || out.size() == 4) return {};
+        for (size_t k = i; k < e; k++) if (s[k] < '0' || s[k] > '9') return {};
+        out.push_back(strtol(s.substr(i, e - i).c_str(), nullptr, 10));
+        i = e + 1;
+    }
+    return out;
+}
+// Whether version a is higher than b, number by number. One without a version is never.
+inline bool higher(const std::string& a, const std::string& b) {
+    std::vector<long> x = version_of(a), y = version_of(b);
+    if (x.empty()) return false;
+    x.resize(4); y.resize(4);
+    return x > y;
+}
 
 inline constexpr size_t kMaxFiles = 4000, kMaxBytes = 64u << 20;
 
@@ -258,6 +352,7 @@ inline std::string lines_around(const Plugin& p, const std::string& problem) {
 //            has its place on the Plugins page without its code being loaded
 //   big      it has more files than Cinder looks at, and the user has been told
 //   cut      the plugins of it that Cinder switched off, by name: { "why": "errors" | "start" | "soon", "text" }
+//   replaces the plugins of Cinder's that the user allowed it to replace
 //   quiet    Discord ran for 30 seconds with these files and didn't crash
 enum class Load {
     Run,       // allowed, and on or not known yet
@@ -291,7 +386,7 @@ inline bool valid_about(const nlohmann::json& a) {
     };
     for (const char* k : {"enabledByDefault", "required", "hidden", "protects", "patches"}) if (!is(a, k, &json::is_boolean)) return false;
     for (const char* k : {"authors", "authorIds", "menus", "flux", "gateway", "privacy", "security"}) if (!texts(k)) return false;
-    if (!is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
+    if (!is(a, "version", &json::is_string) || !is(a, "description", &json::is_string) || !is(a, "options", &json::is_array)) return false;
     if (a.contains("options")) for (const json& o : a["options"]) {
         if (!o.is_object() || !is(o, "type", &json::is_number_integer) || !is(o, "key", &json::is_string) || !is(o, "description", &json::is_string) ||
             !is(o, "unavailable", &json::is_boolean)) return false;
@@ -304,6 +399,7 @@ inline bool valid_about(const nlohmann::json& a) {
 inline bool valid_entry(const nlohmann::json& e) {
     if (!e.is_object() || (e.contains("sha256") && !e["sha256"].is_string())) return false;
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
+    if (e.contains("replaces") && (!e["replaces"].is_array() || !std::all_of(e["replaces"].begin(), e["replaces"].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("cut")) {
         if (!e["cut"].is_object()) return false;
         for (const auto& [name, c] : e["cut"].items())
@@ -403,14 +499,14 @@ inline void answer(Record& r, const std::string& key, const std::string& hash, b
     e["sha256"] = hash;
     e["allowed"] = yes;
     e["fresh"] = yes;
-    for (const char* k : {"turnOn", "cut", "quiet"}) e.erase(k);
+    for (const char* k : {"turnOn", "cut", "quiet", "replaces"}) e.erase(k);
 }
 
 // It ran: what it defined, for the next start.
 inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     const nlohmann::json was = entry_of(r, p.key);
     nlohmann::json now = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
-    if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet"}) if (was.contains(k)) now[k] = was[k];
+    if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet", "replaces"}) if (was.contains(k)) now[k] = was[k];
     r.plugins[p.key] = std::move(now);
 }
 
@@ -539,6 +635,8 @@ public:
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
         std::set<std::string> defined;           // the plugins its code defined in this session
         std::string broken;                      // a zip that can't be used: why
+        std::string loses;                       // Cinder has that plugin itself, and its own is used: why
+        bool replacing = false;                  // the user allowed files.replaces
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
         std::string crashed;                     // Discord crashed with it, and the user is told: "start" or "soon"
         std::string problem;                     // why its code didn't get to its end, for its page only: it can have names in it
@@ -553,6 +651,16 @@ public:
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
     std::map<std::string, std::string> notes;         // Disk::notes
     std::set<std::string> own;                        // the names of Cinder's own plugins, from before any file here ran
+    std::map<std::string, std::string> own_versions;  // ... their versions, where they have one
+    std::set<std::string> fixed{"Settings", "Updater", "NoTrack"};   // ... those that nothing can replace
+    std::string own_version(const std::string& name) const {
+        auto it = own_versions.find(name);
+        return it == own_versions.end() || version_of(it->second).empty() ? "1.0.0" : it->second;
+    }
+    // Cinder's own plugin of this name is the one that is used: there is none of the user's in its place.
+    bool is_own(const std::string& name) const {
+        return own.count(name) && std::none_of(items.begin(), items.end(), [&](const Item& u) { return in_place(u, name); });
+    }
 
     void load(const Disk& d, int& loaded, int& failed) {
         if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
@@ -566,7 +674,15 @@ public:
             items.push_back(std::move(u));
         }
         if (!host.safe && !d.note.empty()) leave_out(suspects(d.note, record));
+        for (Item& u : items) look_for_ours(u, d.ask);
         for (Item& u : items) {
+            if (!u.loses.empty()) {
+                by_name.emplace(u.files.key, &u - items.data());
+                stubs.push_back({{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
+                                 {"description", "A file in your plugins folder."}, {"off", u.loses}});
+                vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
+                continue;
+            }
             if (!u.broken.empty()) {
                 by_name.emplace(u.files.key, &u - items.data());
                 stubs.push_back({{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
@@ -579,7 +695,10 @@ public:
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
             if (u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
             const nlohmann::json e = entry_of(record, u.files.key);
-            nlohmann::json about = names_of(e).empty() ? nlohmann::json::array({{
+            const std::vector<std::string> known = names_of(e);
+            // (a name of Cinder's is only its name while it is allowed to replace that one)
+            const bool ours = std::any_of(known.begin(), known.end(), [&](const std::string& n) { return own.count(n) && !in_place(u, n); });
+            nlohmann::json about = known.empty() || ours ? nlohmann::json::array({{
                 {"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
                 {"description", u.what == Load::Held || u.what == Load::Off ? "A file in your plugins folder." :
                     "A file in your plugins folder that Cinder doesn't run, because you haven't allowed it. Switch it on to be asked."},
@@ -682,7 +801,7 @@ public:
             out.push_back(std::move(p));
             return true;
         };
-        if (ours.is_array()) for (const json& p : ours) add_own(p);
+        if (ours.is_array()) for (const json& p : ours) if (std::string name = text_of(p, "name"); !own.count(name) || is_own(name)) add_own(p);
         if (now.is_array()) for (json p : now) {
             if (!p.is_object()) continue;
             const std::string name = text_of(p, "name");
@@ -731,6 +850,11 @@ public:
     }
 
     std::string own_note(const std::string& name, const Item& u) const {
+        const std::string note = plain_note(name, u);
+        if (!own.count(name) || !in_place(u, name)) return note;
+        return "This replaces Cinder's own plugin. Yours is " + u.files.replaces.at(name) + ", Cinder's is " + own_version(name) + "." + (note.empty() ? "" : " ") + note;
+    }
+    std::string plain_note(const std::string& name, const Item& u) const {
         if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem + (host.dev && host.dev() ? lines_around(u.files, u.problem) : "");
         const nlohmann::json e = entry_of(record, u.files.key);
         if (const nlohmann::json c = cut_of(e, name); c.is_object()) {
@@ -802,6 +926,10 @@ public:
             u.question.open = false;
             Record before = record;
             userplugins::answer(record, key, hash, yes);
+            for (const auto& [name, version] : u.files.replaces) if (yes) {
+                record.plugins[key]["replaces"].push_back(name);
+                record.plugins[key]["turnOn"] = true;   // (the switch it shares with Cinder's may be off)
+            }
             bool saved = save();
             if (!saved) record = std::move(before);
             else {
@@ -825,7 +953,7 @@ public:
         return false;
     }
 
-    // [{ key, sha256, file, name, changed, count, problem }]. With a problem it is no question. "big": this one never runs.
+    // [{ key, sha256, file, name, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
     // "start", "soon": Discord crashed with it, so it was switched off.
     nlohmann::json questions() const {
         nlohmann::json out = nlohmann::json::array();
@@ -838,7 +966,9 @@ public:
             const std::vector<std::string> names = names_of(e);
             for (size_t i = 0; i < names.size() && i < 5; i++) shown += (shown.empty() ? "" : ", ") + plugin_notes::short_name(names[i]);
             if (names.size() > 5) shown += " and " + std::to_string(names.size() - 5) + " more";
-            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file}, {"name", shown.empty() ? file : shown},
+            nlohmann::json replaces = nlohmann::json::array();
+            for (const auto& [n, version] : u.files.replaces) replaces.push_back({{"name", n}, {"version", version}, {"ours", own_version(n)}});
+            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
         }
@@ -846,6 +976,37 @@ public:
     }
 
 private:
+    // Whether this file's plugin is there instead of Cinder's of that name.
+    static bool in_place(const Item& u, const std::string& name) {
+        return u.replacing && u.files.replaces.count(name) && (!u.ran || u.defined.count(name));
+    }
+    // Which of Cinder's plugins the file would replace, and whether it may.
+    void look_for_ours(Item& u, bool asks) {
+        for (const auto& [path, src] : u.files.files) for (const Written& w : written_plugins(src)) {
+            if (!own.count(w.name)) continue;
+            const std::string who = plugin_notes::short_name(w.name), ours = own_version(w.name);
+            if (fixed.count(w.name)) u.loses = who + " is a part of Cinder that no other plugin can replace.";
+            else if (version_of(w.version).empty())
+                u.loses = "Cinder has its own " + who + ". To replace it, this one needs a version that is higher than " + ours + ", as in: version: \"" + next_version(ours) + "\".";
+            else if (!higher(w.version, ours)) u.loses = "Cinder's own " + who + " is used: it is " + ours + ", and this one is " + w.version + ".";
+            else u.files.replaces[w.name] = w.version;
+        }
+        if (!u.loses.empty()) { u.files.replaces.clear(); u.what = Load::Held; return; }
+        if (u.files.replaces.empty() || (u.what != Load::Run && u.what != Load::Off)) return;
+        const nlohmann::json e = entry_of(record, u.files.key);
+        for (const auto& [name, version] : u.files.replaces)
+            if (asks && !(e.contains("replaces") && std::find(e["replaces"].begin(), e["replaces"].end(), name) != e["replaces"].end())) {
+                u.what = Load::Ask;   // allowed at a time when Cinder had no plugin of that name
+                return;
+            }
+        u.replacing = true;
+    }
+    static std::string next_version(const std::string& v) {
+        std::vector<long> n = version_of(v);
+        n.resize(3);
+        return std::to_string(n[0]) + "." + std::to_string(n[1] + 1) + ".0";
+    }
+
     std::set<std::string> begun;        // the plugins whose start() has been written down since they were switched on
     std::string running;                // the note, as it is on the disk
     std::vector<std::string> recent;
@@ -945,13 +1106,15 @@ private:
         const size_t me = &u - items.data();
         // Not one of Cinder's own, and not another file's.
         auto mine = [&](const std::string& name) {
-            return good_name(name) && !own.count(name) &&
+            return good_name(name) && (!own.count(name) || in_place(u, name)) &&
                    std::none_of(items.begin(), items.end(), [&](const Item& o) { return &o != &u && o.files.key == name; });
         };
         nlohmann::json good = nlohmann::json::array();
-        if (about.is_array()) for (nlohmann::json& a : about) if (std::string name = text_of(a, "name"); mine(name)) {
+        if (about.is_array()) for (nlohmann::json& a : about) {
+            const std::string name = text_of(a, "name");
             u.defined.insert(name);
-            good.push_back(std::move(a));
+            if (mine(name)) good.push_back(std::move(a));
+            else u.defined.erase(name);
         }
         about = std::move(good);
         if (!ok) {
