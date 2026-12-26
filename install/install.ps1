@@ -3722,6 +3722,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
+    'update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     'discord-end.json.<mkstemp>.tmp', 'discord-request.json.tmp', '.log-<guid>',
     # one that could not be read, kept beside the new one

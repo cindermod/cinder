@@ -1771,6 +1771,7 @@ constexpr const wchar_t* kOurFiles[] = {
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"shortcut.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
+    L"update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp",
     L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
     L"discord-end.json.<mkstemp>.tmp", L"discord-request.json.tmp", L".log-<guid>",
     // one that could not be read, kept beside the new one
