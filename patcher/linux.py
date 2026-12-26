@@ -2541,6 +2541,15 @@ def discord_running(phoenix):
     return linux_official.running(phoenix, proc_exes())
 
 
+def has_terminal():
+    """Whether somebody can be asked, as install.sh finds out."""
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | os.O_CLOEXEC))
+    except OSError:
+        return False
+    return True
+
+
 def say_without_cinder(root):
     """--handed-over, run by the shell launcher when Discord ended at once: a second one only hands over to the one that is
     open. Without Cinder in that one nothing else says why Cinder is missing. Once for each such Discord."""
@@ -3044,13 +3053,15 @@ def uninstall(root, purge, force):
     other = other_install(root, conf)
     if other:
         sys.exit(f"cinder: {other}")
-    if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
+    one_line = os.path.join(root, "install.sh")
+    hand_over = proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER")
+    # (in a terminal install.sh asks whether to close it)
+    if not force and not (hand_over and has_terminal()) and conf.get("phoenix") and discord_running(conf["phoenix"]):
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
     # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
     # (install.conf, the only record of that, would go below with nothing left to find it by).
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
-    one_line = os.path.join(root, "install.sh")
-    if proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
+    if hand_over:
         os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
                    dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))

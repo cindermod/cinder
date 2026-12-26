@@ -79,7 +79,9 @@ const KNOWN = {
     "platform/linux/filedialog.cpp": ["p.kind.c_str()"],
     "platform/linux/notify.cpp": ["bus.error_kind().c_str()"],
     "platform/linux/open.cpp": ["why.c_str()"],
-    "platform/linux/os.cpp": ["strerror(rc)", "n", "launcher.c_str()"],
+    "platform/linux/os.cpp": ["strerror(rc)", "strerror(errno)", "n", "launcher.c_str()"],
+    // a class's name in the code, and the file name of the program or library that a stopped exception came through
+    "platform/linux/win32.cpp": ['type ? type->name() : ""', 'file ? file + 1 : "?"'],
     "platform/mac/backup_mac.mm": ["s.c_str()", "p.c_str()"],
     "platform/mac/decor_mac.cpp": ["name"],
     "platform/mac/gateway_mac.cpp": ["which", "name", "names[i]"],
