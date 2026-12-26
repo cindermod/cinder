@@ -924,6 +924,7 @@ def read_scan(out, errs):
 FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
 NO_MAP = "there is no signed patch map for it yet, so some features may be off"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
+LATE_MAP = "its signed patch map came later, and Cinder leaves out what the map says a scan gets wrong"
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
 # <root>/runtime/map-refresh: there while symbols-cache.json has this Discord's symbols; its age is the time
