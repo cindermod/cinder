@@ -121,10 +121,11 @@ def body(text, start):
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
-    folders = {n for n in DATA if n in ("userplugins", "themes")}
-    assert len(folders) == 2
-    assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
-    assert 'return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&' in body(CPP, "bool is_data(const Entry& e) {")
+    folders = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
+    assert all(n in DATA for n in folders)
+    assert "$CinderDataFolders = " + ", ".join(f"'{n}'" for n in folders) in PS and "$e.PSIsContainer -ne ($e.Name -in $CinderDataFolders)" in PS
+    assert "kDataFolders[] = {" + ", ".join(f'L"{n}"' for n in folders) + "};" in CPP
+    assert "return e.folder() == std::any_of(std::begin(kDataFolders)," in body(CPP, "bool is_data(const Entry& e) {")
     does = body(CPP, "std::wstring do_uninstall(bool purge, bool discord_goes) {")
     assert "if (is_data(e)) { if (purge) gone(held, e); }" in does and does.count("is_data(") == 1
 

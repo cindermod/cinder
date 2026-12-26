@@ -233,6 +233,12 @@ int main() {
         for (const char* k : {"web.tsx", "broken.tsx", "fine.js"}) t.say(k, true);
         t.end(); t.start();
         check("one that can't start: its page says where and why", t.ran("broken.tsx") && t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        t.l.host.dev = [] { return true; };
+        check("in development mode with the lines around it, where there are any", t.l.page_note("broken.tsx") == "broken.tsx can't start: index.tsx, line 12: x is not defined");
+        const Plugin p{"a/index.tsx", "/u/a/index.tsx", {{"/u/a/index.tsx", "one\r\ntwo\nthree\nfour\nfive"}, {"/u/a/ui/xindex.tsx", "no"}}, "", 1};
+        check("... two on each side", lines_around(p, "index.tsx, line 3: x") == "\n   1  one\n   2  two\n> 3  three\n   4  four\n   5  five" &&
+              lines_around(p, "index.tsx, line 5: x") == "\n   3  three\n   4  four\n> 5  five" && lines_around(p, "index.tsx, line 1: x").find("> 1  one") == 1);
+        check("... and none where the place isn't known", lines_around(p, "x").empty() && lines_around(p, "other.ts, line 1: x").empty() && lines_around(p, "index.tsx, line 0: x").empty() && lines_around(p, "index.tsx, line 900: x").empty());
         check("one with patches for the web app: its page says so", t.l.page_note("Web").find("They do nothing") != std::string::npos);
         check("any other: nothing", t.l.page_note("Fine").empty() && t.l.page_note("None").empty());
         for (const char* n : {"Web", "broken.tsx"}) t.flip(n, false);

@@ -254,6 +254,13 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 
 Cinder can't notice a crash that a plugin causes later, and it can't always tell which of two plugins it was.
 
+**Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
+them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
+a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
+and underlines an import that Cinder doesn't have. "New Plugin" makes `MyPlugin/index.tsx`. A plugin that can't start has the
+lines around the error on its page. A `tsconfig.json` starts with a checksum: Cinder writes one again, after an update for
+example, only while it is still exactly what Cinder wrote. The code is `core/dev_files.h`; the texts are in `types/user`.
+
 While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
 checks neither. That is what the line on the Plugins page means.
 

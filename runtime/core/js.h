@@ -13,6 +13,11 @@ bool cinder_js_starting();
 // Waits at most ms for that to end: true when it has (also when JS failed to start).
 bool cinder_js_wait_started(uint32_t ms);
 bool cinder_js_init(const std::filesystem::path& user_dir);
+// Development mode (core/dev_files.h), for whoever opens the plugins folder: writes the types and tsconfig.json there. renew:
+// only what is there already. Not on the UI thread. False: something could not be written.
+bool cinder_dev_files(bool renew);
+// Makes a plugin to begin with. The name of its folder, or "".
+std::string cinder_new_plugin();
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted

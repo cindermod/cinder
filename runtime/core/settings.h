@@ -21,6 +21,8 @@ void cinder_plugin_block(const std::string& plugin);
 void cinder_plugin_block_rest(bool (*keep)(const std::string& plugin));
 bool cinder_plugin_blocked(const char* plugin);
 bool cinder_setting_bool(const char* plugin, const char* key, bool def);
+// The "Development mode" switch in Cinder's settings.
+inline bool cinder_dev_mode() { return cinder_setting_bool("Cinder", "developmentMode", false); }
 // plugins.<plugin>.<key>, null when unset. One that can't be the option's (text for a switch, a choice that is gone) is
 // the option's default instead, or its `unreadable`. Until the plugin is known, and for a key that is no option of it,
 // it is what is saved: check the type.
