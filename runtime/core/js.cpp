@@ -1146,9 +1146,18 @@ std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
 std::atomic<uint32_t> g_names_used{0};   // core/names_used.h
 std::atomic<bool> g_names_missed{false};
+// Everything is built again once the JavaScript that asked for it is done: on Linux Phoenix's thread wakes at once and
+// asks plugins, and it goes on without them while JavaScript is busy (names_missed: up to two seconds later).
+void names_rebuild() {
+#ifdef __linux__
+    post([] { native_page_request_rebuild(); });
+#else
+    native_page_request_rebuild();
+#endif
+}
 JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
     g_deco_gen.fetch_add(1);
-    if (g_deco_asked.load()) native_page_request_rebuild();
+    if (g_deco_asked.load()) names_rebuild();
     return JS_UNDEFINED;
 }
 
@@ -1174,7 +1183,7 @@ JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
 #ifdef __linux__
     if (argc > 1 && JS_ToBool(ctx, argv[1]) > 0) { modal_redraw_rebuild_later(); return JS_UNDEFINED; }
 #endif
-    native_page_request_rebuild();
+    names_rebuild();
     return JS_UNDEFINED;
 }
 

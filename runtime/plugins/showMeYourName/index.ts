@@ -43,8 +43,8 @@ const settings = definePluginSettings({
     },
 });
 
-// `shown` is the name Phoenix resolved for the header (server nick, display name or username): messages
-// loaded from history carry no member object, so it is the reliable source of the nick.
+// `shown` is the name Phoenix resolved for the header (server nick, display name or username). It is the nick of now:
+// messages loaded from history carry no member object, and in the others it is as old as the message.
 function renderName(d: any, shown?: string): string | undefined {
     const author = d?.author;
     if (!author?.username || author.bot || d.webhook_id) return;
@@ -52,7 +52,7 @@ function renderName(d: any, shown?: string): string | undefined {
     let username = author.username;
     if (displayNames) username = author.global_name || username;
 
-    const serverNick = d.member?.nick || (shown && shown !== author.global_name && shown !== author.username ? shown : undefined);
+    const serverNick = !shown ? d.member?.nick : shown !== author.global_name && shown !== author.username ? shown : undefined;
     let nick = serverNick || author.global_name || author.username;
     const friendNickname = RelationshipStore.getNickname(author.id);
     if (friendNickname) {

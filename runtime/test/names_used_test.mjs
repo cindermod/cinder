@@ -8,7 +8,8 @@ import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const on = new Set();
 let told = [], waits, clock = 100000, cut = false;
-const C = bootCinder({ now: () => clock, pluginEnabled: name => on.has(name), decorationsChanged: () => { }, namesUsed: (bits, canWait) => { told.push(bits); waits = canWait; },
+const saved = {};
+const C = bootCinder({ now: () => clock, settingGet: (p, k) => saved[p + k], settingSet: (p, k, v) => { saved[p + k] = v; }, pluginEnabled: name => on.has(name), decorationsChanged: () => { }, namesUsed: (bits, canWait) => { told.push(bits); waits = canWait; },
     log() { if (cut) { cut = false; throw new Error("cut off"); } },
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }) }, { allowErrors: /Broken/ });
 const { PresenceStore } = await bundle("cinder/stores");
@@ -114,12 +115,19 @@ turn("Device", false);
 // An author's name as well: another one can be given on a plugin's own page.
 await bundle({ ts: `
     import definePlugin from "@utils/types";
-    definePlugin({ name: "Rename", messageAuthorName: (m, name) => (globalThis.asked.push(m.id), globalThis.newName ?? name) });
+    import { definePluginSettings } from "@api/Settings";
+    import { OptionType } from "@utils/types";
+    const settings = globalThis.renamed = definePluginSettings({ names: { type: OptionType.CUSTOM, default: {} } });
+    definePlugin({ name: "Rename", settings, messageAuthorName: (m, name) => (globalThis.asked.push(m.id), settings.store.names[m.author.id] ?? globalThis.newName ?? name) });
 ` });
 turn("Rename", true);
 check("an author's name", C.messageAuthorName(JSON.stringify({ id: "92", channel_id: "50", author: user("5") }), "Alice"), "");
 check("a plugin's setting changed, the name didn't: nothing", news(() => C.rowsChanged()), [[], ["92"]]);
 check("it did: drawn again", news(() => { globalThis.newName = "Bob"; C.rowsChanged(); }), [[2], ["92"]]);
+check("a name the plugin saved itself, in its own window", news(() => { globalThis.renamed.store.names = { 5: "Carol" }; }), [[2], ["92"]]);
+check("also when it changes the saved list in place", news(() => { globalThis.renamed.store.names[5] = "Dave"; }), [[2], ["92"]]);
+check("and saving the same: nothing is drawn", news(() => { globalThis.renamed.store.names = { 5: "Dave" }; }), [[], ["92"]]);
 turn("Rename", false);
+check("one that is off saves: nothing is asked", news(() => { globalThis.renamed.store.names = {}; }), [[], []]);
 check("nobody shows anything: nothing is asked", news(() => presence("2", "idle")), [[], []]);
 done();
