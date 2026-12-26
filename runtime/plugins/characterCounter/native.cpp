@@ -21,6 +21,11 @@
 // counter_render reads them, the upsell byte where counter_props writes it; the same on both builds).
 // 2.0.101989: counter_props 0x11f5ea03 is unchanged; counter_render 0x11f3ca32 is one of six copies
 // (the composer's) and takes (props, ..., cx), still with the number as its first SmolStr::new.
+//
+// Linux (2.0.101989 to 2.0.102204): props and render as above. SmolStr::new is inlined there, so the
+// map has char_counter_number(String* out, const i64* left) instead, the render's first call, which
+// writes the number's text into a String {capacity, pointer, length} with 19 bytes of room or 20.
+// While the render runs, "count/max" is written over it in place.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -51,6 +56,7 @@ int64_t g_remaining = 8, g_max = 0x30, g_count = 0x38, g_flair = 0x40, g_upsell 
 
 thread_local char t_text[48];
 thread_local bool t_armed = false;
+thread_local int64_t t_left = 0;   // what is left, as counter_render formats it
 
 bool enabled() { return cinder_plugin_enabled("CharacterCounter", false); }
 
@@ -104,6 +110,7 @@ u64 __fastcall render_hook(ARGS8) {
     if (p && *(const u64*)p == 1 && enabled()) {
         snprintf(t_text, sizeof t_text, "%llu/%llu", (unsigned long long)*(const u64*)(p + g_count),
                  (unsigned long long)*(const u64*)(p + g_max));
+        t_left = *(const int64_t*)(p + g_remaining);
         t_armed = armed = true;
     }
     u64 r = g_render_orig(PASS8);
@@ -117,6 +124,24 @@ bool smol_filter(const char*, size_t, std::string& out) {
     t_armed = false;
     out = t_text;
     return true;
+}
+
+// char_counter_number(out, left): the counter's number while counter_render runs.
+using number_t = u64(__fastcall*)(u64*, const int64_t*);
+number_t g_number_orig = nullptr;
+
+u64 __fastcall number_hook(u64* out, const int64_t* left) {
+    if (!t_armed) return g_number_orig(out, left);
+    t_armed = false;
+    const bool counter = left && *left == t_left;
+    u64 r = g_number_orig(out, left);
+    const size_t n = strlen(t_text);
+    // no room (a count and a limit of 10 digits each): Phoenix's own number stays
+    if (counter && out && n <= out[0] && out[1]) {
+        memcpy((void*)out[1], t_text, n);
+        out[2] = n;
+    }
+    return r;
 }
 
 bool hook(const char* name, uint8_t* target, void* detour, void** orig) {
@@ -143,7 +168,9 @@ void start() {
     bool ok = state ? hook("char_counter_state", state, (void*)&state_hook, (void**)&g_state_orig)
                     : hook("char_counter_props", props, (void*)&props_hook, (void**)&g_props_orig);
     // The text swap needs both hooks; without them the counter still shows Phoenix's own number.
-    if (ok && cinder_smolstr_filter(smol_filter)) hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
+    uint8_t* number = cinder_symbol_opt("char_counter_number");
+    const bool text = ok && (number ? hook("char_counter_number", number, (void*)&number_hook, (void**)&g_number_orig) : cinder_smolstr_filter(smol_filter));
+    if (text) hook("char_counter_render", render, (void*)&render_hook, (void**)&g_render_orig);
     vp_log("CharacterCounter: hooks %s%s", ok ? "on" : "failed", g_render_orig ? "" : " (no count/max text)");
 }
 
