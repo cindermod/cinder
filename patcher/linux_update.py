@@ -781,6 +781,20 @@ def _unpause(root, s):
         _log(f"Cinder {s.get('version')} supports Discord {build}: no longer paused")
 
 
+STILL_OFF = "Discord still starts without it: this version doesn't work with the Discord you have either."
+
+
+def _still_paused(root, binary):
+    """Whether the next start is without Cinder: the start script's rule (linux.py), the pause is for exactly this file."""
+    try:
+        with open(os.path.join(root, "paused")) as f:
+            stamp = f.read().split("\n")[1]
+        s = os.stat(binary)
+    except (OSError, IndexError, TypeError, ValueError):
+        return False
+    return stamp == f"{s.st_size} {int(s.st_mtime)} {s.st_ino}"
+
+
 def installing_elsewhere(paths):
     """Another start has update.lock and installs a release, or is about to: wait until it is done. app/ is moved meanwhile,
     so going on would mean Discord without Cinder. Not for a check, which has the lock too and may download for minutes:
@@ -967,7 +981,8 @@ def _apply(paths, root, lx, s, run, now, tell):
         if ran:
             _on_trial(root, lx, version, build, cur)
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
-        tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
+        tell(f"Cinder {version} is installed", STILL_OFF if _still_paused(root, conf.get("phoenix")) else
+             s.get("notes") or "Discord starts with it now.")
         return EXIT_RELAUNCH
     if _superseded(paths, version, recovering=True):
         return 0

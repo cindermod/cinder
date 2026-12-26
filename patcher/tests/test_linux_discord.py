@@ -770,6 +770,49 @@ def test_an_uninstall_during_the_download_leaves_nothing():
             assert not os.path.exists(LD.state_path(h.root)), when
 
 
+def test_what_happens_during_the_download_stops_it():
+    """`cinder --updates off` and an uninstall: about 340 MB that nobody wants any more aren't loaded to the end."""
+    class Slow:
+        """The answer in pieces of 1000 bytes, with something that happens after the second one."""
+        def __init__(self, r, happens):
+            self.r, self.headers, self.status, self.close, self.reads, self.happens = r, r.headers, r.status, r.close, 0, happens
+
+        def read(self, n):
+            self.reads += 1
+            if self.reads == 3:
+                self.happens()
+            return self.r.read(1000)
+
+    def off(h):
+        LD.LU.set_mode(h.root, "off")
+
+    def gone(h):
+        shutil.rmtree(h.folder)
+        shutil.rmtree(h.root)
+    for happens, stops in ((off, True), (gone, True), (lambda h: LD.LU.set_mode(h.root, "notify"), False)):
+        with home(mode="auto") as h:
+            data = fresh(NEW)
+            h.server.offer(NEW, data)
+            answers = []
+
+            def opener(url, *a):
+                r = LD.open_url(url, *a)
+                if "/distro/" not in url:
+                    return r
+                answers.append(Slow(r, lambda: happens(h)))
+                return answers[-1]
+            assert len(data) > 5000
+            h.look(opener=opener)
+            assert len(answers) == 1 and (answers[0].reads == 3) == stops, answers[0].reads
+            assert (h.beside() == []) == stops and not h.said[1:], h.said
+            assert happens is gone or (h.state.get("state") == LD.READY) == (not stops)
+            assert happens is not gone or not os.path.exists(LD.state_path(h.root))
+            if happens is off:              # turned on again: it begins again
+                LD.LU.set_mode(h.root, "auto")
+                h.look()
+                assert h.state.get("state") == LD.READY
+
+
 def test_a_full_disk():
     small = shutil._ntuple_diskusage(10**6, 10**6 - 1000, 1000)
     with home(mode="auto", left=6) as h:

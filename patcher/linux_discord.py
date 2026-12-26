@@ -504,6 +504,10 @@ class Gone(Exception):
     """The app this is for was uninstalled or changed meanwhile."""
 
 
+class TurnedOff(Gone):
+    """The person turned the updates off meanwhile."""
+
+
 def need_room(folder, size, have=0):
     d = os.path.dirname(folder)
     need, free = size * UNPACKED - have, shutil.disk_usage(d).free
@@ -519,9 +523,10 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def fetch(folder, offer, opener, begins=lambda whole: None):
+def fetch(folder, offer, opener, begins=lambda whole: None, goes_on=lambda: None):
     """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped. begins(whole)
-    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count."""
+    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count.
+    goes_on() after each MB: it raises when nobody wants the rest."""
     path = package_path(folder, offer)
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
     if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
@@ -552,6 +557,7 @@ def fetch(folder, offer, opener, begins=lambda whole: None):
                         if have > size:
                             break
                         out.write(chunk)
+                        goes_on()
                     out.flush()
                     os.fsync(out.fileno())
             except OSError as e:
@@ -564,7 +570,7 @@ def fetch(folder, offer, opener, begins=lambda whole: None):
     if _sha256(path) != offer["sha256"]:
         os.remove(path)
         if resumed:   # (the half that was here can be what is wrong, after a power cut)
-            return fetch(folder, offer, opener, begins)
+            return fetch(folder, offer, opener, begins, goes_on)
         raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
@@ -711,14 +717,15 @@ def scan_problem(root, lx, binary, old=None):
     return None, [n for n in cinder_symbols.required("l") if n not in m["symbols"]]
 
 
-def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, ended, begins=lambda whole: None):
+def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, ended, begins=lambda whole: None,
+                   goes_on=lambda: None):
     """The build of offer, ready next to the app, whose marker says there. ("", end, lacks) or (why it is refused, None, lacks);
     lacks: scan_problem. Raises when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
     drop(folder, keep=offer)
     part = beside(folder, ".part")
     try:
         decode = decoder(folder)   # (first: without one the download is for nothing)
-        package = fetch(folder, offer, opener, begins)
+        package = fetch(folder, offer, opener, begins, goes_on)
         unpack(package, decode, part)
         new = lx.phoenix_binary(part)
         if not new or not new.startswith(os.path.realpath(part) + os.sep) or not os.access(new, os.X_OK):
@@ -925,8 +932,19 @@ def _refresh(root, lx, opener, now, say, question):
             if mode == "auto" and end and left <= 0 and not _lately(st.get("told_at"), now, SAY_ENDED):
                 st["told_at"] = now    # (the person sees a Discord that can't connect)
                 say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
+
+        def goes_on():
+            if marker(folder) != (current, channel):
+                raise Gone
+            if LU.mode_now(LU.config(U.Paths(root))) == "off":
+                raise TurnedOff
         try:
-            why, new_end, lacks = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), ended, begins)
+            why, new_end, lacks = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), ended, begins, goes_on)
+        except TurnedOff:
+            st.pop("wanted", None)
+            save(root, st)
+            _log(f"the download of Discord {offer['version']} was stopped: the updates are off now")
+            return 0
         except Exception as e:   # (the network, the answer, the disk)
             if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
                 drop(folder)

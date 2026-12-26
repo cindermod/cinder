@@ -683,6 +683,22 @@ def test_a_release_goes_in_for_the_discord_that_has_to_come_after_it():
         assert os.path.exists(os.path.join(h.root, "paused"))      # (the bad one stays without Cinder)
 
 
+def test_the_message_says_when_discord_still_starts_without_cinder():
+    """A pause holds for exactly this file: size, time and number, as the start script compares them."""
+    for stamp, off in ((lambda s: f"{s.st_size} {int(s.st_mtime)} {s.st_ino}", True), (lambda s: "1 2 3", False), (None, False)):
+        h = Home(None)
+        LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+        w = Web(builds=(), unlisted="try")
+        w.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "bad"}, "2.0.9": {"status": "ok", "cinder": "0.15.0"}}
+        if stamp:
+            write(os.path.join(h.root, "paused"), f"{DISCORD}\n{stamp(os.stat(h.conf['phoenix']))}\n")
+        h.tick(w, now=1000)
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+        assert h.told[-1] == ("Cinder 0.15.0 is installed", LU.STILL_OFF if off else "Discord starts with it now."), h.told
+    with open(linux.__file__, encoding="utf-8") as f:
+        assert """[ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]""" in f.read()
+
+
 def _alive(pid):
     try:
         with open(f"/proc/{pid}/stat") as f:
