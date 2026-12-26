@@ -89,7 +89,8 @@ Discord's app or Cinder can't run on some systems, whatever you install. The ins
 Cinder keeps using Python later. It takes the system's own (`/usr/bin/python3`) when that one is new enough, also when you run
 the installer in a virtual environment.
 
-`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that.
+`ssh-keygen` from OpenSSH 8.1 or newer checks that a release is really Cinder's. Most systems have it already. Without it, Python does that. With neither, the
+installer offers to install the packages it needs first, Python among them, and then checks the release.
 
 `brotli` unpacks Discord's app. Without it (and without Node.js or Python's `brotli` module) the installer
 fetches that module from PyPI for the moment: one version, checked against hashes that Cinder has. It asks for `brotli`
@@ -682,7 +683,7 @@ half done:
   doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails (but for the part above) or the run is stopped
-  (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete. The same goes for
+  (Ctrl-C, or the terminal is closed), and a run that was killed outright leaves them for the next real run to delete. The same goes for
   `.cinder-brotli.<6 characters>` beside them, the folder with Python's `brotli` module.
 - A dry run downloads and unpacks in its temp folder only, and leaves such leftovers alone.
 
@@ -706,8 +707,11 @@ Before the download, `install.sh` checks the free space on that folder's filesys
 nearest folder that exists). It needs room for the package plus the app, about 4 times the package
 (the app is about 3 times its size: `PHOENIX_UNPACKED`). With less, it stops before downloading
 anything and says how much is needed and free ("Free some space, or pick another folder with
-`--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
+`--dir`"). A dry run says the same as a warning and goes on. It unpacks in its temp folder, so on Linux it looks there too, and leaves
+Discord's package out when that has no room. The check is skipped when the size is
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
+A step or a download that fails on a full disk says so in one sentence on Linux (`full_disk`), instead of the end of the log.
+
 `--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
 default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting

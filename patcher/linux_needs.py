@@ -3,8 +3,8 @@ loader, libraries, a Vulkan driver, and folders that programs can run from.
 
 install/install.sh looks at the same things before it downloads Discord (discord_can_run, discord_folders,
 discord_needs) and has the lists in shell; patcher/tests/test_linux_needs.py compares them. They come from
-Discord's builds 2.0.101989 and 2.0.102170: what the app and its voice engine are linked with, and the
-libraries it looks for itself while it runs.
+Discord's builds 2.0.101989 to 2.0.102204: what the app, its voice engine and its web engine (libcef.so) are linked
+with, and the libraries it looks for itself while it runs. Not named: what a package below always brings along.
 
 A check gives (state, text): "ok", "MISS" for what is missing, "--" for what can't be found out here.
 """
@@ -28,6 +28,12 @@ LIBS = (
     ("libatk-bridge-2.0.so.0", "atk-bridge", "for Activities, apps and adding a card"),
     ("libcups.so.2", "cups", "for Activities, apps and adding a card"),
     ("libgbm.so.1", "gbm", "for Activities, apps and adding a card"),
+    ("libcairo.so.2", "cairo", "for Activities, apps and adding a card"),
+    ("libpango-1.0.so.0", "pango", "for Activities, apps and adding a card"),
+    ("libXcomposite.so.1", "xcomposite", "for Activities, apps and adding a card"),
+    ("libXdamage.so.1", "xdamage", "for Activities, apps and adding a card"),
+    ("libXfixes.so.3", "xfixes", "for Activities, apps and adding a card"),
+    ("libXrandr.so.2", "xrandr", "for Activities, apps and adding a card"),
     ("libva.so.2", "va", "for hardware video"),
     ("libva-drm.so.2", "va-drm", "for hardware video"),
     ("libpipewire-0.3.so.0", "pipewire", "for screen sharing on Wayland"),
@@ -38,19 +44,24 @@ PKGS = {
     "apt": {"xkb": "libxkbcommon0", "xkb-x11": "libxkbcommon-x11-0", "stdcxx": "libstdc++6", "gcc_s": "libgcc-s1",
             "vulkan": "libvulkan1", "wayland": "libwayland-client0", "fontconfig": "libfontconfig1", "pulse": "libpulse0",
             "nss": "libnss3", "nspr": "libnspr4", "atk-bridge": "libatk-bridge2.0-0", "cups": "libcups2", "gbm": "libgbm1",
+            "cairo": "libcairo2", "pango": "libpango-1.0-0", "xcomposite": "libxcomposite1", "xdamage": "libxdamage1",
+            "xfixes": "libxfixes3", "xrandr": "libxrandr2",
             "va": "libva2", "va-drm": "libva-drm2", "pipewire": "libpipewire-0.3-0", "egl": "libegl1"},
     "pacman": {"xkb": "libxkbcommon", "xkb-x11": "libxkbcommon-x11", "stdcxx": "gcc-libs", "gcc_s": "gcc-libs",
                "vulkan": "vulkan-icd-loader", "wayland": "wayland", "fontconfig": "fontconfig", "pulse": "libpulse",
                "nss": "nss", "nspr": "nspr", "atk-bridge": "at-spi2-core", "cups": "libcups", "gbm": "mesa",
-               "va": "libva", "va-drm": "libva", "pipewire": "libpipewire", "egl": "libglvnd"},
+               "cairo": "cairo", "pango": "pango", "xcomposite": "libxcomposite", "xdamage": "libxdamage", "xfixes": "libxfixes",
+               "xrandr": "libxrandr", "va": "libva", "va-drm": "libva", "pipewire": "libpipewire", "egl": "libglvnd"},
     "dnf": {"xkb": "libxkbcommon", "xkb-x11": "libxkbcommon-x11", "stdcxx": "libstdc++", "gcc_s": "libgcc",
             "vulkan": "vulkan-loader", "wayland": "libwayland-client", "fontconfig": "fontconfig", "pulse": "pulseaudio-libs",
             "nss": "nss", "nspr": "nspr", "atk-bridge": "at-spi2-atk", "cups": "cups-libs", "gbm": "mesa-libgbm",
-            "va": "libva", "va-drm": "libva", "pipewire": "pipewire-libs", "egl": "libglvnd-egl"},
+            "cairo": "cairo", "pango": "pango", "xcomposite": "libXcomposite", "xdamage": "libXdamage", "xfixes": "libXfixes",
+            "xrandr": "libXrandr", "va": "libva", "va-drm": "libva", "pipewire": "pipewire-libs", "egl": "libglvnd-egl"},
     "zypper": {"xkb": "libxkbcommon0", "xkb-x11": "libxkbcommon-x11-0", "stdcxx": "libstdc++6", "gcc_s": "libgcc_s1",
                "vulkan": "libvulkan1", "wayland": "libwayland-client0", "fontconfig": "libfontconfig1", "pulse": "libpulse0",
                "nss": "mozilla-nss", "nspr": "mozilla-nspr", "atk-bridge": "libatk-bridge-2_0-0", "cups": "libcups2",
-               "gbm": "libgbm1", "va": "libva2", "va-drm": "libva-drm2", "pipewire": "libpipewire-0_3-0", "egl": "libglvnd"},
+               "gbm": "libgbm1", "cairo": "libcairo2", "pango": "libpango-1_0-0", "xcomposite": "libXcomposite1",
+               "xdamage": "libXdamage1", "xfixes": "libXfixes3", "xrandr": "libXrandr2", "va": "libva2", "va-drm": "libva-drm2", "pipewire": "libpipewire-0_3-0", "egl": "libglvnd"},
 }
 # The Vulkan driver for a graphics card's maker (its PCI vendor id); "": for any other card, one that draws with the processor.
 VULKAN = {"pacman": {"0x8086": "vulkan-intel", "0x1002": "vulkan-radeon", "0x10de": "vulkan-nouveau", "": "vulkan-swrast"},

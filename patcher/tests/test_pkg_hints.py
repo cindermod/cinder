@@ -236,6 +236,7 @@ chmod +x "$3/bin/python"
         (cmd, wants), = asked
         with open(os.path.join(t, "args")) as a, open(os.path.join(t, "file")) as f:
             args, file = a.read().split(), f.read()
+        assert "--no-cache-dir" in cmd and "--no-cache-dir" in args       # (nothing is left in the home)
     assert cmd[-6:-1] == must and args[-6:-1] == must, (cmd, args)
     assert wants == file and re.fullmatch(r"brotli==[\d.]+( \\\n +--hash=sha256:[0-9a-f]{64}){7}\n", file), file
 
