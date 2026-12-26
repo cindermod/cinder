@@ -68,7 +68,7 @@ export default function Home() {
       <section className="rail late" id="plugins">
         <div className="split">
           <h2>
-            <PluginCount names={content.names} /> plugins to pick from
+            <PluginCount names={content.names} /> plugins to choose from
           </h2>
           <a className="textlink" href="/library">
             All plugins for Discord Phoenix
@@ -82,7 +82,7 @@ export default function Home() {
             <div>
               <h2>Try a plugin</h2>
               <p>
-                Type something. This all happens on this page, nothing gets sent to Discord.
+                Type something. Everything happens on this page. Nothing is sent to Discord.
               </p>
             </div>
             <a className="textlink" href="/library">
@@ -102,8 +102,8 @@ export default function Home() {
         </p>
         <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms.replace(/<p>.*?<\/p>/g, '') }} />
         <p>
-          Not yet: Windows on ARM, Intel Macs, Linux on ARM and phones. The browser version of Discord can’t run
-          Cinder.
+          Cinder doesn’t run on Windows on ARM, Intel Macs, Linux on ARM or phones yet. It can’t run in the browser
+          version of Discord.
         </p>
         <a className="textlink" href="/builds">
           Compare Discord versions and systems
@@ -114,12 +114,12 @@ export default function Home() {
           <div>
             <h2>Make your own</h2>
             <p>
-              This is a whole plugin. Type <code>o/</code> and your message says 👋 instead. Where it says “You”, you
-              put your name.
+              This is a complete plugin. When you type <code>o/</code>, your message will say 👋 instead. Replace “You”
+              with your name.
             </p>
             <p>
-              The developer guide goes through it line by line, and you can test it without opening Discord. Or
-              learn it step by step in the <a href="/learn">interactive course</a>.
+              The developer guide goes through it line by line, and you can test it without opening Discord. You can
+              also learn it step by step in our <a href="/learn">interactive course</a>.
             </p>
             <a className="big-button" href="/developers">
               Start with the guide
@@ -136,8 +136,8 @@ export default function Home() {
         <h2>Ready when you are</h2>
         <p>
           {release.released
-            ? 'Get Cinder, or come and say hello first.'
-            : 'Cinder isn’t out yet. We say so on our Discord when it is.'}
+            ? 'Get Cinder, or come say hi first.'
+            : 'Cinder isn’t out yet. We’ll announce it on our Discord when it is.'}
         </p>
         <div className="actions">
           <a className="primary" href="#get">
@@ -149,7 +149,7 @@ export default function Home() {
           </a>
         </div>
         <p className="help">
-          Cinder grows with the people who use it. <a href="/contributing">Help us make it better</a>
+          Cinder gets better with help from the people who use it. <a href="/contributing">Help us make it better</a>
         </p>
       </section>
     </>

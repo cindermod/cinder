@@ -243,7 +243,7 @@ test('broken requests', async (t) => {
   assert.deepEqual(code(await post({ jsonrpc: '2.0', id: 1, method: 'ping', params: [1] })), [400, -32602]);
   const call = async (name, args) => (await post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body;
   for (const [name, args, said] of [
-    ['get_plugin', undefined, /needs name/], ['get_plugin', { name: ' ' }, /needs name/], ['get_plugin', { name: 5 }, /must be a text/],
+    ['get_plugin', undefined, /needs name/], ['get_plugin', { name: ' ' }, /needs name/], ['get_plugin', { name: 5 }, /must be text/],
     ['get_plugin', { name: 'a'.repeat(201) }, /at most 200/], ['get_plugin', { path: '/etc' }, /takes name/], ['get_plugin', [1], /must be an object/],
     ['start_here', { a: 'b' }, /takes nothing/],
   ]) {

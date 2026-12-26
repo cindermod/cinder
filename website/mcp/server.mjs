@@ -85,7 +85,7 @@ export function server({ data, site = () => undefined, rate = 50, burst = 200, n
       if (!isObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') throw new Refusal(400, -32600, 'Not a request');
       if (message.params !== undefined && !isObject(message.params)) throw new Refusal(400, -32602, 'params must be an object');
       if (!Object.hasOwn(message, 'id')) return { status: 202 };
-      if (id === undefined) throw new Refusal(400, -32600, 'The id must be a text or a whole number');
+      if (id === undefined) throw new Refusal(400, -32600, 'The id must be text or a whole number');
       const modern = versionOf(message, headers) === MODERN;
       const result = answer(message, modern);
       return { status: 200, body: reply({ result: modern ? { resultType: 'complete', ...result, _meta: { [`${META}serverInfo`]: info() } } : result }) };

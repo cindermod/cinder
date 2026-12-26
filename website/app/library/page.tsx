@@ -16,8 +16,9 @@ export default function Library() {
           <SiteText field="">Plugins for Discord Phoenix</SiteText>
         </h1>
         <p className="lead">
-          Cinder {release.released && release.version} comes with <PluginCount names={content.names} /> plugins to pick
-          from. Switch them on under User Settings → Cinder Settings → Plugins. Settings, Updater and NoTrack always run.
+          Cinder {release.released && release.version} comes with <PluginCount names={content.names} /> plugins to
+          choose from. To turn them on, open User Settings → Cinder Settings → Plugins. Settings, Updater and NoTrack
+          always run.
         </p>
         <p className="also">
           Don’t have Cinder? <a href="/install">Install Cinder for Discord Phoenix</a>. Used Vencord before?{' '}
