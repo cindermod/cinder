@@ -3367,8 +3367,6 @@ def status(root):
             last = u.get("last")
             last = last if isinstance(last, dict) else {}
             error, undone = str(u.get("error") or ""), str(last.get("why") or "") if last.get("result") in ("retry", "rolled-back") else ""
-            import linux_update
-            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
             if u.get("state") == "staged" and goes_in and linux_update.U.held_off(u, u.get("latest"), time.time()):
                 line = f"Cinder {u.get('latest')} is tried again at the first start after {time.strftime('%H:%M', time.localtime(float(u['retry_after'])))}"
             if undone and undone in error and last.get("result") == "retry":
