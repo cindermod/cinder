@@ -46,8 +46,7 @@ def from_manifest(path):
                     'installerSize': file['size'], 'installerSha256': file['sha256']})
     installer = path.parent / file['url']
     if installer.is_file():
-        with installer.open('rb') as data:
-            digest = hashlib.file_digest(data, 'sha256').hexdigest()
+        digest = hashlib.sha256(installer.read_bytes()).hexdigest()
         if (installer.stat().st_size, digest) != (file['size'], file['sha256']):
             raise ValueError(f'{installer} is not the file that {path.name} describes')
     return values
