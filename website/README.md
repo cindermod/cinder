@@ -95,6 +95,29 @@ Discord of `course/engine.mjs`, using the esbuild from `runtime/tools`. The code
 that has no origin and may not connect to anything (`course/frame.mjs`). An answer that takes over two seconds ends
 the worker. `tests/course-sandbox.test.mjs` tries to break out of it in Chrome or Edge, and is skipped without one.
 
+## Maintaining the MCP server
+
+`mcp/server.mjs` answers at /mcp on the origin, so that AI tools can read the docs. It is plain Node without
+packages and speaks the [current protocol](https://modelcontextprotocol.io/specification/2026-07-28) and the older ones.
+
+`mcp/build.mjs`, the last step of `build.py`, makes `static/mcp.txt` out of the finished pages, the plugin list and the
+files that llms.txt links to. The server reloads that file after each deployment, so it always matches the
+site. `llms-full.txt` comes from the same data. `docs/plugin-status.md` stays out: it can name plugins that aren't released.
+
+- `mcp/tools.json` is the one list of tools.
+- `mcp/start.md` is the text of `start_here`. Its example is Wave from the developer guide.
+- `mcp/text.mjs` turns the pages into Markdown. The build fails at a tag that it doesn't know.
+- What the owner hides or describes at /admin applies here too: the server asks /api/site once a minute. The guides from
+  the repository, static/mcp.txt and llms-full.txt can still name a hidden plugin.
+- It logs when it starts and when it loads new data, but never what somebody asks.
+
+```sh
+MCP_DATA=public/static/mcp.txt MCP_PORT=8790 node mcp/server.mjs
+node --test tests/mcp.test.mjs
+```
+
+The program only changes when somebody installs it on the origin. Its data is published with the site.
+
 ## Live build coverage
 
 The server reads Discord’s 18 desktop manifest feeds every 15 minutes. It

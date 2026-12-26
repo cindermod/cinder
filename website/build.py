@@ -221,6 +221,11 @@ def discord_ids():
     return ids
 
 
+def plugin_folders(records):
+    names = {name.lower(): name for name, _, _ in records}
+    return {names[plugin_key(folder)]: folder.name for folder in folders()}
+
+
 RAW = 'https://raw.githubusercontent.com/cindermod/cinder/main/'
 
 
@@ -240,7 +245,16 @@ def for_agents(output):
     (output / 'agents.txt').write_text(text, encoding='utf-8', newline='\n')
     lines = ['# Cinder', '', '> A client mod with plugins and themes for Phoenix, Discord\'s native desktop app. GPL-3.0-or-later.', '',
              'Read this first: what Cinder is, what is in scope, where things are and how to check your work.', '',
-             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)', '', '## Documentation', '']
+             '- [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)',
+             '- [All docs in one file](https://cinder.inimi.dev/llms-full.txt)', '',
+             '## Write a plugin', '', 'In this order:', '',
+             f'1. [The plugin guide]({RAW}docs/writing-plugins.md)',
+             '2. [Everything a plugin can use](https://cinder.inimi.dev/docs): every field, event, menu and import',
+             f'3. [A small complete plugin]({RAW}website/examples/plugins/wave/index.ts) and [its test]({RAW}website/examples/test/wave_test.mjs)',
+             f'4. [The rules for privacy and security notes]({RAW}docs/writing-plugins.md#privacy-and-security-notes)',
+             '5. [How to test it](https://cinder.inimi.dev/docs-testing)', '',
+             '## Make a theme', '', f'- [Themes]({RAW}docs/themes.md): a theme is one file with colours, without code', '',
+             '## Documentation', '']
     for file in linked:
         title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)
         lines.append(f'- [{title[1] if title else file}]({RAW}{file})')
@@ -296,10 +310,11 @@ def build():
     docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
             for key, entry in handbook.LESSONS.items()}
     for key, obj in [('content', data), ('course', {'version': engine, 'plugins': [name for name, _, _ in plugins]}), ('chapters', docs), ('authors', authors),
-                     ('notes', plugin_notes(plugins)), ('missing', missing()),
+                     ('notes', plugin_notes(plugins)), ('missing', missing()), ('folders', plugin_folders(plugins)),
                      ('plugins', [(name, clean(desc), states, credited[name]) for name, desc, states in plugins])]:
         (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
     subprocess.run(['node', HERE / 'docs/build.mjs', dest], check=True)   # the plugin reference, /docs
+    subprocess.run(['node', HERE / 'mcp/build.mjs', dest, OUTPUT], check=True)   # the same for AI tools: static/mcp.txt and llms-full.txt
     print(f'{len(plugins)} plugins, progress dated {UPDATED}')
 
 

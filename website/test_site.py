@@ -262,7 +262,11 @@ class SiteTests(unittest.TestCase):
             self.assertTrue(all(publish.allowed(p.name) for p in Path(folder).iterdir()))
         # Every link works away from the repository, and the index names each document once.
         self.assertFalse(re.findall(r'\]\((?!https://)', guide + index))
-        links = re.findall(r'\((https://raw[^)]+)\)', index)
+        index, listed = index.split('\n## Documentation\n')
+        self.assertIn(build.RAW + 'website/examples/plugins/wave/index.ts', index)
+        for file in re.findall(re.escape(build.RAW) + r'([^)#]+)', index):
+            self.assertTrue((build.REPO / file).is_file(), file)
+        links = re.findall(r'\((https://raw[^)]+)\)', listed)
         self.assertIn(build.RAW + 'docs/writing-plugins.md', links)
         self.assertEqual(len(links), len(set(links)))
         self.assertIn('## Out of scope', guide)
