@@ -1,6 +1,6 @@
 1:"$Sreact.fragment"
 2:"static/chunks/590-fa24f1e264e5d47f.js"
-3:"static/chunks/app/page-b961dd5fe53165ff.js"
+3:"static/chunks/app/page-e37f330010f522ad.js"
 4:I[3941,["590","$2","974","$3"],"Site"]
 5:"static/chunks/app/layout-c07eb52849bb16dc.js"
 6:I[3786,["590","$2","177","$5"],"default"]
@@ -8,7 +8,7 @@
 8:I[7121,[],""]
 9:I[4581,[],""]
 18:I[7123,[],"default",1]
-:HL["/_next/static/css/9328e1454fe542f7.css","style"]
+:HL["/_next/static/css/63b9d91f10f3a5fd.css","style"]
 :HL["/_next/static/css/49db1d474842fff9.css","style"]
 :HL["/static/camp.svg","image"]
 a:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
@@ -33,7 +33,7 @@ a:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
 14:X
 15:[["children",{"s":"__PAGE__","h":512,"d":{"r":"$L16","p":false,"v":null}}]]
 12:[["children",{"s":{"n":"chapter","t":"d","k":"dev-menus","s":["_not-found","_global-error","admin","builds","changelog","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131584,"d":{"r":"$L13","p":false,"v":"$14"},"c":"$Q15"}]]
-0:{"P":null,"c":["","dev-menus"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/9328e1454fe542f7.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","suppressHydrationWarning":true,"children":["$","body",null,{"children":[["$","$L4",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L9",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":false,"v":null},"c":"$Q12"},"h":{"r":"$L17","p":false,"v":null}},"m":"$undefined","G":["$18",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"271f46a397208b6ce0ae"}
+0:{"P":null,"c":["","dev-menus"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/63b9d91f10f3a5fd.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","suppressHydrationWarning":true,"children":["$","body",null,{"children":[["$","$L4",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L9",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":false,"v":null},"c":"$Q12"},"h":{"r":"$L17","p":false,"v":null}},"m":"$undefined","G":["$18",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"0103e64239f50c9f24bb"}
 19:I[5953,["590","$2","974","$3"],"ShownPage"]
 1c:I[484,[],"OutletBoundary"]
 1d:"$Sreact.suspense"

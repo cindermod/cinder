@@ -1,7 +1,7 @@
-:HL["/_next/static/css/9328e1454fe542f7.css","style"]
+:HL["/_next/static/css/63b9d91f10f3a5fd.css","style"]
 :HL["/static/camp.svg","image"]
 :HL["/static/404.svg","image"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"privacy","h":64,"c":"$Q2"}]]
-0:{"b":"271f46a397208b6ce0ae","t":{"t":{"s":"","h":16,"c":"$Q1"}}}
+0:{"b":"0103e64239f50c9f24bb","t":{"t":{"s":"","h":16,"c":"$Q1"}}}
