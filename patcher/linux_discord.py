@@ -186,6 +186,22 @@ def marker(folder):
     return version, channel if channel in ("ptb", "canary") else "stable"
 
 
+def downloaded(binary):
+    """The version of the Discord that Cinder downloaded, when binary is that program: the list of the download (contents) has its
+    name and size. "" when it is another one in that folder, or there is no list; None for a folder without a marker."""
+    program = os.path.realpath(binary)
+    folder = os.path.dirname(os.path.dirname(program))
+    if not os.path.lexists(os.path.join(folder, MARKER)):
+        return None
+    found = marker(folder)
+    try:
+        line = f" {os.stat(program).st_size} ./{os.path.relpath(program, folder)}\n"
+        with open(os.path.join(folder, FILES), "rb") as f:
+            return found[0] if found and os.fsencode(line) in f.read(1 << 20) else ""
+    except OSError:
+        return ""
+
+
 def own_folder(root, lx, binary):
     """The folder of the Discord that Cinder starts, when Cinder downloaded it; else None."""
     folder = lx.install_conf(root).get("phoenix_owned")
