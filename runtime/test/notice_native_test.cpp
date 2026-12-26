@@ -8,6 +8,7 @@
 // Built twice: as on Linux and, with NOTICE_AS_ON_WINDOWS, what Windows compiles (its strings, its Dismiss closure).
 //   sh test/notice_native_test.sh   (from runtime/; Linux)
 #include "core/connections.h"   // (before windows.h, which defines max)
+#include "core/features.h"
 #include <windows.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -211,6 +212,9 @@ void cinder_hooks_unit_end() {}
 void cinder_hooks_unit_fail() { g_units_failed++; }
 void cinder_hooks_when_out(void*, void (*fn)()) { g_when_out = fn; }
 void cinder_js_notice_scope(uint64_t, uint64_t) {}
+static std::string g_status;   // the line of `cinder --status`
+void cinder_health(const char* kind, const char* name, bool ok, const std::string& why) { g_status = std::string(kind) + " " + name + (ok ? " on" : ": " + why); }
+static std::string feature() { return cinder_features::states()["notice"].state; }
 static AccountsUp g_accounts{};
 static Connections* g_net = nullptr;   // the real thing instead, when set
 static uint64_t g_net_now = 1000;
@@ -578,6 +582,7 @@ static int other_design(bool known) {
         CHECK(logged("notice: off, Discord draws its bar in a way") == 1);
     }
     CHECK(!notice_available() && events() == "1 off" && g_notified.empty());
+    CHECK(feature() == "missing" && g_status.rfind("hook notice bar: Discord draws its ", 0) == 0);
     list_has(A.a, A.b);
     CHECK(!g_slot.count({A.a, A.b}));
     return finish();

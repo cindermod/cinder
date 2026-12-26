@@ -45,6 +45,8 @@
 // Each account has its slot, as far as Cinder knows: which notice may be in which one says NoticeStay. A scope's numbers are no
 // account ids (2.0.101989), so whose it is, is learnt while one account is connected (learn()). Until then, and also when all
 // accounts turn out to share one scope, a notice about one account waits once there was a second one.
+#include "core/features.h"
+#include "core/health.h"
 #include "core/js.h"
 #include "core/notice.h"
 #include "core/notify.h"
@@ -344,6 +346,8 @@ void give_up(const char* why) {
         g_pending = true;
     }
     vp_log("notice: off, %s, notices fall back to notifications", why);
+    cinder_feature_try("notice", [] { return false; });
+    cinder_health("hook", "notice bar", false, why);   // for `cinder --status`: at the start it was in
     for (const Note& n : notes) {
         if (n.stay == NoticeStay::each_account) notify_instead(n.text);
         else if (g_listener) g_listener(n.id, "off");
