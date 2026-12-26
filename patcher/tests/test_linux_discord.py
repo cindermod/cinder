@@ -1265,6 +1265,11 @@ def test_status_names_no_command_when_there_is_no_newer_discord():
                 text = said_by(linux.status, h.root)
                 assert LD.NO_NEWER in text and "get a new one" not in text, text
                 assert "get a new one" not in said_by(linux.doctor, h.root)
+                h.put("log", '{"step":"logging"} This build has expired')     # (what Discord writes once it has ended)
+                with mock.patch.object(linux, "PHOENIX_LOG", os.path.join(h.t, "log")):
+                    text = said_by(linux.doctor, h.root)
+                    assert "  MISS  Discord (Phoenix): " in text and LD.NO_NEWER in text and "get a new one" not in text, text
+                    assert "get a new one" not in said_by(linux.status, h.root)
         with home(mode="auto") as h:                     # another reason: a try by hand can help
             h.server.answer = b"rubbish"
             h.look()
