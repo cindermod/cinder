@@ -81,6 +81,8 @@ class SiteTests(unittest.TestCase):
                     re.findall(r'add_argument\("(--[\w-]+)"(?:, choices=\(([^)]*)\))?', cinder)}
         for listed in re.findall(r'^ +for option in \(("--[^)]*)\):', cinder, re.M):   # (added in a loop)
             commands.update((name, []) for name in re.findall(r'"(--[\w-]+)"', listed))
+        for listed in re.findall(r'^ {3}(--[\w-]+(?: \| --[\w-]+)*)\)', cinder, re.M):   # (the start script handles these)
+            commands.update((name, []) for name in listed.split(' | ') if name not in commands)
         ours = r"cinder \+ ' (--[\w-]+)(?: ([\w-]+))?'"
         others = r'(?<![\w-])(--[\w-]+)(?: ([\w~/]+))?'
         rest = re.sub(ours, '', page).replace('ldd --version', '')

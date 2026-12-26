@@ -1070,6 +1070,9 @@ def test_a_persons_files_in_the_old_app_are_kept():
 
 def test_an_old_app_without_a_list_goes_when_nothing_was_changed():
     with home(mode="auto") as h:
+        time.sleep(0.05)   # the marker is the last file of an install: clearly later than the others, however coarse the clock
+        os.utime(os.path.join(h.folder, LD.MARKER))
+        time.sleep(0.05)
         swapped(h)
         assert not os.path.exists(os.path.join(LD.aside(h.folder), LD.FILES))
         settled(h)
