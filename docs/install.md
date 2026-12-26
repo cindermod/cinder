@@ -75,12 +75,13 @@ open at the end. See [Modes](#modes) to override that choice.
   Arch, and offers to install them (with `--yes` it only names them). `cinder --doctor` shows the same list later. On Silverblue, Kinoite and Bazzite it names the
   `rpm-ostree` command instead. Where the system's own files are read-only, as on SteamOS, it only names the packages.
 
-Discord's app can't run on some systems, whatever you install. The installer then stops before the download and says why:
+Discord's app or Cinder can't run on some systems, whatever you install. The installer then stops before the download and says why:
 
 | System | What you can do |
 |---|---|
 | Alpine and others that use musl instead of glibc | Nothing: Discord makes no build for them. |
 | glibc older than 2.35 | Upgrade to a newer release of your system. |
+| openSUSE Leap 15 | Upgrade to Leap 16: the `python3` of Leap 15 is 3.6, too old for Cinder. |
 | NixOS | Turn on `programs.nix-ld` with the libraries Discord uses, or use an FHS environment. Not tested. |
 | ARM, 32-bit and other processors | Nothing: Discord's Linux app is for x86-64 only. |
 | The folder is on a disk mounted `noexec` | Pick another folder with `--dir` (Discord) or `CINDER_DATA_DIR` (Cinder). |
@@ -642,7 +643,9 @@ after a brotli decoder:
 
 It goes into a Cinder-owned folder with a `.cinder-phoenix` marker
 (version, channel) and, on Linux, a list of its files with their checksums (`.cinder-phoenix-files`); the scripts replace or remove only folders with that marker and never touch
-Discord's own install. On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
+Discord's own install. Discord's program for Linux doesn't say its version: the line "Phoenix 2.0.102204" in User Settings comes from
+these two files (`runtime/platform/linux/phoenix_folder.h`), and there is no such line when they don't fit the running program.
+On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
 - The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,

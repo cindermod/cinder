@@ -186,12 +186,15 @@ export function openMediaModal() {
     console.warn("[Cinder] openMediaModal is not available on Phoenix");
 }
 
+// What Cinder's own windows have (ui/native_page.cpp).
+const WINDOW_BG = "var(--background-surface-high, #313338)";
+
 // Components. Discord's look: a rounded panel with header, scrolling content and a footer.
 export function ModalRoot({ children, size = ModalSize.SMALL, style }) {
     const width = WIDTH[size];
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "column", background: "var(--modal-background)",
+            display: "flex", flexDirection: "column", background: WINDOW_BG,
             // In a low window the header and footer stay, and ModalContent gets less room and scrolls, also inside a box
             // of its own (cinder/ui.js giveWay). Where that isn't enough, or there is none, the whole window scrolls.
             maxHeight: "100vh", overflowY: "auto",
@@ -214,7 +217,7 @@ export function ModalContent({ children, style }) {
 export function ModalFooter({ children, style }) {
     return C.h("div", {
         style: {
-            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: "var(--modal-background)",
+            display: "flex", flexDirection: "row", padding: 16, gap: 8, background: WINDOW_BG,
             borderRadius: 8, justifyContent: "flex-end", alignItems: "center", ...style,
         },
     }, children);
