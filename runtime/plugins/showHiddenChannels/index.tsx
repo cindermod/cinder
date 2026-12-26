@@ -16,8 +16,9 @@
  * changed or blocked here, so nothing goes to Discord for a hidden channel (gatewaySend, httpBlock).
  *
  * Turning the plugin (or a setting) on or off needs no restart: the hidden channels are handed to
- * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches. A batch holds
- * channel ids; each update is made when its batch goes, and a newer Discord event drops it.
+ * Phoenix again as CHANNEL_UPDATEs with the overwrite added or taken away, in batches, the open
+ * server's first. A batch holds channel ids; each update is made when its batch goes, and a newer
+ * Discord event drops it.
  *
  * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
@@ -32,7 +33,7 @@ import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SelectedGuildStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
 
 // Vencord's values, so a Vencord settings import carries the choice over.
 const enum ChannelFilter { All, VoiceChannels, VoiceChannelsWithUsers }
@@ -280,6 +281,16 @@ function unqueue(match: (id: string, p: Pending) => boolean) {
     for (const [id, p] of [...pending]) if (match(id, p)) pending.delete(id);
 }
 
+// The open server's channels before all others: with many servers the updates take some seconds, and
+// that list is the one being looked at.
+function openServerFirst(channels: any[]) {
+    const open = SelectedGuildStore.getGuildId();
+    if (!open) return channels;
+    const first: any[] = [], rest: any[] = [];
+    for (const c of channels) (c?.guild_id === open ? first : rest).push(c);
+    return first.concat(rest);
+}
+
 // Every hidden channel Cinder's stores know, revealed (the plugin turned on after login). One pass
 // over the stores' channels, a slice per tick (SCAN_MS or SCAN_MAX channels); a channel is copied
 // only once it is known to be hidden.
@@ -289,7 +300,7 @@ function revealAll() {
     const me = UserStore.getCurrentUser()?.id;
     if (!me || !running) return;
     const pass = ++scan;
-    const list = Object.values(ChannelStore.getMutableGuildChannels()) as any[];
+    const list = openServerFirst(Object.values(ChannelStore.getMutableGuildChannels()) as any[]);
     let i = 0, count = 0;
     const step = () => {
         if (pass !== scan || !running) return;
@@ -326,7 +337,7 @@ function restoreAll(stopping = false) {
     scan++;
     const dropped = new Set<string>();
     for (const [id, p] of [...pending]) if (!p.restore) { pending.delete(id); dropped.add(id); }
-    const frames = [...hidden.values()].filter(c => !dropped.has(c.id));
+    const frames = openServerFirst([...hidden.values()].filter(c => !dropped.has(c.id)));
     hidden.clear();
     for (const d of frames) pending.set(d.id, { frame: d, restore: true, guild: d.guild_id, expect: owsKey(ChannelStore.getChannel(d.id)) });
     let ids = frames.map(d => d.id);
