@@ -11,8 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_release, check_systems,
-                          is_docs_link)
+from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_release,
+                          check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -89,6 +89,22 @@ class SiteTests(unittest.TestCase):
             self.assertTrue(is_docs_link(link), link)
         for link in (blob + 'docs/no-such-file.md', blob + '../x', blob + '/etc/hosts', 'https://example.org/', 'http://github.com/cindermod/cinder/issues'):
             self.assertFalse(is_docs_link(link), link)
+
+    def test_page_not_found_works_at_any_depth(self):
+        links = ''.join(f'<a href="{link}">x</a>' for link in ('/', '/install', '/library', '/docs', DISCORD))
+        good = ('<head><meta name="referrer" content="no-referrer"><link rel="stylesheet" href="/_next/a.css"></head>'
+                f'<body><a href="#content">x</a><main id="content"><img src="/static/404.svg" alt="404">{links}</main></body>')
+        check_not_found(good)
+        for old, new in [('"/static/404.svg"', '"static/404.svg"'), ('"/_next/a.css"', '"./_next/a.css"'), ('"/docs"', '"docs"'),
+                         ('src="/static/404.svg"', 'src="/a.svg" srcset="/a.svg 1x, b.svg 2x"'), ('"/install"', '"//install"'),
+                         ('alt="404"', 'alt="404" style="background:url(a.svg)"')]:
+            with self.subTest(new=new), self.assertRaisesRegex(ValueError, 'absolute path'):
+                check_not_found(good.replace(old, new))
+        for old, new, message in [('href="/library"', 'href="/"', 'no link to /library'), ('no-referrer', 'origin', 'where the visitor was'),
+                                  ('<body>', '<body><form action="/search"></form>', 'a form'),
+                                  ('<main id="content">', f'{links}<main id="content"></main>', 'no link to /, /install')]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                check_not_found(good.replace(old, new))
 
     def test_unfinished_parts_are_counted(self):
         page = PreviewCheck()

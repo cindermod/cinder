@@ -28,6 +28,9 @@ Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.
 Pause scenery freezes the landscape. Reduced motion keeps the scene still.
+`app/not-found.tsx` becomes `404.html`. The server sends it for every address that doesn't exist, at any depth, so it
+only has absolute paths and works without scripts. check_export.py makes sure. `static/camp.svg` is its picture, and
+the layers in `static/embers.svg` lie on top of it and move.
 
 ## Search engines and link previews
 
