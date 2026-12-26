@@ -162,7 +162,8 @@ The installer with `--yes` stops there and shows the command to run.
     again also gets a new one when yours is about to end.
   - If you unpacked Discord's new app yourself, Cinder only warns. Get a newer one where you got yours.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
-    work with Cinder, your Discord stays as it is. If the new one crashes twice at its start, the old one comes back,
+    work with Cinder, your Discord stays as it is. Once yours has ended, Cinder also takes a new version in which only some
+    of Cinder's parts don't work, and tells you which are off until a Cinder update. If the new one crashes twice at its start, the old one comes back,
     as long as that one still connects.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. It asks whether the downloaded Discord goes too,
   and whether to close Discord when it is open. It keeps your Cinder settings. `cinder --purge` deletes those as well, with your

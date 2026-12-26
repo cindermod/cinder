@@ -652,15 +652,18 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   installed one, more than 3 days left) as soon as there is one; in `auto`, where nobody is asked, once the installed one has 7 days
   or less left, so that a new Cinder release doesn't mean a new Discord each time. Else Discord's newest of the same channel, but only when
   the installed one has 3 days or less left, has ended or is `bad`. Never one that is `bad`, needs a newer Cinder or was refused
-  by this Cinder's scan.
+  by this Cinder's scan. One exception: once the installed one has ended, a build is taken although Cinder doesn't find all the functions
+  it requires in it (`"less"` in `discord.json`, also when an earlier look refused it for that), as `cinder --update` does. Cinder says
+  what is off in it. Before the end such a build is refused. One that is broken, that the scan fails on, that needs something
+  this system lacks or that crashed at its start is refused after the end too.
 - **The mode** is the one of Cinder's own updates, `cinder --updates`: `auto`, the default, doesn't ask; `notify` asks in a window
-  (zenity, kdialog) before the download, once a day; `off` asks Discord nothing and only warns, and a Discord that was ready
+  (zenity, kdialog) before the download, once a day; `off` asks Discord nothing and only warns, also after the end, and a Discord that was ready
   doesn't go in any more. The question is about the download: one that is ready still goes in after a change to `notify`. Without a window to ask in, a notification names `cinder --update`.
 - **What it says when nobody was asked**: that a new Discord is ready, why Cinder got it, when it goes in and how to be asked
   before the next one; then, at the start that puts it in, which one took the place of which. When the installed one has ended already, it
   also says before the download that a new one is on its way, since that Discord can't connect.
 - **Download**: `.<name>.cinder-next*` beside the app, on the same disk. A download that was cut short goes on where it stopped. The
-  SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found) and marked
+  SHA-256 from Discord's answer has to fit. Then it is unpacked, scanned (everything Cinder requires has to be found, unless the installed one has ended) and marked
   ready. Until then the installed app isn't touched. After a failure the unpacked files go. The package stays for the next try, unless
   the disk is full or the package itself is at fault (wrong SHA-256, can't be read): then it goes, and that build isn't downloaded
   again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.

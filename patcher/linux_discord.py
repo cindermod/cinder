@@ -13,8 +13,9 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
    isn't touched. A build a Cinder release was tested with (the signed manifest's compat list) is
    taken as soon as there is one, or, when nobody is asked, once the installed one has EARLY seconds
    or less left; the newest one Discord offers only when the installed one has WARN seconds or less
-   left, and only when the scan finds everything Cinder needs. The package is about 340 MB, so there
-   is a pause before a build is downloaded whole again (AGAIN).
+   left, and only when the scan finds everything Cinder needs. Once the installed one has ended, a build
+   that is only missing some of that is taken too, and the user is told what is off in it (less). The
+   package is about 340 MB, so there is a pause before a build is downloaded whole again (AGAIN).
 2. start(), before Discord starts (linux.py --discord-start): two renames, only while no program runs
    from the app's folder. The old app stays aside (.<folder>.cinder-old) until the new one has run for a while.
 3. ran(), after Discord ended (linux.py --exited): the new one crashing at its start CRASH_LIMIT times
@@ -393,9 +394,15 @@ def ask_discord(channel, opener):
     return {"version": version, "url": url, "sha256": sha, "channel": channel}
 
 
-def refused(st, version, patcher):
+def refused(st, version, patcher, ended):
+    """Why this Cinder doesn't take that build, or None. ended: the installed one no longer connects."""
     r = (st.get("refused") or {}).get(version)
-    return isinstance(r, dict) and r.get("patcher") == patcher
+    return str(r.get("why")) if isinstance(r, dict) and r.get("patcher") == patcher and not (ended and r.get("less")) else None
+
+
+def refuse(st, version, patcher, why, lacks=()):
+    """Remembers it for this Cinder. lacks: the functions it doesn't find in that build, when that is all there is against it."""
+    st.setdefault("refused", {})[version] = {"why": why, "patcher": patcher, **({"less": less(lacks)} if lacks else {})}
 
 
 def skipped(st, now):
@@ -406,13 +413,13 @@ def skipped(st, now):
     return {v: str(e.get("why")) for v, e in st["skip"].items()}
 
 
-def pick(root, st, now, current, channel, due, patcher, opener):
+def pick(root, st, now, current, channel, due, ended, patcher, opener):
     """The build to put in place of current, or None. due: the installed one ends soon, has ended or doesn't work."""
     info, have = release_info(root), U.parse_version(LU.installed_build(root)) or (0, 0, 0)
     bad, skip = status_of(info, (current,)).get("status") == "bad", skipped(st, now)
 
     def fits(v):
-        return v != current and v not in skip and not refused(st, v, patcher) and (bad or _version(v) > _version(current))
+        return v != current and v not in skip and refused(st, v, patcher, ended) is None and (bad or _version(v) > _version(current))
 
     tested = []
     for v, e in _builds(info).items():
@@ -497,6 +504,10 @@ class Gone(Exception):
     """The app this is for was uninstalled or changed meanwhile."""
 
 
+class TurnedOff(Gone):
+    """The person turned the updates off meanwhile."""
+
+
 def need_room(folder, size, have=0):
     d = os.path.dirname(folder)
     need, free = size * UNPACKED - have, shutil.disk_usage(d).free
@@ -512,9 +523,10 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def fetch(folder, offer, opener, begins=lambda whole: None):
+def fetch(folder, offer, opener, begins=lambda whole: None, goes_on=lambda: None):
     """Discord's package next to the app, whole and checked. One that was cut short goes on where it stopped. begins(whole)
-    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count."""
+    before the first byte of it, or of its rest, is loaded: a try that gets no answer or finds no room doesn't count.
+    goes_on() after each MB: it raises when nobody wants the rest."""
     path = package_path(folder, offer)
     have = os.path.getsize(path) if os.path.isfile(path) and not os.path.islink(path) else 0
     if have and _sha256(path) == offer["sha256"]:   # (from a look that failed after the download)
@@ -545,6 +557,7 @@ def fetch(folder, offer, opener, begins=lambda whole: None):
                         if have > size:
                             break
                         out.write(chunk)
+                        goes_on()
                     out.flush()
                     os.fsync(out.fileno())
             except OSError as e:
@@ -557,7 +570,7 @@ def fetch(folder, offer, opener, begins=lambda whole: None):
     if _sha256(path) != offer["sha256"]:
         os.remove(path)
         if resumed:   # (the half that was here can be what is wrong, after a power cut)
-            return fetch(folder, offer, opener, begins)
+            return fetch(folder, offer, opener, begins, goes_on)
         raise BadPackage("the package Discord's server sent has the wrong SHA-256")
     return path
 
@@ -668,34 +681,51 @@ def _decoder_lived(rc):
         raise OSError(f"the program that unpacks Discord's package was killed (signal {-rc})")
 
 
+# What is off without the functions that Cinder requires (cinder_symbols.required), by how their names begin. The other
+# gateway_* ones only help the scan to find these.
+PARTS = ((("gateway_utf8_", "gateway_decode_text", "gateway_on_message"), "plugins that use messages and other events"),
+         (("settings_",), "Cinder's pages in Discord's settings"), (("icon_names",), "icons that plugins put into menus"))
+
+
+def less(lacks):
+    """What the user gets with a Discord in which Cinder doesn't find these functions."""
+    if any(n.startswith("crash_reports_gate_") for n in lacks):   # (core/vpcore.cpp: Discord's crash reports would name Cinder)
+        return "Cinder stays off in it until a Cinder update."
+    parts = ", ".join(text for starts, text in PARTS if any(n.startswith(starts) for n in lacks))
+    return f"Off in it until a Cinder update: {parts or 'parts of Cinder, perhaps'}."
+
+
+def not_found(lacks):
+    return f"Cinder doesn't find {', '.join(lacks[:5])} in it"
+
+
 def scan_problem(root, lx, binary, old=None):
-    """Why this Discord won't do with Cinder, or None. Its scan is kept, so the start with it needs none."""
+    """(why this Discord won't do with Cinder, or None, and the functions that Cinder requires and doesn't find in it).
+    Its scan is kept, so the start with it needs none."""
     import cinder_symbols
     try:
         m, errors = lx.symbol_map(binary, os.path.join(root, "symbols-cache.json"), quiet=True)
     except lx.ScanFailed as e:
-        return e.why
+        return e.why, []
     except SystemExit as e:   # (no scanner, or it was killed: says nothing about this Discord)
         raise OSError(str(e.code))
     if lx.internal_errors(errors):
-        return "Cinder's scan of it failed"
-    missing = [n for n in cinder_symbols.required("l") if n not in m["symbols"]]
-    if missing:
-        return f"Cinder doesn't find {', '.join(missing[:5])} in it"
+        return "Cinder's scan of it failed", []
     libs = lx.runtime_load_problem(binary)
     if libs and not (old and lx.runtime_load_problem(old)):
-        return f"this system lacks something it needs: {libs}"
-    return None
+        return f"this system lacks something it needs: {libs}", []
+    return None, [n for n in cinder_symbols.required("l") if n not in m["symbols"]]
 
 
-def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, begins=lambda whole: None):
-    """The build of offer, ready next to the app, whose marker says there. ("", end) or (why it is refused, None). Raises
-    when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
+def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, ended, begins=lambda whole: None,
+                   goes_on=lambda: None):
+    """The build of offer, ready next to the app, whose marker says there. ("", end, lacks) or (why it is refused, None, lacks);
+    lacks: scan_problem. Raises when a try later may help: the package stays for it, unless it is at fault itself or the disk is full."""
     drop(folder, keep=offer)
     part = beside(folder, ".part")
     try:
         decode = decoder(folder)   # (first: without one the download is for nothing)
-        package = fetch(folder, offer, opener, begins)
+        package = fetch(folder, offer, opener, begins, goes_on)
         unpack(package, decode, part)
         new = lx.phoenix_binary(part)
         if not new or not new.startswith(os.path.realpath(part) + os.sep) or not os.access(new, os.X_OK):
@@ -703,10 +733,10 @@ def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, begins=l
         built = build_time(new)
         if built and built + LIFE <= now:
             raise Ended(built + LIFE)
-        why = scan_problem(root, lx, new, binary)
-        if why:
+        why, lacks = scan_problem(root, lx, new, binary)
+        if why or lacks and not ended:
             drop(folder)
-            return why, None
+            return why or not_found(lacks), None, lacks
         try:
             lines = sorted(contents(part))
             with open(os.path.join(part, FILES), "wb") as f:
@@ -727,7 +757,7 @@ def fetch_and_scan(root, lx, folder, offer, opener, binary, now, there, begins=l
         drop(folder, keep=None if isinstance(e, (BadPackage, Ended, Gone)) or _disk_full(e) else offer)
         raise
     drop_all_but_ready(folder)
-    return "", built + LIFE if built else 0
+    return "", built + LIFE if built else 0, lacks
 
 
 def _disk_full(e):
@@ -837,7 +867,7 @@ def _refresh(root, lx, opener, now, say, question):
         bad = status_of(info, (current,)).get("status") == "bad"
         if left is None:   # its end is unknown: go by when it was downloaded
             left = os.path.getmtime(os.path.join(folder, MARKER)) + LIFE - now
-        due = left <= WARN or bad
+        due, ended = left <= WARN or bad, left <= 0
         patcher = lx.patcher_hash()
         if st.get("state") == READY:
             if _still_ready(root, lx, st, folder, current, now, patcher):
@@ -847,7 +877,7 @@ def _refresh(root, lx, opener, now, say, question):
                 return 0
             _forget(st, folder)
         try:
-            offer = pick(root, st, now, current, channel, due, patcher, opener)
+            offer = pick(root, st, now, current, channel, due, ended, patcher, opener)
         except Exception as e:   # (the network, the answer, the disk)
             return _failed(root, lx, st, end, now, say, due, f"could not look for a new Discord: {e}")
         if offer is None:
@@ -856,12 +886,14 @@ def _refresh(root, lx, opener, now, say, question):
             if not skip:   # (else a yes still counts)
                 st.pop("wanted", None)
             if due:
-                why = next(iter(r["why"] for r in (st.get("refused") or {}).values() if r.get("patcher") == patcher), None)
+                why = next(filter(None, (refused(st, v, patcher, ended) for v in st.get("refused") or {})), None)
                 return _failed(root, lx, st, end, now, say, due, f"the new Discord doesn't work with this Cinder ({why})" if why else
                                next(iter(skip.values()), NO_NEWER + ("" if left > 0 else CLOCK)), every=CHECK_EVERY)
             save(root, st)
             return 0
         agreed = st.get("wanted") == offer["version"]
+        known = (st.get("refused") or {}).get(offer["version"]) or {}
+        off = known.get("less") if known.get("patcher") == patcher else None
         if mode == "auto" and not agreed and not bad and left > EARLY:
             save(root, st)
             return 0
@@ -877,7 +909,7 @@ def _refresh(root, lx, opener, now, say, question):
             if mode == "auto":
                 save(root, st)
     if question:
-        if not _wanted(root, lx, offer, end, now, bad, say, question):
+        if not _wanted(root, lx, offer, end, now, bad, say, question, off):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
     elif left > 0:
@@ -900,8 +932,19 @@ def _refresh(root, lx, opener, now, say, question):
             if mode == "auto" and end and left <= 0 and not _lately(st.get("told_at"), now, SAY_ENDED):
                 st["told_at"] = now    # (the person sees a Discord that can't connect)
                 say(_warning(end, now)[0], "Cinder downloads a new one now, which takes a few minutes. It tells you when it is ready.")
+
+        def goes_on():
+            if marker(folder) != (current, channel):
+                raise Gone
+            if LU.mode_now(LU.config(U.Paths(root))) == "off":
+                raise TurnedOff
         try:
-            why, new_end = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), begins)
+            why, new_end, lacks = fetch_and_scan(root, lx, folder, offer, opener, binary, now, (current, channel), ended, begins, goes_on)
+        except TurnedOff:
+            st.pop("wanted", None)
+            save(root, st)
+            _log(f"the download of Discord {offer['version']} was stopped: the updates are off now")
+            return 0
         except Exception as e:   # (the network, the answer, the disk)
             if isinstance(e, Gone) or marker(folder) != (current, channel):   # uninstalled: nothing of ours may come back
                 drop(folder)
@@ -924,23 +967,27 @@ def _refresh(root, lx, opener, now, say, question):
         st.pop("wanted", None)
         st.pop("whole", None)
         if why:
-            st.setdefault("refused", {})[offer["version"]] = {"why": why, "patcher": patcher}
+            refuse(st, offer["version"], patcher, why, lacks)
             return _failed(root, lx, st, end, now, say, due, f"Discord {offer['version']} doesn't work with this Cinder ({why})",
                            every=CHECK_EVERY)
-        st.update(state=READY, error=None, ready={"version": offer["version"], "from": current, "end": new_end, "patcher": patcher, "old_end": end or 0})
+        (st.get("refused") or {}).pop(offer["version"], None)
+        st.update(state=READY, error=None, ready={"version": offer["version"], "from": current, "end": new_end, "patcher": patcher, "old_end": end or 0,
+                                                  **({"less": less(lacks)} if lacks else {})})
         save(root, st)
-        _log(f"Discord {offer['version']} is downloaded and scanned; it goes in at the next start of Discord")
+        _log(f"Discord {offer['version']} is downloaded and scanned; it goes in at the next start of Discord"
+             + (f". {not_found(lacks)}, and the installed one has ended. {less(lacks)}" if lacks else ""))
         _say_ready(st, say, window=left <= 0,
                    how=None if question or mode != "auto" else (LU.command(root, lx), "yours doesn't work with Cinder" if bad else
                                                                f"yours stops connecting on {day(end)}" if end else "yours is old"))
     return 0
 
 
-def _wanted(root, lx, offer, end, now, bad, say, question):
+def _wanted(root, lx, offer, end, now, bad, say, question, off):
+    """off: what is off in this build (less), when an earlier look found that."""
     title, why = _warning(end, now) if end and end - now <= WARN else ("A new Discord is available", "")
     if bad:
         title, why = "This Discord doesn't work with Cinder", ""
-    about = "Cinder was tested with it." if offer.get("tested") else "Cinder wasn't tested with it yet and checks it first."
+    about = off or ("Cinder was tested with it." if offer.get("tested") else "Cinder wasn't tested with it yet and checks it first.")
     answer = question(title, f"{why} Download Discord {offer['version']} now (about 340 MB)? {about} It goes in the next time "
                              "Discord starts.".lstrip(), "Download")
     if answer is None:
@@ -953,7 +1000,7 @@ def _say_ready(st, say, window=False, how=None):
     version = st["ready"]["version"]
     say("A new Discord is ready", f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
         f"To be asked before the next download, run `{how[0]} --updates notify`." if how and not window else
-        f"Quit Discord and open it again to get Discord {version}.", window)
+        " ".join(filter(None, (f"Quit Discord and open it again to get Discord {version}.", st["ready"].get("less")))), window)
 
 
 def _failed(root, lx, st, end, now, say, due, why, every=RETRY_EVERY, room=False):
@@ -988,11 +1035,14 @@ def _still_ready(root, lx, st, folder, current, now, patcher):
         return False
     if r.get("patcher") == patcher:
         return True
-    why = scan_problem(root, lx, lx.phoenix_binary(new), lx.phoenix_binary(folder))   # another Cinder is here since
-    if why:
-        st.setdefault("refused", {})[r["version"]] = {"why": why, "patcher": patcher}
+    why, lacks = scan_problem(root, lx, lx.phoenix_binary(new), lx.phoenix_binary(folder))   # another Cinder is here since
+    ended = bool(r.pop("less", None)) or 0 < (r.get("old_end") or 0) <= now   # (less: only taken because the old one has)
+    if why or lacks and not ended:
+        refuse(st, r["version"], patcher, why or not_found(lacks), lacks)
         return False
     r["patcher"] = patcher
+    if lacks:
+        r["less"] = less(lacks)
     return True
 
 
@@ -1104,7 +1154,7 @@ def _swapped(root, lx, st, folder, now, say):
     _log(f"Discord {r['version']} is in (it was {r.get('from')})")
     end = r.get("old_end") or 0
     say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
-        + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else "."))
+        + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))
     return lx.EXIT_RELAUNCH
 
 
@@ -1194,7 +1244,8 @@ def describe(root, lx, binary, now=None):
     if end:
         lines.append(f"ENDED on {day(end)}: it no longer connects" if end <= now else f"works until {day(end)} ({in_days(end - now)} it stops connecting)")
     if folder and st.get("state") == READY:
-        lines.append(f"Discord {(st.get('ready') or {}).get('version')} is ready: it goes in the next time Discord starts")
+        r = st.get("ready") or {}
+        lines.append(f"Discord {r.get('version')} is ready: it goes in the next time Discord starts" + (f". {r['less'][:-1]}" if r.get("less") else ""))
     elif folder and st.get("error"):
         lines.append(str(st["error"])[:200])
     if soon and not (folder and st.get("state") == READY):
