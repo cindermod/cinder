@@ -211,7 +211,7 @@ The Windows run without `--vm` works on any PC. It leaves out the seven tests th
 two others. Those run with `--vm`, in a virtual machine for tests only (`installer\tests\only_vm.cmd` says which one counts).
 
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
-in containers of Ubuntu, Debian, Fedora, Arch and openSUSE, as a normal user, and removes it again: missing packages, status and
+in containers of Ubuntu, Debian, Fedora, Arch and openSUSE (Tumbleweed and Leap), as a normal user, and removes it again: missing packages, status and
 doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
 data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
 it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
