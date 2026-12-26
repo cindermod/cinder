@@ -111,6 +111,8 @@ extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
 
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 uint8_t* cinder_exe_base() { return g_app; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
@@ -156,6 +158,12 @@ int main() {
     g_cx = {g_app, 5, 1};
     ui_inject_set_draft_listener([](bool empty) { g_empty.push_back(empty); });
     std::string live;
+
+    // Without the hook on the gift button nobody has the pane at hand while the chat bar is built
+    g_symbols = all;
+    g_symbols.erase("ui_site_chatbar_gift");
+    install();
+    CHECK(!ui_inject_can_write_draft() && !logged("the message box: ready") && logged("chat bar gift button not found"));
 
     // A map without one of them: nothing is written, and the two for reading are needed for that too
     box_is("typed");
