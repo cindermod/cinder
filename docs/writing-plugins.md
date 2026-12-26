@@ -244,7 +244,10 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
   without a version has 1.0.0). Name and version have to stand in `definePlugin({ ... })` as plain text, and the question
   names what is replaced; without both, `definePlugin` refuses the name. Settings, Updater, NoTrack and what is `required` can't be
   replaced. The two share their settings, the page says all the time which one runs, and Cinder's comes back with an update that
-  has the same version or a higher one. The C++ of a built-in plugin stays;
+  has the same version or a higher one. The C++ of a built-in plugin stays, unless the user's plugin has some of its own;
+- can have C++ in its folder (not in a zip): `native.cpp` as below, built on the user's computer after a question and behind the
+  switches "Development mode" and "Native code (C++)", loaded at the next start (`core/user_native.h`). It works over a table of
+  plain functions (`runtime/native/api.h`), so what isn't in there can't be used;
 - can't have a name that is empty or has a control character in it;
 - is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
 - shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a

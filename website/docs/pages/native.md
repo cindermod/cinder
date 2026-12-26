@@ -35,12 +35,37 @@ Some plugins that come with Cinder are partly written in C++. The rest of this p
 
 ## Who can use it
 
-**Only plugins that are built into Cinder.** A plugin file in the `userplugins` folder can't contain C++. That's also true for a plugin in its own folder there, because Cinder only loads TypeScript and JavaScript from it.
+- **For yourself:** put the `.cpp` files into your plugin's folder in `userplugins`. That's new in Cinder 1.0.2.
+- **For everyone:** open a pull request. Once it's merged, your plugin's C++ becomes part of Cinder itself.
 
-A plugin's C++ becomes part of Cinder itself when Cinder is built. That gives you two options:
+The same `native.cpp` works in both places.
 
-- **For yourself:** get the source, add your plugin and build your own Cinder.
-- **For everyone:** open a pull request. Once it's merged, your plugin will be included in the next version.
+### C++ in the userplugins folder {since: 1.0.2}
+
+This works on Windows and Linux with an x64 processor. It only works for a plugin in a folder, not for one in a zip.
+
+1. Turn on **Development mode** in Cinder's settings, then **Native code (C++)** below it.
+2. The switch needs a compiler and says what is missing. On Windows, that's Visual Studio or its Build Tools with "Desktop development with C++", on Linux `g++` or `clang++`. Cinder never installs one.
+3. Click **Build** on your plugin's page. Cinder shows the files and asks, and it asks again after every change.
+4. Restart Discord. C++ is only loaded when Discord starts, and only while the plugin is switched on.
+
+> This code can do anything on your PC, not only in Discord, and Cinder can't stop it. Only build what you wrote or trust.
+
+- Errors are on the plugin's page, with the file and the line. The version from before stays until a build works.
+- If Discord crashes within a minute after it started, your C++ isn't loaded again until you click **Build**.
+- The names in `NativePatch` and `NativeHelper` have to be your plugin's `name`.
+- Cinder never loads a finished `.dll` or `.so` from the folder.
+- If a file can't be built or loaded, your virus scanner may have blocked it.
+
+### What it can use {since: 1.0.2}
+
+Include the same headers as Cinder's own plugins: `core/plugins.h`, `core/symbols.h`, `core/hook_batch.h`, `core/settings.h`, `core/features.h`, `core/smolstr.h`, `core/prehook.h`, `core/seh.h`, `core/log.h`, `json.hpp` and `MinHook.h`. Every function in them has a comment that says what it does.
+
+A few of Cinder's own plugins use more than that. If your code calls a function that isn't offered, the page says "Cinder doesn't offer ... to plugins".
+
+### Errors in your editor {since: 1.0.2}
+
+With Development mode on, open the plugins folder from Cinder's settings. Cinder then writes its headers to `plugin-types/native` and tells your editor where they are. VS Code and every editor with clangd show the same errors as the build, whether you open `userplugins` or only your plugin's folder.
 
 ## Do you need it?
 
@@ -88,7 +113,7 @@ const size = helper.utf8Size?.("Hello");
 - Your function gets all its arguments as one JSON list. Check how many there are and what type they have.
 - What you return is also JSON. `nullptr` becomes `undefined`.
 - Discord waits for the answer, so be quick.
-- Always call it with `?.`, because the function is missing if Cinder was built without it.
+- Always call it with `?.`, because the function is missing if the C++ part isn't there.
 
 ## From an empty folder to a tested plugin
 

@@ -584,6 +584,14 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
                    'plugins / name / "index.tsx"', 'plugins / name / "tsconfig.json"'):
         assert deeper in sources[dev], deeper
         sources[dev] = sources[dev].replace(deeper, "")
+    for deeper in ('folder / ".vscode"', 'folder / "compile_flags.txt"', 'code / "c_cpp_properties.json"'):
+        assert deeper in sources[dev], deeper
+        sources[dev] = sources[dev].replace(deeper, "")
+    # Everything of user plugins with C++ is in a folder of its own.
+    own = ROOT / "runtime/core/native_plugins.cpp"
+    assert 'plugins.parent_path() / "plugin-builds"' in sources[own] and gone("plugin-builds", purge=True)
+    sources[own] = sources[own].replace('g_state->dir() / "running.json"', "")
+    del sources[ROOT / "runtime/core/user_native.cpp"]
     src = "".join(sources.values())
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))

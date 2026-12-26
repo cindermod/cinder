@@ -37,7 +37,7 @@ Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to resta
 
 - Its types aren't checked. Your editor does that.
 - `patches` for Discord's web app do nothing in Discord's new app. The plugin's page says so.
-- It can't contain C++. See [native C++](/docs-native).
+- It can only contain C++ if it's a folder, and only after two switches and a question. See [native C++](/docs-native#who-can-use-it).
 - It can only have the name of a built-in plugin to [replace it](#replace-a-built-in-plugin).
 - `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user can turn it on.
 - It can only import files that it names in quotes, such as `"./helper"`.
@@ -61,7 +61,7 @@ export default definePlugin({
 - When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.
 - Settings, Updater and NoTrack can't be replaced.
 - To get Cinder's own back, take your file out of the folder, then turn the plugin on.
-- If the built-in plugin has a part in C++, that part stays Cinder's.
+- If the built-in plugin has a part in C++, that part stays Cinder's, unless [yours has C++ too](/docs-native#who-can-use-it).
 
 ### Remove a plugin {since: 1.0.2}
 
@@ -76,7 +76,7 @@ Turn it on under Cinder Settings. It's for people who make plugins:
 - When a plugin can't start, its page shows the lines around the error.
 - **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Each time you save, the new version runs right away, and Cinder no longer asks about changes in that folder. A message says if it worked. If the new version has an error, the one from before keeps running.
 
-Live reload turns off after 14 days without a change, and when you turn off Development mode.
+Live reload turns off after 14 days without a change, and when you turn off Development mode. Plugins with [their own C++](/docs-native#who-can-use-it) then aren't loaded at the next start.
 
 A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
