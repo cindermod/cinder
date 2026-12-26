@@ -31,7 +31,7 @@ ul { list-style: none }
 header { background: #0b102b }
 nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 36px) }
 nav { height: 72px; max-width: 1200px; width: min(91%, 1200px) }
-nav a, footer :is(li a, .brand), .textlink {
+nav a, footer li a, footer div > a, .textlink {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 44px; font-size: .96rem; font-weight: 610; text-decoration: none; color: var(--sub);
 }
