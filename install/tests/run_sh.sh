@@ -158,6 +158,7 @@ has linux-verbose "found $((total - 2)) of $total Discord functions"
 has linux-verbose "optional missing: spotify_auto_pause_poll, rtc_status_label"
 with_env CINDER_TEST_SCAN="$fix/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
 has linux-required "Some of Cinder's features are off on this version of Discord"
+has linux-required "cinder --status (found "   # (in one line with that they are wider than a terminal)
 lacks linux-required "optional missing"
 
 # A Phoenix this script did not install shows its build id, not discord-packaging.json's format

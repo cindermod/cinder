@@ -134,32 +134,43 @@ Cinder installer (Linux and macOS) for Discord plugins
   sh install.sh [options]      install Cinder
 
 Something else than an install:
-  --update             install the newest Cinder without questions, except whether to close an open Discord
+  --update             install the newest Cinder without questions, except
+                       whether to close an open Discord
   --repair             install Cinder again; with --mode it switches modes
-  --check-update       check if Cinder supports your version of Discord, and ask what to do if not
-  --uninstall          remove Cinder and put back what it changed. Your settings stay
+  --check-update       check if Cinder supports your version of Discord, and
+                       ask what to do if not
+  --uninstall          remove Cinder and put back what it changed. Your settings
+                       stay
     --purge            remove your settings, themes and own plugins too
     --keep-phoenix     keep the Discord app that Cinder downloaded
 
 How to install:
-  --mode replace       Discord's menu entry and the \`discord\` command open Discord with Cinder.
-                       On macOS this applies to the Dock, links and login item
-  --mode alongside     open Cinder separately and keep your usual Discord shortcuts
-                       Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
-                       installed and replace otherwise; a reinstall keeps what you had
-  --links on|off       Linux: open discord:// links in Discord with Cinder. Without it: yes with replace;
-                       alongside asks, default no
-  --phoenix PATH       use the Discord in this folder. Without it Linux asks before it uses one that it found
+  --mode replace       Discord's menu entry and the \`discord\` command open
+                       Discord with Cinder. On macOS this applies to the Dock,
+                       links and login item
+  --mode alongside     open Cinder separately and keep your usual Discord
+                       shortcuts
+                       Without --mode: macOS asks; Linux takes alongside when a
+                       regular Discord app is installed and replace otherwise; a
+                       reinstall keeps what you had
+  --links on|off       Linux: open discord:// links in Discord with Cinder.
+                       Without it: yes with replace; alongside asks, default no
+  --phoenix PATH       use the Discord in this folder. Without it Linux asks
+                       before it uses one that it found
   --channel stable|ptb|canary
                        offer Discord's newest app of this channel
-  --dir DIR            Linux: the folder for a downloaded Discord app (default ~/.local/opt/cinder-phoenix)
+  --dir DIR            Linux: the folder for a downloaded Discord app (default
+                       ~/.local/opt/cinder-phoenix)
 
 How it runs:
   --yes, -y            no questions, take the defaults
   --verbose, -v        show every command
-  --dry-run            show what would happen and change nothing (it still downloads what it needs, to check it)
-  --window             use the Linux graphical installer (zenity) without a terminal
-  --gui                ask in windows instead of the terminal, and take the defaults for the rest
+  --dry-run            show what would happen and change nothing (it still
+                       downloads what it needs, to check it)
+  --window             use the Linux graphical installer (zenity) without a
+                       terminal
+  --gui                ask in windows instead of the terminal, and take the
+                       defaults for the rest
   --no-color           no colors
   --help, -h           show this
 
@@ -172,7 +183,7 @@ EOF
 # ===================================================================== terminal UI
 
 ui_setup() {
-   tty_out='' tty_in='' color='' unicode=''
+   tty_out='' tty_in='' color='' unicode='' folds=''
    [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && tty_out=1
    # Recording the screen in tests (install/tests/record.py): draw as on a terminal.
    [ -n "${CINDER_TEST_TTY:-}" ] && [ -n "$dry_run" ] && tty_out=1 unicode=1
@@ -181,7 +192,7 @@ ui_setup() {
    [ -n "${CINDER_TEST_NO_TTY:-}" ] && [ -n "$dry_run" ] && tty_in=
    [ -n "$tty_out" ] && [ -z "${NO_COLOR:-}" ] && color=1
    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8* | *utf8* | *UTF8* | *utf-8*) unicode=1 ;; esac
-   [ "$(uname -s 2>/dev/null)" = Darwin ] && unicode=1
+   if [ "$(uname -s 2>/dev/null)" = Darwin ]; then unicode=1; else folds=$tty_out; fi
    if [ -n "$color" ]; then
       esc=$(printf '\033')
       c_reset="${esc}[0m" c_bold="${esc}[1m" c_dim="${esc}[2m" c_ember="${esc}[38;5;208m" c_flame="${esc}[38;5;214m"
@@ -220,7 +231,7 @@ cleanup() {
    if [ "$cleanup_rc" = 130 ]; then   # (Ctrl+C. After an error die has said it)
       cl_note=$(unfinished_note)
       [ -n "$cl_note" ] || cl_note=$(part_note)
-      [ -z "$cl_note" ] || printf '\n\n%s\n' "$cl_note" >&2
+      [ -z "$cl_note" ] || printf '\n\n%s\n' "$(folded "$cl_note")" >&2
    fi
    [ -z "${gp_part:-}" ] || [ -s "$gp_part" ] || rm -f "$gp_part"
    unfinished= gp_part=
@@ -339,7 +350,7 @@ keep_run_log() {
    restart_old_logs "$state_dir"
    kept=$state_dir/install.log
    if ! [ -O "$state_dir" ] || ! plain_log "$kept" || [ "$(log_start "$kept")" = foreign ]; then
-      printf '  This run is not logged: %s is not a log of Cinder. Move away what is there.\n' "$kept" >&2
+      printf '%s\n' "$(folded "  This run is not logged: $(whole "$kept") is not a log of Cinder. Move away what is there.")" >&2
       return 0
    fi
    if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1" && [ "$(log_start "$kept.1")" != foreign ]; then
@@ -379,13 +390,13 @@ keeps_log() {
    if [ -L "$state_dir" ] || [ -n "${CINDER_DATA_DIR:-}" ]; then [ ! -e "$state_dir" ] || private_dir "$state_dir"; fi
 }
 
-say() { printf '%s\n' "$*"; }
-warn() { printf '%s%s %s%s\n' "$c_warn" "!" "$*" "$c_reset" >&2; }
+say() { printf '%s\n' "$(folded "$*")"; }
+warn() { printf '%s%s %s%s\n' "$c_warn" "!" "$(folded "$*" 2)" "$c_reset" >&2; }
 die() {
    if [ -n "${plan_drawn:-}" ]; then
       if [ "${plan_extra:-0}" -gt 0 ]; then printf '\n'; else printf '\r\033[K'; fi
    fi
-   printf '%s%s %s%s\n' "${c_bad:-}" "${g_bad:-x}" "$*" "${c_reset:-}" >&2
+   printf '%s%s %s%s\n' "${c_bad:-}" "${g_bad:-x}" "$(folded "$*" 2)" "${c_reset:-}" >&2
    die_log=
    if [ -n "${log:-}" ] && [ -s "$log" ] && [ -z "${disk_full:-}" ]; then   # (with a full disk it may not get there)
       if [ -n "${dry_run:-}" ]; then die_log=${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}
@@ -395,7 +406,7 @@ die() {
    die_note=$(unfinished_note)
    [ -n "$die_note" ] || die_note=$(part_note)
    unfinished=
-   [ -z "$die_note" ] || printf '  %s\n' "$die_note" >&2
+   [ -z "$die_note" ] || printf '  %s\n' "$(folded "$die_note" 2)" >&2
    if [ -n "${win:-}" ]; then
       win_close
       [ "$*" = cancelled ] || win_dialog --error "Cinder could not be installed.
@@ -410,6 +421,49 @@ Details: $die_log}"
 }
 # (a full disk is said once, by die, and not by each line that has no room: vlog, fact, dsection)
 vlog() { printf '%s\n' "$*" >>"$log" 2>/dev/null; [ -n "$verbose" ] && printf '%s  %s%s\n' "$c_dim" "$*" "$c_reset"; return 0; }
+
+# folded TEXT [AT [LESS]] (Linux, on a terminal: $folds): TEXT with a line break where a word would reach over the terminal's edge or
+# past column 78 (LESS: that many columns earlier). The lines that follow begin under the first one, or under the text after its
+# dot. Its first line is printed at column AT. A long word, an address say, gets a line of its own and stays in one piece, and so
+# does what whole noted: people copy it. An option stays with the word before it (cinder --status).
+# (not fold: some count bytes. awk in LC_ALL=C counts bytes too, so here the first one of each character counts.)
+folded() {
+   if [ -z "${folds:-}" ] || [ -n "${win_sub:-}" ] || [ "${os:-}" = macos ] || ! command -v awk >/dev/null 2>&1; then printf '%s' "$1"; return 0; fi
+   printf '%s\n' "$1" | WHOLE="${work:-/nowhere}/whole" LC_ALL=C awk -v w="$(cols)" -v at="${2:-0}" -v less="${3:-0}" -v dot="$g_dot" '
+      function wide(t) { gsub(/[\200-\277]/, "", t); return length(t) }
+      BEGIN { w = (w > 80 ? 80 : w) - 2 - less
+              while ((getline l <ENVIRON["WHOLE"]) > 0) keep[++n] = l }
+      NR > 1 { at = 0 }
+      wide($0) + at <= w { print; next }
+      { t = $0
+        for (k = 1; k <= n; k++) {   # (the spaces in it are not places to break: \001)
+           l = keep[k]; glued = l; gsub(/ /, "\001", glued)
+           for (from = 1; (i = index(substr($0, from), l)) > 0; from += i + length(l) - 1)
+              t = substr(t, 1, from + i - 2) glued substr(t, from + i - 1 + length(l))
+        }
+        match(t, /^ */); pad = substr(t, 1, RLENGTH); t = substr(t, RLENGTH + 1)
+        gsub(/ -/, "\001-", t)
+        m = split(t, word, / /); line = pad word[1]; used = at + wide(line)
+        for (i = 0; i < at; i++) pad = pad " "
+        pad = pad (word[1] == "-" || word[1] == "*" || word[1] == dot ? "  " : "")
+        for (i = 2; i <= m; i++) {
+           if (used + 1 + wide(word[i]) <= w) { line = line " " word[i]; used += 1 + wide(word[i]) }
+           else { gsub(/\001/, " ", line); print line; line = pad word[i]; used = wide(line) }
+        }
+        gsub(/\001/, " ", line); print line }'
+}
+# whole TEXT: prints it, and folded leaves it in one piece: a command, or a path with a space in it.
+whole() {
+   if [ -n "${folds:-}" ] && [ -d "${work:-}" ]; then
+      case $1 in *' '*) printf '%s\n' "$1" >>"$work/whole" 2>/dev/null ;; esac
+   fi
+   printf '%s' "$1"
+}
+# asked QUESTION CHOICES: the line of a question, with what can be answered at its end.
+asked() {
+   as_line=$(folded "$1 $(whole "$2")")
+   printf '\n%s%s%s%s%s%s' "$c_bold" "${as_line%"$2"}" "$c_reset" "$c_dim" "$2" "$c_reset"
+}
 
 # The width of the terminal (80 when unknown).
 cols() {
@@ -463,7 +517,7 @@ visible() {
 }
 
 # A path with the home folder shown as ~ (summaries stay narrow).
-tilde() { case $1 in "$home"/*) printf '~%s' "$(visible "${1#"$home"}")" ;; *) visible "$1" ;; esac; }
+tilde() { case $1 in "$home"/*) whole "~$(visible "${1#"$home"}")" ;; *) whole "$(visible "$1")" ;; esac; }
 
 section() { printf '\n%s%s%s\n' "$c_bold" "$*" "$c_reset"; }
 # Facts are detail: shown with --verbose, always written to install.log.
@@ -477,6 +531,13 @@ dsection() { printf '\n%s\n' "$*" >>"$log" 2>/dev/null; [ -n "$verbose" ] && sec
 
 # A box around lines (one argument per line) for the summary.
 box() {
+   if [ -n "${folds:-}" ] && [ "${os:-}" != macos ]; then   # (one line for each argument again, now none too long)
+      bx=$(for l in "$@"; do printf '%s\n' "$(folded "$l" 0 4)"; done)
+      set --
+      while IFS= read -r l; do set -- "$@" "$l"; done <<EOF
+$bx
+EOF
+   fi
    w=0
    for l in "$@"; do n=$(printf '%s' "$l" | wc -m | tr -d ' '); [ "$n" -gt "$w" ] && w=$n; done
    w=$((w + 2))
@@ -502,7 +563,8 @@ menu() {
       for o in "$@"; do [ $i = "$m_pick" ] && say "$m_title: $o (default)"; i=$((i + 1)); done
       return 0
    fi
-   printf '\n%s%s%s %s(arrows, Enter)%s\n' "$c_bold" "$m_title" "$c_reset" "$c_dim" "$c_reset"
+   asked "$m_title" "(arrows, Enter)"
+   printf '\n'
    tty_saved=$(stty -g </dev/tty)
    stty -icanon -echo min 1 time 0 </dev/tty
    printf '\033[?25l'
@@ -538,7 +600,7 @@ menu() {
 # confirm_no "question": 0 only for a yes typed at a terminal; no is the default.
 confirm_no() {
    [ -n "$tty_in" ] || return 1
-   printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+   asked "$1" "[y/N]"; printf ' '
    read -r answer </dev/tty || answer=
    case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
 }
@@ -546,7 +608,7 @@ confirm_no() {
 # confirm "question": 0 for yes (the default).
 confirm() {
    [ -n "$tty_in" ] || return 0
-   printf '\n%s%s%s %s[Y/n]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+   asked "$1" "[Y/n]"; printf ' '
    read -r answer </dev/tty || answer=
    case $answer in '' | y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
 }
@@ -883,8 +945,9 @@ scan_end() {
          [ -n "$scan_req" ] && scan_wrap 'required missing' "$scan_req" "      $c_bad" "$c_reset"
       )
    elif [ -n "$scan_req" ]; then
-      se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
-      se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"
+      se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset" se_n="(found $scan_found of $scan_total functions)"
+      if [ "$os" = linux ]; then se_rest="      ${c_dim}details: $(cinder_cmd) --status $se_n$c_reset"   # (in one line they are wider than 80)
+      else se_1="$se_1 $c_dim$se_n$c_reset" se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"; fi
    else
       se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord" se_rest=
       # (on Linux not the count: a function that this Discord never had looks like a broken one. --verbose and install.log have it)
@@ -987,7 +1050,7 @@ check_state_dir() {
    sd_who=$(stat -c '%u' -- "$state_dir" 2>/dev/null) sd_owner=$(stat -Lc '%u' -- "$state_dir" 2>/dev/null)
    if [ "$sd_owner" = 0 ] && [ "$sd_me" != 0 ] && [ ! -L "$state_dir" ] && { [ "$state_dir" = "$data_home/cinder" ] || cinders_proof "$state_dir"; }; then   # (linux.py's roots_advice. sudo makes no link, and one can lead to a whole disk)
       state_dir=
-      die "$sd_was belongs to root. Nothing was changed. If Cinder was installed with sudo, make the folder yours again, then try again: sudo chown -R -- $sd_me:$(id -g) $(sh_quote "$sd_real"). Otherwise choose another folder (CINDER_DATA_DIR)."
+      die "$sd_was belongs to root. Nothing was changed. If Cinder was installed with sudo, make the folder yours again, then try again: $(whole "sudo chown -R -- $sd_me:$(id -g) $(sh_quote "$sd_real")"). Otherwise choose another folder (CINDER_DATA_DIR)."
    fi
    if [ "$sd_who" != "$sd_me" ] || [ "$sd_owner" != "$sd_me" ] ||
       { ! private_dir "$state_dir" && { [ "$state_dir" != "$data_home/cinder" ] || { [ -L "$state_dir" ] &&
@@ -1009,7 +1072,7 @@ check_state_dir() {
 
 # mark_advice DIR: linux.py's says the same.
 mark_advice() {
-   printf '%s' "If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an empty file, but after that Cinder treats settings.json, themes and userplugins there as its own, and --purge deletes them: touch -- $(sh_quote "$1/.cinder-folder")"
+   printf '%s' "If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an empty file, but after that Cinder treats settings.json, themes and userplugins there as its own, and --purge deletes them: $(whole "touch -- $(sh_quote "$1/.cinder-folder")")"
 }
 
 # only_the_installers DIR: nothing is in it but what this script may have put there before linux.py ran
@@ -1215,7 +1278,7 @@ other_owner() {
       oo_run="python3 $(sh_quote "$1/app/patcher/linux.py")"
       [ ! -f "$1/install.sh" ] || oo_run="sh $(sh_quote "$1/install.sh")"
       printf '%s\n' "$2 belongs to the Cinder in $oo_dir, not to the one in $1. Nothing was changed. Uninstall that one first, then this one:" \
-         "$(sh_quote "$3") --uninstall" "CINDER_DATA_DIR=$(sh_quote "$1") $oo_run --uninstall"
+         "$(whole "$(sh_quote "$3") --uninstall")" "$(whole "CINDER_DATA_DIR=$(sh_quote "$1") $oo_run --uninstall")"
    elif disk_away "$oo_dir"; then
       printf '%s\n' "$2 belongs to the Cinder in $oo_dir, and that folder is not there. Is its disk connected? Nothing was changed. Connect it and uninstall that one first. If it is gone for good, delete $3 yourself, then try again."
    else return 1; fi
@@ -2260,8 +2323,8 @@ find_phoenix() {
 download_place() {
    [ "$os" = linux ] && [ -z "$dir_arg$phx_owned$prev_owned" ] && [ -n "$(ls -A "$owned_default" 2>/dev/null)" ] || return 0
    die "Cinder downloads its copy of Discord's app to $(tilde "$owned_default"), and has no record of what is in there now. Nothing was changed.
-  To let Cinder replace a Discord that it downloaded there: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$owned_default")
-  To download it to another folder: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$owned_default")")"
+  To let Cinder replace a Discord that it downloaded there: $(whole "$(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$owned_default")")
+  To download it to another folder: $(whole "$(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$owned_default")")")"
 }
 
 # own_phoenix: the app in $phx_copy is the one this script downloaded.
@@ -2322,8 +2385,8 @@ $af_note" --ok-label="Use it" --cancel-label="$af_other" && af_use=1
    if same_folder "$af_dir" "$(phoenix_home)"; then
       # (phx_copy: it has the mark of one that Cinder downloaded, and --phoenix makes it Cinder's own again)
       die "Cinder downloads its copy of Discord's app to $(tilde "$af_dir"), and a Discord is there already${phx_copy:+, perhaps from an earlier Cinder}. Nothing was changed.
-  To use it${phx_copy:+ and have Cinder keep it up to date again}: $(this_installer) --phoenix $(tilde_cmd "$af_dir")
-  To download one to another folder: $(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$af_dir")")"
+  To use it${phx_copy:+ and have Cinder keep it up to date again}: $(whole "$(this_installer) --phoenix $(tilde_cmd "$af_dir")")
+  To download one to another folder: $(whole "$(this_installer)${channel:+ --channel $channel} --dir $(tilde_cmd "$(free_folder "$af_dir")")")"
    fi
    phx='' phx_version='' phx_how='' phx_foreign='' phx_copy=''
    package_waits
@@ -2331,8 +2394,8 @@ $af_note" --ok-label="Use it" --cancel-label="$af_other" && af_use=1
 
 # use_found DIR: what takes the Discord in DIR and remembers it (a `cinder` of an older release can't).
 use_found() {
-   if grep -qsF -e '--phoenix|' "$bindir/cinder"; then printf '%s --phoenix %s' "$(cinder_cmd)" "$(tilde_cmd "$1")"
-   else printf '%s --phoenix %s' "$(this_installer)" "$(tilde_cmd "$1")"; fi
+   if grep -qsF -e '--phoenix|' "$bindir/cinder"; then whole "$(cinder_cmd) --phoenix $(tilde_cmd "$1")"
+   else whole "$(this_installer) --phoenix $(tilde_cmd "$1")"; fi
 }
 
 # this_installer: the command that runs this script again as it was run, for the options that follow.
@@ -2592,7 +2655,7 @@ unfinished_note() {
    [ -z "$un_version" ] || return 0
    conf_get phoenix_owned un_owned
    cinders_phoenix "$un_owned" || return 0
-   echo "Discord's app is downloaded already. Run the installer again to finish, or remove what is there with: $(installer_command) --uninstall"
+   echo "Discord's app is downloaded already. Run the installer again to finish, or remove what is there with: $(whole "$(installer_command) --uninstall")"
 }
 
 # How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).
@@ -3036,7 +3099,7 @@ show_facts() {
       [ "$ba" = unknown ] && ba=''
       fact "Discord Phoenix" "${phx_version:-?}${phx_foreign:+ (build id; not installed by this script)}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
       fact "  where" "$(tilde "$phx") ($phx_how${phx_owned:+, installed by Cinder})"
-      [ -z "$phx_copy" ] || say "  Cinder uses Discord's app in $(tilde "$phx_copy"), but has no record of downloading it, so it doesn't update or remove it. To let Cinder do that: $(this_installer) --dir $(visible "$(tilde_cmd "$phx_copy")")"
+      [ -z "$phx_copy" ] || say "  Cinder uses Discord's app in $(tilde "$phx_copy"), but has no record of downloading it, so it doesn't update or remove it. To let Cinder do that: $(whole "$(this_installer) --dir $(visible "$(tilde_cmd "$phx_copy")")")"
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
    fi
@@ -3448,7 +3511,8 @@ ask_notes() {
    notes_off=
    [ -n "$tty_in" ] && notes_unasked || return 0
    section "$notes_question"
-   printf '%s\n' "$notes_text" | fold -s -w 88 | sed 's/^/  /; s/ *$//'
+   if [ -n "${folds:-}" ]; then say "  $notes_text"
+   else printf '%s\n' "$notes_text" | fold -s -w 88 | sed 's/^/  /; s/ *$//'; fi
    menu notes_pick 1 "Show privacy notes?" "Yes (recommended)" "No"
    if [ "$notes_pick" = 2 ]; then notes_off=1; fi
 }
@@ -3545,8 +3609,11 @@ dry_downloads() {
       dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
    fi
    say ""
-   say "  Dry run: this downloads $dd_what into a temporary folder,"
-   say "  checks it and deletes it again. Nothing else on this system changes."
+   if [ -n "${folds:-}" ]; then say "  Dry run: this downloads $dd_what into a temporary folder, checks it and deletes it again. Nothing else on this system changes."
+   else
+      say "  Dry run: this downloads $dd_what into a temporary folder,"
+      say "  checks it and deletes it again. Nothing else on this system changes."
+   fi
 }
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
@@ -3628,9 +3695,9 @@ fixed_system() {
 # pkg_line PM PACKAGES: what a person does to get them.
 pkg_line() {
    case $(fixed_system) in
-      ostree) printf 'rpm-ostree install %s, then restart the computer' "$2" ;;
+      ostree) printf '%s, then restart the computer' "$(whole "rpm-ostree install $2")" ;;
       ro) printf "%s (this system's own files are read-only: its documentation says how to add packages)" "$2" ;;
-      *) printf '%s %s' "$(pkg_cmd "$1")" "$2" ;;
+      *) whole "$(pkg_cmd "$1") $2" ;;
    esac
 }
 
@@ -3675,7 +3742,7 @@ linux_preflight() {
    if [ -n "$pf_cmd" ] && can_sudo; then
       section "Required Linux packages"
       say "  Cinder needs$miss. The installer can run this command for you."
-      say "    sudo $pf_cmd"
+      say "    $(whole "sudo $pf_cmd")"
       if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
          if run_sudo "$pf_cmd"; then
             pf_missing
@@ -3982,9 +4049,9 @@ source_fallback() {
    here=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
    if [ -f "$here/../install-linux.sh" ]; then
       say "  This is a Cinder checkout: build from source with"
-      say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $(visible "$phoenix_arg")}"
+      say "    $(whole "sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $(visible "$phoenix_arg")}")"
    else
-      say "  To build it from source: git clone --recursive --branch main https://github.com/cindermod/cinder"
+      say "  To build it from source: $(whole "git clone --recursive --branch main https://github.com/cindermod/cinder")"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -4270,7 +4337,7 @@ undo_note() {
    [ -s "$work/undo.why" ] && un_msg="$un_msg
 $(sed 's/^/  - /' "$work/undo.why")"
    [ -n "${undo_all:-}" ] && [ -f "$state_dir/install.sh" ] && un_msg="$un_msg
-  Then run this again: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+  Then run this again: $(whole "sh $(tilde_cmd "$state_dir/install.sh") --uninstall")"
    warn "$un_msg"
    win_result="${win_result:+$win_result
 }! $un_msg"
@@ -4350,8 +4417,8 @@ summary_install() {
          "Start:     $start" \
          ${su_open:+"Now:       $open_line"} \
          ${plugins_line:+"Plugins:   some don't work on Linux yet. Cinder's Plugins page shows which"} \
-         "Update:    sh $(tilde_cmd "$state_dir/install.sh") --update" \
-         "Uninstall: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+         "Update:    $(whole "sh $(tilde_cmd "$state_dir/install.sh") --update")" \
+         "Uninstall: $(whole "sh $(tilde_cmd "$state_dir/install.sh") --uninstall")"
       [ -n "$win" ] && win_done
       return 0
    fi
@@ -4462,7 +4529,7 @@ do_uninstall() {
    if [ -n "$remove_owned" ]; then
       if [ -z "$dry_run" ] && discord_in_way; then   # (opened again since)
          end_plan
-         die "Cinder is removed, but Discord was opened again, so its files are still there. Quit Discord completely (also in the tray), then run this again: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
+         die "Cinder is removed, but Discord was opened again, so its files are still there. Quit Discord completely (also in the tray), then run this again: $(whole "sh $(tilde_cmd "$state_dir/install.sh") --uninstall")"
       fi
       run_step "$s_px" remove_owned_phoenix "$remove_owned"
       discord_closed=   # (there is nothing left to open)
@@ -4484,7 +4551,7 @@ do_uninstall() {
       "$(data_note)"
    if [ -n "$du_rest" ]; then   # (the command of another one stays: linux.py's is_launcher_of)
       if [ -f "$(launcher_value "$bindir/cinder" cli)" ]; then
-         say "  There is another Cinder in $(tilde "$du_rest"). To uninstall that one too: $(tilde_cmd "$bindir/cinder") --uninstall"
+         say "  There is another Cinder in $(tilde "$du_rest"). To uninstall that one too: $(whole "$(tilde_cmd "$bindir/cinder") --uninstall")"
       else
          say "  The command $(tilde "$bindir/cinder") is still there. It is for the Cinder in $(tilde "$du_rest"), and that folder isn't there now. If it is on a disk that isn't connected, that Cinder works again with the disk. Otherwise delete the command yourself."
       fi
@@ -4506,7 +4573,7 @@ do_uninstall() {
 package_note() {
    is_linux_here   # ($dsys: where a dry run looks for the system's files)
    if [ "$os" = linux ] && [ -e "$dsys/usr/bin/cinder-setup" ]; then
-      say "  \"Cinder\" in your app menu belongs to the package cinder-setup. To remove that too: sudo apt remove cinder-setup"
+      say "  \"Cinder\" in your app menu belongs to the package cinder-setup. To remove that too: $(whole "sudo apt remove cinder-setup")"
    fi
 }
 
@@ -4935,7 +5002,7 @@ repatch() {
 ask_update() {
    if [ -n "$dry_run" ]; then say "would ask: $1 (dry run: taking yes)"; return 0; fi
    if [ -n "$tty_in" ]; then
-      printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+      asked "$1" "[y/N]"; printf ' '
       read -r answer </dev/tty || answer=
       case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
    fi

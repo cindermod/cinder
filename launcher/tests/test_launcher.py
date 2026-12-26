@@ -3204,7 +3204,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            part = source[source.index("clean_log() {"):source.index("say() { printf")]
+            part = source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")]
             script = part + 'log=said.txt action=install\nfor state_dir in "$PWD/a/Cinder" "$PWD/b/Cinder" "$PWD/b/Cinder"; do keep_run_log 0; done\n' \
                 'mkdir dry; ln said.txt dry/log; dry_run=1 CINDER_TEST_LOG="$PWD/dry/log"; keep_run_log 0; CINDER_TEST_LOG="$PWD/dry/new"; keep_run_log 0\n'
             (root / "run.sh").write_bytes(script.encode())
@@ -3254,7 +3254,7 @@ def test_the_installers_know_their_own_logs(tmp_path):
         (tmp_path / "said.txt").write_text("a line\n")
         if shell == sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + "for f in " + " ".join(names) +
+            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")] + "for f in " + " ".join(names) +
                 f'; do log_start "$f"; done\necho NOW\nlog=said.txt action=install state_dir="$PWD/home{ran}/Cinder"; keep_run_log 0\n').encode())
             r = sp.run([shell, "run.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
         else:
