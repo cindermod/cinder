@@ -1114,11 +1114,14 @@ setTimeout(function preloadFavorites() {
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
 
+C.removed?.add(name => { for (const set of [typingListeners, favoriteListeners]) for (const fn of [...set]) if (C.isOf(fn, name)) set.delete(fn); });
+
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
 // A change listener runs under the owner that added it (js/cinder.js "owners"): one plugin's
 // change must not run another plugin's listener as the first plugin's code.
 const listeners = () => {
     const set = new Set();
+    C.removed?.add(name => { for (const fn of [...set]) if (C.isOf(fn, name)) set.delete(fn); });
     return {
         addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
         emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); } },

@@ -30,6 +30,17 @@ int main() {
         check("the core finds the file again", back ? *back : "nothing", f);
     }
     check("any other name is no user plugin's", m.path("js/cinder.js") || m.path(d + "foo.js") ? "found" : "null", "null");
+    // While Discord runs: newer files of the second plugin, then again, and a plugin that is new.
+    m.plugins({d + "foo/index.tsx", d + "bar.ts"}, d.substr(0, d.size() - 1));
+    const std::string v = d.substr(0, d.size() - 1);
+    m.later(v + "\x01" "1/foo/index.tsx", 2);
+    m.later(v + "\x01" "2/foo/index.tsx", 2);
+    m.later(v + "\x01" "3/new.ts", 3);
+    check("another version of a plugin", m.name(v + "\x01" "2/foo/index.tsx"), "user plugin 2, version 3");
+    check("... and a file of it", m.name(v + "\x01" "2/foo/ui/Button.tsx"), "user plugin 2, version 3, file 2");
+    check("... its own folder", m.own_folder(v + "\x01" "2/foo/ui/Button.tsx"), v + "\x01" "2/foo");
+    check("... on its page", m.readable(m.name(v + "\x01" "2/foo/ui/Button.tsx") + ":3; user plugin 2, version 3:1"), "ui/Button.tsx:3; index.tsx:1");
+    check("a single file that came later has no folder", m.own_folder(v + "\x01" "3/new.ts"), "");
     m.plugins({d + "foo/index.tsx", d + "bar.ts"}, d.substr(0, d.size() - 1));
     check("TypeScript in a folder", m.name(d + "foo/index.tsx"), "user plugin 2 of 2");
     check("... and what it imports", m.name(d + "foo/ui/Button.tsx"), "user plugin 2 of 2, file 2");

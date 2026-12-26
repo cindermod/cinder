@@ -346,6 +346,7 @@ void draw(HDC dc, int W, int H) {
     S.expanded.resize(plugins.size(), 0);
     for (int i = 0; i < (int)plugins.size(); i++) {
         const PluginDef& p = plugins[i];
+        if (p.gone) continue;
         const bool open = S.expanded[i], on = enabled_of(p);
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
@@ -452,6 +453,7 @@ bool end_edit(bool commit, bool keep_invalid = false) {
     if (!S.edit) return true;
     if (commit) {
         const PluginDef& p = cinder_plugins()[S.edit_plugin];
+        if ((size_t)S.edit_option >= p.options.size()) return end_edit(false);   // (another version of the plugin meanwhile)
         const PluginOption& o = p.options[S.edit_option];
         const json cur = value_of(p, o);
         const std::wstring t = edit_text();
@@ -517,6 +519,7 @@ LRESULT CALLBACK edit_proc_safe(HWND e, UINT m, WPARAM wp, LPARAM lp) {
 
 void begin_edit(HWND w, const Hit& h) {
     const PluginDef& p = cinder_plugins()[h.plugin];
+    if ((size_t)h.option >= p.options.size()) return;
     const PluginOption& o = p.options[h.option];
     const bool multi = o.type == OptionType::String && o.multiline;
     const json v = value_of(p, o);
@@ -556,6 +559,7 @@ void begin_edit(HWND w, const Hit& h) {
 // Select: native popup menu under the field, current choice checked. Returns false on a failed write.
 bool pick_choice(HWND w, const Hit& h) {
     const PluginDef& p = cinder_plugins()[h.plugin];
+    if ((size_t)h.option >= p.options.size()) return true;
     const PluginOption& o = p.options[h.option];
     if (o.choices.empty()) return true;
     const json cur = value_of(p, o);
@@ -612,6 +616,7 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
     end_edit(true);
     const PluginDef& p = cinder_plugins()[h.plugin];
     bool ok = true;
+    if (p.gone || (h.kind != kExpand && h.kind != kEnable && (size_t)h.option >= p.options.size())) return;   // changed under the click
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
     else if (h.kind == kEnable && p.off) ok = true;   // off for this version of Discord: the saved choice stays
 #if defined(_M_ARM64)

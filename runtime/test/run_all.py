@@ -29,7 +29,7 @@ RUN = {T + n for n in """
     fetch_win_test gateway_events_test gateway_frame_test hook_batch_test hook_names_test http_private_test http_url_test
     identify_state_test inline_images_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_test
-    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test user_plugins_test user_zips_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test user_plugins_test user_zips_test watch_folder_test
 """.split()}
 # Only with --vm, and why.
 VM = {
@@ -55,6 +55,7 @@ BUILD = {
 SCRIPTS = {LOGGER: L + "build.cmd", SETTINGS_UI: T + "build_settings_ui_test.cmd"}   # the others: NAME.cmd
 # Where a script puts its program, when that isn't runtime\out\NAME.exe. None: it is gone after the run.
 PROGRAMS = {
+    T + "watch_folder_test": "runtime/out/watch_folder_test_*/watch_folder_test.exe",
     LOGGER: L + "logger_test.exe", SETTINGS_UI: T + "settings_ui_test.exe",
     T + "broken_test": "runtime/out/broken_test_*/broken_test.exe",
     T + "minhook_detours_test": "runtime/test/out/mhd/minhook_detours_test.exe",

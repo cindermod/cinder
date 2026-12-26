@@ -27,7 +27,7 @@ export default definePlugin({
 });
 ```
 
-Restart Discord. Cinder asks if you want to allow the file, and your answer takes effect the next time Discord starts. Then turn on the plugin under Cinder Settings, Plugins.
+Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. Before Cinder 1.0.2, you had to restart Discord for that, and again after your answer. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
@@ -56,6 +56,7 @@ export default definePlugin({
 - Cinder's question names the plugin that yours replaces. Both use the same settings.
 - When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.
 - Settings, Updater and NoTrack can't be replaced.
+- To get Cinder's own back, take your file out of the folder, then turn the plugin on.
 - If the built-in plugin has a part in C++, that part stays Cinder's.
 
 ### Development mode {since: 1.0.2}
@@ -65,6 +66,9 @@ Turn it on under Cinder Settings. It's for people who make plugins:
 - **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
 - **New Plugin** makes a folder with a first plugin in it.
 - When a plugin can't start, its page shows the lines around the error.
+- **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Each time you save, the new version runs right away, and Cinder no longer asks about changes in that folder. A message says if it worked. If the new version has an error, the one from before keeps running.
+
+Live reload turns off after 14 days without a change, and when you turn off Development mode.
 
 A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
@@ -90,7 +94,15 @@ It has to be the version with `import` and `export` (ES module). Its file name o
 
 ## Reload while Discord runs
 
-After you change a user plugin, you need to restart Discord. A built-in one can be swapped while Discord runs. Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
+### Change a user plugin {since: 1.0.2}
+
+Cinder notices when a file in the `userplugins` folder is added, changed or removed. It asks about new and changed files, and you don't need to restart Discord. With [live reload](#development-mode) it doesn't ask.
+
+The new version starts from the beginning. Cinder calls `stop()` of the one before, and removes its timers and listeners. What a plugin keeps in its variables is gone, so save what you need in the settings.
+
+### Change a built-in plugin
+
+Start Discord with the environment variable `CINDER_JS_DIR` set to the `runtime` folder of your source, then run this after each change:
 
 ```sh
 node runtime/tools/build_plugins.mjs --only myPlugin
