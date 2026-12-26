@@ -25,6 +25,13 @@ export default function Developers() {
             <a href="/docs">Open the reference</a>
           </div>
         </section>
+        <section id="themes">
+          <h2>Make a theme</h2>
+          <p>Give Discord your own colours. Start from an example, try it in the live preview and download your theme.</p>
+          <div className="course-start">
+            <a href="/docs-themes">Open the theme guide</a>
+          </div>
+        </section>
       </ShownPage>
       <section id="ai">
         <h2>Connect your AI to our docs</h2>
@@ -79,7 +86,6 @@ export default function Developers() {
             The plugin guide in one file
           </a>
           <a href="https://github.com/cindermod/cinder/blob/main/docs/building.md">Build guide</a>
-          <a href="https://github.com/cindermod/cinder/blob/main/docs/themes.md">Themes</a>
           <a href="/contributing">Contributing</a>
           <a href="https://github.com/cindermod/cinder/blob/main/AGENTS.md">For AI agents</a>
         </div>

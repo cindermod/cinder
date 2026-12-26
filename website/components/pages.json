@@ -125,6 +125,11 @@
     "description": "Bring a Vencord plugin to Discord Phoenix: what works as it is, what to use instead and what isn’t possible.",
     "picture": "og-developers"
   },
+  "/docs-themes": {
+    "title": "Make a theme for Discord Phoenix",
+    "description": "Make your own Discord Phoenix theme for Cinder. Try out colours in a live preview, start from an example or convert a Vencord theme.",
+    "picture": "og-developers"
+  },
   "/contributing": {
     "title": "Contribute to Cinder for Discord",
     "description": "Help improve Cinder, the plugin mod for Discord Phoenix. Report bugs, share ideas, write a plugin or work on the code. Anyone can join in.",

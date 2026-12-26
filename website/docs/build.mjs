@@ -6,13 +6,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { allExports, shapeOf } from './exports.mjs';
 import * as md from './markdown.mjs';
+import { fillThemes, themeData } from './themes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = 'https://github.com/cindermod/cinder/blob/main/';
 const GUIDE = 'docs/writing-plugins.md';
 
 // The order in the menu. pages.json has the titles and descriptions for search engines.
-export const PAGES = ['', 'files', 'fields', 'settings', 'messages', 'interface', 'data', 'imports', 'native', 'testing', 'vencord'];
+export const PAGES = ['', 'files', 'fields', 'settings', 'messages', 'interface', 'data', 'imports', 'native', 'testing', 'vencord', 'themes'];
 export const addressOf = (page) => (page ? `/docs-${page}` : '/docs');
 
 const versionOf = (text) => text.split('.').map(Number);
@@ -78,7 +79,7 @@ const guideLink = (address) => {
   return REPO + path.posix.normalize(`docs/${address}`);
 };
 
-export function build({ sources, exports, core, guide, version, shape = () => ({}) }) {
+export function build({ sources, exports, core, guide, version, themes, shape = () => ({}) }) {
   const names = known(core);
   const details = guideOf(guide);
   const wrong = [];
@@ -238,6 +239,7 @@ export function build({ sources, exports, core, guide, version, shape = () => ({
     pages.fields.html = pages.fields.html.replace('<p>[features]</p>', () =>
       `<details><summary>All ${all.length} words</summary><ul>${all.map(([name, what]) => `<li><code>${md.inline(name)}</code>: ${md.inline(what)}</li>`).join('')}</ul></details>`);
   }
+  if (themes) fillThemes(pages.themes, search, themes);
   for (const { address, html } of Object.values(pages))
     for (const [, left] of html.matchAll(/<p>\[(\w+)\]<\/p>/g)) wrong.push(`${address}: nothing was put in for [${left}]`);
   if (wrong.length) throw new Error(`/docs doesn't fit the code:\n  ${wrong.join('\n  ')}`);
@@ -264,13 +266,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const exports = { ...allExports(modules), 'cinder/version': ['gitHash', 'version'] };
   const { version } = JSON.parse(readFileSync(path.join(here, '../components/release.json'), 'utf8'));
   const enums = await import(pathToFileURL(path.join(modules, `${ENUMS}.js`)).href);
+  const themes = themeData(read('runtime/ui/themes.cpp'), path.join(here, 'themes'));
   const { pages, search, api } = build({
     sources, exports, version, core: read('runtime/js/cinder.js'), guide: read(GUIDE),
-    shape: (module, name) => (module === ENUMS ? { has: valuesOf(enums[name]) } : shapeOf(module, name, modules)),
+    themes, shape: (module, name) => (module === ENUMS ? { has: valuesOf(enums[name]) } : shapeOf(module, name, modules)),
   });
   const count = Object.values(exports).flat().length;
   writeFileSync(path.join(process.argv[2], 'docs.json'), JSON.stringify(pages) + '\n');
   writeFileSync(path.join(process.argv[2], 'docs-search.json'), JSON.stringify(search) + '\n');
   writeFileSync(path.join(process.argv[2], 'docs-api.json'), JSON.stringify(api) + '\n');
+  writeFileSync(path.join(process.argv[2], 'themes.json'), JSON.stringify(themes) + '\n'); // for components/ThemeLab.jsx
   console.log(`${Object.keys(exports).length} modules with ${count} exports on ${PAGES.length} pages of /docs`);
 }
