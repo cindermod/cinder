@@ -76,6 +76,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include "core/user_questions.h"
 #include <fstream>
 #include "core/user_zips.h"
 #include "core/user_remove.h"
@@ -662,25 +663,19 @@ static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
     return JS_IsNumber(v) && JS_ToFloat64(ctx, &d, v) == 0 && notice_id(true, d, id);
 }
+bool ask_notice_first(uint64_t id, const std::function<void()>& show);   // below: Cinder's own notice is up, this one comes after it
+void ask_notice_drop(uint64_t id);
 JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
     if (argc < 4 || !notice_available() || !notice_id_arg(ctx, argv[0], &id)) return JS_FALSE;
-    static bool listening = false;
-    if (!listening) {
-        listening = true;
-        notice_set_listener([](uint64_t id, const char* what) {
-            std::string i = std::to_string(id), w = what;
-            post([i, w] {
-                if (w == "off") call_cinder("noticeOff", {i});   // the core's own notice, the Notices API doesn't know it
-                call_cinder("noticeEvent", {i, w});
-            });
-        });
-    }
     int32_t colour = 0;
     JS_ToInt32(ctx, &colour, argv[3]);
     const bool own = argc > 4 && JS_IsString(argv[4]);
-    notice_show(id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour, own ? NoticeStay::this_account : NoticeStay::any_account,
-                own ? strtoull(arg_str(ctx, argv[4]).c_str(), nullptr, 10) : 0);
+    std::function<void()> show = [id, text = arg_str(ctx, argv[1]), button = arg_str(ctx, argv[2]), colour, own,
+                                  account = own ? strtoull(arg_str(ctx, argv[4]).c_str(), nullptr, 10) : 0] {
+        notice_show(id, text, button, colour, own ? NoticeStay::this_account : NoticeStay::any_account, account);
+    };
+    if (!ask_notice_first(id, show)) show();
     return JS_TRUE;
 }
 // optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
@@ -813,7 +808,7 @@ JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
-    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) notice_clear(id);   // (never 0, "the one that is up")
+    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) ask_notice_drop(id), notice_clear(id);   // (never 0, "the one that is up")
     return JS_UNDEFINED;
 }
 // notifLogAdd(json, limit) / notifLogGet(): the Notification Log on Cinder's settings tab
@@ -1317,11 +1312,7 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
-JSValue n_user_plugin_live(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_remove(JSContext*, JSValueConst, int, JSValueConst*);
-// readyMissed(): the user is signed in, but READY came before Cinder's hooks, so no CONNECTION_OPEN comes.
-JSValue n_ready_missed(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, cinder_gateway_ready_missed()); }
-
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
@@ -1345,7 +1336,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginQuestions", n_user_plugin_questions, 0}, {"userPluginAnswer", n_user_plugin_answer, 3}, {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginLive", n_user_plugin_live, 2}, {"userPluginRemove", n_user_plugin_remove, 1}, {"readyMissed", n_ready_missed, 0},
+        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginRemove", n_user_plugin_remove, 1},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1578,6 +1569,7 @@ JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return JS_UNDEFINED;
 }
 
+void user_questions_changed();   // below
 // ---- user plugins (core/user_plugins.h) ------------------------------------------------------------
 std::filesystem::path user_record_path() { return g_user_dir.parent_path() / "user-plugins.json"; }
 // Which of them started in the last 30 seconds (userplugins::suspects). Gone when Discord closes as usual, so one that is there
@@ -1670,7 +1662,7 @@ userplugins::Host user_plugin_host() {
     h.write_record = [](const std::string& s) {
         return !g_dev_dir.empty() || plat::write_file_atomic(user_record_path(), s);   // (nothing is asked there, so nothing is remembered)
     };
-    h.changed = [] { call_cinder("userPluginsChanged", {}); };
+    h.changed = [] { user_questions_changed(); };
     h.unload = [](const std::vector<std::string>& names) {
         JsScope one(3000);
         call_cinder("removeUsers", {json(names).dump(-1, ' ', false, json::error_handler_t::replace)});
@@ -1783,14 +1775,57 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     g_translator.reset();
 }
 
-// userPluginQuestions() and userPluginAnswer(key, sha256, yes): userplugins::Loader's questions and answer.
-JSValue n_user_plugin_questions(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    std::string s = g_user_plugins.questions().dump(-1, ' ', false, json::error_handler_t::replace);
-    return JS_NewStringLen(ctx, s.data(), s.size());
+// ---- the question before a file of the user's runs (core/user_questions.h, drawn by ui/native_page.cpp) ----
+userplugins::Questions g_user_questions;
+std::map<std::string, std::string> g_own_protects;   // what Cinder's own plugins protect, read before any file of the user's runs
+void user_questions_changed() {
+    if (g_user_questions.set(g_user_plugins.questions(), [](const std::string& name) {
+            const auto it = g_own_protects.find(name);
+            return it == g_own_protects.end() ? std::string() : it->second;
+        })) native_page_request_redraw();
 }
-JSValue n_user_plugin_answer(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    if (argc < 3) return JS_FALSE;
-    return JS_NewBool(ctx, g_user_plugins.answer(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), JS_ToBool(ctx, argv[2]) > 0));
+// The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
+// for it, and none of them takes its place.
+constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
+std::mutex g_ask_mu;
+bool g_ask_up = false;
+std::function<void()> g_ask_next;   // the plugins' notice that waits
+uint64_t g_ask_next_id = 0;
+void ask_notice_turn() {
+    if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    {
+        std::lock_guard<std::mutex> lk(g_ask_mu);
+        if (g_ask_up) return;
+    }
+    const std::string text = g_user_questions.news();
+    if (text.empty()) return;
+    if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
+    { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
+    notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
+}
+bool ask_notice_first(uint64_t id, const std::function<void()>& show) {
+    std::lock_guard<std::mutex> lk(g_ask_mu);
+    if (!g_ask_up) return false;
+    g_ask_next = show, g_ask_next_id = id;
+    return true;
+}
+void ask_notice_drop(uint64_t id) {
+    std::lock_guard<std::mutex> lk(g_ask_mu);
+    if (g_ask_next_id == id) g_ask_next = nullptr;
+}
+// UI thread: the user closed it, or the bar can't be used after all.
+bool ask_notice_event(uint64_t id, const std::string& what) {
+    if (id != kAskNotice) return false;
+    if (what == "hidden") return true;
+    std::function<void()> next;
+    {
+        std::lock_guard<std::mutex> lk(g_ask_mu);
+        g_ask_up = false;
+        next = std::exchange(g_ask_next, nullptr);
+    }
+    if (what == "off") cinder_notify("Cinder", "A plugin in your plugins folder waits for your answer. Decide under Plugins in Cinder's settings.", nullptr);
+    if (next) next();
+    return true;
 }
 
 // userPluginCut(name, error): cinder.js counted too many errors of this plugin. False when it is none of the user's.
@@ -1809,14 +1844,6 @@ JSValue n_user_plugin_remove(JSContext* ctx, JSValueConst, int argc, JSValueCons
         g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
         user_plugins_work();
     }
-    return JS_NewBool(ctx, ok);
-}
-
-// userPluginLive(name, on): the user's answer about live reload.
-JSValue n_user_plugin_live(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    const bool ok = argc >= 2 && g_user_plugins.set_live(arg_str(ctx, argv[0]), JS_ToBool(ctx, argv[1]) > 0);
-    g_user_plugins.refreshed = true;
-    user_plugins_work();
     return JS_NewBool(ctx, ok);
 }
 
@@ -1843,6 +1870,7 @@ void describe_own_plugins() {
         const std::string name = json_str(p, "name", "");
         g_user_plugins.own.insert(name);
         g_user_plugins.own_versions[name] = json_str(p, "version", "");
+        if (p.contains("protected") && p["protected"].is_string()) g_own_protects[name] = p["protected"].get<std::string>();
         if (json_bool(p, "required")) g_user_plugins.fixed.insert(name);
     }
     else vp_log("js: the list of Cinder's own plugins failed, so only the files that ran tell which plugins are the user's");
@@ -1879,6 +1907,14 @@ std::map<std::string, std::string> g_listed;   // name -> what it was described 
 bool g_page_dev = false;
 void list_plugins(bool start);
 void register_plugins() {
+    notice_set_listener([](uint64_t id, const char* what) {
+        std::string i = std::to_string(id), w = what;
+        if (ask_notice_event(id, w)) return;
+        post([i, w] {
+            if (w == "off") call_cinder("noticeOff", {i});   // the core's own notice, the Notices API doesn't know it
+            call_cinder("noticeEvent", {i, w});
+        });
+    });
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
     cinder_set_key_listener([](int vk, int mods, bool repeat) {
         post([vk, mods, repeat] {
@@ -2218,6 +2254,7 @@ void js_thread() {
         cinder_no_throw("js: the plugins folder", [&] { folder = user_plugins_turn(); });
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
+        cinder_no_throw("js: the notice about a question", ask_notice_turn);
         std::string next;
         {
             JsScope js(5000);
@@ -2326,8 +2363,7 @@ void cinder_user_plugin_remove(const std::string& name) {
 }
 void cinder_user_plugin_live(const std::string& name, bool on) {
     post([name, on] {
-        if (on) { call_cinder("askLive", {name, plugin_notes::short_name(name)}); return; }
-        g_user_plugins.set_live(name, false);
+        if (!g_user_plugins.set_live(name, on) && on) tell_user("Live reload couldn't be switched on.");
         g_user_plugins.refreshed = true;
         user_plugins_work();
     });
@@ -2452,6 +2488,22 @@ static bool js_init(const std::filesystem::path& user_dir) {
     }
     g_plugins_loaded.store(true, std::memory_order_release);
     return true;
+}
+
+// The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
+std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
+void cinder_user_answer(uint64_t id, bool yes) {
+    userplugins::Shown q;
+    using Click = userplugins::Questions::Click;
+    const Click c = g_user_questions.answer(id, yes, (int64_t)plat::now_ms(), q);
+    if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
+    if (c != Click::Ok) return;
+    post([q, yes] {
+        const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
+        user_questions_changed();
+        if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
+        else if (yes && toast_available()) toast_show("Allowed.", 1);
+    });
 }
 
 // A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it

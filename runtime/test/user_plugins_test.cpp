@@ -1,6 +1,7 @@
 // core/user_plugins.h: which files a user plugin is made of, and when it may run.
 // sh test/user_plugins_test.sh, on Windows test\user_plugins_test.cmd (from runtime).
 #include "core/user_plugins.h"
+#include "core/user_questions.h"
 #include "core/plugin_notes.h"
 #include <cstdarg>
 #include <cstdio>
@@ -843,6 +844,36 @@ int main() {
         check("text: too many lines", short_text("a\n\n\n\n\nb", 300, 4) == "a...");
         check("text: too many characters, never half of one", short_text("\xc3\xb6\xc3\xb6\xc3\xb6", 2, 1) == "\xc3\xb6\xc3\xb6...");
         check("text: no other sign starts a line", short_text("a\xe2\x80\xa8" "b\rc\x0b" "d", 300, 1) == "a b c d");
+    }
+
+    {   // the question on Cinder's page
+        using Click = Questions::Click;
+        Questions q;
+        Shown s;
+        auto protects = [](const std::string& n) { return std::string(n == "Guard" ? "file names" : ""); };
+        const json foo = {{"key", "foo.js"}, {"sha256", "11"}, {"file", "foo.js"}, {"name", "foo.js"}, {"changed", false}, {"count", 1}, {"problem", ""}};
+        json bar = {{"key", "bar/index.js"}, {"sha256", "22"}, {"file", "bar"}, {"name", "Bar"}, {"changed", true}, {"count", 1}, {"problem", ""},
+                    {"replaces", json::array({{{"name", "Guard"}, {"version", "1.1.0"}, {"ours", "1.0.0"}}, {{"name", "Other"}, {"version", "2.0.0"}, {"ours", "1.0.0"}}})}};
+        json soon = foo;
+        soon["key"] = "crash.js", soon["name"] = "Crash", soon["problem"] = "soon";
+        check("question: something new", q.set(json::array({foo, bar}), protects) && !q.set(json::array({foo, bar}), protects));
+        check("question: a yes before it was on the screen", q.answer(1, true, 99999, s) == Click::Soon);
+        const auto shown = q.drawn(1000);
+        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 3 && !shown[0].trust.empty());
+        check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{
+            "This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects file names. That protection then comes from this file.", "This replaces Cinder's own Other (1.0.0) with 2.0.0."});
+        q.drawn(2000);
+        check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
+        check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
+        check("question: the notice, once", q.news() == "2 plugins in your plugins folder wait for your answer. Decide under Plugins in Cinder's settings. Until then they stay off." && q.news().empty());
+        q.set(json::array({bar}), protects);
+        q.drawn(9000);
+        check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
+        bar["sha256"] = "23";
+        q.set(json::array({bar}), protects);
+        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. Until then it stays off.");
+        q.set(json::array({soon}), protects);
+        check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }
 
     printf("%d/%d passed\n", all - bad, all);
