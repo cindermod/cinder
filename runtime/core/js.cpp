@@ -2717,7 +2717,8 @@ void cinder_js_notice_scope(uint64_t a, uint64_t b) {
 
 // How long an outgoing command waits for the JS lock, and may then take in JS (core/js_budget.h: longer on a busy Linux
 // computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, at a login neither.
-constexpr uint32_t kGatewaySendWaitMs = kGatewayRewriteWaitMs, kGatewaySendBudgetMs = 100;
+constexpr uint32_t kGatewaySendBudgetMs = 100;
+static JsFrameWait g_frame_wait;   // (core/js_lock.h)
 
 // The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
 // that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
@@ -2768,7 +2769,7 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (!token_guard::hide_command(op, &shown, &secret)) {
         why = "it isn't as expected";
         if (op == 2) cinder_health("startup", "IDENTIFY", false, "went on without the plugins: it isn't as expected");
-    } else if (g_mu.lock_for(kGatewaySendWaitMs)) {
+    } else if (g_frame_wait.lock_for(g_mu)) {
         std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
         unchecked = false;
         JsScope js(kGatewaySendBudgetMs, JsWork::task);
@@ -2800,16 +2801,17 @@ std::string cinder_js_gateway_out(int op, const uint8_t* frame, size_t len) {
     return full.empty() ? res : full;
 }
 
-// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
+// The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms; less after a wait
+// in vain, JsFrameWait):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
 // unchanged. READY waits for the plugins' startup first, and for the lock, all within
 // kReadyStartupWaitMs (js_lock_after_startup; the startup part is not in the reported wait).
 // CINDER_DIAG reports the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
-static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
+static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready, bool rewrites = false) {
     uint32_t us = 0;
-    bool got = g_mu.lock_for(wait_ms, &us);
+    bool got = rewrites && !ready ? g_frame_wait.lock_for(g_mu, &us) : g_mu.lock_for(wait_ms, &us);
     if (got && us == 0) return true;   // free at once
     g_gw_waits.fetch_add(1, std::memory_order_relaxed);
     std::atomic<uint32_t>& max = ready ? g_gw_ready_wait_max_us : g_gw_wait_max_us;
@@ -2879,7 +2881,7 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             cinder_health("startup", type.c_str(), true);
         }
         if (held && !wanted_now(type)) { g_mu.unlock(); return {}; }
-    } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false)) return {};
+    } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false, rewrites)) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
     js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {

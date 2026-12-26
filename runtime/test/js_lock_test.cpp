@@ -111,6 +111,31 @@ int main() {
     // between jobs too, rather than after the burst.
     burst("unbounded wait during a burst", true, 60, 10, 20, 7, true);
 
+    // A long job holds the lock and frame after frame wants it: one waits the full time, those after it don't, so that the
+    // waits don't add up on Phoenix's gateway task. Once a frame got the lock, the next wait is a full one again.
+    {
+        JsLock lock;
+        JsFrameWait frames;
+        std::atomic<bool> held{false}, done{false};
+        std::thread holder([&] { lock.lock(); held = true; while (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1)); lock.unlock(); });
+        while (!held) std::this_thread::yield();
+        uint32_t sum = 0;
+        for (int i = 0; i < 4; i++) {
+            uint32_t us = 0;
+            CHECK(frames.ms() == (i ? kGatewayRewriteBudgetMs : js_gateway_wait_ms(false, true)));
+            CHECK(!frames.lock_for(lock, &us));
+            sum += us / 1000;
+        }
+        printf("held by a long job: four frames waited %u ms\n", sum);
+        CHECK(sum >= kGatewayRewriteWaitMs + 3 * kGatewayRewriteBudgetMs);
+        CHECK(sum < kGatewayRewriteWaitMs + 3 * kGatewayRewriteBudgetMs + 4 * kLateMs);
+        done = true;
+        holder.join();
+        CHECK(frames.lock_for(lock));
+        lock.unlock();
+        CHECK(frames.ms() == js_gateway_wait_ms(false, true));
+    }
+
     // A wait that runs out ends near its limit, measured (B2: Windows' sleep rounding made the
     // 5 ms wait one ~16 ms retry), and the time reported is the time waited.
     {

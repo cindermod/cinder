@@ -350,6 +350,19 @@ constexpr uint32_t kGatewayRewriteWaitMs = kGatewayRewriteBudgetMs;
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
     return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteWaitMs : kGatewayWatchWaitMs;
 }
+// The wait of frames that a plugin may change, in both directions: they come one after the other on the task that sends
+// Discord's heartbeats. No request holds the lock for all of kGatewayRewriteWaitMs, so after one wait in vain it is a long
+// job that does, for seconds perhaps, and each frame until its end would wait as long for nothing. So they wait
+// kGatewayRewriteBudgetMs then, until one gets the lock again.
+struct JsFrameWait {
+    std::atomic<bool> in_vain{false};
+    uint32_t ms() const { return in_vain.load(std::memory_order_relaxed) ? kGatewayRewriteBudgetMs : kGatewayRewriteWaitMs; }
+    bool lock_for(JsLock& lock, uint32_t* waited_us = nullptr) {
+        const bool got = lock.lock_for(ms(), waited_us);
+        in_vain.store(!got, std::memory_order_relaxed);
+        return got;
+    }
+};
 
 // The plugins' startup (core/js.cpp): held from when they are loaded (cinder_js_init, before any
 // gateway hook is in on Windows, Linux and macOS) until every plugin that is on has started
