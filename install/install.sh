@@ -246,8 +246,23 @@ kill_tree() {
 # The log on stdin without what nobody should share when they ask for help: what follows the site in an address, the
 # user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py, for lines of this script. LC_ALL=C: a
 # byte that isn't UTF-8 must not stop it.
+# Linux: the user's own home folder first, as it is: anywhere, and with a space in its name, which the rules for all others can't know.
 clean_log() {
-   LC_ALL=C sed -E -e 's!([A-Za-z0-9+.-][A-Za-z0-9]:(\\*/){2})([^[:space:]/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(:[0-9]+)?)[^[:space:]"<>`]*!\1\4!g' \
+   set --
+   if [ "${os:-}" != macos ]; then
+      for cl_home in "$(cd "${HOME:-/}" 2>/dev/null && pwd -P)" "${HOME:-}"; do
+         while case $cl_home in *?/) ;; *) false ;; esac; do cl_home=${cl_home%/}; done
+         case $cl_home in / | [!/]* | '' | *'
+'*) continue ;; esac
+         cl_near=''
+         case $cl_home in */home/*) case ${cl_home##*/home/} in */*) ;; *) cl_near=${cl_home%/*}/ ;; esac ;; esac
+         cl_near=$(printf '%s\n' "$cl_near" | LC_ALL=C sed 's/[&\!]/\\&/g')
+         cl_home=$(printf '%s\n' "$cl_home" | LC_ALL=C sed 's/[][\.*^$+?(){}|!]/\\&/g')
+         # (twice: the character after one can be the first of the next)
+         set -- "$@" -e "s!$cl_home([^0-9A-Za-z_]|\$)!$cl_near~\\1!g" -e "s!$cl_home([^0-9A-Za-z_]|\$)!$cl_near~\\1!g"
+      done
+   fi
+   LC_ALL=C sed -E "$@" -e 's!([A-Za-z0-9+.-][A-Za-z0-9]:(\\*/){2})([^[:space:]/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(:[0-9]+)?)[^[:space:]"<>`]*!\1\4!g' \
       -e 's!([A-Za-z0-9+.-][A-Za-z0-9]%(25)*3[Aa](%(25)*2[Ff]){2})[^[:space:]"<>`]*!\1!g' \
       -e 's!((:|[/\\][A-Za-z])[/\\]+[Uu][Ss][Ee][Rr][Ss][/\\]+|\\[/\\]*[Uu][Ss][Ee][Rr][Ss][/\\]+|/[/\\]*[Uu][Ss][Ee][Rr][Ss]\\[/\\]*)[^\\/:"<>|]+!\1~!g' \
       -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
