@@ -23,19 +23,26 @@ failed=0
 fail() { echo "FAIL $1"; failed=1; [ -z "${at:-}" ] || : > "$at/failed"; }
 
 # prepare NAME: the folder of one start, with the library where the launcher puts it. Nothing of this computer is in it.
+# The paths have letters outside ASCII and outside Latin-1 (the compiler of a release can't turn those into wide text and
+# back), and the one of Cinder's data a space. (Not the library's: LD_PRELOAD can't name it then, and the launcher makes a link.)
 prepare() {
   at=$dir/$1
+  data="$at/Jörg Müller/日本 cinder"
   echo "== $1"
-  mkdir -p "$at/lib" "$at/home" "$at/run"
-  ln -s "$lib" "$at/lib/libcinder.so"
+  mkdir -p "$at/lib-ö" "$at/Jörg" "$at/run" "${data%/*}"
+  ln -s "$lib" "$at/lib-ö/libcinder.so"
 }
-# start on|off TEXT [second]: starts the stand-in there, up to TEXT in Cinder's log. on|off: crash reports afterwards.
-start() {
-  preload="$san$at/lib/libcinder.so:$dir/other.so"
-  if env -i HOME="$at/home" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$at/data" \
-    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${3:+$preload}" "$at/data/cindercore.log" "$2"
+# launch on|off TEXT FILE [second]: starts the stand-in there, up to TEXT in FILE. on|off: crash reports afterwards.
+launch() {
+  preload="$san$at/lib-ö/libcinder.so:$dir/other.so"
+  if env -i HOME="$at/Jörg" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$data" \
+    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$preload" "$dir/phoenix" run "$1" "${4:+$preload}" "$3" "$2"
   then :; else fail "ended with $?"; fi
-  log=$at/data/cindercore.log
+}
+# start on|off TEXT [second]: the same with Cinder's log
+start() {
+  launch "$1" "$2" "$data/cindercore.log" "${3:-}"
+  log=$data/cindercore.log
   [ -f "$log" ] || { fail "no log"; return; }
   [ "$(grep -c 'start: Cinder ' "$log")" = 1 ] || fail "not one start in the log"
 }
@@ -52,6 +59,8 @@ plugins=$(names | wc -l | tr -d ' ')
 
 # platform/linux/exit.cpp is in it: nothing is freed under Cinder's threads when the program ends
 asks=$(nm -D "$lib")
+# path.wstring(), path(L"...") and the like: what the start below doesn't get to would only end somebody's Discord (core/wpath.h)
+case $asks in *_ZNSt7codecvtIwc11__mbstate_t*) fail "a path is made from wide text or turned into it: test/wide_paths_test.mjs" ;; *) echo "PASS no path goes through wide text" ;; esac
 case $asks in *__cxa_atexit*) fail "the library's globals are destroyed when Discord quits" ;; *vp_init*) echo "PASS the library keeps its globals when Discord quits" ;; *) fail "nm shows no functions" ;; esac
 
 prepare no-map
@@ -60,21 +69,21 @@ expect "js: runtime set up and plugins loaded"
 expect "js: $plugins plugin(s) loaded, 0 failed"
 expect "vpcore loaded: pid="
 
-# core/user_plugins.h collect(): what a file is allowed with
+# core/user_plugins.h collect(): what a file is allowed with (lengths in bytes, which ${#1} isn't in every shell)
 allowed() {
-  printf '"%s": {"sha256": "%s", "allowed": true, "fresh": true}' "$1" "$( (printf '%s:%s%s:' ${#1} "$1" \
-    "$(wc -c < "$at/data/userplugins/$1" | tr -d ' ')"; cat "$at/data/userplugins/$1") | sha256sum | cut -d' ' -f1)"
+  printf '"%s": {"sha256": "%s", "allowed": true, "fresh": true}' "$1" "$( (printf '%s:%s%s:' "$(printf %s "$1" | wc -c | tr -d ' ')" "$1" \
+    "$(wc -c < "$data/userplugins/$1" | tr -d ' ')"; cat "$data/userplugins/$1") | sha256sum | cut -d' ' -f1)"
 }
 # all_on NAME [LINE]: every plugin on, one of the user's own that is allowed (with LINE in it), and one that isn't JavaScript.
 all_on() {
   prepare "$1"
-  "$dir/phoenix" map > "$at/lib/vp-symbols.json"
-  mkdir -m 700 "$at/data" "$at/data/userplugins"
-  names | awk 'BEGIN { printf "{\"plugins\": {" } { printf "%s\"%s\": {\"enabled\": true}", (NR > 1 ? ", " : ""), $0 } END { print "}}" }' > "$at/data/settings.json"
+  "$dir/phoenix" map > "$at/lib-ö/vp-symbols.json"
+  mkdir -m 700 "$data" "$data/userplugins"
+  names | awk 'BEGIN { printf "{\"plugins\": {" } { printf "%s\"%s\": {\"enabled\": true}", (NR > 1 ? ", " : ""), $0 } END { print "}}" }' > "$data/settings.json"
   printf '%s\n' 'import definePlugin from "@utils/types";' "${2:-}" \
-    'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$at/data/userplugins/own.js"
-  echo '{ "plugins": 7,' > "$at/data/userplugins/broken.js"
-  echo "{\"format\": 1, \"plugins\": {$(allowed own.js), $(allowed broken.js)}}" > "$at/data/user-plugins.json"
+    'export default definePlugin({ name: "UserPluginOfTheTest", description: "", authors: [], start() {} });' > "$data/userplugins/日本 ö.js"
+  echo '{ "plugins": 7,' > "$data/userplugins/broken.js"
+  echo "{\"format\": 1, \"plugins\": {$(allowed "日本 ö.js"), $(allowed broken.js)}}" > "$data/user-plugins.json"
   start off "js: plugins started in "
   expect "js: $((plugins + 1)) plugin(s) loaded, 1 failed"
 }
@@ -97,17 +106,19 @@ else fail "log: $on plugins started and ${off:-no word of any} can do nothing he
 
 # Settings that can't be read
 prepare broken-settings
-"$dir/phoenix" map > "$at/lib/vp-symbols.json"
-mkdir -m 700 "$at/data"
-echo '{"plugins": {"MessageLogger": {"enabled": tr' > "$at/data/settings.json"
+"$dir/phoenix" map > "$at/lib-ö/vp-symbols.json"
+mkdir -m 700 "$data"
+echo '{"plugins": {"MessageLogger": {"enabled": tr' > "$data/settings.json"
 start off "js: plugins started in "
 expect "js: $plugins plugin(s) loaded, 0 failed"
+if grep -q '"enabled": tr$' "$data"/settings.json.damaged-*; then echo "PASS the damaged settings are kept in a copy"
+else fail "no copy of the damaged settings: $(ls "$data")"; fi
 
 [ "$failed" = 0 ] && { echo "ok"; exit 0; }
 for f in "$dir"/*/failed; do
   [ -f "$f" ] || continue
   at=${f%/failed}
   echo "== the log of ${at##*/}"
-  cat "$at/data/cindercore.log" 2>/dev/null || echo "(none)"
+  cat "$at"/*/*/cindercore.log 2>/dev/null || echo "(none)"
 done
 exit 1

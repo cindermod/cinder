@@ -213,7 +213,7 @@ two others. Those run with `--vm`, in a virtual machine for tests only (`install
 `install/tests/distros/run.sh` installs a finished Linux bundle (`make_manifest.py --collect dist`, see [Releasing](maintaining.md#releasing))
 in containers of Ubuntu, Debian, Fedora, Arch and openSUSE (Tumbleweed and Leap), as a normal user, and removes it again: missing packages, status and
 doctor, an update, one that fails and is rolled back, an expired Discord, `wget` without `curl`, Python's `brotli` from PyPI, a
-data folder with a space in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
+data folder with a space and letters outside ASCII in its path, Discord opened at login, and what an uninstall leaves. On Alpine, where Discord can't run,
 it has to stop and say so. The servers and Discord are stand-ins, and the releases are signed with
 a made-up key. Real are the distribution's packages, its shell, `curl`, `ssh-keygen` and Python, and Cinder's own files. So it doesn't
 show that Discord's window opens. Give one or more names instead of `all` for some of them, `DOCKER=podman` for podman, and
@@ -222,9 +222,13 @@ Some images are the distribution's `latest`, which changes: the log names the di
 is red without a change in Cinder, compare them first.
 
 `linux_start_test.sh [LIBRARY]` starts the finished `libcinder.so` as the launcher does, in a small program in Phoenix's
-place: once without a symbol map, once with every plugin on and one of the user's own, once with broken settings, and it looks
+place: once without a symbol map, twice with every plugin on and one of the user's own, once with broken settings, and it looks
 at how far the log gets. The program has none of Phoenix's functions, so the hooks, pages and themes only show there that they
-stay off. Whether they work, only Discord shows.
+stay off. Whether they work, only Discord shows. The data folders have a space and letters such as "ö" and "日" in their path.
+
+It also fails when the library has code that turns a path into wide text or back, which `wide_paths_test.mjs` looks for in the
+sources. Built with the compiler of a release, such code ends Discord when the path has a letter outside ASCII. `core/wpath.h`
+has what to use instead.
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
