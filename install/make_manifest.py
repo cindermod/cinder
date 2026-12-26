@@ -248,16 +248,23 @@ def collect(dist):
         source = mapplatforms.scanner_source(REPO)
         if source and mapplatforms.built_from(scan) != source:
             raise SystemExit(f"{scan} was built from other source than scanner/ has now: build it again with scanner/build_release.sh")
+
+        def nobodys(ti, mode=None):   # (else the release says which user built it)
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ""
+            ti.mode = mode or ti.mode
+            return ti
+
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
-            t.add(so, "libcinder.so")
+            t.add(so, "libcinder.so", filter=nobodys)
             # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
             # needs it, but a bundle unpacked by hand should run as it is.
-            t.add(scan, "cinder-scan", filter=lambda ti: (setattr(ti, "mode", 0o755), ti)[1])
+            t.add(scan, "cinder-scan", filter=lambda ti: nobodys(ti, 0o755))
             # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
             for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-                t.add(os.path.join(REPO, doc), doc)
+                t.add(os.path.join(REPO, doc), doc, filter=nobodys)
             for name, path in linux_patcher().items():
-                t.add(path, name)
+                t.add(path, name, filter=nobodys)
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)

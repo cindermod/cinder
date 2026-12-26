@@ -132,25 +132,45 @@ option_needs() {
 }
 
 usage() {
-   cat <<'EOF'
+   cat <<EOF
 Cinder installer (Linux and macOS) for Discord plugins
 
-  sh install.sh [--mode replace|alongside] [--links on|off] [--phoenix PATH]
-                [--channel stable|ptb|canary] [--dir DIR]
-  sh install.sh --update | --repair | --check-update
-  sh install.sh --uninstall [--purge] [--keep-phoenix]
+  sh install.sh [options]      install Cinder
 
-  --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
-                     On macOS this applies to the Dock, links and login item.
-  --mode alongside   open Cinder separately and keep your usual Discord shortcuts
-                     Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
-                     installed and replace otherwise; a reinstall keeps what you had.
-  --phoenix PATH     use the Discord in this folder. Without it Linux asks before it uses one that it found
-  --links on|off     Linux: open discord:// links in Discord with Cinder (alongside: asked, default off)
-  --yes              no questions (defaults), --verbose every command, --dry-run change nothing
-  --window           use the Linux graphical installer (zenity) without a terminal
-  CINDER_BASE_URL    where releases come from (now: see the top of this script)
-  CINDER_ALLOW_LOCAL=1  testing only: CINDER_BASE_URL may be a local release folder
+What else it can do:
+  --update             install the newest Cinder, and a newer Discord if Cinder downloaded yours.
+                       No questions, except whether to close an open Discord
+  --repair             install Cinder again; with --mode it switches modes
+  --check-update       check if Cinder supports your version of Discord, and ask what to do if not
+  --uninstall          remove Cinder and put back what it changed. Your settings stay
+    --purge            remove your settings, themes and own plugins too
+    --keep-phoenix     keep the Discord app that Cinder downloaded
+
+How to install:
+  --mode replace       Discord's menu entry and the \`discord\` command open Discord with Cinder.
+                       On macOS this applies to the Dock, links and login item
+  --mode alongside     open Cinder separately and keep your usual Discord shortcuts
+                       Without --mode: macOS asks; Linux takes alongside when a regular Discord app is
+                       installed and replace otherwise; a reinstall keeps what you had
+  --links on|off       Linux: open discord:// links in Discord with Cinder. Without it: yes with replace;
+                       alongside asks, default no
+  --phoenix PATH       use the Discord in this folder. Without it Linux asks before it uses one that it found
+  --channel stable|ptb|canary
+                       offer Discord's newest app of this channel
+  --dir DIR            Linux: the folder for a downloaded Discord app (default ~/.local/opt/cinder-phoenix)
+
+How it runs:
+  --yes, -y            no questions, take the defaults
+  --verbose, -v        show every command
+  --dry-run            show what would happen and change nothing (it still downloads what it needs, to check it)
+  --window             use the Linux graphical installer (zenity) without a terminal
+  --gui                ask in windows instead of the terminal, and take the defaults for the rest
+  --no-color           no colors
+  --help, -h           show this
+
+For testing, set before the command:
+  CINDER_BASE_URL      where releases come from (now: $CINDER_BASE_URL)
+  CINDER_ALLOW_LOCAL=1 CINDER_BASE_URL may be a local release folder
 EOF
 }
 
@@ -853,7 +873,9 @@ scan_end() {
       se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
       se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"
    else
-      se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord $c_dim(found $scan_found of $scan_total functions)$c_reset" se_rest=
+      se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord" se_rest=
+      # (on Linux not the count: a function that this Discord never had looks like a broken one. --verbose and install.log have it)
+      [ "$os" = linux ] || se_1="$se_1 $c_dim(found $scan_found of $scan_total functions)$c_reset"
    fi
    win_result=$se_1
    vlog "scan: found $scan_found of $scan_total${scan_opt:+; optional missing: $scan_opt}${scan_req:+; required missing: $scan_req}"
@@ -4381,7 +4403,9 @@ do_uninstall() {
    steps=0
    ask_quit
    [ -z "$quit_ok" ] || { step "Close Discord"; s_quit=$steps; }
-   step "Remove Cinder${purge:+ and its settings} and give Discord back its entry points"; s_rm=$steps
+   du_back="give Discord back its entry points"
+   [ "$os" != linux ] || du_back="put back what it changed"
+   step "Remove Cinder${purge:+ and its settings} and $du_back"; s_rm=$steps
    [ -n "$remove_owned" ] && { step "Remove Phoenix installed by Cinder"; s_px=$steps; }
    step "Remove the installer's files"; s_files=$steps
    draw_plan "Uninstalling"
@@ -4441,7 +4465,12 @@ package_note() {
 # data_note: what happened to the user's data, looked at and not assumed: without linux.py or Cinder.app
 # there is nobody left who deletes it.
 data_note() {
-   if [ -z "$purge" ]; then echo "Settings and plugins stay in $(tilde "$state_dir")"; return; fi
+   if [ -z "$purge" ]; then
+      # (Discord was never started with Cinder: nothing was in the folder but Cinder itself)
+      if [ "$os" = linux ] && ! there "$state_dir"; then echo "There were no settings to keep."
+      else echo "Settings and plugins stay in $(tilde "$state_dir")"; fi
+      return
+   fi
    if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
    for dn in settings.json datastore.json userplugins userplugins-removed themes; do
       if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
@@ -4836,8 +4865,19 @@ check_run_update() {
 repatch() {
    # From a launcher (CINDERLAUNCH_CHECKED): it goes on to scan or build by itself.
    [ -n "${CINDERLAUNCH_CHECKED:-}" ] && return 0
-   if [ "$os" = linux ]; then act "$bindir/cinder" --rescan </dev/null
-   else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
+   if [ "$os" != linux ]; then act open -W -n "$home/Applications/Cinder.app" --args --build-only; return; fi
+   if [ -n "$verbose$dry_run" ]; then act "$bindir/cinder" --rescan </dev/null; return; fi
+   # (it says each of Discord's functions that it finds: for install.log, as in an install)
+   say "Getting Cinder ready for it..."
+   act "$bindir/cinder" --rescan </dev/null >>"$log" 2>&1
+   case $? in
+      0 | 3)   # (3: linux.py's EXIT_RELOCATED)
+         if tail -n 1 "$state_dir/progress-detail.txt" 2>/dev/null | grep -q "^done.*[^-]$"; then
+            say "Some of Cinder's features are off on this version of Discord. Details: $(cinder_cmd) --status"
+         else say "Cinder works with this version of Discord."; fi ;;
+      *) tail -n 5 "$log" | sed 's/^/    /' >&2
+         warn "Cinder could not get ready for this version of Discord. Discord may start without it. Details: $(cinder_cmd) --status" ;;
+   esac
 }
 
 # ask_update "question" [YES NO]: 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a

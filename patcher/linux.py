@@ -598,7 +598,7 @@ def choose_phoenix(arg, root):
         if cand:
             exe = linux_official.follow(cand) or existing_phoenix(cand)
             if not exe:
-                sys.exit(f"cinder: no Phoenix executable in {shown(cand)} ({how})")
+                sys.exit(f"cinder: there is no Discord app that Cinder can use in {shown(cand)} ({how})")
             return exe, how
     installer = install_conf(root)
     for last in (load_conf(root).get("phoenix"), installer.get("phoenix")):
@@ -922,7 +922,7 @@ def read_scan(out, errs):
 
 
 FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
-NO_MAP = "experimental: no signed patch map for it"
+NO_MAP = "it found no signed patch map for it, so some features may be off"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
@@ -3102,7 +3102,7 @@ def uninstall(root, purge, force):
     hand_over = proven and not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER")
     # (in a terminal install.sh asks whether to close it)
     if not force and not (hand_over and has_terminal()) and conf.get("phoenix") and discord_running(conf["phoenix"]):
-        sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
+        sys.exit("cinder: Discord is open. Quit it completely, also in the tray, then run this again. (--force removes Cinder anyway.)")
     # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
     # (install.conf, the only record of that, would go below with nothing left to find it by).
     # CINDER_INSTALLER: install.sh runs this itself, so its call does the work here.
@@ -3389,10 +3389,14 @@ def status(root):
             if undone and undone not in line:
                 print(f"             {'' if last.get('crashed') else 'the install of '}Cinder {last.get('version')} was "
                       f"{'taken' if last.get('crashed') else 'rolled'} back: {undone}")
+    yes = "yes"
+    with contextlib.suppress(OSError):   # (no /proc)
+        if runs and linux_start.open_without_cinder(ph, os.getpid()):
+            yes = "yes, without Cinder"
     if runs and ok and runs != os.path.realpath(ph):
-        print(f"  running    yes, still Discord {linux_official.version(runs)}: close Discord to go to {linux_official.version(ph)}")
+        print(f"  running    {yes}, still Discord {linux_official.version(runs)}: close Discord to go to {linux_official.version(ph)}")
     else:
-        print(f"  running    {'yes' if runs else 'no'}")
+        print(f"  running    {yes if runs else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'cindercore.log')}, {os.path.join(root, 'launcher.log')}")
     print(share_hint(conf))
@@ -3416,7 +3420,7 @@ def print_health(root):
     if h:
         hooks = [e for e in h.get("entries", []) if e.get("kind") == "hook"]
         bad = [e for e in h.get("entries", []) if not e.get("ok")]
-        print(f"  health     last start {when} on {h.get('release') or h.get('build') or '?'}: "
+        print(f"  health     last start with Cinder {when} on {h.get('release') or h.get('build') or '?'}: "
               f"{sum(1 for e in hooks if e.get('ok'))} of {len(hooks)} hooks on, {len(bad)} lookups or hooks failed")
         for e in bad[:30]:
             print(f"             off: {e.get('kind')} {e.get('name')}: {e.get('why', '')}")

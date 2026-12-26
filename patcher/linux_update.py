@@ -131,8 +131,9 @@ def set_mode(root, mode):
     cfg = config(paths)
     cfg["updates"] = mode
     U.write_json(paths.config, cfg)
-    _log(f"updates: {mode}" + {"auto": " (installed when Discord starts next)", "notify": " (said, installed when asked)",
-                                "off": " (no checks)"}[mode])
+    _log({"auto": "Cinder installs new versions by itself when Discord starts",
+          "notify": "Cinder tells you about new versions and installs them when you say so",
+          "off": "Cinder doesn't look for new versions by itself any more"}[mode] + f" (updates: {mode})")
     return 0
 
 
