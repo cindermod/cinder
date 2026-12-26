@@ -231,7 +231,7 @@ error has its kind, a reason if it is a known one, and the line: `user plugin 3 
 Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
 also the one that is missing on the Plugins page.
 
-**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
+**Cinder asks before a user plugin runs**, on top of its Plugins page, once for each new file and again whenever the file or one it
 imports has changed. The system tells Cinder when something in the folder changes (`plat::watch_folder`), and
 Cinder looks once it has been quiet for half a second; a yes counts at once. The answers are in `user-plugins.json`
 next to `settings.json`; if that file is missing or damaged, Cinder asks about every file again. A user plugin:
