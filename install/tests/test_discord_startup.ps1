@@ -27,6 +27,9 @@ function Save-Takeover { $script:Record['takeover'] = @($script:Takeover) }
 $base = '"' + $script:DiscordDir
 $own = '"' + $script:AppDir + '\Cinder.exe"'
 foreach ($c in @(
+    @(($base + '\Discord.exe" --start-inactive'), ($own + ' -- --start-inactive')),
+    @(($base + '\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive"'), ($own + ' -- --start-inactive')),
+    @(($base + '\Update.exe" --processStart Discord.exe --process-start-args --start-inactive'), ($own + ' -- --start-inactive')),
     @(($base + '\Discord.exe"'), $own),
     @(($base + '\Discord.exe" --start-minimized'), ($own + ' -- --start-minimized')),
     @(($base + '\Update.exe" --processStart Discord.exe'), $own),
@@ -41,7 +44,7 @@ foreach ($c in @(
     Set-DiscordStartup -Restore
     if ($script:entry -cne 'another choice') { throw 'overwrote a later preference' }
 }
-foreach ($original in $null,'', 'unrelated', ($base + '\Update.exe" --uninstall'), ($base + '\Discord.exe" --other')) {
+foreach ($original in $null,'', 'unrelated', ($base + '\Update.exe" --processStart Discord.exe --process-start-args "--start-inactive --other"'), ($base + '\Update.exe" --uninstall'), ($base + '\Discord.exe" --other')) {
     $script:entry = $original
     Set-DiscordStartup
     if ($script:entry -cne $original) { throw 'unexpected change' }

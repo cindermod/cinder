@@ -2626,10 +2626,11 @@ function Discord-StartupCommand([string]$Original) {
     $base = [regex]::Escape($script:DiscordDir)
     $app = $base + '\\Discord\.exe'
     $update = $base + '\\Update\.exe'
-    $direct = '^(?:"' + $app + '"|' + $app + ')(?<mini> --start-minimized)?\z'
-    $squirrel = '^(?:"' + $update + '"|' + $update + ') --processStart (?:"Discord\.exe"|Discord\.exe)(?<mini> --process-start-args (?:"--start-minimized"|--start-minimized))?\z'
+    $flag = '--start-(?:inactive|minimized)'
+    $direct = '^(?:"' + $app + '"|' + $app + ')(?: (?<start>' + $flag + '))?\z'
+    $squirrel = '^(?:"' + $update + '"|' + $update + ') --processStart (?:"Discord\.exe"|Discord\.exe)(?: --process-start-args (?:"(?<start>' + $flag + ')"|(?<start>' + $flag + ')))?\z'
     if ($Original -match $direct -or $Original -match $squirrel) {
-        $argsForDiscord = if ($Matches['mini']) { ' -- --start-minimized' } else { '' }
+        $argsForDiscord = if ($Matches['start']) { ' -- ' + $Matches['start'] } else { '' }
         return '"' + $script:AppDir + '\Cinder.exe"' + $argsForDiscord
     }
 }
