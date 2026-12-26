@@ -101,7 +101,7 @@ const at = (level, id) => levels[level].steps.findIndex((step) => step.id === id
 test('what the credit step says about an ID', async () => {
   for (const [author, wanted] of [
     ['{ name: "Lin" }', true],
-    ['{ name: "Ada" }', /made up/],
+    ['{ name: "Ada" }', /made-up/],
     ['{ name: "Grace" }, { name: "Lin", id: 100000000000000001n }', true],
     ['{ name: "Lin", id: 100000000000000001 }', /needs an n/],
     ['{ name: "Lin", id: "100000000000000001" }', /quotation marks/],
