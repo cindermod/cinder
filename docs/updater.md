@@ -714,10 +714,11 @@ background thread, or `pgrep` on the copy's path) and the same 90 second window.
 Vencord's Updater tab has: the current version and repository, "Check for updates", automatic
 update and notify toggles, the list of changes, "Update" and "Restart". Cinder's:
 
-- **Page** (Cinder settings, "Updater"): current version and channel, the state from
-  `update.json`, `notes` and a link to `notes_url`, "Check now", the mode (Automatic / Notify only /
-  Off), "Update and restart" when a release is staged or available, and `last` when it was a
-  rollback.
+- **Page** (**User Settings → Cinder Settings → Plugins → Updater**): the version of Cinder and Discord, the state from
+  `update.json` and `last`, how the last update went. The button fits the state: **Check for Updates**, **Update now** when
+  a release is available, **Restart** (beside **Check for Updates**) when it is ready to go in. Below are `notes` with a link to `notes_url` (**Full
+  changelog**) and the switch **Automatically update**: on is `auto`, off is `notify`. The page can't choose `off`. When
+  updates are off, it says so and the switch can't be used.
 - **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Update now" or "Restart now", and a toast after an update went in or was
