@@ -15,12 +15,12 @@ onBeforeMessageSend(channelId, msg, options) {
 
 - **msg** has the `content`, which is the text.
 - **options** has `allowedMentions`, `flags`, `messageReference` for a reply and `stickerIds`.
-- Return `{ cancel: true }` to keep the message from being sent. On Windows, the text stays in the box, with a note.
+- Return `{ cancel: true }` to keep the message from being sent. On Windows, and on Linux since Cinder 1.0.2, the text stays in the box, with a note.
 
 ### Things to know about sending
 
 - An `async` function has 5 seconds. After that, the message is sent without its changes.
-- On Windows, your function runs when you press Enter. It doesn't know about files, stickers or the reply at that point, so it may run a second time.
+- On Windows, and on Linux since Cinder 1.0.2, your function runs when you press Enter. It doesn't know about files, stickers or the reply at that point, so it may run a second time.
 - Because of that, don't count or pay for anything in it without checking first.
 
 ## Send something

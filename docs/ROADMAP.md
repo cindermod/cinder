@@ -87,14 +87,14 @@ Milestones overlap; within each, items are in priority order.
 ### M2. Platform parity (the largest block)
 
 - **Linux**: the runtime is there and some finders are missing. The largest gaps, by
-  `cinder_symbols.GROUPS`, are the native plugins, inline decorations, notices and the composer. Navigation
+  `cinder_symbols.GROUPS`, are the native plugins, inline decorations and notices. Navigation
   itself works on Linux through Phoenix's discord:// handler (#98). Plugin items in the message menu and the
-  other right-click menus, toasts and clicks on messages are done. Order for the rest, by how many plugins each
+  other right-click menus, toasts, clicks on messages and the composer (drafts, insert text, slash commands) are
+  done. Order for the rest, by how many plugins each
   group unblocks:
   1. message and member decorations, and the message header;
-  2. composer (drafts, insert text, slash commands);
-  3. notices, the hover bar and menus that a plugin opens itself;
-  4. the native-plugin pipeline (11 plugins).
+  2. notices, the hover bar and menus that a plugin opens itself;
+  3. the native-plugin pipeline (11 plugins).
 
   Some Linux functions are inlined, so they need new hook points: `gateway_ws_next` (instant
   inject) and `WrappedLine::paint`. Paint-time recolour also needs a
