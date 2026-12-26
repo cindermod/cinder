@@ -30,7 +30,7 @@ Discord’s new desktop app, if you don’t have it.
 | System | Release | What works today |
 | --- | --- | --- |
 | Windows x64 | [Install](https://cinder.inimi.dev/install#windows-primary) or [build from source](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
-| Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Message decorations and slash commands are missing. |
+| Linux x86-64 | Not yet. [Build from source](docs/development.md#linux) | Plugins, themes, toasts and plugin items in right-click menus work. Text and icons at message times and names are new and not checked in the real Discord yet. Slash commands are missing. |
 | Mac · Apple silicon | Not yet. [Build from source](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
 Windows ARM64, iOS and Android have no release and no installable builds yet.

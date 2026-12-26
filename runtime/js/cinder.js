@@ -161,7 +161,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
-        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["redraw", "requestRedraw decorationsChanged namesUsed nameTextOld", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
@@ -1292,6 +1292,7 @@
         p.cinderRun = ++startSeq;
         for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
         busy.delete(p.name);
+        namesOf(p);
         console.info(`plugin ${p.name} started`);
         downCleared(p);
         noteGuarded();
@@ -1310,6 +1311,7 @@
         try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
         for (const h of pluginHooks) try { if (h.stop) runAs(p.name, h.stop, h, p); } catch (e) { report(`${p.name} stop hook`, e); }
         busy.delete(p.name);
+        namesOf(p);
         const n = clearLeft(left);
         console.info(`plugin ${p.name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
         noteGuarded();
@@ -1706,8 +1708,99 @@
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
-    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
-        || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
+    // (asked for every presence, of which a login brings thousands: it looks at no plugin)
+    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0 || (pluginUses & 27) > 0;
+    // The same for Discord's rows and message headers, which ask the native side whenever they are built
+    // (core/names_used.h has the bits). Told when such a plugin starts or stops and when a decorator comes or goes, also
+    // when the bits stay the same: Discord keeps built rows, so they have to be built again to show or lose the text.
+    // ForceOwnerCrown is only a switch for a native part (ui/member_row.cpp), so it goes by its name.
+    const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4, renderMemberListDecorator: 24 };
+    const nameUses = new Map();   // plugin -> its bits
+    let pluginUses = 0;           // all of them
+    let missedTimer = 0, missedAt = -Infinity;
+    // On Linux a row of the member list or DM list stays as it was built, until Discord has news for it. That is often
+    // before a plugin knows (a presence), so what the last rows and message headers got is remembered, and when it isn't
+    // what a plugin says now, they are built again. Only then, at most once a second, as everything in the window is.
+    const MAX_ROWS = 300;
+    const rows = new Map();   // "<server, dm, message or author> <id>" -> { user, ask, text }, the last built one last
+    let rowsTimer = 0, rowsAt = -Infinity, staleUsers = new Set(), staleAll = false;
+    function rowText(key, user, ask) {
+        const text = ask();
+        if (hostPlatform() !== "linux") return text;
+        rows.delete(key);
+        rows.set(key, { user, ask, text });
+        if (rows.size > MAX_ROWS) rows.delete(rows.keys().next().value);
+        return text;
+    }
+    // What decorators show changed: for these users, or for anybody. Elsewhere everything is drawn again.
+    function decorationsOld(users) {
+        if (hostPlatform() === "linux") rowsChanged(users); else globalThis.__native.decorationsChanged?.();
+    }
+    function rowsChanged(users) {
+        if (!rows.size) return;
+        if (users) for (const id of users) staleUsers.add(id); else staleAll = true;
+        rowsTimer ||= timerApi.setTimeout(() => {
+            rowsTimer = 0;
+            const all = staleAll, ids = staleUsers;
+            staleAll = false; staleUsers = new Set();
+            let changed = false;
+            for (const r of rows.values()) {
+                if (!all && !ids.has(r.user)) continue;
+                const text = r.ask();
+                if (text !== r.text) { r.text = text; changed = true; }
+            }
+            if (all || changed) rowsAt = globalThis.__native.now();   // (all of them can take 30 ms)
+            if (!changed) return;
+            tellNames(!all);   // a presence: with Discord's next frame, it isn't woken for each
+        }, Math.max(0, rowsAt + 1000 - globalThis.__native.now()));
+    }
+    function tellNames(canWait = false) {
+        let used = decorationsFactories.size ? 1 : 0;
+        for (const { onlyIn } of memberListDecorators.values()) used |= onlyIn === "guilds" ? 8 : onlyIn === "dms" ? 16 : 24;
+        used |= pluginUses;
+        if (!(used & 27)) rows.clear();
+        globalThis.__native.namesUsed?.(used, canWait);
+    }
+    function namesOf(p) {
+        let bits = 0;
+        for (const field in NAME_FIELDS) if (can(p, field)) bits |= NAME_FIELDS[field];
+        if (p.started && p.name === "ForceOwnerCrown") bits |= 32;
+        if (bits) nameUses.set(p.name, bits); else if (!nameUses.delete(p.name)) return;
+        pluginUses = 0;
+        for (const b of nameUses.values()) pluginUses |= b;
+        tellNames();
+    }
+    // The first plugin's name for the author of a message ("": none has another one).
+    function authorName(raw, name) {
+        for (const p of plugins) {
+            if (!can(p, "messageAuthorName")) continue;
+            try {
+                const r = runAs(p.name, p.messageAuthorName, p, raw, name);
+                if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+            } catch (e) { report(`${p.name} messageAuthorName`, e); }
+        }
+        return "";
+    }
+    // Every decoration after the time of a message, as text joined by " · ".
+    function headerText(raw) {
+        const message = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw);
+        const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
+        const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
+        const parts = [];
+        const add = (who, fn, o) => {
+            try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
+        };
+        // Tooltips in the decorations go after U+001E: Phoenix shows them under the full date in
+        // the time's own tooltip (ui/message_header.cpp).
+        // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
+        const tips = globalThis.__cinder.tipSink = [];
+        try {
+            for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
+            for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);
+        } finally { globalThis.__cinder.tipSink = null; }
+        const text = parts.join("  ·  ");
+        return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
+    }
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => can(p, "renderMemberListDecorator"))) return "";
@@ -2793,6 +2886,7 @@
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
+            rowsChanged();
         },
 
         // Metadata for the native plugin registry and settings page. Where the host lacks something
@@ -3245,19 +3339,38 @@
         decorationsFactories,
         memberListDecorators,
         decorates,
-        // Text after the name in a server member list row: every member list decorator, joined.
-        // "" = none. Called while Phoenix draws the row (ui/member_row.cpp).
+        tellNames,
+        rowsChanged,
+        decorationsOld,
+        // Rows were built while JavaScript was busy (core/js.cpp names_missed). Not at once, as it is often busy for a
+        // while, and seldom when it goes on: everything in the window is built again.
+        namesMissed() {
+            const now = globalThis.__native.now();
+            missedTimer ||= timerApi.setTimeout(() => {
+                missedTimer = 0;
+                missedAt = globalThis.__native.now();
+                tellNames();
+            }, now - missedAt > 5000 ? 300 : 2000);
+        },
+        // Text after the name in a member list row: every member list decorator, joined. "" = none.
+        // Called while Phoenix draws the row (ui/member_row.cpp). guildId "0": a group DM's list.
         memberDecoration(guildId, userId, isOwner) {
-            const user = globalThis.__cinder.userById?.(userId) ?? { id: userId };
-            return decorate({ type: "guild", user, guildId, isOwner: isOwner === "1" });
+            return rowText(guildId + " " + userId, userId, () => {
+                const user = globalThis.__cinder.userById?.(userId) ?? { id: userId };
+                return decorate({ type: "guild", user, guildId: guildId === "0" ? undefined : guildId, isOwner: isOwner === "1" });
+            });
         },
         // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
         dmDecoration(channelId, userId) {
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
-            const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
+            if (channel.type === 3) return "";   // a group: no one user
+            const first = channel.recipients?.[0];   // (cinder/stores keeps ids)
+            const uid = userId || (first?.id ?? first) || channel.recipient_ids?.[0];
             if (!uid) return "";
-            const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
-            return decorate({ type: "dm", user, channel, isOwner: false });
+            return rowText("dm " + channelId, uid, () => {
+                const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
+                return decorate({ type: "dm", user, channel, isOwner: false });
+            });
         },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
@@ -3269,14 +3382,7 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
-            for (const p of plugins) {
-                if (!can(p, "messageAuthorName")) continue;
-                try {
-                    const r = runAs(p.name, p.messageAuthorName, p, raw, name);
-                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
-                } catch (e) { report(`${p.name} messageAuthorName`, e); }
-            }
-            return "";
+            return rowText("author " + raw.id, raw.author.id, () => authorName(raw, name));
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
@@ -3386,23 +3492,7 @@
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }   // not known yet: load it, ask again later
-            const message = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw);
-            const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
-            const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
-            const parts = [];
-            const add = (who, fn, o) => {
-                try { const t = runAs(o, () => trimText(textOf(fn(props)))); if (t) parts.push(t); } catch (e) { report(`${who} message decoration`, e); }
-            };
-            // Tooltips in the decorations go after U+001E: Phoenix shows them under the full date in
-            // the time's own tooltip (ui/message_header.cpp).
-            // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
-            const tips = globalThis.__cinder.tipSink = [];
-            try {
-                for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
-                for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);
-            } finally { globalThis.__cinder.tipSink = null; }
-            const text = parts.join("  ·  ");
-            return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
+            return rowText("message " + raw.id, raw.author.id, () => headerText(raw));
         },
 
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
@@ -3433,6 +3523,7 @@
             for (const name of [...busy]) {
                 const p = byName.get(name);
                 if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
+                if (p) namesOf(p);   // (the cut start or stop didn't get there)
                 busy.delete(name);
             }
         },

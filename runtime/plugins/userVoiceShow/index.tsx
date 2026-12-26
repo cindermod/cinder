@@ -28,7 +28,7 @@ let timer: any = 0;
 function redraw() {
     timer ||= setTimeout(() => {
         timer = 0;
-        (globalThis as any).__native.decorationsChanged?.();
+        (globalThis as any).__cinder.decorationsOld();
     }, 300);
 }
 
@@ -108,7 +108,7 @@ export default definePlugin({
     start: redraw,
     stop() {
         timer = 0;   // Cinder clears the plugin's timers itself
-        (globalThis as any).__native.decorationsChanged?.();
+        (globalThis as any).__cinder.decorationsOld();
     },
     flux: {
         VOICE_STATE_UPDATES() { if (settings.store.showInMemberList) redraw(); },

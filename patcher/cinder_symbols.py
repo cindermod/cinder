@@ -151,6 +151,7 @@ GROUPS = [
         ("ui_task_post", "l", ""),                     # platform/linux/ui_task.cpp, as the next
         ("app_update_end", "l", ""),
         ("app_refresh_windows", "wl", ""),
+        ("list_rows_outdate", "l", ""),              # Discord's lists build the rows they keep again
     ]),
     ("Themes and toasts: theme colours, Cinder's toasts (ui/themes.cpp, core/toast.cpp)", [
         ("theme_current", "wlm", ""),
@@ -209,12 +210,12 @@ GROUPS = [
         ("ui_node_keyed_element", "wm", ""),
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
-        ("header_time_build", "wm", ""),
-        ("header_author_name", "wm", ""),
-        ("member_row_a", "wm", ""),
-        ("member_row_b", "wm", ""),
-        ("member_row_c", "wm", ""),
-        ("dm_row_render", "wm", ""),
+        ("header_time_build", "wlm", ""),
+        ("header_author_name", "wlm", ""),
+        ("member_row_a", "wlm", ""),
+        ("member_row_b", "wlm", ""),
+        ("member_row_c", "wlm", ""),
+        ("dm_row_render", "wlm", ""),
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -411,6 +412,13 @@ LINUX_RUST_ONLY = (
     "rail_render",
     "rail_remeasure",
     "kv_store_set",
+    "header_time_build",
+    "header_author_name",
+    "member_row_a",
+    "member_row_b",
+    "member_row_c",
+    "dm_row_render",
+    "list_rows_outdate",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -428,6 +436,9 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "header_name_color",
+    "dm_row_name",
+    "dm_row_channel",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -12,6 +12,11 @@
 // live on a styled-name DM, a bot and Discord's system DM. (Putting Phoenix's back after the call is
 // wrong: the render has dropped the field by then.)
 //
+// Linux (scanner/src/finders/names.rs): the same render and row, which it owns as well (the DM list
+// clones it for each draw). The view's fields have not been compared there, so the channel comes from
+// the row, which the render makes its "dm" key from; both offsets are the scan's (dm_row_name,
+// dm_row_channel). The recipient is then the channel's (cinder.js dmDecoration).
+//
 // The render returns an AnyElement through `out` (its last call is an Element's into_any into
 // out; 2.0.101989: 0x15adb31, out copied on as 0x20 bytes by the row wrapper 0x15bd7bc). Plugin
 // elements for above a row (PinDMs' category headers) wrap it there: the slot "dm-top:<channel>"
@@ -37,6 +42,7 @@
 #include <vector>
 #include "MinHook.h"
 #include "core/guarded.h"
+#include "core/names_used.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
@@ -54,7 +60,9 @@ using u64 = uint64_t;
 #define PASS8 a1, a2, a3, a4, a5, a6, a7, a8
 using fn_t = u64(__fastcall*)(ARGS8);
 
-constexpr size_t kViewChannel = 0x18, kViewUser = 0x28, kRowName = 0x48;
+constexpr size_t kViewChannel = 0x18, kViewUser = 0x28;
+size_t g_row_name = 0x48;
+size_t g_row_channel = 0;   // Linux; 0: the view's
 
 fn_t g_row_orig = nullptr;
 
@@ -201,7 +209,8 @@ std::string decoration_for(u64 channel, u64 user) {
     return text;
 }
 
-bool read_ids(const uint8_t* view, u64* channel, u64* user) {
+bool read_ids(const uint8_t* view, const uint8_t* row, u64* channel, u64* user) {
+    if (g_row_channel) { *user = 0; return guarded_copy(channel, row + g_row_channel, 8); }
     SEH_TRY {
         *channel = *(const u64*)(view + kViewChannel);
         *user = *(const u64*)(view + kViewUser);
@@ -212,8 +221,8 @@ bool read_ids(const uint8_t* view, u64* channel, u64* user) {
 // The row's name: an Arc<str> whose counts look alive, holding up to 512 bytes.
 bool read_name(const uint8_t* row, u64* arc, u64* len, std::string* out) {
     SEH_TRY {
-        *arc = *(const u64*)(row + kRowName);
-        *len = *(const u64*)(row + kRowName + 8);
+        *arc = *(const u64*)(row + g_row_name);
+        *len = *(const u64*)(row + g_row_name + 8);
         if (*arc < 0x10000 || *len > 512) return false;
         u64 strong = *(const u64*)*arc, weak = *(const u64*)(*arc + 8);
         if (strong == 0 || strong > (1ull << 32) || weak == 0 || weak > (1ull << 32)) return false;
@@ -247,8 +256,8 @@ void decorate_name(u64 a3, u64 channel, u64 user) {
     ((u64*)arc)[1] = 1;
     memcpy(arc + 16, ours.data(), ours.size());
     // The render owns `row` and drops it, ours included; Phoenix's reference is released here.
-    *(u64*)(row + kRowName) = (u64)arc;
-    *(u64*)(row + kRowName + 8) = ours.size();
+    *(u64*)(row + g_row_name) = (u64)arc;
+    *(u64*)(row + g_row_name + 8) = ours.size();
     release_arc(old, len);
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 2) vp_log("dm row: decorators on a DM name (%zu bytes)", ours.size());
@@ -259,9 +268,11 @@ u64 __fastcall row_hook(ARGS8) {
     // chat bar (the other capture point) may not have been drawn yet this session.
     void* app = nullptr;
     if (a4 >= 0x10000 && a5 >= 0x10000 && guarded_copy(&app, (const void*)a5, sizeof app)) modal_capture((void*)a4, app);
+    const bool text = cinder_names_used(kNamesDm) && !g_failed;
+    if (!text && !g_heights_on.load(std::memory_order_relaxed)) return g_row_orig(PASS8);
     u64 channel = 0, user = 0;
-    bool ids = a2 >= 0x10000 && read_ids((const uint8_t*)a2, &channel, &user) && channel >= (1ull << 32);
-    if (ids && !g_failed && a3 >= 0x10000) decorate_name(a3, channel, user);
+    bool ids = a2 >= 0x10000 && a3 >= 0x10000 && read_ids((const uint8_t*)a2, (const uint8_t*)a3, &channel, &user) && channel >= (1ull << 32);
+    if (ids && text) decorate_name(a3, channel, user);
     u64 r = g_row_orig(PASS8);
     // The slot "dm-top:<channel>" above it: only where the list has made room for it.
     if (ids && a1 >= 0x10000 && g_heights_on.load(std::memory_order_relaxed)) {
@@ -283,6 +294,12 @@ bool dm_row_install() {
     uint8_t* row = cinder_symbol_opt("dm_row_render");
     g_dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!row || !g_dealloc) { vp_log("dm row: renderer not found on this build, DM decorators off"); return false; }
+#ifdef __linux__
+    const int64_t name = cinder_field("dm_row_name", 0), channel = cinder_field("dm_row_channel", 0);
+    if (name <= 0 || channel <= 0) { vp_log("dm row: the row's name or channel not found on this build, DM decorators off"); return false; }
+    g_row_name = (size_t)name;
+    g_row_channel = (size_t)channel;
+#endif
     MH_STATUS st = MH_CreateHook(row, (void*)&row_hook, (void**)&g_row_orig);
     if (st == MH_OK) st = cinder_enable_hook(row);
     vp_log("dm row: hook @ +%#llx: %s", (unsigned long long)(row - exe), MH_StatusToString(st));

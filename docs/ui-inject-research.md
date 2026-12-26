@@ -382,3 +382,48 @@ a new text showed up with the next hover over the list or the next thing that Di
 | rail_render | 0xc879545 | 0xca82a37 |
 | rail_remeasure | 0x14dd9030 | 0x15535d10 |
 | rail_list | 0x370 | 0x370 |
+
+## 14. Names and times on Linux (scanner/src/finders/names.rs)
+
+The functions of `ui/message_header.cpp`, `ui/member_row.cpp` and `ui/dm_row.cpp` are in Linux Phoenix as well, in the
+System V calling convention, with the same structs. Read on 2.0.101686 and 2.0.101989; 2.0.102170 and
+2.0.102204 have the same functions at other addresses. Drawn by 2.0.101989 against a pretend Discord, not with the real one yet.
+
+| symbol | 2.0.101686 | 2.0.101989 | anchor |
+|---|---|---|---|
+| `header_time_build` | 0xe7b217e | 0xe71438b | "message-time-text" (2 functions): the one with more words on the stack (13) |
+| `header_author_name` | 0xe7b0319 | 0xe712526 | the one function that both of those call and nobody else does |
+| `member_row_a` | 0xd973a6e | 0xda7bc0a | "member-row", name at props+0x240, user +0x270, crown +0x29e: under `hosted_row.rs` |
+| `member_row_b` | 0xd976924 | 0xda7ebb6 | the same: under `mana_member_list.rs` |
+| `member_row_c` | 0x1105727f | 0x11440376 | the same: the third one |
+| `dm_row_render` | 0xbab790f | 0xbe53495 | "dm-wave-sending" and "CLOSE_DM" |
+
+- **Time builder:** 19 arguments, no floats, a node in rax. The 10th points to a `String` and the 17th to a SmolStr; it
+  moves 24 bytes out of each and frees them, also when it unwinds. So both can be swapped before the call.
+- **Compact view:** the other "message-time-text" function (0xe7134d2) gives the time one of three fixed widths
+  (by "AM"/"PM", else by whether it has six letters), so longer text would run into the name.
+  It is left alone; it calls the same name producer, so names and colours do change there.
+- **Name producer:** 10 arguments: the message id, an `Arc<str>` it takes over, and in the 4th a pointer to
+  `{u8 set; f32 h, s, l, a at +4}`, read once. The finder follows both callers from their entry to the call: each passes on
+  its own 1st, 3rd, 4th and 5th argument.
+- **Member rows:** five arguments, the props second. All three builders take the name over, and all callers build the props on
+  their own stack for each row they build, with a new SmolStr. So replacing the name in the props is right; putting the old one
+  back, or dropping Cinder's after the call, would free it twice. A fourth function (the role popout's rows) has other offsets and is left out.
+- **DM rows:** `render(out, &view, &mut row, &mut Window, &mut Context)`. The list clones the row whenever it builds one and the render
+  owns the clone: it drops it when it unwinds, the name's Arc first. The name is an `Arc<str>` at row+0x48 and the channel's id is
+  at row+0x58, where the row's key ("dm", id) is made from. Both offsets come from the scan.
+- **Built rows are kept.** Discord's lists (leyline's `ListRow`) build a row when it appears and when Discord has news for it.
+  Whatever is redrawn, by a forced frame or `App::refresh_windows`, the kept row is drawn again as it is. It is reused only
+  while everything it was built for is the same: the row's version, the list, the style, the width and a counter of the UI
+  thread (2.0.101989: read by 0x16261e40, compared at 0x14c7ab40's rows). Phoenix's own "app-wide redraw" (0x16261e80, after a
+  new theme or text size) adds one to that counter and then calls `App::refresh_windows`. `list_rows_outdate` (0x16261e50,
+  2.0.101686 0x15ab2cc0, 2.0.102204 0x1626b7e0) is the function that only adds the one: no arguments, one thread-local.
+  `native_page_request_rebuild` calls both between two frames, so every row on screen is built again in the next one.
+- **When Cinder asks for that:** a plugin that shows something at names starts or stops; a row was built while JavaScript was
+  busy; and what a plugin says for one of the last 300 (rows, texts after the time, authors' names) is no longer what it got.
+  The last at most once a second and only when an answer really changed, as it draws the whole window (`cinder.js`
+  `rowsChanged`, `namesMissed`). So a presence of somebody nobody sees costs the question and no drawing. A presence also
+  makes Discord build that member's row at once, so the answer kept for them goes as soon as the stores have it
+  (`__native.nameTextOld`).
+- **Groups:** `MemberListView` also draws a group DM's members, with the servers' row builders and no guild id
+  (the `Option<u64>` at +0x00 is `None`). Builder c belongs to another list of a group's members.

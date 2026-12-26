@@ -386,6 +386,29 @@ hides a missing redraw.
    quiet chat. Something of a plugin's then (a toast, a notice, a changed button) shows at once, not
    only when something else moves.
 
+## Text and icons at names (Linux)
+
+Linux. Phoenix 2.0.101989 showed all of it against a pretend Discord; not checked with the real one yet.
+The log first: `header: time builder hook`, `header: author name hook` and `dm row: hook` with MH_OK,
+and `member row: ready` (`python3 tools/startcheck.py` reads them, "Plugin text next to names and times").
+1. No plugin that shows anything at names (PlatformIndicators, ShowMeYourName, IrcColors, UserVoiceShow
+   and the others off): scroll a busy channel, a long member list and the DM list. As smooth as without Cinder.
+2. PlatformIndicators on: icons after the time in messages, after names in a server's member list and
+   after the names of DMs. All of them at once when the plugin is turned on, also in lists that are open.
+   Each one follows that account's status within four seconds: the icon in a list always has the colour of
+   the dot on the picture.
+3. Point at the time of such a message: the full date, and the platforms' names under it.
+4. Long names (more than 23 letters) and a nickname with emoji: the icon still follows, or Discord cuts
+   the name with "...". Scroll the member list and the DM list fast for a minute: no crash, no wrong names.
+5. The member list of a group DM, also when it is the first thing opened after a start: the icons
+   follow each user's name. The group's own row in the DM list has none.
+6. ShowMeYourName on: the name above a message changes, for your own messages and others'. A click on the
+   name still opens the profile. The member list and mentions keep Discord's names.
+7. IrcColors on (its steps above): every author's name in its colour, also with step 6's plugin on.
+8. ForceOwnerCrown on, in a server whose owner has a separately shown Administrator role: the crown is there at once.
+9. Settings > Appearance, compact messages: names and colours change there as well, the time stays plain.
+10. Every plugin off again, with a member list open: messages, DMs and members are Discord's own at once.
+
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
 1. The alt sends a text, a picture without text, a link alone and a server emoji alone, then deletes them. Linux:

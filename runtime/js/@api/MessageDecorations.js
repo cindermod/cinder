@@ -11,12 +11,14 @@ const C = globalThis.__cinder;
 
 export const decorationsFactories = C.decorationsFactories;
 
+const changed = () => { C.tellNames(); globalThis.__native.decorationsChanged?.(); };
+
 export function addMessageDecoration(identifier, decoration) {
     decorationsFactories.set(identifier, C.claim(decoration));   // drawn under the owner that added it
-    globalThis.__native.decorationsChanged?.();
+    changed();
 }
 
 export function removeMessageDecoration(identifier) {
     decorationsFactories.delete(identifier);
-    globalThis.__native.decorationsChanged?.();
+    changed();
 }

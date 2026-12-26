@@ -1,6 +1,11 @@
 //! Ports `_linux_themes` (phxpatch.py): themes (LINUX_THEME_NAMES). Anchor: ManaTheme's setters,
 //! the large functions with a panic Location in mana-gpui's theme.rs; see the Python docstring.
-use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
+//!
+//! list_rows_outdate has no Python finder (patcher/cinder_symbols.py LINUX_RUST_ONLY). Discord's lists
+//! (leyline) keep each row they built, and what a kept row looks like depends on a counter of the UI
+//! thread: a row built at another count is built again when it is drawn next. "app-wide redraw" adds one
+//! to it and refreshes the windows; list_rows_outdate is the function that only adds one.
+use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
@@ -15,6 +20,7 @@ pub struct Themes {
     pub theme_tokens_json: u64,
     def_size: i64,
     setters: Vec<u64>,
+    redraw: u64,
 }
 
 /// `{"theme_def_id": _lx_theme_def_id(img)}`: where a ThemeDef has its built-in id (dark, light, ..).
@@ -58,6 +64,7 @@ fn def_size(ins: &[Ins]) -> Option<i64> {
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
+    if name == "list_rows_outdate" { return rows_outdate(s); }
     let t = find(s)?;
     Ok(match name {
         "theme_current" => t.theme_current,
@@ -211,7 +218,44 @@ fn search(s: &Scan) -> R<Themes> {
         theme_tokens_json: theme_tokens_json(s)?,
         def_size,
         setters,
+        redraw,
     })
+}
+
+/// (the thread-local's descriptor, the function that reads it, its place below fs:0) of every place
+/// that adds one to a u32 of the thread: `lea rdi, [rip + key]; call get; mov e, eax; inc e;
+/// mov rax, fs:[0]; (mov r, rax;) mov [rax - n], e`.
+fn counts(ins: &[Ins]) -> Vec<(u64, u64, i64)> {
+    (0..ins.len()).filter_map(|i| count_at(&ins[i..])).collect()
+}
+
+fn count_at(ins: &[Ins]) -> Option<(u64, u64, i64)> {
+    let mut at = ins.iter();
+    let mut next = |mnemonic: &str| at.next().filter(|x| x.mnemonic == mnemonic);
+    let key = next("lea").filter(|x| x.op_str.starts_with("rdi, [rip "))?;
+    let get = next("call").filter(|x| x.op_str.starts_with("0x"))?;
+    let e = rmatch(r"(e\w\w|r\d+d), eax$", &next("mov")?.op_str)?[1].to_string();
+    next("inc").filter(|x| x.op_str == e)?;
+    next("mov").filter(|x| x.op_str == "rax, qword ptr fs:[0]")?;
+    let mut put = next("mov")?;
+    if rmatch(r"r\w+, rax$", &put.op_str).is_some() { put = next("mov")?; }
+    let m = rmatch(r"dword ptr \[rax - (0x[0-9a-f]+)\], (\w+)$", &put.op_str).filter(|m| m[2] == e)?;
+    Some((rip_target(key)?, parse_int(&get.op_str)? as u64, parse_int(&m[1])?))
+}
+
+/// The function that is only `push rbx; (add one to the counter of the app-wide redraw); pop rbx; ret`.
+fn rows_outdate(s: &Scan) -> R<u64> {
+    let counter = one(counts(&s.lx_body(find(s)?.redraw, None)?), "the counter of the app-wide redraw")?;
+    let shape = r"\x53\x48\x8d\x3d....(?:\x67?\xe8....|\xff\x15....)\x89\xc3\xff\xc3\x66*\x64\x48\x8b\x04\x25\x00{4}\x89\x98....\x5b\xc3";
+    let mut hits = Vec::new();
+    for (b, at) in s.lx_scan(shape, Some(0x40), None) {
+        if at == [b] && only_counts(&s.lx_body(b, None)?, counter) { hits.push(b); }
+    }
+    one(hits, "list_rows_outdate")
+}
+
+fn only_counts(ins: &[Ins], counter: (u64, u64, i64)) -> bool {
+    ins.len() == 9 && ins[0].mnemonic == "push" && counts(ins) == [counter] && ins[7].mnemonic == "pop" && ins[8].mnemonic == "ret"
 }
 
 #[cfg(test)]
@@ -220,9 +264,27 @@ mod tests {
 
     fn code(lines: &str) -> Vec<Ins> {
         lines.lines().map(|l| {
-            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap();
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
             Ins { address: 0, size: 4, mnemonic: mnemonic.into(), op_str: op_str.into() }
         }).collect()
+    }
+
+    // Real code of 2.0.101989 with made-up addresses.
+    #[test]
+    fn the_counter_of_the_app_wide_redraw() {
+        let redraw = "mov rbx, rsi\nje 0x90\nlea rdi, [rip + 0x1000]\ncall 0x900\nmov ebp, eax\ninc ebp\nmov rax, qword ptr fs:[0]\nmov r15, rax\nmov dword ptr [rax - 0x6b4], ebp\ncall 0x800\nmov rdi, rbx";
+        let small = "push rbx\nlea rdi, [rip + 0x1000]\ncall 0x900\nmov ebx, eax\ninc ebx\nmov rax, qword ptr fs:[0]\nmov dword ptr [rax - 0x6b4], ebx\npop rbx\nret";
+        let counter = (0x1004, 0x900, 0x6b4);
+        assert_eq!(counts(&code(redraw)), [counter]);
+        assert!(only_counts(&code(small), counter));
+        assert!(!only_counts(&code(&small.replace("0x6b4", "0x6b8")), counter));    // another counter
+        assert!(!only_counts(&code(&small.replace("0x1000", "0x1008")), counter));  // another thread-local
+        assert!(!only_counts(&code(&small.replace("inc", "dec")), counter));
+        assert!(!only_counts(&code(&small.replace("inc ebx", "inc ecx")), counter));
+        assert!(!only_counts(&code(&small.replace("pop rbx", "call 0x800\npop rbx")), counter));    // it does more
+        assert!(counts(&code(&redraw.replace("r15, rax", "eax, ebp"))).is_empty());
+        assert!(one(counts(&code(&format!("{redraw}\n{redraw}"))), "x").is_ok());    // twice the same counter
+        assert!(one(counts(&code(&format!("{redraw}\n{}", redraw.replace("0x6b4", "0x6b8")))), "x").is_err());
     }
 
     // The same cases as in patcher/tests/test_lx_canary_102113.py.

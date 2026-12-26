@@ -42,6 +42,9 @@ void* native_alloc(size_t, size_t) { return g_arc; }
 bool cinder_smolstr_make(void*, const char*, size_t) { return false; }
 void cinder_smolstr_drop(void*) {}
 uint32_t cinder_deco_gen() { return g_gen; }
+void cinder_health(const char*, const char*, bool, const std::string&) {}
+bool cinder_names_used(uint32_t) { return true; }                    // (test/names_native_test.cpp has the rest)
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }   // as on Windows: the bytes are looked at
 void* modal_app() { return nullptr; }
 uint32_t themes_token(void*, const char*, uint32_t) { return g_background; }
 bool cinder_js_message_decoration(uint64_t, std::string&) { return false; }
