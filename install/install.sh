@@ -219,9 +219,11 @@ cleanup() {
    fi
    if [ "$cleanup_rc" = 130 ]; then   # (Ctrl+C. After an error die has said it)
       cl_note=$(unfinished_note)
+      [ -n "$cl_note" ] || cl_note=$(part_note)
       [ -z "$cl_note" ] || printf '\n\n%s\n' "$cl_note" >&2
    fi
-   unfinished=
+   [ -z "${gp_part:-}" ] || [ -s "$gp_part" ] || rm -f "$gp_part"
+   unfinished= gp_part=
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
    remove_brotli_venv
@@ -391,6 +393,7 @@ die() {
       [ -z "$die_log" ] || printf '  log: %s\n' "$die_log" >&2
    fi
    die_note=$(unfinished_note)
+   [ -n "$die_note" ] || die_note=$(part_note)
    unfinished=
    [ -z "$die_note" ] || printf '  %s\n' "$die_note" >&2
    if [ -n "${win:-}" ]; then
@@ -1457,11 +1460,12 @@ detect_system() {
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum
    elif command -v shasum >/dev/null 2>&1; then sha_cmd="shasum -a 256"
    else die "needs sha256sum or shasum"; fi
-   prev_mode='' installed_version='' prev_phoenix='' prev_owned='' prev_channel='' paused_build='' skipped_build='' seen_build=''
+   prev_mode='' installed_version='' prev_phoenix='' prev_owned='' prev_part='' prev_channel='' paused_build='' skipped_build='' seen_build=''
    conf_get mode prev_mode
    conf_get version installed_version
    conf_get phoenix prev_phoenix
    conf_get phoenix_owned prev_owned
+   conf_get part_of prev_part
    conf_get channel prev_channel
    read_paused
    conf_get skipped skipped_build
@@ -1522,8 +1526,9 @@ conf_set() {
       # (one line for each: a path with a line break in it is only in linux.json)
       case $2 in *"
 "*) cs_value= ;; *) cs_value=$2 ;; esac
-      cs_keys="$cs_keys|$1" cs_new="$cs_new$1=$cs_value
-"
+      cs_keys="$cs_keys|$1"
+      [ "$1=$cs_value" = part_of= ] || cs_new="$cs_new$1=$cs_value
+"   # (parts_done)
       shift 2
    done
    cs_old=   # (one that can't be read is not an empty one: it stays)
@@ -1649,14 +1654,15 @@ fetch() {
 
 # fetch_on URL DEST SIZE SHA256: fetch for Discord's package, which is too big to begin again each time a connection breaks.
 # It goes on with what is in DEST (net_on), up to FETCH_TRIES times in a row without getting further, and waits longer each
-# time. One that hangs for FETCH_STALL seconds is a broken one. A file made of parts is checked here: when it is wrong (it
-# changed on the server meanwhile, say), and when the server can't go on in the middle, it comes as a whole.
-# $work/again is what download shows meanwhile. 1: more tries don't help. 2: no more tries.
+# time. When all of it is there already, nothing is downloaded. One that hangs for FETCH_STALL seconds is a broken one. A file
+# made of parts is checked here: when it is wrong (it changed on the server meanwhile, say), and when the server can't go on in
+# the middle, it comes as a whole. $work/again is what download shows meanwhile. 1: more tries don't help. 2: no more tries.
 FETCH_TRIES=5 FETCH_WAIT=3 FETCH_STALL=60
 fetch_on() {
    net_on=1 fo_try=1 fo_wait=$FETCH_WAIT fo_whole='' fo_most=$(size_of "$2")
    while :; do
       fo_had=$(size_of "$2") net_code=''
+      if [ -z "$fo_whole" ] && [ "$fo_had" != 0 ] && { [ "${3:-0}" = 0 ] || [ "$fo_had" = "$3" ]; } && [ "$(sha256 "$2")" = "$4" ]; then return 0; fi
       if [ -n "$fo_whole" ] || { [ "${3:-0}" != 0 ] && [ "$fo_had" -ge "$3" ]; }; then rm -f "$2"; fo_had=0; fi
       fetch "$1" "$2"
       fo_rc=$? fo_has=$(size_of "$2")
@@ -1788,16 +1794,16 @@ net_why() {
    else printf '. %s' "$NET_HINT"; fi
 }
 
-# download STEP URL DEST SIZE SHA256 [on [PART]]: with a progress bar in the status line, then size and hash
+# download STEP URL DEST SIZE SHA256 [on]: with a progress bar in the status line, then size and hash
 # checks. Never leaves a file that failed them. on: with fetch_on, from what is in DEST; what there is of it when that gives
-# up waits in PART for the next run.
+# up stays there for the next run.
 download() {
    d_n=$1 d_url=$2 d_dest=$3 d_size=$4 d_sha=$5
    eval "st_state_$d_n=run"
    start=$(now10)
    redraw "$d_n"
    win_step "$d_n"
-   d_on=${6:-} d_part=${7:-} d_said='' d_log=$(wc -l <"$log")
+   d_on=${6:-} d_wrong='' d_said='' d_log=$(wc -l <"$log")
    rm -f "$work/again"
    [ -n "$d_on" ] || rm -f "$d_dest"
    last=$(size_of "$d_dest")
@@ -1838,10 +1844,10 @@ download() {
       got=$(wc -c <"$d_dest" | tr -d ' ')
       if [ -n "$d_size" ] && [ "$d_size" != 0 ] && [ "$got" != "$d_size" ]; then
          vlog "size: got $got bytes, the manifest says $d_size"
-         rc=1
+         rc=1 d_wrong=1
       elif [ "$(sha256 "$d_dest")" != "$d_sha" ]; then
          vlog "sha256: got $(sha256 "$d_dest"), the manifest says $d_sha"
-         rc=1
+         rc=1 d_wrong=1
       else
          vlog "verified $d_dest: $got bytes, sha256 $d_sha"
       fi
@@ -1860,12 +1866,8 @@ download() {
    if disk_full=$(full_disk "$d_log" "$(dirname "$d_dest")"); then d_why=": $disk_full"
    elif [ -n "$d_on" ] && [ "$rc" = 2 ]; then
       d_why=": it stopped $FETCH_TRIES times in a row. $NET_HINT"
-      got=$(size_of "$d_dest")
-      if [ -n "$d_part" ] && [ "$got" != 0 ] && mv -f "$d_dest" "$d_part" 2>/dev/null; then
-         d_why="$d_why It then goes on from $(human "$got"). That part waits in $(tilde "$d_part")."
-      fi
    fi
-   rm -f "$d_dest"
+   if [ -z "$d_on" ] || [ -n "$d_wrong" ] || [ ! -s "$d_dest" ]; then rm -f "$d_dest"; fi
    eval "st_state_$d_n=fail"
    redraw "$d_n"
    end_plan
@@ -2488,16 +2490,32 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 # Linux: the name the old app has during the swap: hidden, and only this script's (TARGET.old may be the user's own copy).
 phoenix_aside() { printf '%s/.%s.cinder-old' "$(dirname "$1")" "$(basename "$1")"; }
 
-# Linux: where Discord's package for TARGET is downloaded: a hidden file next to it, so on the
-# filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
+# Linux: where older installers downloaded Discord's package for TARGET to. One that was killed left it there.
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
-# Linux: where the first part of the package with this SHA-256 waits, when a run could not get the rest: the next run goes
-# on with it. (Of another package it is no use, so the name says which one.) Without a SHA-256: any of them, as a pattern's start.
+# Linux: where Discord's package with this SHA-256 is downloaded to: a hidden file next to TARGET, so on the filesystem that must
+# hold the app anyway, not the temp folder (often RAM, tmpfs, and small). However a run ends, the next one goes on with what is
+# there. (Of another package it is no use, so the name says which one.) Without a SHA-256: any of them, as a pattern's start.
 phoenix_part() { printf '%s/.%s.cinder-part-%.12s' "$(dirname "$1")" "$(basename "$1")" "${2:-}"; }
+# remove_parts TARGET [PART]: all of them, but not PART.
 remove_parts() {
-   for rp_f in "$(phoenix_part "$1")"*; do if [ -f "$rp_f" ] || [ -L "$rp_f" ]; then act rm -f "$rp_f"; fi; done
+   for rp_f in "$(phoenix_part "$1")"*; do
+      if [ "$rp_f" != "${2:-}" ] && { [ -f "$rp_f" ] || [ -L "$rp_f" ]; }; then act rm -f "$rp_f"; fi
+   done
    return 0
+}
+# parts_size TARGET: the bytes that all of them take.
+parts_size() {
+   ps_n=0
+   for ps_f in "$(phoenix_part "$1")"*; do [ -L "$ps_f" ] || ps_n=$((ps_n + $(size_of "$ps_f"))); done
+   echo "$ps_n"
+}
+# part_note: after a run that stopped ($gp_part: get_phoenix): what the next one does with what was downloaded.
+part_note() {
+   [ -n "${gp_part:-}" ] && [ -z "${win_sub:-}" ] && [ -s "$gp_part" ] || return 0
+   pn_has=$(size_of "$gp_part")
+   if [ "$pn_has" = "${pick_size:-}" ]; then echo "The next run doesn't download Discord's app again: it waits in $(tilde "$gp_part")."
+   else echo "The next run goes on from $(human "$pn_has"): that part waits in $(tilde "$gp_part")."; fi
 }
 
 # way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and
@@ -2513,7 +2531,8 @@ sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "s
    [ "$wb_rc" != 3 ]
 }
 
-# Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
+# Linux, a real run: an unpack folder a stopped run left next to the Phoenix folder, and the package of an older installer. A part
+# of a package (phoenix_part) stays for the next run, but not for ever: no build of Discord's works longer than 14 days.
 # Stopped between the swap's two renames, the old app is aside (phoenix_aside) and the new one still in
 # the unpack folder: the old one goes back first, so there is always a Phoenix. Only one of Cinder's
 # (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over, unless it is the
@@ -2529,7 +2548,12 @@ phoenix_leftovers() {
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
-   [ "${action:-}" != uninstall ] || remove_parts "$pl_t"
+   for pl_p in "$pl_t" ${prev_part:+"$prev_part"}; do
+      [ "${action:-}" != uninstall ] || remove_parts "$pl_p"
+      for pl_f in "$(phoenix_part "$pl_p")"*; do
+         [ -z "$(find "$pl_f" -prune -type f -mtime +13 2>/dev/null)" ] || rm -f "$pl_f"
+      done
+   done
    # (brotli_venv's folder: every run makes one with another name, so nothing else would ever delete it. A Python venv, or
    # one that was cut short before there was a file in it)
    for pl_v in "$(dirname "$pl_t")"/.cinder-brotli.??????; do
@@ -2547,6 +2571,19 @@ own_phoenix_record() {
    conf_set phoenix_owned "$1" && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
 }
 
+# part_record DIR: install.conf names the --dir that a package is downloaded next to, as an uninstall or a later install without
+# that option would not find a part of it. (The usual folder and the recorded one are looked at anyway.)
+part_record() {
+   if same_folder "$1" "$owned_default" || same_folder "$1" "${prev_owned:-$owned_default}"; then return 0; fi
+   conf_set part_of "$1" && prev_part=$1 && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
+}
+# parts_done: nobody needs a package any more, nor that record.
+parts_done() {
+   remove_parts "$(phoenix_home)"
+   conf_get part_of prev_part
+   [ -z "$prev_part" ] || { remove_parts "$prev_part"; conf_set part_of ""; prev_part=; }
+}
+
 # unfinished_note: what to do after an install that stopped ($unfinished: do_install) once Discord was there, and there was no
 # Cinder before (no version= in install.conf, which save_record writes last. linux.json is there earlier).
 unfinished_note() {
@@ -2561,12 +2598,21 @@ unfinished_note() {
 # How much bigger the app is than Discord's package (2.0.101989: 336 MB unpacks to 1.0 GB).
 PHOENIX_UNPACKED=3
 
+# phoenix_need: how many KB have to be free for the picked Phoenix, without what is there of its package (another one's goes first:
+# get_phoenix). 1 when its size is unknown.
+phoenix_need() {
+   case ${pick_size:-} in '' | 0 | *[!0-9]*) return 1 ;; esac
+   pd_kb=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED) - $(parts_size "$(phoenix_home)") / 1024))
+   [ "$pd_kb" -gt 0 ] || pd_kb=0
+   echo "$pd_kb"
+}
+
 # phoenix_room: the filesystem the picked Phoenix goes to has room for the package and the app
 # unpacked from it, both there until the package is deleted. Linux; a dry run only warns, and leaves the package out when its
 # temporary folder has no room for it (dry_skip). Not checked when the size or the free space is unknown.
 phoenix_room() {
    [ "$os" = linux ] || return 0
-   case ${pick_size:-} in '' | 0 | *[!0-9]*) vlog "Phoenix package size unknown: free space not checked"; return 0 ;; esac
+   phoenix_need >/dev/null || { vlog "Phoenix package size unknown: free space not checked"; return 0; }
    if [ -n "$dry_run" ] && pr_free=$(room "$work"); then
       pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED)))
       if [ "$pr_free" -lt "$pr_need" ] && needs_brotli_venv; then pr_need=$((pick_size / 1024)); fi   # (it stays packed)
@@ -2577,7 +2623,7 @@ phoenix_room() {
    fi
    pr_d=$(dirname "$(phoenix_home)")
    pr_free=$(room "$pr_d") || { vlog "free space in $pr_d unknown: not checked"; return 0; }
-   pr_need=$((pick_size / 1024 * (1 + PHOENIX_UNPACKED) - $(size_of "$(phoenix_part "$(phoenix_home)" "$pick_sha")") / 1024))   # (a part of it that waits is there already)
+   pr_need=$(phoenix_need)
    vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
    [ "$pr_free" -ge "$pr_need" ] && return 0
    pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): it needs about $(human $((pr_need * 1024))), $(human $((pr_free * 1024))) is free. Free some space, or pick another folder with --dir"
@@ -2586,8 +2632,8 @@ phoenix_room() {
 }
 
 # get_phoenix DOWNLOAD_STEP SETUP_STEP: downloads the picked Phoenix and installs it. Linux downloads
-# it next to its folder (phoenix_package); the package goes once unpacked, and on a failure or a stop
-# (cleanup), but not what came before the connection was gone for good (phoenix_part). Dry run and macOS: the temp folder.
+# it next to its folder (phoenix_part). The package goes once the app is in, or when it is the wrong one; after anything else that
+# stops the run it stays for the next one. Dry run and macOS: the temp folder.
 get_phoenix() {
    if [ -n "${dry_skip:-}" ]; then
       skip_step "$1" "no room for it"
@@ -2598,16 +2644,18 @@ get_phoenix() {
    gp_pkg=$work/phoenix.distro gp_on='' gp_part=''
    [ "$os" != linux ] || gp_on=on
    if [ "$os" = linux ] && [ -z "$dry_run" ]; then
-      gp_pkg=$(phoenix_package "$(phoenix_home)")
+      gp_part=$(phoenix_part "$(phoenix_home)" "$pick_sha") gp_pkg=$gp_part
       mkdir -p "$(dirname "$gp_pkg")" || die "could not create $(dirname "$gp_pkg")"
-      gp_part=$(phoenix_part "$(phoenix_home)" "$pick_sha")
-      rm -f "$gp_pkg"
-      if [ -f "$gp_part" ] && [ ! -L "$gp_part" ]; then mv "$gp_part" "$gp_pkg" && vlog "going on with $gp_part: $(size_of "$gp_pkg") bytes"; fi
+      remove_parts "$(phoenix_home)" "$gp_part"
+      if [ -f "$gp_part" ] && [ ! -L "$gp_part" ]; then vlog "going on with $gp_part: $(size_of "$gp_part") bytes"; else rm -f "$gp_part"; fi
+      part_record "$(phoenix_home)" || vlog "could not write down that Discord's package goes next to $(phoenix_home)"
    fi
-   download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha" "$gp_on" "$gp_part"
+   download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha" "$gp_on"
+   [ -z "$gp_part" ] || touch "$gp_part"   # (wget gives it the server's date, and phoenix_leftovers goes by it)
    quit_discord "${s_quit:-}"
    run_step "$2" install_phoenix "$gp_pkg"
-   [ "$gp_pkg" = "$work/phoenix.distro" ] || rm -f "$gp_pkg"
+   [ -z "$gp_part" ] || parts_done
+   gp_part=
 }
 
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
@@ -4262,7 +4310,7 @@ save_record() {
       channel "${phx_channel:-}" base_url "$(saved_base)" discord_build "$b" installed "$(date +%Y-%m-%dT%H:%M:%S)" \
       skipped "" || { echo "could not write $conf: is the disk full, or a folder there?"; fail_step; return 1; }
    unpause
-   [ "$os" != linux ] || remove_parts "$(phoenix_home)"   # (of a package that nobody needs now)
+   [ "$os" != linux ] || parts_done
 }
 
 summary_install() {
@@ -4375,14 +4423,18 @@ do_uninstall() {
       fi
       own_cinder=$(own_command "$du_dir")   # (--bindir)
    fi
+   du_parts=0
+   if [ "$os" = linux ] && [ -z "$dry_run" ]; then du_parts=$(parts_size "$(phoenix_home)"); fi
    phoenix_leftovers
    find_phoenix
    show_facts
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || { [ "$os" = linux ] && launcher_of "$own_cinder" "$du_dir" 1; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
-      { [ "$os" = linux ] && [ -z "$unproven" ] && { there "$state_dir/backup/bin/cinder" || cinders_phoenix "$prev_owned"; }; } ||
-      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
+      { [ "$os" = linux ] && [ -z "$unproven" ] && { [ -n "$prev_part" ] || there "$state_dir/backup/bin/cinder" || cinders_phoenix "$prev_owned"; }; } ||
+      { section "Nothing to do"; say "  Cinder is not installed (no $conf)."
+         [ "$du_parts" = 0 ] || say "  What was downloaded of Discord's app is deleted."
+         return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
       die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then look into the folder it leads to: it can hold other files too. Remove only what you know is Cinder's, and the link."
@@ -4581,7 +4633,7 @@ remove_owned_phoenix() {
       cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       phoenix_deletable "$1" || return 1
       remove_phoenix_spares "$1" || return 1
-      remove_tree "$(phoenix_stage "$1")" && act rm -f "$(phoenix_package "$1")" || return 1
+      remove_tree "$(phoenix_stage "$1")" && act rm -f "$(phoenix_package "$1")" && remove_parts "$1" || return 1
       if [ -n "$dry_run" ]; then act rm -rf "$1"; return 0; fi
       vlog "+ delete what the download put into $1"
       ro_rc=0; take_phoenix "$1" || ro_rc=$?

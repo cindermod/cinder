@@ -99,7 +99,7 @@ first)     # what the first install made
    is "$(discord)" $old_discord "Discord"
    ok "$(grep -q cinder-install "$HOME/.local/bin/discord"; echo $?)" "the command discord opens Cinder"
    ok "$(grep -q X-Cinder "$HOME/.local/share/applications/com.discord.libdiscord.desktop"; echo $?)" "Discord's menu entry opens Cinder"
-   ok "$([ ! -e "$HOME/.local/opt/.cinder-phoenix.cinder-download" ] && ! ls -d "$HOME"/.local/opt/.cinder-brotli.* >/dev/null 2>&1; echo $?)" "nothing of the download is left"
+   ok "$([ -z "$(ls -d "$HOME"/.local/opt/.cinder-phoenix.cinder-part-* "$HOME"/.local/opt/.cinder-brotli.* 2>/dev/null)" ]; echo $?)" "nothing of the download is left"
    is "$(sed -n 's/^py=//p' "$cinder")" /usr/bin/python3 "the launcher's Python"
    grep -E 'brotli' "$data/install.log" | sed 's/^/note  /' | sort -u | head -n 5 ;;
 

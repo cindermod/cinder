@@ -694,7 +694,7 @@ TEOF
 fi
 
 # Discord's package (336 MB) is downloaded next to its target too, not into the temp folder (often RAM
-# and small): a hidden file, deleted once unpacked, when the step fails, and by the next run. For real
+# and small): a hidden file, deleted once the app is in, and kept for the next run when the step fails. For real
 # (Linux; sourced, with a stand-in fetch that copies the fixture package and notes where it went).
 if [ "$(uname -s)" = Linux ]; then
    pkg=$(find "$fix/fixtures" -path '*/linux/x64/2.0.101652/full.distro' | head -n 1)
@@ -716,17 +716,17 @@ if [ "$(uname -s)" = Linux ]; then
       rd_rc=$?
    }
    rd_run real-download "$pkg"
-   if [ "$rd_rc" = 0 ] && [ "$(cat "$rd_h/fetch-dest" 2>/dev/null)" = "$rd_h/opt/.cinder-phoenix.cinder-download" ] &&
+   if [ "$rd_rc" = 0 ] && [ "$(cat "$rd_h/fetch-dest" 2>/dev/null)" = "$rd_h/opt/.cinder-phoenix.cinder-part-$(sha256sum "$pkg" | cut -c1-12)" ] &&
       [ -x "$rd_h/opt/cinder-phoenix/bin/discord-phoenix" ] && [ "$(ls -A "$rd_h/opt")" = cinder-phoenix ]; then
       printf 'ok    %-26s downloaded next to the target, then deleted\n' linux-real-download
    else printf 'FAIL  %-26s exit %s, downloaded to %s, left %s, see %s\n' linux-real-download "$rd_rc" \
       "$(cat "$rd_h/fetch-dest" 2>/dev/null)" "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download.sh.txt"; fail=$((fail + 1)); fi
    rd_run real-download-bad "$out/bad.distro"
-   if [ "$rd_rc" = 1 ] && [ -z "$(ls -A "$rd_h/opt" 2>/dev/null)" ]; then
-      printf 'ok    %-26s a failed unpack leaves nothing\n' linux-real-download-bad
+   if [ "$rd_rc" = 1 ] && [ "$(ls -A "$rd_h/opt" 2>/dev/null)" = ".cinder-phoenix.cinder-part-$(sha256sum "$out/bad.distro" | cut -c1-12)" ]; then
+      printf 'ok    %-26s a failed unpack leaves only the package\n' linux-real-download-bad
    else printf 'FAIL  %-26s exit %s, left %s, see %s\n' linux-real-download-bad "$rd_rc" \
       "$(ls -A "$rd_h/opt" 2>/dev/null | tr '\n' ' ')" "$out/linux-real-download-bad.sh.txt"; fail=$((fail + 1)); fi
-   # A run that was killed (no cleanup) left its package and unpack folder: the next real run deletes
+   # A run of an older installer that was killed (no cleanup) left its package and unpack folder: the next real run deletes
    # them; a dry run changes nothing outside its temp folder, so it leaves them.
    lo="$out/home-linux-leftover"; mkdir -p "$lo/.local/opt/.cinder-phoenix.cinder-new"
    : >"$lo/.local/opt/.cinder-phoenix.cinder-download"

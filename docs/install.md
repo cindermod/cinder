@@ -663,14 +663,16 @@ On Linux, nothing of Phoenix goes through the temp folder, which is often RAM
 (tmpfs), small, and on another filesystem, where the swap would be a copy that a stopped run leaves
 half done:
 - The package (337 MB for 2.0.102204) is downloaded to a hidden file next to that folder,
-  `.<name>.cinder-download`.
+  `.<name>.cinder-part-<start of the SHA-256>`.
 - When the connection breaks, the download goes on where it stopped (`fetch_on`): up to 5 times in a row without getting
   further, after 3, 6, 12 and 24 seconds. A connection on which nothing comes for a minute counts as broken. The screen says so. A server that can't
   go on in the middle, and a file that isn't the right one once its parts are together, mean the whole package again. Size and SHA-256 are
   checked as before.
-- When that didn't help, the first part stays for the next run, in `.<name>.cinder-part-<start of the SHA-256>` next to the folder. The message says so. It is safe to
-  keep, because only the SHA-256 of the whole package decides. The next finished install deletes it, and so does an uninstall. A run that you stop
-  (Ctrl-C) leaves nothing, and a dry run keeps nothing.
+- However the run ends (no connection, Ctrl-C, a closed terminal, a full disk, a failed unpack, a kill), what was downloaded stays there
+  for the next run, and the message says so. The next run goes on from it, or uses the whole package without asking the server. It is safe
+  to keep, because only the SHA-256 of the whole package decides, and a package that fails that check is deleted. A finished install, a
+  download of another package and an uninstall delete it, and so does any run once it is 14 days old. Next to a `--dir` of your own it is
+  found again by `part_of=` in `install.conf`. A dry run keeps nothing.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
   (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
