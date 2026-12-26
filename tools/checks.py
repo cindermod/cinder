@@ -11,7 +11,7 @@ A test counts as affected when the changed file is one it reaches: it imports it
 imports does. When that can't be told, more is picked:
 - a file that all tests stand on (ALL) picks everything, and so does any deleted or renamed one, also a text;
 - a changed file that no test reaches picks every test of its part (PARTS), and everything when it has no part;
-- a test that goes through a folder of the repository by itself always runs.
+- a test that goes through folders by itself runs with any change to a part of the repository that it lies in or names.
 
 A test that can't run here is "not run" with the reason, never "passed". Two things are red as well: a Python file in which
 every test was skipped (SYSTEM says which files are only for one system), and a picked test that no job of
@@ -89,6 +89,7 @@ WITH_THE_REST = {"launcher/tests/test_second_start.py"}
 IMPORT = re.compile(r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([\w., ]+))", re.M)
 MENTION = re.compile(r"[@\w.+-]+(?:[/\\]+[@\w.+-]+)*")
 WALKS = re.compile(r"readdir|os\.walk|r?glob\(|listdir|scandir")
+WALKS_ALL = re.compile(r"(walk|glob|listdir|scandir|readdir(Sync)?)\((REPO|ROOT)\s*[,)]|(REPO|ROOT)\.(r?glob|iterdir)\(|ls-files")   # the whole repository
 FAMILIES = {"py": (".py",), "js": (".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx"), "c": (".cpp", ".h", ".mm", ".c", ".inc"), "rs": (".rs",)}
 CODE = (".py", ".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".cpp", ".h", ".mm", ".c", ".inc", ".rs")
 
@@ -161,18 +162,38 @@ def base_ok(path):
     return path not in ("install/tests/test_https_only.ps1", "install/tests/test_uninstall_names.ps1")
 
 
+def meant(found, lines):
+    """Of several files with one name, those whose folder these lines name: with installer/ on its path, a test that imports
+    build doesn't mean the website's. All of them when a line names none."""
+    out = set()
+    for line in lines if len(found) > 1 else ():
+        named = [f for f in found if re.search(r"""["'/\\]""" + re.escape(os.path.basename(os.path.dirname(f))) + r"""["'/\\]""", line)]
+        if not named:
+            return found
+        out.update(named)
+    return out or found
+
+
+@functools.lru_cache(None)
+def imports(path):
+    """The files that a Python file imports."""
+    out, body, here = set(), text(path), os.path.dirname(path)
+    looks_in = " ".join(line for line in body.splitlines() if "sys.path" in line)
+    for a, b in IMPORT.findall(body):
+        for n in [a] if a else re.split(r"\s*,\s*", b):
+            found = names()[1].get(n.split(" as ")[0].strip().split(".")[-1] + ".py", ())
+            near = [f for f in found if os.path.dirname(f) == here]
+            out.update(near or meant(found, [looks_in]))
+    return frozenset(out)
+
+
 @functools.lru_cache(None)
 def reaches(path, mentions):
     """The files path stands on directly. mentions: also those it only names (for a test, and for what isn't code)."""
     known, by_name, by_folder = names()
     out, body, here = set(), text(path), os.path.dirname(path)
     if path.endswith(".py"):
-        for a, b in IMPORT.findall(body):
-            for n in [a] if a else re.split(r"\s*,\s*", b):
-                last = n.split(" as ")[0].strip().split(".")[-1]
-                found = by_name.get(last + ".py", ())
-                near = [f for f in found if os.path.dirname(f) == here]
-                out.update(near or found)
+        out.update(imports(path))
     lang = family(path)
     if lang == "js":        # "./sync" means sync.ts beside it
         for word in re.findall(r"""["'](\.{1,2}/[^"'\s]+)["']""", body):
@@ -195,6 +216,8 @@ def reaches(path, mentions):
                 break
         if not hits and len(by_name.get(base, ())) <= 3 and (mentions or not code or re.search(r"(include|import|from|require)\b[^\n]*" + re.escape(base), body)):
             hits = by_name.get(base, [])
+            if not is_path:
+                hits = meant(hits, [line for line in body.splitlines() if base in line])
         # In code, a comment or a message often names a page or another source file, also behind a word like "import" or "from".
         # A page counts there only as a string of its own (a path that is opened). So does a source file in Python and JS, or as
         # ../name in a command; Python's imports, which have no quotes, were found above.
@@ -227,7 +250,8 @@ def closure(test):
     language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
     A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
     can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
-    A Python test can take its helpers from another one, and stands on what that one uses too."""
+    A Python test can take its helpers from another one that it imports, and stands on what that one uses too. A tool that only
+    has the name of a test in a list doesn't run it."""
     # test_checks.py names files only as examples; a test of the scanner's crate runs all of it
     seen, followed, todo = {test}, {test}, [(f, None) for f in reaches(test, test != "tools/test_checks.py")]
     if test in UNREAD:
@@ -241,7 +265,11 @@ def closure(test):
         mine = family(f)
         if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            todo += [(g, mine) for g in reaches(f, False) if f in near or not g.endswith(".md")]
+            for g in reaches(f, False):
+                if f != test and kind_of(g) == "py" and g not in imports(f):
+                    seen.add(g)
+                elif f in near or not g.endswith(".md"):
+                    todo.append((g, mine))
     return frozenset(seen)
 
 
@@ -256,6 +284,14 @@ def changed(base):
     for state, name in zip(fields[::2], fields[1::2]):
         (gone if state == "D" else now).add(name)
     return sorted(now), sorted(gone)
+
+
+def comes_past(test, path):
+    """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
+    made. One that looks into the repository's own lies in that part, or has its name in a path."""
+    top, said = path.split("/")[0], text(test)
+    known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
+    return not known or test.startswith(top + "/") or bool(re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) or WALKS_ALL.search(said))
 
 
 def pick(now, gone):
@@ -292,9 +328,11 @@ def pick(now, gone):
         for t, k in every.items():
             if k == "js":
                 out.setdefault(t, "runtime/tools")
-    if any(not PROSE.search(f) for f in now):
+    code = [f for f in now if not PROSE.search(f)]
+    if code:
         for t, k in every.items():
-            if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)):
+            if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)) and \
+                    any(comes_past(t, f) for f in code):
                 out.setdefault(t, "goes through the sources by itself")
     return out, notes
 
