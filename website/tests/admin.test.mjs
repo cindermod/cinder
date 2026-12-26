@@ -349,7 +349,8 @@ test('the pin is saved, published and restored, and old records and editors keep
   assert.equal(await page('planned?release=1.0.2'), ' ');
   assert.equal(await page('planned'), 404);
   assert.deepEqual((await site()).planned, planned);
-  const { planned: _, ...older } = own; // an editor from before the plans leaves them as they are
+  const older = { ...own }; // an editor from before the plans leaves them as they are
+  delete older.planned;
   assert.equal(await post({ revision: 4, settings: older }), 200);
   assert.deepEqual((await admin()).settings.planned, planned);
   assert.equal(await post({ revision: 5, settings: { ...own, planned: { ...planned, show: 'none' } } }), 200);
