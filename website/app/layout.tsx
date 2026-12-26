@@ -11,7 +11,7 @@ export const viewport = { themeColor: '#ffb078' };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body>
         <Site>
           <a className="skip" href="#content">
