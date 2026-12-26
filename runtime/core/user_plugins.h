@@ -1123,13 +1123,7 @@ public:
                 u.allowed_now = u.go = yes;
                 u.what = Load::Waiting;
             }
-            if (!yes && u.old != kNone) {   // then those from before don't run either
-                const size_t old = std::exchange(u.old, kNone);
-                take_away(old);
-                card(u);
-                refreshed = true;
-            }
-            if (u.go || refreshed) wake();
+
             bool set = false, kept = true;
             for (const auto& [name, i] : by_name)
                 if ((&items[i] == &u || i == u.old) && (saved || !yes) && host.has_switch(name)) {
@@ -1141,6 +1135,13 @@ public:
                 record.plugins[key]["turnOn"] = true;
                 save();
             }
+            if (!yes && u.old != kNone) {   // then those from before don't run either
+                const size_t old = std::exchange(u.old, kNone);
+                take_away(old);
+                card(u);
+                refreshed = true;
+            }
+            if (u.go || refreshed) wake();
             vp_log("js: user plugin %d: %s%s", number(u), yes ? "allowed" : "kept off", saved ? "" : " (not saved, so it is off)");
             return saved;
         }

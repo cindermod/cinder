@@ -50,7 +50,7 @@ export const PROBLEMS = {
 function answer(q, yes) {
     const saved = N.userPluginAnswer(q.key, q.sha256, yes);
     if (!saved) showToast(`Your answer about ${q.name} could not be saved, so it stays off. Check if your disk is full.`, Toasts.Type.FAILURE);
-    else if (yes) showToast(`${q.name} starts the next time you open Discord.`, Toasts.Type.SUCCESS);
+    else if (yes) showToast(`${q.name} is allowed.`, Toasts.Type.SUCCESS);
 }
 
 // Questions come up by themselves, maybe right under a click that was meant for something else: a yes counts
@@ -171,6 +171,28 @@ function wait() {
     waiting = true;
     setTimeout(wait, 2000);
 }
+
+// The switch for live reload on a plugin's page (development mode).
+export const LIVE = "Every change in this folder runs without asking. Only do this with a plugin that you write yourself: whatever " +
+    "a program or another person puts into the folder runs too, and can read your messages and act as you.";
+C.askLive = name => {
+    let replied = false;
+    const on = close => {
+        if (replied) return;
+        replied = true;
+        if (!N.userPluginLive(name, true)) showToast("Live reload couldn't be switched on.", Toasts.Type.FAILURE);
+        close?.();
+    };
+    openModalWhenReady(props => h(ModalRoot, {},
+        h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, `Working on ${name}?`)),
+        h(ModalContent, { style: { gap: 12 } }, h("span", {}, LIVE), h("span", {}, "It switches itself off after 14 days without a change.")),
+        h(ModalFooter, {},
+            h(Button, { variant: "secondary", onClick: () => on(props.onClose) }, "Run every change"),
+            h(Button, { onClick: () => props.onClose(), style: { background: "#ffb76b", color: "#16182c" } }, "Keep asking"))), {
+        modalKey: "cinder-user-plugin-live",
+        onUnavailable: () => showNotice({ message: `Working on ${name}? ${LIVE}`, color: NoticeColors.WARNING, buttonText: "Run every change", callback: ({ dismiss }) => on(dismiss) }),
+    });
+};
 
 C.askUserPlugins = () => {
     if (!connected && !waiting) wait();

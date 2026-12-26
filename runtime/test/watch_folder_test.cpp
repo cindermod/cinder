@@ -1,0 +1,70 @@
+// plat::watch_folder (core/platform.h) on a real folder. argv[1]: a new, empty folder of the test's own; what it makes stays there.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <thread>
+#include "core/platform.h"
+void vp_log(const char*, ...) {}
+
+static int all = 0, bad = 0;
+static void check(const char* what, bool ok) {
+    all++;
+    if (!ok) bad++, printf("FAIL %s\n", what);
+}
+static std::atomic<int> g_changes{0}, g_over{0};
+static bool wait_for(const std::atomic<int>& n, int more_than, int ms = 5000) {
+    for (int i = 0; i < ms / 10 && n <= more_than; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return n > more_than;
+}
+// What happens in quick succession may be told once, so each step waits until it is quiet.
+static int quiet() {
+    for (int i = 0, n = -1; i < 20; i++) {
+        if (n == g_changes) return n;
+        n = g_changes;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    return g_changes;
+}
+
+int main(int argc, char** argv) {
+    namespace fs = std::filesystem;
+    if (argc < 2 || !fs::is_directory(argv[1])) return printf("give it a new folder\n"), 2;
+    const fs::path dir = fs::path(argv[1]) / "watched";
+    fs::create_directory(dir);
+    fs::create_directory(dir / "old");
+    auto write = [](const fs::path& p, const char* text) { std::ofstream(p, std::ios::binary) << text; };
+    write(dir / "old" / "a.ts", "1");
+    plat::watch_folder(dir, [](bool over) { (over ? g_over : g_changes)++; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    check("nothing changed", g_changes == 0 && g_over == 0);
+    int n = quiet();
+    write(dir / "new.ts", "1");
+    check("a new file", wait_for(g_changes, n));
+    n = quiet();
+    write(dir / "old" / "a.ts", "22");
+    check("a file in a folder that was there", wait_for(g_changes, n));
+    n = quiet();
+    fs::create_directories(dir / "sub" / "deep");
+    check("a new folder", wait_for(g_changes, n));
+    n = quiet();
+    write(dir / "sub" / "deep" / "b.ts", "1");
+    check("a file in the new one", wait_for(g_changes, n));
+    n = quiet();
+    fs::rename(dir / "new.ts", dir / "other.ts");
+    check("another name", wait_for(g_changes, n));
+    n = quiet();
+    fs::rename(dir / "other.ts", fs::path(argv[1]) / "out.ts");
+    check("a file moved out", wait_for(g_changes, n));
+    n = quiet();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    check("silent when nothing happens", g_changes == n && g_over == 0);
+    std::atomic<int> none{0};
+    plat::watch_folder(fs::path(argv[1]) / "missing", [&](bool over) { if (over) none++; });
+    check("a folder that isn't there: over", wait_for(none, 0));
+    printf("%d/%d passed\n", all - bad, all);
+    fflush(stdout);
+    std::_Exit(bad ? 1 : 0);   // (the watching threads go on)
+}

@@ -1,6 +1,7 @@
 // core/platform.h on macOS (Objective-C++, built with -fobjc-arc).
 #include "core/platform.h"
 #import <AppKit/AppKit.h>
+#import <CoreServices/CoreServices.h>
 #import <ImageIO/ImageIO.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -188,6 +189,21 @@ void pick_file(const std::string& title, std::function<void(std::string, std::st
             delete cb;
         });
     });
+}
+
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
+    @autoreleasepool {
+        NSString* path = [NSString stringWithUTF8String:folder.c_str()];
+        auto* fn = new std::function<void(bool)>(std::move(changed));   // (as long as Discord runs)
+        if (!path) return (*fn)(true);
+        FSEventStreamContext context{0, fn, nullptr, nullptr, nullptr};
+        FSEventStreamRef stream = FSEventStreamCreate(nullptr, [](ConstFSEventStreamRef, void* info, size_t, void*, const FSEventStreamEventFlags*, const FSEventStreamEventId*) {
+            (*(std::function<void(bool)>*)info)(false);   // (a folder that comes back under this name is watched again by itself)
+        }, &context, (__bridge CFArrayRef)@[path], kFSEventStreamEventIdSinceNow, 0.1, kFSEventStreamCreateFlagFileEvents);
+        if (!stream) return (*fn)(true);
+        FSEventStreamSetDispatchQueue(stream, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        if (!FSEventStreamStart(stream)) { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); (*fn)(true); }
+    }
 }
 
 void start_thread(size_t stack, std::function<void()> fn) {
