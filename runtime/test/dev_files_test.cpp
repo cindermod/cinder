@@ -148,7 +148,7 @@ int main() {
         check("its server", host_of("https://example.com:8443/x/a.js") == "example.com:8443" && host_of("https://example.com?a/b") == "example.com");
         check("the file's name", file_name("https://example.com/x/my%20plugin.tsx?x=/b.js#/c.js") == "my plugin.tsx" && file_name("https://example.com/a.ZIP") == "a.ZIP");
         check("... or none", file_name("https://example.com/").empty() && file_name("https://example.com").empty() && file_name("https://example.com/a.exe").empty() && file_name("https://a.js").empty() && file_name("https://example.com/%zz.js").empty() && file_name("https://example.com/%ff.js").empty());
-        check("... never a path", !user_add::add(dir / "Add", file_name("https://example.com/..%2Fa.js"), "x", write).ok);
+        check("... never a path", !user_add::add(dir / "Add", file_name("https://example.com/..%2Fa.js"), "x", save).ok);
         FetchResult r;
         r.status = 200;
         r.body = "export default 1;";
