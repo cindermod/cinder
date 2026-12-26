@@ -272,7 +272,7 @@ def closure(test):
                 if f != test and kind_of(g) == "py" and g not in imports(f):
                     seen.add(g)
                 elif f in near or not g.endswith(".md"):
-                    todo.append((g, mine))
+                    todo += [(g, mine)]
     return frozenset(seen)
 
 
