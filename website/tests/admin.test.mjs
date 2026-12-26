@@ -234,7 +234,7 @@ const after = { released: true, version: '1.0.0' };
 test('the pin follows the release until the owner writes a text', () => {
   assert.deepEqual(pinFor(defaults, before), { ...automaticPin(before), tone: 'accent' });
   assert.equal(automaticPin(before).text, 'No public download yet.');
-  assert.deepEqual(pinFor(defaults, after), { word: 'Out now', text: 'Cinder 1.0.0', tone: 'accent' });
+  assert.deepEqual(pinFor(defaults, after), { word: 'NEW RELEASE', text: 'Cinder v1.0.0', tone: 'accent' });
   const own = { ...defaults, pinOwn: true, pinWord: 'Beta', pinText: 'Ask on Discord.', pinTone: 'info' };
   const shown = { word: 'Beta', text: 'Ask on Discord.', tone: 'info' };
   assert.deepEqual(pinFor(own, before), shown);
@@ -332,7 +332,7 @@ test('the pin is saved, published and restored, and old records and editors keep
   };
   const beta = '<span class="status-pin" data-notice="info"><strong>Beta</strong> Ask us.</span>';
   assert.equal(await page('pin?release='), beta);
-  assert.match(await page('pin?release=1.0.0'), /Out now<\/strong> Cinder 1\.0\.0</, 'the own text is from before it');
+  assert.match(await page('pin?release=1.0.0'), /NEW RELEASE<\/strong> Cinder v1\.0\.0</, 'the own text is from before it');
   assert.deepEqual(JSON.parse(await page('settings')), await (await get('/api/site')).json());
   assert.equal(await page('announcement'), ' ');
   for (const wrong of ['pin', 'pin?release=<b>', 'pin?release=latest', 'constructor', '', 'admin']) assert.equal(await page(wrong), 404, wrong);
