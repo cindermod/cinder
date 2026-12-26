@@ -16,7 +16,7 @@ import tempfile
 import time
 
 LIMIT = 1000   # names tried beside the first
-PART = ".part"
+PART = ".part"        # <name>.<8 characters>.part: a backup that keep() still writes (<name>.part: from Cinder 1.0.1 and earlier)
 NEW = ".cinder-new"   # .<name>.<8 characters>.cinder-new: a file that whole() still writes
 LEFT = 24 * 3600      # seconds: one that is older was left by a run that was killed, or that a power cut ended
 
@@ -71,37 +71,59 @@ def drop_left(path, older: "float | None" = LEFT):
 def keep(src, folder, name):
     """A copy of the file (or the link itself) at src in folder, with its mode: as name, or beside it as
     name.kept-1, -2, ... when another one has that name. Nothing new is written when the same content is there
-    already. Returns the copy's path. It is written as name.part first: one that was cut short never looks
-    like a backup."""
+    already. Returns the copy's path. It is written under a name of its own first (PART): one that was cut short
+    never looks like a backup, and two Cinders that do this at once don't touch each other's file."""
     os.makedirs(folder, exist_ok=True)
     want = _content(src)
-    part = os.path.join(folder, name + PART)
-    for n in range(LIMIT):
-        path = os.path.join(folder, name + (f".kept-{n}" if n else ""))
-        if os.path.lexists(path):
+    drop_parts(folder, name, LEFT)
+    part = os.path.join(folder, f"{name}.{os.urandom(4).hex()}{PART}")
+    try:
+        for n in range(LIMIT):
+            path = os.path.join(folder, name + (f".kept-{n}" if n else ""))
+            if not os.path.lexists(path):
+                if not os.path.lexists(part):
+                    _write_new(part, want)
+                    if want[0] == "file":
+                        shutil.copystat(src, part)
+                    if not _same(part, want):
+                        raise OSError(f"the backup {path} does not read back as it was written")
+                if _name(part, path):
+                    return path
             if _same(path, want):
                 return path
-            continue
-        if os.path.lexists(part):   # a run that was cut short
+        raise OSError(f"too many backups of {name} in {folder}")
+    finally:
+        with contextlib.suppress(OSError):
             _drop(part)
+
+
+def _name(part, path):
+    """Gives the finished part its name. False when something has that name by now: it is never written over."""
+    if os.name != "nt":   # (os.rename replaces there without a word, a second name for the same file doesn't)
         try:
-            _write_new(part, want)
-            if want[0] == "file":
-                shutil.copystat(src, part)
-            if not _same(part, want):
-                raise OSError(f"the backup {path} does not read back as it was written")
-            if os.path.lexists(path):   # another one was quicker: never over it
-                _drop(part)
-                continue
-            os.rename(part, path)
-        except OSError:
-            try:
-                _drop(part)
-            except OSError:
-                pass
-            raise
-        return path
-    raise OSError(f"too many backups of {name} in {folder}")
+            os.link(part, path, follow_symlinks=False)
+            return True
+        except FileExistsError:
+            return False
+        except (OSError, NotImplementedError):   # a disk without second names, FAT say: look right before instead
+            if os.path.lexists(path):
+                return False
+    try:
+        os.rename(part, path)
+    except FileExistsError:
+        return False
+    return True
+
+
+def drop_parts(folder, name, older: "float | None" = None):
+    """Deletes what keep() left of name in folder when it was cut short. older: seconds, or None for any age."""
+    with contextlib.suppress(OSError):
+        for n in os.listdir(folder):
+            if re.fullmatch(re.escape(name) + r"(?:\.[0-9a-f]{8})?" + re.escape(PART), n):
+                path = os.path.join(folder, n)
+                with contextlib.suppress(OSError):   # (a folder isn't Cinder's: os.remove leaves it)
+                    if older is None or time.time() - os.lstat(path).st_ctime > older:
+                        _drop(path)
 
 
 def is_original(name):

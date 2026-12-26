@@ -2768,7 +2768,7 @@ function Remove-Backup([string]$Path) {
 # and what an ended Cinder left unfinished.
 function Remove-Later([string]$Backup) {
     if (-not $Backup -or -not (Is-OurBackup $Backup)) { return }
-    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|part)$'
+    $names = '^' + [regex]::Escape((Split-Path -Leaf $Backup)) + '\.(kept-\d+|new-\d+|([0-9a-f]{8}\.)?part)$'
     foreach ($later in @(Get-ChildItem -LiteralPath (Split-Path $Backup) -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $names })) {
         try { Act "remove $($later.FullName)" { Remove-Backup $later.FullName } } catch { "$($later.FullName) could not be removed: $($_.Exception.Message)" }
     }
