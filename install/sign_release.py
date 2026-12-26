@@ -179,6 +179,8 @@ def keeps_every_system(folder, where=ONLINE, drop=()):
         online = online_manifest(where)
     except ValueError as e:
         raise ValueError(f"{e}. Without a connection, say --online FOLDER with a copy of what is online") from e
+    if not online:
+        print(f"There is no release at {where} yet, so this one takes nothing away.")
     lost = online and left_out(json.loads((Path(folder) / "manifest.json").read_bytes().decode("utf-8")), online, drop)
     if lost:
         raise ValueError(". ".join(lost))

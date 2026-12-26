@@ -920,6 +920,7 @@ def online_problems(plan, args, where):
     except ValueError as e:
         return [str(e)]
     if not online:
+        print(f"\nThere is no release at {where} yet, so this one takes nothing away.")
         return []
     out = sign_release.left_out(plan["manifest"], online, args.drop or ())
     new, old = (sign_release.updater.parse_version(x["version"]) or (0,) for x in (plan, online))

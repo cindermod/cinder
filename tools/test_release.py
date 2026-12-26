@@ -837,8 +837,8 @@ def test_a_draft_asks_what_is_online(tmp_path):
     # what can't be read stops it too, a place without a release doesn't
     with patch.object(release.sign_release, "online_manifest", side_effect=ValueError("could not read it")):
         assert release.online_problems(plan, args, "x") == ["could not read it"]
-    with patch.object(release.sign_release, "online_manifest", return_value=None):
-        assert release.online_problems(plan, args, "x") == []
+    with patch.object(release.sign_release, "online_manifest", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
+        assert release.online_problems(plan, args, "x") == [] and "There is no release at x yet" in out.getvalue()
 
 
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
