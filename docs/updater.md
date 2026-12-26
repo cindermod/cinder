@@ -559,7 +559,10 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
   paths outside), `staged.json` last. Mode "notify" says a new release once with
-  notify-send (once per build). `cinder --updates auto|notify|off` sets the mode.
+  notify-send (once per build). `cinder --updates auto|notify|off` sets the mode, and `cinder --updates` alone says which one it is.
+- `cinder --update-now` with updates off: that release is downloaded and goes in at the next start all the same (`update.json`
+  "wanted" is `"off"` then), and updates stay off. A yes from before they were turned off doesn't count. The command ends with 1
+  when it got no release and Cinder isn't up to date.
 - **which mode counts** (`mode_now` in `patcher/linux_update.py`, and the same in `updates_mode` of `install.sh` and `update_mode` of
   `runtime/core/updater_native.cpp`): automatic when nobody chose anything, also while Cinder is paused for a Discord build. A
   `notify` or `off` in `launcher.json` stays. A value nobody knows counts as `notify`, and so does a file that is damaged,
