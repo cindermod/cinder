@@ -1,8 +1,8 @@
-:HL["/_next/static/css/b1aab4c0d6a5edd1.css","style"]
+:HL["/_next/static/css/b3374df516133abd.css","style"]
 :HL["/_next/static/css/d25bc087180c5541.css","style"]
 :HL["/static/camp.svg","image"]
 :HL["/static/404.svg","image"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
-1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-events","s":["_not-found","_global-error","admin","builds","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131136,"c":"$Q2"}]]
-0:{"b":"9a2e319a3956a6ba6887","t":{"t":{"s":"","h":262160,"c":"$Q1"}}}
+1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-events","s":["_not-found","_global-error","admin","builds","changelog","contributing","developers","docs","guide","install","learn","library","privacy","project","security","vencord"]},"h":131136,"c":"$Q2"}]]
+0:{"b":"d6c83b8c9f37e778d719","t":{"t":{"s":"","h":262160,"c":"$Q1"}}}

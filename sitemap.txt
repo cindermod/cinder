@@ -24,5 +24,6 @@ https://cinder.inimi.dev/docs-testing
 https://cinder.inimi.dev/docs-vencord
 https://cinder.inimi.dev/contributing
 https://cinder.inimi.dev/project
+https://cinder.inimi.dev/changelog
 https://cinder.inimi.dev/security
 https://cinder.inimi.dev/privacy

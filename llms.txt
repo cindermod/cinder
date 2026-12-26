@@ -6,6 +6,7 @@ Read this first: what Cinder is, what is in scope, where things are and how to c
 
 - [Cinder for AI agents](https://cinder.inimi.dev/agents.txt)
 - [All docs in one file](https://cinder.inimi.dev/llms-full.txt)
+- [Changelog: what is new in each version, and what is planned](https://cinder.inimi.dev/changelog)
 
 ## MCP server
 
