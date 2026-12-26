@@ -171,17 +171,19 @@ bool read_tab_view(const uint8_t* at, uint32_t* view) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void start_tab(uint8_t* exe) {
+// Whether the GIF tab is hooked.
+bool start_tab(uint8_t* exe) {
     uint8_t* fn = cinder_symbol_opt("gif_tab_new");
     uint8_t* store = cinder_symbol_opt("gif_tab_view_store");
     uint8_t* load = cinder_symbol_opt("gif_tab_load_favorites");
-    if (!fn || !store || !load) { vp_log("BetterGifPicker: no GIF tab on this build"); return; }
+    if (!fn || !store || !load) { vp_log("BetterGifPicker: no GIF tab on this build"); return false; }
     g_tab_load = (tab_load_t)load;
-    if (!read_tab_view(store, &g_tab_view)) { vp_log("BetterGifPicker: GIF tab view not recognised on this build"); return; }
+    if (!read_tab_view(store, &g_tab_view)) { vp_log("BetterGifPicker: GIF tab view not recognised on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&tab_new_hook, (void**)&g_tab_orig);
     if (st == MH_OK) st = cinder_enable_hook(fn);
     vp_log("BetterGifPicker: GIF tab hook @ +%#llx (view +%#x): %s", (unsigned long long)(fn - exe), g_tab_view,
            MH_StatusToString(st));
+    return st == MH_OK;
 }
 
 // `mov byte ptr [reg + disp32], 4`: C6, ModRM mod 10 / reg 000 / rm not 100 (no SIB), with an
@@ -202,10 +204,13 @@ bool read_view(const uint8_t* at, uint32_t* view) {
 void start() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return;
-    start_tab(exe);
+    const bool tab = start_tab(exe);
     uint8_t* fn = cinder_symbol_opt("gif_picker_new");
     uint8_t* store = cinder_symbol_opt("gif_picker_view_store");
-    if (!fn || !store) { vp_log("BetterGifPicker: GIF picker not found on this build"); return; }
+    if (!fn || !store) {   // the builds with the GIF tab have no picker of its own
+        if (!tab) vp_log("BetterGifPicker: GIF picker not found on this build");
+        return;
+    }
     if (!read_view(store, &g_view)) { vp_log("BetterGifPicker: GIF picker view not recognised on this build"); return; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&new_hook, (void**)&g_orig);
     if (st == MH_OK) st = cinder_enable_hook(fn);
