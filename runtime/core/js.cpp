@@ -76,6 +76,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
 #include "core/user_plugins.h"
+#include "core/user_zips.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
@@ -1671,7 +1672,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    std::vector<std::string> files;
+    std::vector<std::string> files, zips;
     bool folder = std::filesystem::exists(dir, ec) || ec;
     ec.clear();
     if (folder) {
@@ -1686,18 +1687,33 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
                 for (const char* e : userplugins::kEndings)
                     if (index.empty() && std::filesystem::exists(p / (std::string("index") + e), ec2)) index = std::string("/index") + e;
                 if (index.empty()) continue;
-            } else if (!userplugins::plugin_file(name)) continue;
+            } else if (!userplugins::plugin_file(name) && !userplugins::zip_file(name)) continue;
             if (!userplugins::good_name(name)) {
                 failed++;
                 vp_log("js: a user plugin was left out, its file's name has a control character");
                 continue;
             }
-            files.push_back(d.folder + "/" + name + index);
+            if (!folder_of_one && userplugins::zip_file(name)) zips.push_back(name);
+            else files.push_back(d.folder + "/" + name + index);
         } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
             failed++;
             vp_log("js: a user plugin was left out");
         }
         d.listed = !ec;
+    }
+    userplugins::Zips all;
+    if (!zips.empty()) {
+        std::sort(zips.begin(), zips.end());
+        for (const std::string& f : files) d.keys.push_back(f.substr(d.folder.size() + 1));
+        for (const std::string& z : zips) {
+            std::string bytes;
+            const std::filesystem::path p = upath(d.folder + "/" + z);
+            const bool ok = std::filesystem::is_regular_file(p, ec) && std::filesystem::file_size(p, ec) <= userplugins::kMaxBytes && !ec && read_file(p, bytes);
+            all.add(d, z, ok, std::move(bytes));
+        }
+        files.clear();
+        for (const std::string& key : d.keys) files.push_back(d.folder + "/" + key);
+        d.keys.clear();
     }
     g_user_modules.plugins(std::move(files), d.folder);   // sorts and numbers them: the log says "user plugin 3" and never a name
     for (const std::string& f : g_user_modules.plugins()) d.keys.push_back(f.substr(d.folder.size() + 1));
@@ -1708,6 +1724,7 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
         // A plugin can write anything as a file's name. (A pipe somebody made there would hold up the start for good.)
         try { std::error_code kind; return std::filesystem::is_regular_file(upath(p), kind) && read_file(upath(p), out); } catch (const std::exception&) { return false; }
     };
+    if (!all.empty()) all.into(d);
     g_translator = new_translator();
     g_user_plugins.load(d, loaded, failed);
     g_translator.reset();

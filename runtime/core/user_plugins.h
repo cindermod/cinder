@@ -346,10 +346,20 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     r.plugins[p.key] = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
 }
 
-// A file that is gone is forgotten: one that turns up in its place later is new.
-inline void forget_missing(Record& r, const std::vector<std::string>& keys) {
-    for (auto it = r.plugins.begin(); it != r.plugins.end();)
-        it = std::find(keys.begin(), keys.end(), it.key()) == keys.end() ? r.plugins.erase(it) : std::next(it);
+// A zip that can't be used (core/user_zips.h).
+struct Broken {
+    std::string name;     // "name.zip"
+    std::string folder;   // "name/": what the keys of its plugin start with
+    std::string why;      // for the page
+};
+
+// A file that is gone is forgotten: one that turns up in its place later is new. A zip that can't be read now isn't gone.
+inline void forget_missing(Record& r, const std::vector<std::string>& keys, const std::vector<Broken>& broken = {}) {
+    for (auto it = r.plugins.begin(); it != r.plugins.end();) {
+        const bool there = std::find(keys.begin(), keys.end(), it.key()) != keys.end() ||
+            std::any_of(broken.begin(), broken.end(), [&](const Broken& b) { return it.key().compare(0, b.folder.size(), b.folder) == 0; });
+        it = there ? std::next(it) : r.plugins.erase(it);
+    }
 }
 
 // What a start finds on the disk.
@@ -361,11 +371,16 @@ struct Disk {
     std::string record;
     bool ask = true;                   // false: Cinder's own JavaScript is being worked on (CINDER_JS_DIR)
     Reader read;
+    std::vector<Broken> broken;
+    std::map<std::string, std::string> notes;   // key -> a sentence for its page
+    // After an entry was read: the zip it is in and what is wrong with that, or nothing.
+    std::function<std::pair<std::string, std::string>(const std::string& entry)> problem;
 };
 
 struct Start {
     Record record;
     std::vector<std::pair<Plugin, Load>> plugins;
+    std::vector<Broken> broken;
     bool keep = false;       // the record may be written again after the plugins ran
 };
 
@@ -374,16 +389,21 @@ struct Start {
 inline Start begin(const Disk& d, const std::function<bool(const std::string&)>& on) {
     Start s;
     s.record = parse(d.record);
+    s.broken = d.broken;
     int number = 0;
     for (const std::string& key : d.keys) {
         Plugin p = collect(d.folder, key, d.read);
         p.number = ++number;   // (a file that can't be read has one too)
+        if (d.problem) if (auto [zip, why] = d.problem(p.entry); !why.empty()) {
+            s.broken.push_back({zip, key.substr(0, key.find('/') + 1), why});
+            continue;
+        }
         if (!p.files.count(p.entry)) continue;
         Load what = decide(s.record, p, on);
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
         s.plugins.push_back({std::move(p), what});
     }
-    if (d.listed) forget_missing(s.record, d.keys);
+    if (d.listed) forget_missing(s.record, d.keys, s.broken);
     // A damaged record stays as it is until there is an answer to write: maybe it can be read next time.
     s.keep = d.ask && (!d.record_exists || json_file(d.record).is_object());
     return s;
@@ -446,6 +466,7 @@ public:
         Question question;
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
         std::set<std::string> defined;           // the plugins its code defined in this session
+        std::string broken;                      // a zip that can't be used: why
         std::string problem;                     // why its code didn't get to its end, for its page only: it can have names in it
     };
     Host host;
@@ -454,14 +475,29 @@ public:
     nlohmann::json stubs = nlohmann::json::array();   // describe()-like entries of the plugins that are not loaded
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
+    std::map<std::string, std::string> notes;         // Disk::notes
     std::set<std::string> own;                        // the names of Cinder's own plugins, from before any file here ran
 
     void load(const Disk& d, int& loaded, int& failed) {
         if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
         Start s = begin(d, host.on);
         record = std::move(s.record);
+        notes = d.notes;
         for (auto& [files, what] : s.plugins) items.push_back({std::move(files), what, {}});
+        for (size_t i = 0; i < s.broken.size(); i++) {
+            Item u{{s.broken[i].name, "", {}, "", (int)(d.keys.size() + i + 1)}, Load::Held, {}};
+            u.broken = s.broken[i].why;
+            items.push_back(std::move(u));
+        }
         for (Item& u : items) {
+            if (!u.broken.empty()) {
+                by_name.emplace(u.files.key, &u - items.data());
+                stubs.push_back({{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
+                                 {"description", "A zip in your plugins folder."}, {"off", "Cinder can't use this zip: " + u.broken}});
+                failed++;
+                vp_log("js: user plugin %d is a zip that can't be used, its page says why", number(u));
+                continue;
+            }
             if (host.safe) u.what = Load::Held;   // none runs, none is asked about, and nothing is written about them
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
             if (u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
@@ -577,18 +613,24 @@ public:
         return out;
     }
 
-    // What the page says about a plugin of the user's besides its own words, or "": why its file can't start, and that Cinder
-    // doesn't do what it declares for Discord's web app.
-    std::string page_note(const std::string& name) const {
-        auto it = by_name.find(name);
-        if (it == by_name.end()) return "";
-        const Item& u = items[it->second];
+    std::string own_note(const std::string& name, const Item& u) const {
         if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem;
         const nlohmann::json e = entry_of(record, u.files.key);
         if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const auto& a : e["about"])
             if (text_of(a, "name") == name && flag_of(a, "patches"))
                 return "Parts of this plugin change Discord's web app. They do nothing in Discord's new app.";
         return "";
+    }
+
+    // What the page says about a plugin of the user's besides its own words, or "": why its file can't start, and that Cinder
+    // doesn't do what it declares for Discord's web app.
+    std::string page_note(const std::string& name) const {
+        auto it = by_name.find(name);
+        if (it == by_name.end()) return "";
+        const Item& u = items[it->second];
+        const auto more = notes.find(u.files.key);
+        const std::string note = own_note(name, u);
+        return more == notes.end() ? note : note + (note.empty() ? "" : " ") + more->second;
     }
 
     // Before the plugin of this name starts or stops: one whose code has not run is loaded or asked about when it is switched on.

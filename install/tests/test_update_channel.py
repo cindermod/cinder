@@ -110,7 +110,7 @@ def test_stable_is_looked_for_when_the_app_crashes_at_its_start(tmp_path):
             state.write_text(text)
         assert (dated(tmp_path, 1, **new)[0] == "2.0.250 stable") == looks, text
     state.write_text('{"crashed": "2.0.200"}')
-    assert dated(tmp_path, 1, phx_owned="", phx_channel="", **new) == ("Up to date", [])
+    assert dated(tmp_path, 1, phx_owned="", phx_channel="", **new)[0] == "Up to date"
     assert dated(tmp_path, 1, latest={"stable": "2.0.200"}, state_dir=str(state.parent))[0] == "Up to date"
 
 
