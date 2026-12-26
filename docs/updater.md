@@ -679,7 +679,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back, unless
-  that one has ended. This Cinder then doesn't take that build again.
+  that one has ended. This Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also
+  when it can't read `discord.json`. An uninstall deletes it.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
