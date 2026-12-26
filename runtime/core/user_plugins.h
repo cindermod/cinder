@@ -2,7 +2,7 @@
 // The user plugins folder: which files a plugin is made of, and whether the user has allowed them.
 // core/js.cpp runs a user plugin only when user-plugins.json says yes to exactly these files, and
 // only while the plugin is on. A plugin's code can do anything the user can do in Discord, so a file
-// that turns up in the folder, or changes there, is asked about first (js/cinder/userplugins.js).
+// that turns up in the folder, or changes there, is asked about first, on Cinder's own page (core/user_questions.h).
 // No Phoenix and no JS in here: test/user_plugins_test.cpp runs it.
 #include <algorithm>
 #include <cctype>
@@ -181,6 +181,9 @@ struct Plugin {
     std::string hash;    // over all of them, "" when it has more files than are looked at
     int number = 0;      // its place in the folder, as core/user_modules.h counts
     std::map<std::string, std::string> replaces;   // the plugins of Cinder's that it replaces, with its version of them
+    std::vector<std::string> before;   // run in place of its files from before: the plugins those defined
+    bool zip = false;
+    std::string item;    // the file, folder or zip in the plugins folder that it is
 };
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
@@ -399,6 +402,8 @@ inline bool valid_about(const nlohmann::json& a) {
 inline bool valid_entry(const nlohmann::json& e) {
     if (!e.is_object() || (e.contains("sha256") && !e["sha256"].is_string())) return false;
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
+    if (e.contains("live") && !e["live"].is_number()) return false;
+    if (e.contains("link") && !e["link"].is_string()) return false;
     if (e.contains("replaces") && (!e["replaces"].is_array() || !std::all_of(e["replaces"].begin(), e["replaces"].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("cut")) {
         if (!e["cut"].is_object()) return false;
@@ -507,6 +512,7 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     const nlohmann::json was = entry_of(r, p.key);
     nlohmann::json now = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
     if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet", "replaces"}) if (was.contains(k)) now[k] = was[k];
+    for (const char* k : {"live", "link"}) if (was.is_object() && was.contains(k)) now[k] = was[k];
     r.plugins[p.key] = std::move(now);
 }
 
@@ -524,6 +530,25 @@ inline void forget_missing(Record& r, const std::vector<std::string>& keys, cons
             std::any_of(broken.begin(), broken.end(), [&](const Broken& b) { return it.key().compare(0, b.folder.size(), b.folder) == 0; });
         it = there ? std::next(it) : r.plugins.erase(it);
     }
+}
+
+// ---- live reload, only in development mode: "live" in a plugin's entry is the time (Unix, seconds) of the last change. Its
+// changed files run without a question until there was none for two weeks.
+inline constexpr double kLive = 14 * 86400.0;
+inline bool may_live(const Plugin& p, const nlohmann::json& e) {
+    return p.key.find('/') != std::string::npos && !p.zip && e.is_object() && !e.contains("link");
+}
+
+// The files that a plugin has after a change get paths of their own, "<folder>\x01<n>/...": the JavaScript engine keeps a
+// module for good, so the same path would be the old code again.
+inline Plugin moved(Plugin p, const std::string& folder, int n) {
+    const std::string to = folder + '\x01' + std::to_string(n);
+    auto move = [&](const std::string& path) { return path.compare(0, folder.size() + 1, folder + "/") == 0 ? to + path.substr(folder.size()) : path; };
+    p.entry = move(p.entry);
+    std::map<std::string, std::string> files;
+    for (auto& [path, src] : p.files) files.emplace(move(path), std::move(src));
+    p.files = std::move(files);
+    return p;
 }
 
 // What a start finds on the disk.
@@ -559,10 +584,16 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
     for (const std::string& key : d.keys) {
         Plugin p = collect(d.folder, key, d.read);
         p.number = ++number;   // (a file that can't be read has one too)
-        if (d.problem) if (auto [zip, why] = d.problem(p.entry); !why.empty()) {
-            s.broken.push_back({zip, key.substr(0, key.find('/') + 1), why});
-            continue;
+        if (d.problem) {
+            auto [zip, why] = d.problem(p.entry);
+            p.zip = !zip.empty();
+            p.item = zip;
+            if (!why.empty()) {
+                s.broken.push_back({zip, key.substr(0, key.find('/') + 1), why});
+                continue;
+            }
         }
+        if (p.item.empty()) p.item = key.substr(0, key.find('/'));
         if (!p.files.count(p.entry)) continue;
         Load what = decide(s.record, p, on);
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
@@ -616,6 +647,9 @@ struct Host {
     std::function<std::string(const std::string& name)> why;         // ... and the reason, or ""
     std::function<bool(const std::string& text)> write_record;
     std::function<void()> changed;                                   // questions() has something new
+    std::function<void(const std::vector<std::string>& names)> unload;   // stop these plugins of the user's and take them away
+    std::function<void()> work;                                      // step() has something to do
+    std::function<double()> clock;                                   // Unix time, seconds
     std::function<bool(const std::string& text)> write_note;         // user-plugins-running.json; "" takes it away. None: no notes
     std::function<double()> now;                                     // seconds, for that note
     std::function<bool()> dev;                                       // development mode: errors with the lines around them
@@ -640,13 +674,18 @@ public:
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
         std::string crashed;                     // Discord crashed with it, and the user is told: "start" or "soon"
         std::string problem;                     // why its code didn't get to its end, for its page only: it can have names in it
+        bool gone = false;                       // its files are away, or newer ones run: it stays in the list, so the others keep their places
+        bool go = false, live = false;           // step() runs it; without a question
+        size_t old = kNone;                      // the same plugin with its files from before, which runs until this one does
     };
+    static constexpr size_t kNone = (size_t)-1;
     Loader() = default;
     explicit Loader(Host h) : host(std::move(h)) {}
     Host host;
     Record record;
     std::vector<Item> items;
     nlohmann::json stubs = nlohmann::json::array();   // describe()-like entries of the plugins that are not loaded
+    std::vector<size_t> stub_of;                      // ... and whose they are
     std::map<std::string, size_t> by_name;            // the name on the Plugins page -> items
     std::set<std::string> seen_on;                    // the plugins that were on when their switch was last looked at
     std::map<std::string, std::string> notes;         // Disk::notes
@@ -674,26 +713,184 @@ public:
             items.push_back(std::move(u));
         }
         if (!host.safe && !d.note.empty()) leave_out(suspects(d.note, record));
-        for (Item& u : items) look_for_ours(u, d.ask);
+        for (Item& u : items) { look_live(u); look_for_ours(u, d.ask); }
         for (Item& u : items) {
-            if (!u.loses.empty()) {
-                by_name.emplace(u.files.key, &u - items.data());
-                stubs.push_back({{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
-                                 {"description", "A file in your plugins folder."}, {"off", u.loses}});
-                vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
-                continue;
-            }
-            if (!u.broken.empty()) {
-                by_name.emplace(u.files.key, &u - items.data());
-                stubs.push_back({{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()},
-                                 {"description", "A zip in your plugins folder."}, {"off", "Cinder can't use this zip: " + u.broken}});
-                failed++;
-                vp_log("js: user plugin %d is a zip that can't be used, its page says why", number(u));
-                continue;
-            }
+            number_of[u.files.key] = number(u);
+            next_number = std::max(next_number, number(u) + 1);
             if (host.safe) u.what = Load::Held;   // none runs, none is asked about, and nothing is written about them
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
-            if (u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
+            if (u.loses.empty() && u.broken.empty() && u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
+            if (!u.broken.empty()) failed++;
+            card(u);
+        }
+        idle();
+        if (!host.safe && s.keep && dump(record) != d.record) save();
+        keeps = s.keep;
+        asks = d.ask;
+    }
+
+    // The folder has changed while Discord runs. s: begin() of what is there now, whose files were read ahead. True: page()
+    // has something new. Files that changed run after an answer, and until then those from before do: step() has the turn.
+    bool refresh(Start s, const Disk& d) {
+        if (host.safe || !d.listed) return false;
+        keeps = keeps || s.keep;
+        const std::string was = dump(record);
+        bool news = false;
+        std::set<std::string> there;
+        for (const auto& [p, what] : s.plugins) there.insert(p.key);
+        for (const Broken& b : s.broken) there.insert(b.name);
+        for (size_t i = 0; i < items.size(); i++)
+            if (!items[i].gone && !there.count(items[i].files.key)) { vp_log("js: user plugin %d: its files are gone", number(items[i])); take_away(i); news = true; }
+        forget_missing(record, d.keys, s.broken);
+        if (notes != d.notes) { notes = d.notes; news = true; }
+        for (const Broken& b : s.broken) {
+            const size_t i = find(b.name);
+            if (i != kNone && items[i].broken == b.why) continue;
+            if (i != kNone) take_away(i);
+            Item u{{b.name, "", {}, "", number_for(b.name)}, Load::Held, {}};
+            u.files.item = b.name;
+            u.broken = b.why;
+            items.push_back(std::move(u));
+            card(items.back());
+            news = true;
+        }
+        for (auto& [p, unused] : s.plugins) {
+            size_t i = find(p.key), newer = kNone;
+            for (size_t k = 0; k < items.size(); k++) if (i != kNone && !items[k].gone && items[k].old == i) newer = k;
+            // (too big to be checked: it has no hash, and is asked about once)
+            if (i != kNone && items[newer == kNone ? i : newer].files.hash == p.hash) continue;
+            if (newer != kNone) take_away(newer);
+            news = true;
+            if (i != kNone && items[i].files.hash == p.hash) continue;   // as it was before
+            p.number = number_for(p.key);
+            Item u{moved(std::move(p), d.folder, ++version), Load::Waiting, {}};
+            u.what = decide(record, u.files, host.on);
+            if (u.what == Load::Ask && !d.ask && !u.files.hash.empty()) u.what = Load::Run;
+            look_live(u);
+            look_for_ours(u, d.ask);
+            if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
+            const bool runs = i != kNone && items[i].ran && (u.what == Load::Ask || u.what == Load::Run) &&
+                std::any_of(items[i].defined.begin(), items[i].defined.end(), host.on);
+            if (runs) u.old = i;
+            else if (i != kNone) take_away(i);
+            items.push_back(std::move(u));
+            Item& now = items.back();
+            if (now.what == Load::Run) {
+                vp_log("js: user plugin %d %s, running it", number(now), now.live ? "changed" : "is there");
+                now.go = true;
+                wake();
+            } else if (runs) ask(now);
+            else card(now);
+        }
+        if (keeps && dump(record) != was) save();
+        return news;
+    }
+
+    // One that may run now and hasn't had its turn: its files, to translate them ahead. Else nullptr.
+    const Plugin* waits() const {
+        for (const Item& u : items) if (u.go && !u.gone) return &u.files;
+        return nullptr;
+    }
+    struct Step {
+        bool any = false, ok = false, live = false, kept = false;   // kept: the files from before still run
+        std::string name, problem;
+        std::vector<std::string> names;                             // the plugins to start
+    };
+    // Runs that one. Afterwards page() has something new.
+    Step step() {
+        Step s;
+        for (size_t i = 0; i < items.size() && !s.any; i++) {
+            Item& u = items[i];
+            if (!u.go || u.gone) continue;
+            u.go = false;
+            s.any = true;   // (or it has a card that says why not)
+            u.what = Load::Run;
+            look_for_ours(u, asks);   // (the answer says what it may replace)
+            if (u.what == Load::Run && !held_by(u).empty()) u.what = Load::Held;
+            if (u.what != Load::Run) {
+                if (u.old != kNone) take_away(u.old);
+                drop_card(i);
+                card(u);
+                continue;
+            }
+            s.live = u.live;
+            const size_t old = u.old;
+            if (old != kNone) u.files.before.assign(items[old].defined.begin(), items[old].defined.end());
+            else drop_card(i);
+            const std::vector<std::string> names = names_of(entry_of(record, u.files.key));
+            s.name = plugin_notes::short_name(!names.empty() ? names[0] : u.files.key.substr(0, u.files.key.find('/')));
+            s.ok = run(u);
+            idle();
+            s.kept = !s.ok && old != kNone;
+            s.problem = u.problem;
+            u.allowed_now = false;
+            for (const auto& [n, k] : by_name) if (k == i) { s.names.push_back(n); begun.erase(n); }
+            if (s.ok && !s.names.empty()) s.name = plugin_notes::short_name(s.names[0]);
+            save();
+        }
+        return s;
+    }
+
+    // Live reload: whether this plugin of the user's can have it, whether it does, and the switch.
+    // What of the plugins folder that plugin is, or "", and the others in it.
+    std::string item_of(const std::string& name) const {
+        auto it = by_name.find(name);
+        return it == by_name.end() ? "" : items[it->second].files.item;
+    }
+    std::vector<std::string> beside(const std::string& name) const {
+        std::vector<std::string> out;
+        const std::string item = item_of(name);
+        if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
+        return out;
+    }
+    bool can_live(const std::string& name) const {
+        auto it = by_name.find(name);
+        return it != by_name.end() && host.dev && host.dev() && items[it->second].broken.empty() && items[it->second].loses.empty() &&
+               may_live(items[it->second].files, entry_of(record, items[it->second].files.key)) &&
+               flag_of(entry_of(record, items[it->second].files.key), "allowed");
+    }
+    bool live(const std::string& name) const { return can_live(name) && live_now(items[by_name.at(name)].files); }
+    bool set_live(const std::string& name, bool on) {
+        if (on && !can_live(name)) return false;
+        auto it = by_name.find(name);
+        if (it == by_name.end()) return false;
+        const std::string key = items[it->second].files.key;
+        nlohmann::json& e = record.plugins[key];
+        if (on) e["live"] = host.clock();
+        else e.erase("live");
+        if (!save()) { e.erase("live"); return false; }
+        // A change that waits for its answer has it now.
+        for (Item& u : items) if (on && !u.gone && u.files.key == key && u.question.open) {
+            u.what = Load::Ask;
+            look_live(u);
+            look_for_ours(u, true);
+            if (u.what != Load::Run) continue;
+            u.question.open = false;
+            u.go = true;
+            wake();
+        }
+        return true;
+    }
+
+    // The files of a plugin that is still there, or that waits: their code can still be asked for.
+    bool uses(const std::string& path) const {
+        return std::any_of(items.begin(), items.end(), [&](const Item& u) { return !u.gone && u.files.files.count(path); });
+    }
+
+    // The card of a plugin that is not loaded, and what follows from why it isn't.
+    void card(Item& u) {
+        const size_t me = &u - items.data();
+        auto plain = [&](const char* description, const std::string& off) {
+            by_name.emplace(u.files.key, me);
+            stub(me, {{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()}, {"description", description}, {"off", off}});
+        };
+        if (!u.loses.empty()) {
+            plain("A file in your plugins folder.", u.loses);
+            vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
+        } else if (!u.broken.empty()) {
+            plain("A zip in your plugins folder.", "Cinder can't use this zip: " + u.broken);
+            vp_log("js: user plugin %d is a zip that can't be used, its page says why", number(u));
+        } else {
             const nlohmann::json e = entry_of(record, u.files.key);
             const std::vector<std::string> known = names_of(e);
             // (a name of Cinder's is only its name while it is allowed to replace that one)
@@ -710,8 +907,8 @@ public:
                 if (host.safe) a["enabledByDefault"] = flag_of(e, "allowed") && (flag_of(e, "fresh") || flag_of(e, "turnOn"));   // on without a switch of its own yet
                 else if (u.what == Load::Held) a["off"] = off_text(u);
                 any = any || host.on(name);
-                by_name.emplace(name, &u - items.data());
-                stubs.push_back(a);
+                by_name.emplace(name, me);
+                stub(me, a);
             }
             u.question.looked(any);   // a switch that is on now is no second reason to ask
             if (u.what == Load::Ask) {
@@ -721,8 +918,6 @@ public:
                           : u.what == Load::Held ? "off in this version of Discord, not loaded"
                           : u.what == Load::Off ? "off, not loaded" : "not allowed, not loaded");
         }
-        idle();
-        if (!host.safe && s.keep && dump(record) != d.record) save();
     }
 
     // Around the start() of a plugin whose file ran. True: its start is written down, call idle() after it.
@@ -809,7 +1004,7 @@ public:
             if (!ours.is_array() && it == by_name.end()) { add_own(std::move(p)); continue; }
             // The name of a file that hasn't run, or of a plugin in it, is that file's: its switch is under it, and so is its card.
             if (it != by_name.end() ? !items[it->second].ran :
-                std::any_of(items.begin(), items.end(), [&](const Item& u) { return u.files.key == name; })) continue;
+                std::any_of(items.begin(), items.end(), [&](const Item& u) { return !u.gone && u.files.key == name; })) continue;
             p.erase("fileName");
             if (p.contains("off") && !(host.may_be_off && host.may_be_off(name))) p.erase("off");   // (a card that is off has no switch)
             add_user(std::move(p), true);
@@ -822,7 +1017,7 @@ public:
         bool changed = false;
         for (size_t i = 0; i < items.size(); i++) {
             Item& u = items[i];
-            if (!u.ran) continue;
+            if (!u.ran || u.gone) continue;
             bool shown = std::any_of(by_name.begin(), by_name.end(), [&](const auto& n) { return n.second == i && users.count(n.first) > 0; });
             const json e = entry_of(record, u.files.key);
             // (every name it is remembered by: one that is on keeps the file running, so its switch has to be there)
@@ -852,9 +1047,16 @@ public:
     std::string own_note(const std::string& name, const Item& u) const {
         const std::string note = plain_note(name, u);
         if (!own.count(name) || !in_place(u, name)) return note;
-        return "This replaces Cinder's own plugin. Yours is " + u.files.replaces.at(name) + ", Cinder's is " + own_version(name) + "." + (note.empty() ? "" : " ") + note;
+        return "This replaces Cinder's own plugin. Yours is " + u.files.replaces.at(name) + ", Cinder's is " + own_version(name) + "." + (note.empty() ? "" : " ") + note +
+            // (they share the switch, so Cinder's own is off too)
+            (cut_of(entry_of(record, u.files.key), name).is_object() ? " To use Cinder's own again, take the file out of the plugins folder and then switch the plugin on." : "");
     }
     std::string plain_note(const std::string& name, const Item& u) const {
+        const size_t me = &u - items.data();
+        for (const Item& n : items) if (!n.gone && n.old == me && !n.go)
+            return n.problem.empty() ? plugin_notes::short_name(name) + "'s files have changed. Until you allow the new ones, the ones from before keep running."
+                : plugin_notes::short_name(name) + "'s files have changed, and the new ones have an error. The ones from before keep running. " + n.problem +
+                      (host.dev && host.dev() ? lines_around(n.files, n.problem) : "");
         if (!u.problem.empty()) return plugin_notes::short_name(name) + " can't start: " + u.problem + (host.dev && host.dev() ? lines_around(u.files, u.problem) : "");
         const nlohmann::json e = entry_of(record, u.files.key);
         if (const nlohmann::json c = cut_of(e, name); c.is_object()) {
@@ -866,6 +1068,8 @@ public:
         if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const auto& a : e["about"])
             if (text_of(a, "name") == name && flag_of(a, "patches"))
                 return "Parts of this plugin change Discord's web app. They do nothing in Discord's new app.";
+        if (!u.ran && !u.allowed_now && u.broken.empty() && u.loses.empty() && !names_of(e).empty() && text_of(e, "sha256") != u.files.hash)
+            return "Its files have changed since you allowed them. Cinder asks you before they run.";
         return "";
     }
 
@@ -899,7 +1103,7 @@ public:
             save();
         }
         if (u.ran || u.allowed_now || u.left_out || u.what == Load::Held) return;
-        bool now_on = u.question.looked(on);
+        const bool now_on = u.question.looked(on);
         if (!on) return;
         if (u.what == Load::Off) {
             vp_log("js: user plugin %d: switched on, loading it", number(u));
@@ -916,13 +1120,13 @@ public:
         return u.ran || u.allowed_now || u.left_out || u.what != Load::Off ? nullptr : &u.files;
     }
 
-    // The user's answer for exactly these files. A yes counts from the next start: the Plugins page and the
-    // hooks learn at startup what a plugin has. False when there is no such question, or when it could not
+    // The user's answer for exactly these files. After a yes they run at the next step(). False when there is no such question, or when it could not
     // be saved: then a yes counts for nothing.
     bool answer(const std::string& key, const std::string& hash, bool yes) {
         if (hash.empty()) return false;
-        for (Item& u : items) {
-            if (!u.question.open || u.files.key != key || u.files.hash != hash) continue;
+        for (size_t me = 0; me < items.size(); me++) {
+            Item& u = items[me];
+            if (!u.question.open || u.gone || u.files.key != key || u.files.hash != hash) continue;
             u.question.open = false;
             Record before = record;
             userplugins::answer(record, key, hash, yes);
@@ -933,12 +1137,13 @@ public:
             bool saved = save();
             if (!saved) record = std::move(before);
             else {
-                u.allowed_now = yes;
+                u.allowed_now = u.go = yes;
                 u.what = Load::Waiting;
             }
+
             bool set = false, kept = true;
             for (const auto& [name, i] : by_name)
-                if (&items[i] == &u && (saved || !yes) && host.has_switch(name)) {
+                if ((&items[i] == &u || i == u.old) && (saved || !yes) && host.has_switch(name)) {
                     kept = host.set_switch(name, yes) && kept;
                     set = true;
                     if (host.on(name)) seen_on.insert(name);
@@ -947,7 +1152,14 @@ public:
                 record.plugins[key]["turnOn"] = true;
                 save();
             }
-            vp_log("js: user plugin %d: %s%s", number(u), yes ? "allowed, runs from the next start" : "kept off", saved ? "" : " (not saved, so it is off)");
+            if (!yes && u.old != kNone) {   // then those from before don't run either
+                const size_t old = std::exchange(u.old, kNone);
+                take_away(old);
+                card(u);
+                refreshed = true;
+            }
+            if (u.go || refreshed) wake();
+            vp_log("js: user plugin %d: %s%s", number(u), yes ? "allowed" : "kept off", saved ? "" : " (not saved, so it is off)");
             return saved;
         }
         return false;
@@ -975,10 +1187,72 @@ public:
         return out;
     }
 
+    bool refreshed = false;   // page() has something new without a step()
+
 private:
+    bool keeps = false;       // the record may be written
+    bool asks = true;
+    int version = 0, next_number = 1;
+    std::map<std::string, int> number_of;
+    int number_for(const std::string& key) {
+        const auto [it, added] = number_of.emplace(key, next_number);
+        if (added) next_number++;
+        return it->second;
+    }
+    // The plugin of these files that is there: the one that runs, when newer files of it wait.
+    size_t find(const std::string& key) const {
+        for (size_t i = 0; i < items.size(); i++) if (!items[i].gone && items[i].old == kNone && items[i].files.key == key) return i;
+        return kNone;
+    }
+    void wake() const { if (host.work) host.work(); }
+    void stub(size_t i, nlohmann::json a) {
+        stubs.push_back(std::move(a));
+        stub_of.resize(stubs.size(), i);
+    }
+    // Its names and its cards away.
+    void drop_card(size_t i) {
+        for (auto it = by_name.begin(); it != by_name.end();) {
+            if (it->second != i) { ++it; continue; }
+            begun.erase(it->first);
+            seen_on.erase(it->first);
+            it = by_name.erase(it);
+        }
+        for (size_t k = stub_of.size(); k-- > 0;) if (stub_of[k] == i && k < stubs.size()) { stubs.erase(k); stub_of.erase(stub_of.begin() + (ptrdiff_t)k); }
+    }
+    // It isn't there any more: its plugins stop and have no page. Their settings stay.
+    void take_away(size_t i, bool unload = true) {
+        Item& u = items[i];
+        if (unload && u.ran && !u.defined.empty()) host.unload({u.defined.begin(), u.defined.end()});
+        drop_card(i);
+        u.gone = true;
+        u.go = u.question.open = false;
+        u.crashed.clear();
+        u.files.files.clear();
+        for (Item& n : items) if (!n.gone && n.old == i) n.old = kNone;
+    }
+
+    bool live_now(const Plugin& p) const {
+        const nlohmann::json e = entry_of(record, p.key);
+        if (!host.dev || !host.dev() || !host.clock || !may_live(p, e) || !flag_of(e, "allowed") || !e.contains("live")) return false;
+        const double since = host.clock() - e["live"].get<double>();
+        return since < kLive && since > -86400;   // (a clock that was wrong doesn't make it last for ever)
+    }
+    // The user works on this one: its changed files need no answer.
+    void look_live(Item& u) {
+        if (host.safe || u.files.hash.empty() || (u.what != Load::Ask && u.what != Load::Waiting) || !live_now(u.files)) return;
+        nlohmann::json& e = record.plugins[u.files.key];
+        if (text_of(e, "sha256") == u.files.hash) return;
+        e["sha256"] = u.files.hash;
+        e["live"] = host.clock();
+        for (const char* k : {"cut", "quiet"}) e.erase(k);
+        const std::vector<std::string> names = names_of(e);
+        u.what = names.empty() || std::any_of(names.begin(), names.end(), host.on) ? Load::Run : Load::Off;
+        u.live = true;
+    }
+
     // Whether this file's plugin is there instead of Cinder's of that name.
     static bool in_place(const Item& u, const std::string& name) {
-        return u.replacing && u.files.replaces.count(name) && (!u.ran || u.defined.count(name));
+        return !u.gone && u.old == kNone && u.replacing && u.files.replaces.count(name) && (!u.ran || u.defined.count(name));
     }
     // Which of Cinder's plugins the file would replace, and whether it may.
     void look_for_ours(Item& u, bool asks) {
@@ -1099,15 +1373,25 @@ private:
         for (const std::string& n : names_of(entry_of(record, u.files.key))) if (host.on(n)) uncut(record.plugins[u.files.key], n);
         if (host.on(u.files.key)) uncut(record.plugins[u.files.key], u.files.key);
         busy(u);
+        u.problem.clear();
         const bool ok = host.run(u.files, about, u.problem) && about.is_array();
         since = host.now ? host.now() : 0;
+        if (u.old != kNone) {
+            if (!ok) {   // those from before keep running
+                u.ran = false;
+                if (u.problem.empty()) u.problem = "it stopped with an error";
+                return false;
+            }
+            const size_t old = std::exchange(u.old, kNone);
+            take_away(old, false);   // (its plugins went when the new ones came)
+        }
         const nlohmann::json was = entry_of(record, u.files.key);
         const std::vector<std::string> before = names_of(was);
         const size_t me = &u - items.data();
         // Not one of Cinder's own, and not another file's.
         auto mine = [&](const std::string& name) {
             return good_name(name) && (!own.count(name) || in_place(u, name)) &&
-                   std::none_of(items.begin(), items.end(), [&](const Item& o) { return &o != &u && o.files.key == name; });
+                   std::none_of(items.begin(), items.end(), [&](const Item& o) { return &o != &u && !o.gone && o.files.key == name; });
         };
         nlohmann::json good = nlohmann::json::array();
         if (about.is_array()) for (nlohmann::json& a : about) {

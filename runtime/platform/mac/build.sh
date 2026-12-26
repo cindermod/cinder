@@ -47,6 +47,6 @@ clang++ "${CXXFLAGS[@]}" -c platform/mac/init_last.cpp -o "$OUT/init_last.o"
 
 clang++ -arch arm64 -mmacosx-version-min=13.0 -dynamiclib -o "$OUT/libcinder.dylib" \
     "$OUT"/obj/*.o "$OUT"/qjs/{quickjs,libregexp,libunicode,dtoa}.o "$OUT/init_last.o" \
-    -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics -framework QuartzCore -framework Metal -framework UserNotifications \
+    -framework Foundation -framework AppKit -framework CoreServices -framework ImageIO -framework CoreGraphics -framework QuartzCore -framework Metal -framework UserNotifications \
     -install_name @rpath/libcinder.dylib
 echo "built $OUT/libcinder.dylib"

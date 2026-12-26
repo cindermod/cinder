@@ -27,6 +27,15 @@ public:
         for (size_t i = 0; i < files_.size(); i++) add(files_[i], "user plugin " + std::to_string(i + 1) + " of " + std::to_string(files_.size()));
     }
     const std::vector<std::string>& plugins() const { return files_; }
+    // A plugin that came or changed while Discord runs, with its number. Its path is its own ("<root>\x01<n>/...": userplugins::moved).
+    void later(const std::string& file, int number) {
+        if (names_.count(file)) return;
+        const std::string name = "user plugin " + std::to_string(number);
+        int n = 2;
+        while (paths_.count(name + ", version " + std::to_string(n))) n++;
+        files_.push_back(file);
+        add(file, name + ", version " + std::to_string(n));
+    }
 
     // The engine's name for a file: the same one every time.
     std::string name(const std::string& path) {
@@ -75,7 +84,7 @@ private:
     // directly in the user plugins folder, which is everybody's.
     size_t folder_of(const std::string& f) const {
         const size_t slash = f.rfind('/');
-        if (slash == std::string::npos || slash == 0 || (slash == root_.size() && f.compare(0, slash, root_) == 0)) return 0;
+        if (slash == std::string::npos || slash == 0 || (f.compare(0, root_.size(), root_) == 0 && (slash == root_.size() || (f[root_.size()] == '\x01' && f.find('/', root_.size()) == slash)))) return 0;
         const std::string n = f.substr(slash + 1);
         return n == "index.tsx" || n == "index.ts" || n == "index.jsx" || n == "index.js" ? slash + 1 : 0;
     }

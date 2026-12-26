@@ -52,6 +52,10 @@ void pick_file(const std::string& title, std::function<void(std::string name, st
 // Runs fn on a new detached thread with at least `stack` bytes of stack.
 void start_thread(size_t stack, std::function<void()> fn);
 
+// Calls changed(), on another thread, soon after anything in this folder or in the ones below it has changed. The system says
+// so, nothing looks again and again. Once with true: the folder is gone or can't be watched, and that was the last call.
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed);
+
 // Opens an http(s) link in the default browser.
 bool open_url(const std::string& url);
 }  // namespace plat

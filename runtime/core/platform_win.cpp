@@ -220,6 +220,22 @@ void start_thread(size_t stack, std::function<void()> fn) {
     if (t) CloseHandle(t); else delete f;
 }
 
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
+    start_thread(256 << 10, [folder, changed] {
+        HANDLE h = FindFirstChangeNotificationW(folder.c_str(), TRUE,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        if (h == INVALID_HANDLE_VALUE) return changed(true);
+        while (WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0) {
+            if (GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) break;
+            changed(false);
+            Sleep(100);   // (a program that writes a thousand files: ten times a second is enough)
+            if (!FindNextChangeNotification(h)) break;
+        }
+        FindCloseChangeNotification(h);
+        changed(true);
+    });
+}
+
 bool open_url(const std::string& url) {
     return (INT_PTR)ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
 }
