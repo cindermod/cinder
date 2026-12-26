@@ -36,6 +36,9 @@ export default function Footer() {
             <li>
               <a href="/vencord">Coming from Vencord</a>
             </li>
+            <li>
+              <a href="/changelog">Changelog</a>
+            </li>
           </Group>
           <Group id="footer-developers" name="Developers">
             <ShownPage page="docs">
