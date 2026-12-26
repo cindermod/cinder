@@ -3370,7 +3370,7 @@ def status(root):
         if isinstance(u, dict) and u:
             import linux_update
             mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
-            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
+            goes_in = linux_update.lets_in(mode, u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
                     "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
                               f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
@@ -3605,7 +3605,7 @@ def main():
         ap.add_argument(option, action="store_true", help=hidden)
     ap.add_argument("--phoenix", help=hidden)
     ap.add_argument("--links", choices=("on", "off"), help=hidden)
-    ap.add_argument("--updates", choices=("auto", "notify", "off"), help=hidden)
+    ap.add_argument("--updates", nargs="?", const=True, choices=("auto", "notify", "off"), help=hidden)
     ap.add_argument("args", nargs="*", help=hidden)   # passed to Phoenix (after --)
 
     dev = ap.add_argument_group("For developers")
@@ -3695,8 +3695,8 @@ def main():
     if a.update_check or a.apply_staged or a.update_now or a.updates:
         import linux_update   # (the release check and install: only for these, the fast path stays light)
         me = sys.modules[__name__]
-        if a.updates:
-            return linux_update.set_mode(root, a.updates)
+        if a.updates:   # (True: without a word after it)
+            return linux_update.show_mode(root, me) if a.updates is True else linux_update.set_mode(root, a.updates)
         if a.update_now:
             return linux_update.want(root, me)
         if a.update_check:
