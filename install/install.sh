@@ -133,8 +133,9 @@ Cinder installer (Linux and macOS) for Discord plugins
 
   sh install.sh [options]      install Cinder
 
-Something else than an install:
-  --update             install the newest Cinder without questions, except whether to close an open Discord
+What else it can do:
+  --update             install the newest Cinder, and a newer Discord if Cinder downloaded yours.
+                       No questions, except whether to close an open Discord
   --repair             install Cinder again; with --mode it switches modes
   --check-update       check if Cinder supports your version of Discord, and ask what to do if not
   --uninstall          remove Cinder and put back what it changed. Your settings stay

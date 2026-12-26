@@ -922,7 +922,7 @@ def read_scan(out, errs):
 
 
 FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
-NO_MAP = "there is no signed patch map for it yet, so some features may be off"
+NO_MAP = "it found no signed patch map for it, so some features may be off"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
