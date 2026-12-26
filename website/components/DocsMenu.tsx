@@ -29,6 +29,9 @@ export default function DocsMenu({ pages, current, sections }: Props) {
 
   return (
     <aside className="docs-side">
+      <a className="docs-back" href="/developers">
+        ← Developers
+      </a>
       <form
         role="search"
         onSubmit={(event) => {
@@ -45,7 +48,7 @@ export default function DocsMenu({ pages, current, sections }: Props) {
           ref={input}
           id="docs-search"
           type="search"
-          placeholder="Search, for example toast"
+          placeholder="Search, e.g. toast"
           autoComplete="off"
           spellCheck={false}
           value={words}
@@ -53,7 +56,7 @@ export default function DocsMenu({ pages, current, sections }: Props) {
           onKeyDown={(event) => event.key === 'Escape' && setWords('')}
         />
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Menu
+          Menu<span className="sr"> of the plugin reference</span>
         </button>
       </form>
       <p className="sr" role="status">

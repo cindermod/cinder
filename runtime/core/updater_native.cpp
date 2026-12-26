@@ -83,14 +83,19 @@ constexpr bool kSupported = false;
 
 fs::path home() { return plat::data_dir(); }
 
-// launcher.json's "updates", as launcher/updater.py takes it (mode_now, on Linux mode_of). chosen: whether there is one. A value
-// nobody knows, or a file that is there but can't be read, is never more automatic than "notify".
+// launcher.json's "updates", as launcher/updater.py takes it (mode_now, on Linux the one in patcher/linux_update.py). chosen:
+// whether there is one. A value nobody knows, or a file that is there but can't be read, is never more automatic than "notify".
 std::string update_mode(bool* chosen = nullptr) {
     if (chosen) *chosen = true;
     fs::path h = home();
     std::string text;
     json cfg = json::object();
-    if (!h.empty() && path_exists(h / "launcher.json")) {
+    bool there = !h.empty() && path_exists(h / "launcher.json");
+#ifdef __linux__
+    std::error_code ec;
+    there = there || fs::is_symlink(h / "launcher.json", ec);   // (one that leads nowhere)
+#endif
+    if (there) {
         if (!plat::read_file(h / "launcher.json", text)) return "notify";
         cfg = json::parse(text, nullptr, false, true);
         if (!cfg.is_object()) return "notify";
@@ -105,6 +110,8 @@ std::string update_mode(bool* chosen = nullptr) {
     auto number = [](const std::string& b) { return b.rfind("phoenix-", 0) == 0 ? b.substr(8) : b; };
     std::string paused = number(str_of(cfg, "paused"));
     return !paused.empty() && paused == number(cinder_build()) ? "notify" : "auto";
+#elif defined(__linux__)
+    return "auto";
 #else
     return "notify";
 #endif

@@ -52,6 +52,31 @@ C.paneChannel("c1");
 check("when it is left, the newest 100 stay", [size("c2"), MessageStore.getMessages("c2").last().id === newest, BigInt(MessageStore.getMessages("c2").first().id) > 900000n], [100, true, true]);
 for (let i = 0; i < 130; i++) say("c3", AUTHOR);
 check("a channel that isn't open has 100", size("c3"), 100);
+{
+    // Plugins get a channel's messages oldest first, whatever came when. The open channel's are asked for once a second, so they
+    // are put in order only when one came or went.
+    const ids = () => MessageStore.getMessages("c2").toArray().map(m => m.id), sorted = list => [...list].sort((a, b) => Number(BigInt(a) - BigInt(b)));
+    let sorts = 0;
+    const sort = Array.prototype.sort;
+    Array.prototype.sort = function (...a) { sorts++; return sort.apply(this, a); };
+    ids();
+    sorts = 0;
+    for (let i = 0; i < 10; i++) ids();
+    C.storeFeed("MESSAGE_UPDATE", { id: ids()[3], channel_id: "c2", content: "changed", author: AUTHOR });
+    const changed = MessageStore.getMessages("c2").toArray()[3].content;
+    Array.prototype.sort = sort;
+    check("asked for again and again, they aren't sorted again, and one that changed is the changed one", [sorts, changed], [0, "changed"]);
+    MessageStore.getMessages("c2").toArray().reverse().length = 5;
+    const before = ids();
+    check("what a plugin does with its list is its own", [before.length, before.join() === sorted(before).join()], [100, true]);
+    C.paneChannel("c2");
+    const late = say("c2", AUTHOR);
+    check("a new message is the last", ids().at(-1), late);
+    C.storeMessages(page(700_000, 3));
+    check("an older page comes first", ids().slice(0, 3), ["699998", "699999", "700000"]);
+    C.paneChannel("c1");
+    check("those that are dropped are gone from it", [size("c2"), ids().at(-1), ids().includes("700000")], [100, late, false]);
+}
 for (let c = 0; c < 120; c++) for (let i = 0; i < 100; i++) say(`busy${c}`, AUTHOR);
 const count = () => Number(/(\d+) messages/.exec(C.storeSizes())[1]);
 ok("10,000 messages at most", count() <= 10_000 && count() > 9_000, C.storeSizes());

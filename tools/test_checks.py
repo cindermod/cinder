@@ -70,12 +70,14 @@ def test_a_sentence_is_no_import(monkeypatch):
     """Words like "import" and "from" in a comment or a docstring connect nothing; what a file really uses does, however it names it."""
     said = {"tools/a.py": '"""It imports from next to itself. tools/release.py checks it, docs/install.md says how."""\n# from tools/version.py\n',
             "tools/b.py": 'def f():\n    import release\n    run([sys.executable, "tools/version.py"])\n    open(os.path.join(REPO, "docs", "install.md"))\n'
+                          '    open(SITE + "/static/night.css")\n'
                           'CL = "cl /nologo ..\\\\installer\\\\installer.cpp"\n',
-            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md\nimport { x } from "./core_facts";\n'}
+            "runtime/tools/a.mjs": '// import it from tools/progress-counts.mjs, see PROGRESS.md (and night.css)\nimport { x } from "./core_facts";\n'}
     real = checks.text
     monkeypatch.setattr(checks, "text", lambda path: said.get(path) or real(path))
     found = {f: set(checks.reaches.__wrapped__(f, False)) for f in said}
-    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp"},
+    assert found == {"tools/a.py": set(), "tools/b.py": {"tools/release.py", "tools/version.py", "docs/install.md", "installer/installer.cpp",
+                                                         "website/static/night.css"},
                      "runtime/tools/a.mjs": {"runtime/tools/core_facts.mjs"}}
 
 
@@ -85,6 +87,60 @@ def test_a_page_counts_for_who_reads_it():
     assert "tools/test_mapsign.py" not in near      # and this only something that names release.py
     assert "tools/test_mapai.py" in picked("docs/ai-maps-guide.md") and "runtime/test/progress_counts_test.mjs" in picked("PROGRESS.md")
     assert "patcher/tests/test_notices.py" in picked("THIRD_PARTY_NOTICES.md") and "tools/test_dl_page.py" in picked("docs/development.md")
+
+
+def test_the_website_alone_starts_nothing_of_cinder():
+    """A module or a file with the same name elsewhere is not the website's, and a test that lists its own folder doesn't read it."""
+    near = [t for t in picked("website/components/pages.json", "website/app/page.tsx", "website/seo.py", "website/build.py") if t not in checks.UNREAD]
+    assert [t for t in near if t.startswith(("launcher/", "patcher/", "install/", "installer/", "scanner/"))] == []
+    assert {"website/test_seo.py", "website/test_site.py", "website/test_publish.py"} <= set(near)
+    assert "runtime/test/portable_plugin_test.mjs" in near          # it builds the documentation's pages
+    assert "launcher/tests/test_uninstall_last.py" in picked("installer/build.py") and "tools/test_release.py" in picked("installer/build.py")
+    two = ["installer/build.py", "website/build.py"]
+    assert checks.meant(two, ['sys.path.insert(0, str(ROOT / "installer"))']) == {two[0]} and checks.meant(two[:1], []) == two[:1]
+    assert checks.meant(two, []) == checks.meant(two, ["import build"]) == checks.meant(two, ['"website", "build.py"', "build.py"]) == two     # it can't be told
+
+
+def test_a_page_and_its_pictures_pick_the_website_only():
+    """What pull request 732 changed: nothing of Cinder reads any of it. (This file names them, so it is picked itself.)"""
+    said = picked(*("website/" + n for n in ("README.md", "app/not-found.tsx", "check_export.py", "static/404.svg", "static/camp.svg", "static/embers.svg", "static/night.css", "test_site.py")))
+    assert {t for t in said if t not in checks.UNREAD} == {t for t, k in checks.tests().items() if k == "website"} | {"tools/test_checks.py"}
+
+
+@pytest.mark.parametrize("file, wants", [
+    ("runtime/plugins/petpet/index.ts", ["runtime/test/petpet_test.mjs", "website/test_site.py"]),
+    ("launcher/updater.py", ["launcher/tests/test_updater.py", "launcher/tests/test_updater_stage.py", "launcher/tests/test_launcher.py", "patcher/tests/test_net.py"]),
+    ("tools/release.py", ["tools/test_release.py", "patcher/tests/test_net.py", "runtime/test/replay_test.mjs"]),
+    ("install/install.ps1", ["launcher/tests/test_uninstall_last.py", "launcher/tests/test_app_swap.py", "install/tests/test_https_only.py"])])
+def test_what_reads_a_file_is_still_picked(file, wants):
+    said = picked(file)
+    assert [t for t in wants if t not in said] == []
+
+
+@pytest.mark.parametrize("file, tests", [
+    ("launcher/a_new_one.py", ["patcher/tests/test_net.py", "tools/test_frozen.py", "runtime/test/replay_test.mjs"]),
+    ("installer/a_new_one.py", ["patcher/tests/test_net.py", "runtime/test/replay_test.mjs"]),
+    ("tools/a_new_one.py", ["patcher/tests/test_net.py"]),
+    ("install/tests/a_new_one.ps1", ["launcher/tests/test_uninstall_lists.py"]),
+    ("scanner/src/finders/a_new_one.rs", ["patcher/tests/test_symbol_decls.py"]),
+    ("runtime/core/a_new_one.cpp", ["patcher/tests/test_symbol_decls.py", "tools/test_mapneeds.py", "runtime/test/private_core_logs_test.mjs"])])
+def test_who_goes_through_a_part_of_the_repository_still_does(file, tests):
+    assert [t for t in tests if t not in picked(file)] == []
+
+
+def test_who_goes_through_all_of_it_comes_past_everything(monkeypatch):
+    said = {}
+    monkeypatch.setattr(checks, "text", said.__getitem__)
+    for line, everything in (("for d, _, f in os.walk(REPO):", True), ("ROOT.rglob('*')", True), ("git('ls-files')", True), ("os.listdir(tmp_path)", False),
+                             ('os.listdir(os.path.join(REPO, "website"))', True), ("glob(ROOT + '/website/*.py')", True), ("# the website\nos.listdir(home)", False)):
+        said["tools/test_x.py"] = line
+        assert checks.comes_past("tools/test_x.py", "website/build.py") == everything, line
+    assert checks.comes_past("tools/test_x.py", "tools/y.py") and checks.comes_past("tools/test_x.py", "a-folder-nobody-knows/x.py")
+
+
+def test_a_list_with_the_names_of_tests_runs_none_of_them():
+    assert "launcher/tests/test_uninstall_last.py" in checks.reaches("tools/checks.py", False)
+    assert "launcher/updater.py" not in checks.closure("runtime/test/sehlint_test.mjs")      # it names checks.py, which has that list
 
 
 def test_a_deleted_text_picks_everything():
@@ -154,11 +210,12 @@ def test_every_launcher_test_runs_on_windows():
         return [name for name, (_, only, windows_py) in jobs.items() if checks.wanted(t, only.split(","), windows_py)]
     ours = [t for t, kind in checks.tests().items() if kind == "py" and t.startswith("launcher/tests/")]
     assert len(ours) > 20 and "launcher/tests/test_updater_stage.py" in ours
-    assert {t: where(t) for t in ours if where(t) != ["windows-launcher"]} == {t: ["windows-python"] for t in checks.WITH_THE_REST}
+    assert {t: where(t) for t in ours if where(t) != ["windows-launcher"]} == \
+        {**{t: ["windows-python"] for t in checks.WITH_THE_REST}, **{t: ["windows-longest"] for t in checks.LONGEST}}
     assert [t for t in ours if checks.why_not(t, "py", "windows") and checks.SYSTEM.get(t) in (None, "windows")] == []
-    assert checks.WINDOWS_TOO | checks.WITH_THE_REST <= set(checks.tests())            # no entry outlives its test
+    assert checks.WINDOWS_TOO | checks.WITH_THE_REST | checks.LONGEST <= set(checks.tests())            # no entry outlives its test
     assert [t for t in sorted(checks.WINDOWS_TOO) if where(t) != ["windows-python"] or checks.why_not(t, "py", "windows")] == []
-    # every other one that differs there is in one of the two jobs, and in one only
+    # every other one that differs there is in one of the three jobs, and in one only
     assert [t for t, kind in checks.tests().items() if kind == "py" and len(where(t)) != checks.wanted(t, ["py"], "all")] == []
 
 
@@ -168,9 +225,10 @@ def test_the_log_names_what_counts_as_the_same_everywhere(monkeypatch, capsys):
     def said(*args):
         assert checks.main(["pick", "--files", "tools/checks.py", "--only", "py", *args]) == 0
         return capsys.readouterr().out
-    parts = {p: set(re.findall(r"^  (\S+\.py)   \(", said("--windows-py", p), flags=re.M)) for p in ("launcher", "rest", "all")}
-    assert parts["launcher"] and parts["rest"] and parts["launcher"] | parts["rest"] == parts["all"] and not parts["launcher"] & parts["rest"]
-    assert f"\n{len(parts['rest'])} picked Python test files that differ on Windows are in the other part" in said("--windows-py", "launcher")
+    parts = {p: set(re.findall(r"^  (\S+\.py)   \(", said("--windows-py", p), flags=re.M)) for p in ("launcher", "longest", "rest", "all")}
+    assert parts["launcher"] and parts["rest"] and parts["longest"] == checks.LONGEST
+    assert sorted(t for p in ("launcher", "longest", "rest") for t in parts[p]) == sorted(parts["all"])        # each in one part
+    assert f"\n{len(parts['all'] - parts['launcher'])} picked Python test files that differ on Windows are in the other parts" in said("--windows-py", "launcher")
     log, ran = said("--windows-py", "all"), parts["all"]
     named = {f"{folder}/{n}" for folder, names in re.findall(r"^  the same everywhere, (\S+): (.*)$", log, flags=re.M) for n in names.split(", ")}
     assert "patcher/tests/test_set_click.py" in named and not ran & named

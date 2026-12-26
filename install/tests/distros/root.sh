@@ -67,6 +67,16 @@ case $what in
       chmod 755 /usr/local/bin/sudo ;;
    fresh) quiet fresh ;;
    add) quiet add_again "$@" ;;
+   package)   # cinder-setup.deb, with what it recommends, as its users get it
+      if [ "$1" = install ]; then
+         quiet again apt-get install -y -q /t/www/dl/four/cinder-setup_9.3.0_all.deb
+         quiet dpkg --verify cinder-setup
+         echo "ok    apt installs $(dpkg-query -W -f '${Package} ${Version}: ${Status}' cinder-setup)"
+      else
+         quiet apt-get remove -y -q cinder-setup
+         [ ! -e /usr/bin/cinder-setup ] && [ ! -e /usr/share/applications/dev.inimi.Cinder.desktop ] || { echo "FAIL  apt left the menu entry"; exit 1; }
+         echo "ok    apt removes it, with its menu entry"
+      fi ;;
    venv) [ $pm != apt-get ] || quiet add_again python3-venv ;;      # (elsewhere it comes with Python)
    known)
       # (it can also know the name and miss something else, or its server doesn't answer: its own words say which)

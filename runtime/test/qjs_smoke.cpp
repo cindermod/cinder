@@ -233,6 +233,23 @@ int main(int argc, char** argv) {
     js("__cinder.runAs(\"SmokeLooper\", () => setTimeout(() => { globalThis.fired++; }, 0))");
     js("__cinder.tick()");
     expect("after the reset, its timer never fires", js("String(fired)"), "1");
+    // One of the user's plugins whose handler is cut off 5 times within a minute is switched off.
+    js("__cinder.beginUser()");
+    err = eval_module(ctx, "plugins/smokeSlow/index.js",
+        "import definePlugin from \"@utils/types\";\n"
+        "export default definePlugin({ name: \"SmokeSlow\", description: \"\", authors: [], flux: { SMOKE_SLOW() { for (;;) {} } } });\n");
+    if (!err.empty()) { interrupt_failed++; printf("FAIL interrupt: the slow test plugin: %s\n", err.c_str()); }
+    js("__cinder.endUser(); __native.pluginEnabled = name => name === \"SmokeSlow\"; globalThis.cutOff = \"\"; __native.userPluginCut = name => { cutOff += name; return true; };");
+    js("__cinder.syncOne(\"SmokeSlow\")");
+    for (int i = 0; i < 5; i++) {
+        expect("nothing before the fifth", js("cutOff"), "");
+        g_deadline_ms = now_ms() + 20;
+        js("__cinder.flux(\"SMOKE_SLOW\", \"{}\")");
+        g_deadline_ms = 0;
+        js("__cinder.afterInterrupt()");
+    }
+    expect("cut off 5 times: switched off", js("cutOff"), "SmokeSlow");
+    js("__native.pluginEnabled = () => false; __cinder.syncOne(\"SmokeSlow\")");
     // js_on_stack: the reset waits while JS is on the stack (a JsScope opened by a native function
     // that JS called) and runs once the cut has unwound to native code.
     {

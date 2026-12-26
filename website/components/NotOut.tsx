@@ -5,13 +5,13 @@ import links from './links.json';
 const systems = {
   mac: {
     name: 'Mac',
-    text: 'Cinder already starts on Macs with Apple silicon, but it isn’t ready for everybody yet. Intel Macs aren’t supported.',
+    text: 'Cinder already starts on Macs with Apple silicon, but it isn’t ready for everyone yet. Intel Macs aren’t supported.',
     works: ['Cinder’s settings', 'Message menus', 'Buttons in the message box'],
     missing: ['Themes', 'Plugins that open a window', 'Plugins that change your draft'],
   },
   linux: {
     name: 'Linux',
-    text: 'Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everybody yet.',
+    text: 'Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everyone yet.',
     works: ['Cinder’s settings', 'Many plugins', 'Plugin entries in menus', 'Themes'],
     missing: ['Slash commands', 'Keyboard shortcuts of plugins', 'Extras next to names'],
   },
@@ -43,7 +43,7 @@ export default function NotOut({ system }: { system: Later }) {
     <>
       <div className="get-now">
         <h3>Cinder for {systems[system].name}</h3>
-        <p className="soon">After Windows</p>
+        <p className="soon">Coming after Windows</p>
         <p className="get-text">{systems[system].text}</p>
         <a className="big-button" href={links.discord}>
           <DiscordIcon />

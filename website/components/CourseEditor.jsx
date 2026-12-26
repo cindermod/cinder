@@ -260,17 +260,17 @@ export default function CourseEditor({ level, step, beside, code, wrong, trouble
     <div className={['course-editor', beside && 'beside', list && 'pressing'].filter(Boolean).join(' ')}>
       <p className="editor-tip" id={id}>
         <span>
-          {list ? 'Press a line to read what it does.' : 'Press a line to read what it does. You can write in all of them.'}
+          {list ? 'Select a line to read what it does.' : 'Select a line to read what it does. You can edit any of them.'}
           {!list && !narrow && (
             <>
               {' '}
               {live && (
                 <>
-                  <kbd>Ctrl</kbd> <kbd>Space</kbd> shows what fits.{' '}
+                  <kbd>Ctrl</kbd> <kbd>Space</kbd> shows suggestions.{' '}
                 </>
               )}
-              <kbd>Tab</kbd> moves the line in, <kbd>Shift</kbd> <kbd>Tab</kbd> moves it back. To leave the code with the keyboard, press <kbd>Escape</kbd>,
-              then <kbd>Tab</kbd>.
+              <kbd>Tab</kbd> indents the line, and <kbd>Shift</kbd> <kbd>Tab</kbd> moves it back. To leave the code with
+              the keyboard, press <kbd>Escape</kbd>, then <kbd>Tab</kbd>.
             </>
           )}
         </span>

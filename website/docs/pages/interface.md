@@ -1,10 +1,10 @@
 # Things on screen
 
-Discord's native app has no web page inside. You still write elements as in React, and Cinder draws them.
+Discord's native app has no web page inside. You still write elements like you would in React, and Cinder draws them.
 
 ## Elements
 
-A plugin's element is written with JSX, or with `React.createElement` in plain JavaScript. Both of these give the same button:
+You can write a plugin's elements with JSX, or with `React.createElement` in plain JavaScript. Both of these examples make the same button:
 
 ```tsx With JSX, in a .tsx file
 import { Button } from "@components/Button";
@@ -20,28 +20,28 @@ const button = Button({ onClick: () => console.log("Clicked"), children: "Press 
 
 ### Which tags work
 
-- `div`, `span`, `p`, `a`, `strong`, `b` and other boxes and texts.
-- `img`, with a `width` and a `height`. The picture has to be public on the web, as PNG, JPEG, GIF or BMP.
+- `div`, `span`, `p`, `a`, `strong`, `b` and other tags for boxes and text.
+- `img`, with a `width` and a `height`. The picture has to be publicly available on the web as a PNG, JPEG, GIF or BMP.
 - `svg` as a small icon in one colour.
 - `input` for text and `textarea`, with `value`, `placeholder` and `onChange`.
 
 ### Which styles work
 
-Write them into `style`. There are no CSS classes, except [Margins](#components-margins-margins).
+Put them in `style`. There are no CSS classes, except [Margins](#components-margins-margins).
 
 - **Layout:** `display: "flex"`, `flexDirection`, `justifyContent`, `alignItems`, `gap`, `padding`, `margin`.
-- **Size and place:** `width`, `height`, `maxHeight`, `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `overflow`.
+- **Size and position:** `width`, `height`, `maxHeight`, `position`, `top`, `right`, `bottom`, `left`, `zIndex`, `overflow`.
 - **Look:** `color`, `background`, `borderRadius`, `fontSize`, `fontWeight`, `textAlign`, `textTransform`.
 
-A colour is written as `#rrggbb` or `rgb()`, or as one of Discord's variables such as `var(--text-muted)`.
+Write a colour as `#rrggbb` or `rgb()`, or use one of Discord's variables such as `var(--text-muted)`.
 
 ### Clicks
 
-Every element can have `onClick`, `onContextMenu`, `onMouseEnter` and `onMouseLeave`. Focus, selected text and keys on an element don't work yet. For keys, use [keybinds](/docs-fields#keybinds).
+Every element can have `onClick`, `onContextMenu`, `onMouseEnter` and `onMouseLeave`. Focus, text selection and key presses on an element don't work yet. For keys, use [keybinds](/docs-fields#keybinds).
 
 ### More about elements {guide: Elements in Phoenix's UI}
 
-Elements are drawn again after an event, a change of state and once a second. The plugin guide has every detail.
+Elements are redrawn after an event, after a state change and once a second. The plugin guide has every detail.
 
 ## Hooks
 
@@ -57,11 +57,11 @@ function Counter() {
 }
 ```
 
-They only keep their state inside an element that Cinder draws, such as a window, a chat button or an accessory.
+They only keep their state inside an element Cinder draws, such as a window, a chat button or an accessory.
 
 ## Menus
 
-Use the field [contextMenus](/docs-fields#contextmenus) with one of the names below. The first argument is the list of items, the second says what was clicked.
+Use the field [contextMenus](/docs-fields#contextmenus) with one of the names below. The first argument is the list of items, and the second tells you what was clicked.
 
 ```tsx
 contextMenus: {
@@ -74,49 +74,49 @@ contextMenus: {
 }
 ```
 
-`Menu` comes from `@webpack/common`. An `id` can have 23 characters, longer ones are cut. A menu inside a menu is shown as "Parent: Child".
+`Menu` comes from `@webpack/common`. An `id` can have up to 23 characters, and longer ones are cut off. A menu inside a menu is shown as "Parent: Child".
 
 ### Items
 
-- **Menu.MenuItem** has `id`, `label`, `action`, and if you like `icon`, `disabled` and `color="danger"`.
+- **Menu.MenuItem** has `id`, `label` and `action`. `icon`, `disabled` and `color="danger"` are optional.
 - **Menu.MenuGroup** and **Menu.MenuSeparator** keep items together.
 - **Menu.MenuCheckboxItem** and **Menu.MenuRadioItem** are shown as normal items in a menu you open yourself.
 - **Menu.MenuControlItem** with a **Menu.MenuSliderControl** becomes three items: the value, lower and higher.
 
-`icon` is the name of one of Discord's icons, such as `"Copy"`, `"Eye"` or `"Trash"`. An own SVG can leave the place empty.
+`icon` is the name of one of Discord's icons, such as `"Copy"`, `"Eye"` or `"Trash"`. If you use your own SVG, the icon may not appear.
 
 ### Taking an item out
 
-Remove it from `children` and also name it in [hidesMenuItems](/docs-fields#hidesmenuitems). Report, Copy ID and everything about safety or blocked users always stay.
+Remove it from `children` and list it in [hidesMenuItems](/docs-fields#hidesmenuitems). Report, Copy ID and everything about safety or blocked users always stay.
 
 ## Names of the menus {group: menus}
 
 - `message`: a message. You get `{ message, channel }`.
-- `message-actions` {stub}: Vencord’s name for the row of buttons on a message. Nothing opens it here.
-- `search-result`: a message in the search results. You get `{ message, channel }`. It needs the plugin FullSearchContext.
-- `user-context`: a user, in the list of members, on a picture or in private chats. You get `{ user, guildId }`.
+- `message-actions` {stub}: Vencord’s name for the row of buttons on a message. It’s never opened here.
+- `search-result`: a message in the search results. You get `{ message, channel }`. It needs the FullSearchContext plugin.
+- `user-context`: a user in the member list, on an avatar or in private chats. You get `{ user, guildId }`.
 - `user-profile-actions`: the "..." menu in a profile. You get `{ user, guildId }`.
-- `channel-context`: a channel of a server. You get `{ channel, guild }`.
+- `channel-context`: a channel in a server. You get `{ channel, guild }`.
 - `gdm-context`: a group chat. You get `{ channel }`.
 - `guild-context` {on: Windows only}: the icon of a server. You get `{ guild }`. Icons of items aren't shown there.
 - `dev-context`: a role in a profile. You get its `{ id }`.
 - `expression-picker`: an emoji in the emoji picker. The emoji is in `target.dataset`.
-- `thread-context` {stub}: Vencord’s name for the menu of a thread. Nothing opens it here.
+- `thread-context` {stub}: Vencord’s name for the menu of a thread. It’s never opened here.
 - `stream-context` {stub}: Vencord’s name for the menu of a stream. Discord’s native app has no such menu.
 
 ## `@api/ContextMenu`
 
 ### `addContextMenuPatch(name, patch)`
 
-The same as the field `contextMenus`, for a menu that you only sometimes change. Call it in `start()`, otherwise it isn't used.
+The same as the `contextMenus` field, for a menu you only change some of the time. Call it in `start()`, or it won't be used.
 
 ### `removeContextMenuPatch(name, patch)`
 
-Takes the change away again.
+Removes the change.
 
 ### `findGroupChildrenByChildId(id, children)`
 
-Finds the group that has the item with this ID, so that you can put yours next to it. You get `null` when there is none.
+Finds the group that has the item with this ID, so you can put yours next to it. You get `null` if there isn't one.
 
 ```tsx
 const group = findGroupChildrenByChildId("copy-text", children) ?? children;
@@ -125,13 +125,13 @@ group.push(<Menu.MenuItem id="my-item" label="My item" action={run} />);
 
 ### More of `@api/ContextMenu`
 
-- `hasServerMenus`: says if plugins can add to the menu of a server on this system.
+- `hasServerMenus`: tells you whether plugins can add to a server's menu on this system.
 - `addGlobalContextMenuPatch` {stub}: in Vencord it changes every menu.
 - `removeGlobalContextMenuPatch` {stub}: its counterpart.
 
 ## `@api/ChatButtons`
 
-Buttons next to the message box, left of Discord's own. The field `chatBarButton` does the same.
+Buttons next to the message box, to the left of Discord's own. The `chatBarButton` field does the same.
 
 ```tsx
 chatBarButton: {
@@ -146,7 +146,7 @@ chatBarButton: {
 
 ### `ChatBarButton`
 
-The button itself. `tooltip` is the text above it, `onClick` and `onContextMenu` run for the left and right mouse button, and `children` is the icon.
+The button itself. `tooltip` is the text above it, and `children` is the icon. `onClick` runs on a left-click and `onContextMenu` on a right-click.
 
 ### `addChatBarButton(id, render, icon)`
 
@@ -154,7 +154,7 @@ Adds a button while the plugin runs.
 
 ### `removeChatBarButton(id)`
 
-Takes it away again.
+Removes it.
 
 ### More of `@api/ChatButtons`
 
@@ -163,7 +163,7 @@ Takes it away again.
 
 ## `@utils/modal`
 
-A modal is a window inside Discord. It closes with its own buttons or a click next to it.
+A modal is a window inside Discord. It closes with its own buttons or when you click outside it.
 
 ```tsx
 import { Button } from "@components/Button";
@@ -185,15 +185,15 @@ openModal(props => (
 
 ### `openModal(render, options)` {on: Not on macOS}
 
-Opens a window and returns its key. `render(props)` gives the content, and `props.onClose` closes it. `options` can have a `modalKey` of your own and `onCloseCallback`.
+Opens a window and returns its key. `render(props)` returns the content, and `props.onClose` closes the window. `options` can include your own `modalKey` and an `onCloseCallback`.
 
 ### `openModalWhenReady(render, options)` {on: Not on macOS}
 
-The same for a window that opens by itself at the start. It waits until Discord has drawn something. `onSeen` runs when the user closed it, and `onUnavailable` when it couldn't be shown.
+The same for a window that opens on its own at startup. It waits until Discord has drawn something. `onSeen` runs when the user closes it, and `onUnavailable` runs if it couldn't be shown.
 
 ### `openModalLazy(factory, options)` {on: Not on macOS}
 
-The same when the content still has to load. `factory` returns a promise of `render`.
+The same for when the content still has to load. `factory` returns a promise of `render`.
 
 ### `closeModal(key)`
 
@@ -201,17 +201,17 @@ Closes the window with this key.
 
 ### More of `@utils/modal`
 
-- `closeAllModals`: closes every window that plugins opened.
-- `hasModalOpen(key)`: says if this window is open.
-- `isModalWaiting(key)`: says if it still waits in `openModalWhenReady`.
-- `ModalRoot`: the window itself. `size` says how wide it is.
+- `closeAllModals`: closes every window opened by plugins.
+- `hasModalOpen(key)`: tells you whether this window is open.
+- `isModalWaiting(key)`: tells you whether it's still waiting in `openModalWhenReady`.
+- `ModalRoot`: the window itself. `size` sets its width.
 - `ModalHeader`: the row at the top.
-- `ModalContent`: the middle. It scrolls when it is higher than 520 pixels.
+- `ModalContent`: the middle. It scrolls when it's taller than 520 pixels.
 - `ModalFooter`: the row at the bottom, with the buttons on the right.
 - `ModalCloseButton`: the ✕. Give it `onClick`.
 - `ModalSize`: `SMALL`, `MEDIUM`, `LARGE` and `DYNAMIC`, which is as wide as its content.
-- `ModalTransitionState`: Vencord’s states of the animation. It’s always `ENTERED` here.
-- `Modals`: all these parts in one object, as some Vencord plugins want them.
+- `ModalTransitionState`: Vencord’s animation states. It’s always `ENTERED` here.
+- `Modals`: all these parts in one object, because some Vencord plugins expect it.
 - `ModalAPI`: the functions in one object, for the same reason.
 - `openMediaModal` {stub}: use [openImageModal](/docs-imports#utils-discord-openimagemodal) for a picture.
 
@@ -221,7 +221,7 @@ A notice is the bar across the top of Discord. One is shown at a time, and the o
 
 ### `showNotice`
 
-Shows a notice with an optional button. It stays until somebody closes it, the plugin is switched off or another account signs in.
+Shows a notice with an optional button. It stays until someone closes it, the plugin is turned off or a different account signs in.
 
 ```ts
 import { NoticeColors, showNotice } from "@api/Notices";
@@ -236,15 +236,15 @@ showNotice({
 
 ### More of `@api/Notices`
 
-- `popNotice`: closes the notice that is shown.
+- `popNotice`: closes the current notice.
 - `NoticeColors`: the colours, for example `INFO`, `WARNING` and `DANGER`.
-- `dismissNotice(notice)`: takes one notice away.
-- `removeNotices(match)`: takes away every notice for which your function says `true`.
-- `currentNotice`: the notice that is shown now.
-- `noticesQueue`: the ones that wait.
+- `dismissNotice(notice)`: removes one notice.
+- `removeNotices(match)`: removes every notice for which your function returns `true`.
+- `currentNotice`: the notice that is currently shown.
+- `noticesQueue`: the notices that are waiting.
 - `nextNotice` {inner}: shows the next one. Cinder calls it for you.
 - `noticeAccount` {inner}: tells the notices who signed in.
-- `noticeAccountNow` {since: 1.0.1}: the account that is signed in now, for a notice that is only shown after some waiting.
+- `noticeAccountNow` {since: 1.0.1}: the account that is currently signed in, for a notice that is only shown after a while.
 - `VENCORD_NOTICE_TYPE` {inner}: Vencord’s name for this kind of notice.
 - `_renderNotice` {stub}: Vencord’s web patches call it.
 
@@ -252,7 +252,7 @@ showNotice({
 
 ### `showNotification`
 
-Shows a notification: from the system while you are in another program, and a short message inside Discord otherwise. The user can change that in Cinder's settings. `onClick` only works for the one from the system.
+Shows a system notification while you're in another program, and a short message inside Discord otherwise. The user can change that in Cinder's settings. `onClick` only works for system notifications.
 
 ```ts
 import { showNotification } from "@api/Notifications";
@@ -262,9 +262,9 @@ showNotification({ title: "Timer", body: "Your tea is ready." });
 
 ### More of `@api/Notifications`
 
-- `getNotificationLog`: the last notifications. `noPersist: true` in a notification keeps it out of this list.
+- `getNotificationLog`: the most recent notifications. `noPersist: true` in a notification keeps it out of this list.
 - `useLogs`: the same list inside a component.
-- `requestPermission`: always says yes, because Cinder needs no permission.
+- `requestPermission`: always says yes, because Cinder doesn't need permission.
 
 ## `@api/Badges`
 
@@ -272,7 +272,7 @@ Badges in a profile. Only people with your plugin see them.
 
 ### `addProfileBadge(badge)`
 
-Adds a badge. `iconSrc` has to be a picture on `cdn.discordapp.com`. `shouldShow({ userId, guildId })` says in which profiles it is shown.
+Adds a badge. `iconSrc` has to be a picture on `cdn.discordapp.com`. `shouldShow({ userId, guildId })` decides which profiles it's shown in.
 
 ```ts
 import { addProfileBadge } from "@api/Badges";
@@ -286,20 +286,20 @@ addProfileBadge({
 
 ### `removeProfileBadge(badge)`
 
-Takes the badge away again. Use the same object as for adding it.
+Removes the badge. Use the same object you added.
 
 ### More of `@api/Badges`
 
 - `BadgePosition`: `START` or `END`, before or after the others.
 - `BadgeRarity`: the colour in the list "Your badges".
-- `_getBadges` {inner}: puts the badges for a profile together.
+- `_getBadges` {inner}: collects the badges for a profile.
 - `badgeIcon` {inner}: turns an address into what Discord needs.
 
 ## `@api/MemberListDecorators`
 
 ### `addMemberListDecorator(id, render, onlyIn)`
 
-Shows text or an icon after a name in the list of members and in private chats. `onlyIn` can be `"guilds"` or `"dms"`.
+Shows text or an icon after a name in the member list and in private chats. `onlyIn` can be `"guilds"` or `"dms"`.
 
 - **In a server,** `render` gets `{ type: "guild", user, guildId, isOwner }`.
 - **In private chats,** it gets `{ type: "dm", user, channel }`.
@@ -312,7 +312,7 @@ addMemberListDecorator("bots", ({ user }) => user.bot ? " (a bot)" : null);
 
 ### `removeMemberListDecorator(id)`
 
-Takes it away again.
+Removes it.
 
 ### More of `@api/MemberListDecorators`
 
@@ -326,7 +326,7 @@ Adds an element to the column with your servers. `ServerListRenderPosition.Above
 
 ### `removeServerListElement(position, render)`
 
-Takes it away again. Use the same function as for adding it.
+Removes it. Use the same function you added.
 
 ### More of `@api/ServerList`
 
@@ -337,7 +337,7 @@ Takes it away again. Use the same function as for adding it.
 
 ### `addAssetOverride(path, replacement)`
 
-Shows another file in place of one of Discord's own pictures or animations. `replacement` is the path of another file of Discord, or `{ data }` with an SVG or JSON as text. Icons that are on screen change after a restart.
+Shows a different file instead of one of Discord's own pictures or animations. `replacement` is the path of another Discord file, or `{ data }` with an SVG or JSON as text. Icons that are on screen change after a restart.
 
 ```ts
 import { addAssetOverride } from "@api/Assets";
@@ -351,8 +351,8 @@ Puts Discord's own file back. Do this in `stop()`.
 
 ### More of `@api/Assets`
 
-- `assetOverridesSupported`: says if it works in this version of Discord.
-- `assetOverridesPlatformSupported`: says if it can work on this system.
+- `assetOverridesSupported`: tells you whether it works in this version of Discord.
+- `assetOverridesPlatformSupported`: tells you whether it can work on this system.
 
 ## `@api/LoadingQuotes` {on: Windows only}
 
@@ -362,12 +362,12 @@ Sets the sentences that Discord shows while it connects. `id` is the name of you
 
 ### `removeLoadingQuotes(id)`
 
-Takes them away again.
+Removes them.
 
 ### More of `@api/LoadingQuotes`
 
-- `loadingQuotesSupported`: says if it works in this version of Discord.
-- `loadingQuotesPlatformSupported`: says if it can work on this system.
+- `loadingQuotesSupported`: tells you whether it works in this version of Discord.
+- `loadingQuotesPlatformSupported`: tells you whether it can work on this system.
 
 ## Components
 
@@ -381,7 +381,7 @@ import { Paragraph } from "@components/Paragraph";
 const box = (
     <Card defaultPadding>
         <Heading tag="h3">A title</Heading>
-        <Paragraph>And a text under it.</Paragraph>
+        <Paragraph>And some text below it.</Paragraph>
     </Card>
 );
 ```
@@ -398,7 +398,7 @@ const box = (
 
 ## `@components/CodeBlock`
 
-- `CodeBlock`: a block of code, without colours. The code goes into `content`.
+- `CodeBlock`: a block of code, without colours. The code goes in `content`.
 - `InlineCode`: a piece of code inside a sentence.
 
 ## `@components/ConfirmModal`
@@ -411,7 +411,7 @@ const box = (
 
 ## `@components/ErrorBoundary`
 
-- `ErrorBoundary`: shows something else when an element fails. Use `ErrorBoundary.wrap(Component)`, because the children of the tag itself are already drawn when it runs.
+- `ErrorBoundary`: shows something else when an element fails. Use `ErrorBoundary.wrap(Component)`, because the tag's own children are already drawn when it runs.
 - `default`: the same.
 
 ## `@components/ErrorCard`
@@ -428,7 +428,7 @@ const box = (
 
 ## `@components/Grid`
 
-- `Grid`: puts its children into rows, with as many in each row as `columns` says.
+- `Grid`: arranges its children in rows. `columns` sets how many go in each row.
 
 ## `@components/Heading`
 
@@ -436,11 +436,11 @@ const box = (
 
 ## `@components/Link`
 
-- `Link`: a link that opens in the browser, or in Discord when it leads there.
+- `Link`: a link that opens in the browser, or in Discord if it leads there.
 
 ## `@components/Paragraph`
 
-- `Paragraph`: a small text.
+- `Paragraph`: small text.
 
 ## `@components/PhoenixIcon`
 
@@ -448,7 +448,7 @@ const box = (
 
 ## `@components/Span`
 
-- `Span`: a small text inside a line.
+- `Span`: small text inside a line.
 
 ## `@components/Switch`
 
@@ -456,7 +456,7 @@ const box = (
 
 ## `@components/Text`
 
-- `Text`: a text with a `size` from `xxs` to `xxl` and a `weight` such as `medium` or `bold`.
+- `Text`: text with a `size` from `xxs` to `xxl` and a `weight` such as `medium` or `bold`.
 - `BaseText`: the same.
 - `TextSizes`: how many pixels each size has.
 - `TextWeights`: how bold each weight is.
@@ -467,7 +467,7 @@ const box = (
 
 ## `@components/UserLook` {since: 1.0.1}
 
-Shows a person as Discord does. Both elements take a `user`, from [fetchUserLook](/docs-imports#webpack-common-fetchuserlook) or a store, and load nothing but the pictures.
+Shows a person the way Discord does. Both elements take a `user` from [fetchUserLook](/docs-imports#webpack-common-fetchuserlook) or a store, and only load the pictures.
 
 ```tsx
 import { StyledName, UserAvatar } from "@components/UserLook";
@@ -482,19 +482,19 @@ const me = (
 );
 ```
 
-- `UserAvatar`: the avatar with its decoration, `size` pixels wide. Until the picture is there, you see a letter, or your own `fallback`. `decoration={false}` leaves the decoration out.
-- `StyledName`: the name in the colours its owner chose, or as plain text without any. `name` shows another text in the same look. Give it a `fontSize`, because without one it can be 16.
+- `UserAvatar`: the avatar with its decoration, `size` pixels wide. Until the picture has loaded, you see a letter or your own `fallback`. `decoration={false}` leaves the decoration out.
+- `StyledName`: the name in the colours its owner chose, or as plain text if they didn't choose any. `name` shows different text in the same style. Give it a `fontSize`, because without one it can be 16.
 - `nameColors(displayNameStyles)`: only the colours, as a list of numbers. It's empty if there are none.
 
-On Windows, avatars, decorations and names can move as they do in Discord. On macOS and Linux, and where Cinder doesn't know Discord's own elements yet, they stand still, and names have colours but no fonts or effects.
+On Windows, avatars, decorations and names can move as they do in Discord. On macOS and Linux, and where Cinder doesn't know Discord's own elements yet, they don't move, and names have colours but no fonts or effects.
 
 ## `@components/margins`
 
-- `Margins`: names of distances, for `className`, for example `Margins.top8`. The numbers are 8, 16 and 20.
+- `Margins`: spacing names for `className`, for example `Margins.top8`. The numbers are 8, 16 and 20.
 - `generateMarginCss` {stub}: there is no CSS.
 
 ## Themes
 
-A plugin can't bring CSS. A theme is a file of its own that changes Discord's colours, and people [switch it on](/install#themes) in Cinder settings. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
+A plugin can't include CSS. A theme is a separate file that changes Discord's colours, and people [turn it on](/install#themes) in Cinder settings. The [guide for themes](https://github.com/cindermod/cinder/blob/main/docs/themes.md) shows how to write one.
 
 For the colours of your own elements, use Discord's variables such as `var(--text-default)`. They follow the theme.

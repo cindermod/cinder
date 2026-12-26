@@ -12,6 +12,7 @@ export const pages = {
   docs: 'Docs',
   security: 'Security',
   project: 'About',
+  contributing: 'Contribute',
   install: 'Install',
 };
 export const reviews = {

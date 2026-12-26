@@ -17,9 +17,9 @@ const PLACES = {
 const MINUTE = 60000;
 // What was said before the reader came. The numbers are minutes ago.
 const BEFORE = [
-  ['general', 'Ada', 34, 'Hi all! Did somebody water the plants?'],
+  ['general', 'Ada', 34, 'Hi all! Did someone water the plants?'],
   ['general', 'Sam', 33, 'I did. The big one has a new leaf 🌱'],
-  ['general', 'Sam', 33, 'It also got a name now: `Fern`'],
+  ['general', 'Sam', 33, 'It has a name now, too: `Fern`'],
   ['general', 'Ada', 31, 'That is the *best* news today'],
   ['general', 'Robin', 2, 'Hey @You! Did you make something?'],
   ['rules', 'Ada', 90, '**1.** Be kind.\n**2.** Try things out. Nothing can break here.'],
@@ -170,7 +170,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
       await navigator.clipboard.writeText(text);
       toast('Copied to clipboard');
     } catch {
-      toast('Your browser did not let us copy');
+      toast('Your browser didn’t let us copy that');
     }
   }
   // Discord's menu waits a moment for the plugin's own entries.
@@ -376,7 +376,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
           ))}
         </div>
       </div>
-      <p className="pd-promise">Nothing here goes to Discord or to us. It all happens in your browser.</p>
+      <p className="pd-promise">Nothing here is sent to Discord or to us. It all happens in your browser.</p>
       <div className="pd-tools">
         <form
           onSubmit={(event) => {
@@ -387,11 +387,11 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
             setRobin('');
           }}
         >
-          <label htmlFor="pd-robin">Let Robin write something</label>
+          <label htmlFor="pd-robin">Send a message as Robin</label>
           <div>
-            <input id="pd-robin" value={robin} maxLength={500} placeholder="What Robin writes" onChange={({ target }) => setRobin(target.value)} />
+            <input id="pd-robin" value={robin} maxLength={500} placeholder="Robin’s message" onChange={({ target }) => setRobin(target.value)} />
             <button type="submit" disabled={!ready}>
-              Robin sends
+              Send as Robin
             </button>
           </div>
         </form>
@@ -410,7 +410,7 @@ export default function CourseDiscord({ plugin, on, values, chat, notes, draft, 
               </li>
             ))}
           </ol>
-          {!did.length && <p>Nothing yet. Send a message, or open the menu of one with a right-click.</p>}
+          {!did.length && <p>Nothing yet. Send a message, or right-click one to open its menu.</p>}
         </div>
       </div>
     </section>

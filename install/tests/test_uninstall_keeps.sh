@@ -234,6 +234,16 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
    [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
 
+   # A new Discord that is still tried: its way back goes with an uninstall and a purge all the same
+   for how in "" --purge --keep-phoenix; do for state in '{"state": "trial", "trial": {"version": "2.0.2"}}' '{"state": "tri'; do
+      case="uninstall $how during a trial (${#state})"; home_with trial; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-old"
+      : >"$app/.cinder-phoenix"; : >"$h/opt/.app.cinder-old/.cinder-phoenix"; echo "phoenix_owned=$app" >>"$d/install.conf"; printf %s "$state" >"$d/discord.json"
+      # shellcheck disable=SC2086
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
+      [ $? = 0 ] && [ "$(ls -A "$h/opt")" = app ]; ok $? "$case: the old Discord goes"
+      rm -rf "$h"
+   done; done
+
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"

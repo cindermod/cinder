@@ -465,7 +465,7 @@ let dataNames = ["settings.json", "settings.json.tmp", damaged + "-[0-9]", damag
                  "settings.json.last-good.json", "settings.json.last-good.json.tmp", "datastore.json", "datastore.json.tmp",
                  "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "msglog.jsonl.old", "notification-log.json",
                  "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "user-plugins.json",
-                 "user-plugins.json.tmp", "import-vencord.json",
+                 "user-plugins.json.tmp", "user-plugins-running.json", "import-vencord.json",
                  "import-vencord.imported.json", "import-vencord.read.json", beforeImport + ".json", beforeImport + "-[1-9].json",
                  beforeImport + "-[1-9][0-9].json", beforeImport + ".json.tmp", beforeImport + "-[1-9].json.tmp",
                  beforeImport + "-[1-9][0-9].json.tmp", "cindercore.log", "cindercore.log.1", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",

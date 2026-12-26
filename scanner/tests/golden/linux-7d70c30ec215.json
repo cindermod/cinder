@@ -540,6 +540,10 @@
     "list_rows_outdate": {
       "rva": 371636192,
       "head": "53488d3d505def04ff15aa1f550589c3"
+    },
+    "rust_panic_cleanup": {
+      "rva": 447698666,
+      "head": "554889e5415653ff154116a6004889c3"
     }
   },
   "fields": {

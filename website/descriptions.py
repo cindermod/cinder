@@ -24,6 +24,7 @@ NOTES = {
     'NoMaskedUrlPaste': 'Pastes a URL directly over selected text. Still needs a live check.',
     'NoServerEmojis': 'Filters server emoji in autocomplete. Disabled on build 2.0.101321.',
     'NoSystemBadge': 'Hides the unread taskbar and tray badges. Still needs a live check.',
+    'oneko': 'A cat that follows your mouse.',
     'NoTypingAnimation': 'Keeps typing dots still. Still needs a live check.',
     'PlatformIndicators': 'Adds device icons to messages, member lists and DMs. Profile badges are incomplete.',
     'PreviewMessage': 'Previews text from the chat bar. Attachments are excluded.',

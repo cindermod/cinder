@@ -70,7 +70,7 @@ static void reset(const char* name, bool gradient, bool theme_on) {
     g_case = name;
     g_tables.clear(); g_tokens.clear(); g_token_idx.clear(); g_header.clear(); g_plugin_over.clear();
     g_screen = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_sure = 0; g_detour = nullptr; g_resolve_orig = nullptr;
-    g_look = true; g_seen.clear(); g_told = 0; g_queue.clear(); g_gradient = gradient;
+    g_look = kLooks; g_seen.clear(); g_told = 0; g_queue.clear(); g_gradient = gradient;
     for (int b = 0; b < 4; b++) {
         for (int i = 0; i < 200; i++) ((uint32_t*)(g_defs[b].b + 0x60))[i] = own(b, i);
         g_defs[b].b[0xc24] = (uint8_t)b;
@@ -156,14 +156,23 @@ int main() {
     themes_init(nullptr); discord(); frame(); frame();
     const uint32_t before = seen("text-default");
     const int told = g_told;
-    g_mana.tag = 7; g_look = true;
+    g_mana.tag = 7; g_look = kLooks;
     themes_look(&g_app);
     check(before && seen("text-default") == before && g_told == told, "the colours stay as they were");
     reset("a theme that can't be read", false, false);
     themes_init(nullptr); discord();
+    uint8_t* const table = g_mana.table;
     g_mana.table = (uint8_t*)8;
     themes_look(&g_app);
     check(!seen("text-default") && !g_told, "no crash and no colours");
+    g_mana.table = table;
+    themes_look(&g_app);
+    check(seen("text-default") == shown(kText) && g_told == 1, "a later frame can read it: there, told once");
+    g_mana.table = (uint8_t*)8; g_look = kLooks;
+    for (int i = 0; i < 2 * kLooks; i++) themes_look(&g_app);
+    const int asked = g_currents;
+    themes_look(&g_app);
+    check(g_look == 0 && g_currents == asked && seen("text-default"), "never readable: not asked for ever, the old colours stay");
 
     printf("theme_colours_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

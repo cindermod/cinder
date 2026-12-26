@@ -12,11 +12,14 @@ export default function Security() {
       <Enhancements />
       <article className="inner rail handbook">
         <h1>
-          <SiteText field="">Security</SiteText>
+          <SiteText field="">Is Cinder safe?</SiteText>
         </h1>
         <p className="lead">
           Cinder runs inside Discord alongside your signed-in account. Read what changes on your
           computer, what Cinder checks and what access you give plugins.
+        </p>
+        <p>
+          No client mod is without risk. Discord’s terms don’t allow them, so Discord can ban your account for using one.
         </p>
         <div className="notice">
           <strong>Found a problem?</strong> <a href="#report">Report it privately</a> before sharing

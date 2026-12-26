@@ -69,6 +69,60 @@ def test_one_that_appears_in_between_is_not_written_over(tmp_path, monkeypatch):
     assert names(folder) == {"a": b"quicker", "a.kept-1": b"mine"}
 
 
+@pytest.mark.parametrize("theirs", [b"theirs", b"mine"])
+def test_two_at_once_leave_each_others_file_alone(tmp_path, monkeypatch, theirs):
+    """The second one does all of its work while the first one's copy is written and has no name yet."""
+    folder, second, real = str(tmp_path / "backup"), [], keep._write_new
+    other = put(tmp_path / "other", theirs)
+
+    def write(path, want):
+        real(path, want)
+        if not second:
+            second.append(None)
+            second[0] = keep.keep(other, folder, "a")
+            assert open(path, "rb").read() == b"mine"
+    monkeypatch.setattr(keep, "_write_new", write)
+    path = keep.keep(put(tmp_path / "src", b"mine"), folder, "a")
+    assert second == [os.path.join(folder, "a")]
+    assert os.path.basename(path) == ("a" if theirs == b"mine" else "a.kept-1")
+    assert names(folder) == {"a": theirs, os.path.basename(path): b"mine"}
+
+
+@pytest.mark.parametrize("disk", ["usual", pytest.param("without second names", marks=pytest.mark.skipif(os.name == "nt", reason="os.link: posix"))])
+def test_one_that_appears_at_the_last_moment_is_not_written_over(tmp_path, monkeypatch, disk):
+    folder = tmp_path / "backup"
+    folder.mkdir()
+
+    def late(real, works=True):
+        def step(a, b, **k):
+            if not os.path.lexists(folder / "a"):
+                (folder / "a").write_bytes(b"quicker")
+            if not works:
+                raise PermissionError(1, "Operation not permitted")
+            return real(a, b, **k)
+        return step
+    monkeypatch.setattr(keep.os, "link", late(os.link, disk == "usual"))
+    monkeypatch.setattr(keep.os, "rename", late(os.rename))
+    assert os.path.basename(keep.keep(put(tmp_path / "src", b"mine"), str(folder), "a")) == "a.kept-1"
+    assert names(folder) == {"a": b"quicker", "a.kept-1": b"mine"}
+
+
+def test_only_old_unfinished_ones_are_deleted(tmp_path, monkeypatch):
+    """A new one can be another Cinder's that still writes it. a.part: what Cinder 1.0.1 and earlier wrote."""
+    folder, cut = tmp_path / "backup", {"a.part": b"cut", "a.0a1b2c3d.part": b"short"}
+    folder.mkdir()
+    others = {"a.mine.part": b"x", "b.part": b"x", "a.0a1b2c3d.part.txt": b"x"}
+    for name, data in {**cut, **others}.items():
+        put(folder / name, data)
+    assert not any(keep.is_original(n) for n in cut)
+    src = put(tmp_path / "src", b"mine")
+    keep.keep(src, str(folder), "a")
+    assert names(folder) == {"a": b"mine", **cut, **others}
+    monkeypatch.setattr(keep, "LEFT", -60)
+    keep.keep(src, str(folder), "a")     # (also when the backup is there already)
+    assert names(folder) == {"a": b"mine", **others}
+
+
 @pytest.mark.parametrize("how", ["write", "read back"])
 def test_one_that_cannot_be_written_or_read_back_leaves_nothing(tmp_path, monkeypatch, how):
     src, folder = put(tmp_path / "src", b"mine"), tmp_path / "backup"
@@ -101,6 +155,11 @@ def test_every_step(tmp_path, mode):
         there = names(folder) if folder.is_dir() else {}
         assert all(data == b"original" for name, data in there.items() if keep.is_original(name)), (n, there)
         assert keep.keep(str(tmp_path / "src"), str(folder), "a") == str(folder / "a")
+        # (killed, or when it could not be deleted, its unfinished file stays for now: under a name of its own)
+        left = names(folder)
+        assert left.pop("a") == b"original", n
+        assert not left or mode in ("rest", "killed") or steps[n - 1].startswith("remove "), (n, left)
+        keep.drop_parts(str(folder), "a")
         assert names(folder) == {"a": b"original"}, n
 
 
@@ -123,6 +182,7 @@ def test_a_read_only_one_leaves_nothing_half_done(tmp_path, monkeypatch):
     monkeypatch.undo()
     assert os.listdir(folder) == []
     os.chmod(put(folder / ("a" + keep.PART), b"cut short"), stat.S_IREAD)
+    monkeypatch.setattr(keep, "LEFT", -60)   # (it is old)
     path = keep.keep(src, str(folder), "a")
     assert names(folder) == {"a": b"mine"}
     for p in src, path:

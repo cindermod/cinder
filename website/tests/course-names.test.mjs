@@ -23,7 +23,7 @@ test('every field and every kind of setting in the source has a sentence', () =>
 });
 test('behind a dot with nothing after it, the word before the dot is explained', () => {
   const code = 'definePlugin({ onBeforeMessageSend(channelId, message) {\n  message.';
-  assert.equal(meaning(code, code.length, names).text, 'What onBeforeMessageSend hands you.');
+  assert.equal(meaning(code, code.length, names).text, 'What onBeforeMessageSend gives you.');
   assert.equal(meaning('x..', 3, names), null);
 });
 test('what stands behind a dot is really there', async () => {
@@ -110,7 +110,7 @@ test('a known word has its meaning, and an unknown one has none', () => {
   };
   assert.equal(what(CODE.replace('onBefore', 'on¦Before')), said.fields.onBeforeMessageSend[0]);
   assert.equal(what(put('message.con¦tent = 1')), said.members.message.content);
-  assert.equal(what(put('settings.store.gree¦ting')), 'A setting of yours: What to say');
+  assert.equal(what(put('settings.store.gree¦ting')), 'Your setting: What to say');
   assert.equal(what(put('nothing¦Here()')), undefined);
   assert.equal(what(put('"con¦tent"')), undefined);
   assert.deepEqual(list(settingsIn(CODE)), ['greeting']);

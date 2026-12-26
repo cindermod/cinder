@@ -58,6 +58,8 @@ void vp_log(const char* fmt, ...) {
 }
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
+void CinderFaultGuard::caught() noexcept {}
+void CinderFaultGuard::stopped() noexcept {}
 extern "C" MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID, LPVOID* orig) { *orig = target; return MH_OK; }
 extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }

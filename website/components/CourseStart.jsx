@@ -24,8 +24,8 @@ export default function CourseStart() {
         {i >= 0 && <a href="/learn#level">Switch level</a>}
       </div>
       <section id="steps">
-        <h2>What you do</h2>
-        <p>{level ? `Your course: “${answer}”.` : 'These are the steps if you have barely written code. The other two courses are shorter.'}</p>
+        <h2>What you’ll do</h2>
+        <p>{level ? `Your course: “${answer}”.` : 'These are the steps for people who’ve barely written any code. The other two courses are shorter.'}</p>
         <ol className="course-steps">
           {steps.map((step) => (
             <li key={step.id} className={done.includes(step.id) ? 'done' : undefined}>

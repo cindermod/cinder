@@ -48,8 +48,8 @@ export default definePlugin({
         GUILD_DELETE: onGuildDelete,
         CHANNEL_CREATE: syncGroups,
         CHANNEL_DELETE: onChannelDelete,
-        RELATIONSHIP_ADD: syncFriends,
-        RELATIONSHIP_UPDATE: syncFriends,
+        RELATIONSHIP_ADD: () => syncFriends(),
+        RELATIONSHIP_UPDATE: () => syncFriends(),
         RELATIONSHIP_REMOVE(e) {
             onRelationshipRemove(e);
             syncFriends();

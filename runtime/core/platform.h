@@ -16,6 +16,10 @@ uint64_t now_ms();
 // Linux: CINDER_DATA_DIR overrides it, only with a full path to a folder that is no root; data_dir.h).
 // Created if missing; empty when it could not be found or made, and then Cinder does not start.
 fs::path data_dir();
+#ifdef __linux__
+// After an empty data_dir(): what is wrong with the folder, for the user.
+std::string data_dir_problem();
+#endif
 
 // Whole file into out; false if it cannot be read.
 bool read_file(const fs::path& path, std::string& out);

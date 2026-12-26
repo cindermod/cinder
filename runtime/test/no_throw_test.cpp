@@ -1,9 +1,12 @@
 // core/no_throw.h, and the two ways Cinder starts a thread on Linux: an exception that nothing caught ends the piece of
 // work it is from, not the program. Built and run by test/no_throw_test.sh.
 #include <windows.h>
+#include <unistd.h>
+#include <unwind.h>
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -38,6 +41,15 @@ int main() {
     CHECK(!cinder_no_throw("a file", [] { throw std::length_error("what somebody wrote"); }));
     CHECK(logged("a file: stopped by an error (") && !logged("what somebody wrote"));
     CHECK(!cinder_no_throw("a number", [] { throw 5; }) && logged("a number: stopped by an error, "));
+
+    // a panic of Phoenix's: Rust ends the process when somebody else's catch frees one, so that is changed first
+    CHECK(!cinder_no_throw("a panic", [] {
+        static _Unwind_Exception e;
+        memcpy(&e.exception_class, "MOZ\0RUST", 8);
+        e.exception_cleanup = [](_Unwind_Reason_Code, _Unwind_Exception*) { printf("FAIL Rust panics must be rethrown, aborting\n"); _exit(3); };
+        _Unwind_RaiseException(&e);
+    }));
+    CHECK(logged("a panic: stopped by an error, ") && logged("a panic of Discord's stopped"));
 
     // a thread that can be waited for ends like any other one
     HANDLE t = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { throw std::runtime_error("no"); }, nullptr, 0, nullptr);

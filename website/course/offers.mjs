@@ -67,7 +67,7 @@ export function settingsIn(code) {
   const from = code.indexOf('{', start);
   return [...taken(code, from)].map((name) => {
     const text = code.slice(from).match(new RegExp(`\\b${name}\\s*:\\s*\\{[^}]*?description:\\s*"((?:[^"\\\\\\n]|\\\\.)*)"`))?.[1];
-    return { name, form: `settings.store.${name}`, text: text ? `A setting of yours: ${text}` : 'A setting of yours.', put: `${name}|`, own: true };
+    return { name, form: `settings.store.${name}`, text: text ? `Your setting: ${text}` : 'Your setting.', put: `${name}|`, own: true };
   });
 }
 
@@ -77,13 +77,13 @@ export function ownNames(code, at = code.length) {
   const add = (name, text) => /^[A-Za-z_$][\w$]*$/.test(name) && !found.has(name) && found.set(name, { name, form: name, text, put: `${name}|`, own: true });
   for (const { index, 0: all, 1: kind, 2: name } of code.matchAll(/\b(const|let|function)\s+([A-Za-z_$][\w$]*)/g))
     if (inside(code, index).kind === 'code' && index + all.length !== at)
-      add(name, kind === 'function' ? 'A function of yours.' : 'A name that you gave to something.');
+      add(name, kind === 'function' ? 'Your function.' : 'A name you gave to something.');
   // What the functions around the cursor are handed: name(a, { b }) { and (a, b) => {
   for (const { at: brace, letter } of inside(code, at).open) {
     if (letter !== '{') continue;
     const before = code.slice(0, brace).match(/(\w*)\s*\(([^()]*)\)\s*(?:=>\s*)?$/);
     if (!before || /^(if|for|while|switch)$/.test(before[1])) continue;
-    for (const part of before[2].split(/[{},\s]+/)) add(part, before[1] ? `What ${before[1]} hands you.` : 'What this function gets.');
+    for (const part of before[2].split(/[{},\s]+/)) add(part, before[1] ? `What ${before[1]} gives you.` : 'What this function gets.');
   }
   return [...found.values()];
 }
@@ -91,7 +91,7 @@ export function ownNames(code, at = code.length) {
 const imports = (names) => Object.entries(names.modules).flatMap(([module, list]) => list.map((one) => ({ ...one, module })));
 const behindDot = (names, code, owner) => {
   if (owner === 'settings.store') return settingsIn(code);
-  if (owner === 'settings') return [{ name: 'store', form: 'settings.store', text: 'What is chosen in your settings now.', put: 'store.|' }];
+  if (owner === 'settings') return [{ name: 'store', form: 'settings.store', text: 'The current values of your settings.', put: 'store.|' }];
   if (owner === 'OptionType') return names.types;
   return names.members[owner] ?? null;
 };

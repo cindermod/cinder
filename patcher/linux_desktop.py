@@ -159,8 +159,8 @@ def remove_icon(conf):
 def exec_path(path):
     """A program in a handler's Exec=, quoted only where it has to be: xdg-open 1.2.1 looks for a quoted one with its
     quotes, finds none, and on a desktop it doesn't know (Sway, i3, Hyprland) gives the link to the web browser.
-    platform/linux/os.cpp has the same."""
-    return path if re.fullmatch(r"[A-Za-z0-9/._+:@-]+", path) else f'"{path}"'
+    A letter outside ASCII needs none. platform/linux/os.cpp has the same."""
+    return path if re.fullmatch(r"[A-Za-z0-9/._+:@\x80-\U0010ffff-]+", path) else f'"{path}"'
 
 
 def apps_dirs():

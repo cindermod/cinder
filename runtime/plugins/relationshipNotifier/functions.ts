@@ -23,7 +23,7 @@ import { UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
-import { deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, notify } from "./utils";
+import { deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, knownName, notify } from "./utils";
 
 // Cinder: the removals you make yourself, each by id for a minute. Vencord keeps only the last id,
 // so a second removal before the first one's event came reported the first as done to you, and the
@@ -48,27 +48,30 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
 
     const who = noticeAccountNow();
     const me = UserStore.getCurrentUser()?.id;
+    // Cinder: who it was, before the lists forget them. Shown when Discord can't be asked
+    const known = knownName(id);
     const user = await UserUtils.getUser(id)
         .catch(() => null);
     // Cinder: another account can have signed in meanwhile, and it isn't about that one.
-    if (!user || UserStore.getCurrentUser()?.id !== me) return;
+    if (UserStore.getCurrentUser()?.id !== me) return;
+    const name = user ? getUniqueUsername(user) : known;
 
     switch (type) {
         case RelationshipType.FRIEND:
             if (settings.store.friends)
                 notify(
-                    `${getUniqueUsername(user)} removed you as a friend.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id),
+                    `${name} removed you as a friend.`,
+                    user?.getAvatarURL(undefined, undefined, false),
+                    () => openUserProfile(id),
                     who
                 );
             break;
         case RelationshipType.INCOMING_REQUEST:
             if (settings.store.friendRequestCancels)
                 notify(
-                    `A friend request from ${getUniqueUsername(user)} has been removed.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id),
+                    `A friend request from ${name} has been removed.`,
+                    user?.getAvatarURL(undefined, undefined, false),
+                    () => openUserProfile(id),
                     who
                 );
             break;
