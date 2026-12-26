@@ -1,7 +1,7 @@
 // The modules of @api.
 import { addProfileBadge, BadgePosition } from "@api/Badges";
 import * as DataStore from "@api/DataStore";
-import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewayInterceptor, addGatewaySendInterceptor, canRefreshPresence, refreshPresence } from "@api/Gateway";
 import { addHttpInterceptor } from "@api/Http";
 import { addMessagePreSendListener, removeMessagePreSendListener } from "@api/MessageEvents";
 import { NoticeColors, showNotice } from "@api/Notices";
@@ -26,6 +26,8 @@ removeMessagePreSendListener(listener);
 const end = addGatewayInterceptor("TYPING_START", () => null);
 end();
 addGatewaySendInterceptor("PRESENCE_UPDATE", data => data);
+is<Same<ReturnType<typeof refreshPresence>, boolean>>(true);
+if (!canRefreshPresence()) refreshPresence();
 addHttpInterceptor("block", "POST /science", () => true);
 addProfileBadge({ description: "a", iconSrc: "https://example.com/a.png", position: BadgePosition.START, shouldShow: ({ userId }) => userId === "1" });
 showNotice({ message: "a", color: NoticeColors.INFO, buttonText: "b", callback({ dismiss }) { dismiss(); } });

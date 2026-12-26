@@ -60,3 +60,12 @@ export const GatewayOpcodes: Readonly<{
  * @returns a function that ends it
  */
 export function addGatewaySendInterceptor(opcode: keyof typeof GatewayOpcodes | number, change: GatewayInterceptor): () => void;
+
+/**
+ * Sends your status again, after what your `gatewaySend.PRESENCE_UPDATE` adds or hides has changed, for example a new song.
+ * It goes through every plugin once more. Several calls make one update.
+ * @returns false where Cinder can't send it itself, as on Windows and macOS: then the change shows when Discord next sends your status
+ */
+export function refreshPresence(): boolean;
+/** Whether `refreshPresence` works here. */
+export function canRefreshPresence(): boolean;

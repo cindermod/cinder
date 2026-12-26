@@ -140,6 +140,8 @@ The `gateway` and `gatewaySend` fields as functions, for when you only need them
 - `addGatewayInterceptor(type, fn)`: runs `fn` before Discord handles this event. It gives you a function that removes it.
 - `removeGatewayInterceptor(type, fn)`: removes it by hand.
 - `addGatewaySendInterceptor(op, fn)`: the same for what Discord sends. It also gives you a function that removes it.
+- `refreshPresence()` {since: 1.0.2; on: Linux only}: sends your status again, for example after your plugin has a new song to show. Call it as often as you like, Cinder sends one update and keeps Discord's limit.
+- `canRefreshPresence()` {since: 1.0.2}: says whether `refreshPresence` works here. If it doesn't, your change shows the next time Discord sends your status.
 - `GatewayOpcodes`: the names of what Discord sends, for example `PRESENCE_UPDATE`.
 - `watchGatewayDispatch` {inner}: only reads an event. In a plugin, use `flux` for that.
 
