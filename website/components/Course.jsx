@@ -233,7 +233,7 @@ function Step({ level, i, step, live, own, round, other, setOther, keeps, progre
         <p>{step.learned}</p>
         <div className="chapter-links">
           {i > 0 && <a href={`#${address(level, steps[i - 1].id)}`}>← {steps[i - 1].title}</a>}
-          {next ? <a href={`#${address(level, next.id)}`}>Next: {next.title} →</a> : <a href="/developers">All steps →</a>}
+          {next ? <a href={`#${address(level, next.id)}`}>Next: {next.title} →</a> : <a href="/developers#steps">All steps →</a>}
         </div>
         {!next && (
           <p>

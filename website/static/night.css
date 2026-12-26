@@ -514,6 +514,15 @@ ul.points { list-style:disc }
 .milestones li { position:relative; border-left:2px solid #44406a; padding:0 0 24px 24px; color:var(--sub) }
 .milestones li:last-child { padding-bottom:0; border-color:transparent }
 .milestones li::before { content:""; position:absolute; left:-6px; top:7px; width:10px; height:10px; background:var(--peach); box-shadow:0 0 14px #f8794d55 }
+.milestones .between { padding:0; border:0 }
+.milestones .between::before { content:none }
+.milestones summary { width:auto; padding:0 0 24px 24px; border-left:2px dashed #44406a; list-style:none; font-weight:650 }
+.milestones summary::-webkit-details-marker { display:none }
+.milestones summary:hover { text-decoration:underline }
+.milestones details[open] summary { border-left-style:solid }
+.milestones details[open] .more, .milestones details:not([open]) .fewer { display:none }
+.milestones .between ol { list-style:none; margin:0; padding:0 }
+.milestones .between li:last-child { padding-bottom:24px; border-color:#44406a }
 .milestones time { display:block; color:var(--text); font-weight:680; margin-bottom:5px }
 .authors { margin-top:26px; columns:4 190px; column-gap:26px }
 .authors details { break-inside:avoid; border-top:1px solid var(--line) }
@@ -788,12 +797,22 @@ ul.points { list-style:disc }
 @media(max-width:600px) { .download { padding:16px } }
 
 /* Developer guide */
-.course-start,.chapter-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 26px; margin-top:26px }
-.course-start a,.chapter-links a { display:inline-flex; align-items:center; min-height:46px; font-weight:650; text-decoration:none }
-.course-start a:first-child,.chapter-links a:last-child {
+/* The cards share the row, however many of them the owner shows. */
+.choice { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:16px; margin-top:30px }
+.choice a {
+  display:flex; flex-direction:column; padding:24px; background:var(--panel); color:var(--text); text-decoration:none;
+  border:1px solid var(--line); border-radius:15px;
+}
+.choice a:hover { background:#222548; border-color:#70699b }
+.choice h2 { margin:0 0 10px; font-size:1.45rem }
+.choice strong { margin-top:auto; padding-top:18px; color:var(--peach); font-weight:650 }
+.choice strong::after { content:" →" / "" }
+.chapter-links { display:flex; flex-wrap:wrap; align-items:center; gap:8px 26px; margin-top:26px }
+.chapter-links a { display:inline-flex; align-items:center; min-height:46px; font-weight:650; text-decoration:none }
+.chapter-links a:last-child {
   background:#ffb467; border-radius:11px; color:#28182a; padding:10px 19px; box-shadow:0 3px #ab4b39;
 }
-.course-start a:first-child:hover,.chapter-links a:last-child:hover { background:#ffcf93 }
+.chapter-links a:last-child:hover { background:#ffcf93 }
 .ai-tools { max-width:680px; margin:20px 0 }
 .ai-tools label { display:block; max-width:360px; font-weight:650 }
 .ai-tools select { margin-top:6px; font-weight:400 }
@@ -857,7 +876,7 @@ ul.points { list-style:disc }
 .chapter-links { justify-content:space-between; border-top:1px solid var(--line); margin-top:54px; padding-top:24px }
 .chapter-links a:last-child { margin-left:auto }
 @media(prefers-reduced-motion:no-preference) {
-  .chapters a:hover { transform:translateY(-3px) }
+  .chapters a:hover,.choice a:hover { transform:translateY(-3px) }
   .lesson { animation:arrive .32s var(--spring) }
 }
 @media(max-width:940px) {
@@ -866,13 +885,18 @@ ul.points { list-style:disc }
   .toc-link { display:inline-flex; margin-bottom:15px; padding:0 }
   .chapters { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
+@media(max-width:760px) {
+  .choice { grid-auto-flow:row; gap:12px; margin-top:22px }
+  .choice a { padding:16px 18px }
+  .choice h2 { margin-bottom:6px; font-size:1.3rem }
+  .choice strong { padding-top:10px }
+}
 @media(max-width:600px) {
   .chapters { grid-template-columns:1fr; gap:12px }
   .chapters a { padding:17px 18px }
   .chapters h3 { margin-top:10px }
   .listing figcaption { padding-left:12px; font-size:.8rem }
   .lesson pre { line-height:1.42 }
-  .course-start { gap:8px 18px }
   .checkpoint,.byte-lab { padding:16px }
 }
 
