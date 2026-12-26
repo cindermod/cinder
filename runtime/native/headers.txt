@@ -1,0 +1,18 @@
+# What a user plugin's C++ is compiled with (core/user_native.h): the path in an #include, and the file it is in this folder.
+# tools/embed_js.py packs them into Cinder. linux/ is only there on Linux.
+MinHook.h third_party/minhook/include/MinHook.h
+core/compared_builds.h core/compared_builds.h
+core/features.h core/features.h
+core/hook_batch.h core/hook_batch.h
+core/log.h core/log.h
+core/log_clean.h core/log_clean.h
+core/plugins.h core/plugins.h
+core/prehook.h core/prehook.h
+core/seh.h core/seh.h
+core/settings.h core/settings.h
+core/smolstr.h core/smolstr.h
+core/symbols.h core/symbols.h
+json.hpp third_party/json/json.hpp
+linux/windows.h platform/linux/include/windows.h
+native/api.h native/api.h
+native/glue.cpp native/glue.cpp
