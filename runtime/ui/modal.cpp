@@ -474,6 +474,7 @@ void drain() {
 // and colour), and the forced frames keep coming until it has. See modal_refresh_from_event for the
 // redraw of the modal's cached view itself.
 std::atomic<bool> g_modal_open{false}, g_wheel_pending{false}, g_click_pending{false};
+WheelRefresh g_wheel_refresh;   // UI thread
 HHOOK g_wheel_hook = nullptr;
 constexpr ULONGLONG kClickRedrawMs = 300;   // redraws after a click, every kClickTickMs
 constexpr UINT kClickTickMs = 16;
@@ -486,8 +487,9 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
         bool key = m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_CHAR || m == WM_UNICHAR ||
                    m == WM_IME_COMPOSITION || m == WM_IME_CHAR;
         bool click = m == WM_LBUTTONUP || m == 0x0247 /* WM_POINTERUP */;
-        if ((wheel || key) && !g_wheel_pending.exchange(true))
-            PostMessageW(g_msg_hwnd, kMsgWheel, 0, 0);
+        if (wheel) g_wheel_refresh.note(GetTickCount64());
+        if ((wheel || key) && !g_wheel_pending.exchange(true) && !PostMessageW(g_msg_hwnd, kMsgWheel, 0, 0))
+            g_wheel_pending = false;
         if (click && !g_click_pending.exchange(true))
             PostMessageW(g_msg_hwnd, kMsgClick, 0, 0);
     }
@@ -505,7 +507,14 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (m == WM_TIMER && wp == kRefreshTimer) { KillTimer(hwnd, kRefreshTimer); refresh_open_modal(hwnd); return 0; }
-    if (m == kMsgWheel) { g_wheel_pending = false; native_page_request_redraw(); return 0; }
+    if (m == kMsgWheel) {
+        g_wheel_pending = false;
+        if (!g_modal_open.load(std::memory_order_relaxed)) return 0;
+        // A frame alone can reuse the modal from before the first turn.
+        if (g_wheel_refresh.take() && !g_refresh_gate.wait(GetTickCount64())) refresh_open_modal(hwnd);
+        else native_page_request_redraw();
+        return 0;
+    }
     if (m == kMsgClick) {   // a new click starts the while again
         g_click_pending = false;
         g_click_until = GetTickCount64() + kClickRedrawMs;
@@ -532,6 +541,7 @@ bool wake() { return g_msg_hwnd && PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0
 void start_poll() { g_modal_open = true; SetTimer(g_msg_hwnd, kPollTimer, 250, nullptr); }
 void stop_poll() {
     g_modal_open = false;
+    g_wheel_refresh = {};
     KillTimer(g_msg_hwnd, kPollTimer);
     KillTimer(g_msg_hwnd, kClickTimer);
     KillTimer(g_msg_hwnd, kRefreshTimer);
