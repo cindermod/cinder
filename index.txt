@@ -1,10 +1,10 @@
 1:"$Sreact.fragment"
-2:"static/chunks/953-17d30589ad796531.js"
-3:"static/chunks/app/page-eea8203bf7b7e8cd.js"
-4:I[3941,["953","$2","974","$3"],"Site"]
-5:"static/chunks/app/layout-a56a753916e29d4a.js"
-6:I[3786,["953","$2","177","$5"],"default"]
-7:I[3941,["953","$2","974","$3"],"PageContent"]
+2:"static/chunks/590-fa24f1e264e5d47f.js"
+3:"static/chunks/app/page-b961dd5fe53165ff.js"
+4:I[3941,["590","$2","974","$3"],"Site"]
+5:"static/chunks/app/layout-c07eb52849bb16dc.js"
+6:I[3786,["590","$2","177","$5"],"default"]
+7:I[3941,["590","$2","974","$3"],"PageContent"]
 8:I[7121,[],""]
 9:I[4581,[],""]
 15:I[7123,[],"default",1]
@@ -30,9 +30,9 @@ a:Td63,<svg class="twinkle" viewBox="0 0 600 284" shape-rendering="crispEdges">
 <path fill="#ff8a3d" d="M322 247h1v1H322zM299 253h1v1H299zM301 254h1v1H301zM311 258h1v1H311zM313 259h2v1H313z"/>
 </svg>
 12:[["children",{"s":"__PAGE__","h":512,"d":{"r":"$L13","p":false,"v":null}}]]
-0:{"P":null,"c":["",""],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/9328e1454fe542f7.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","suppressHydrationWarning":true,"children":["$","body",null,{"children":[["$","$L4",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L9",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":false,"v":null},"c":"$Q12"},"h":{"r":"$L14","p":false,"v":null}},"m":"$undefined","G":["$15",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"cb4487833423195248a8"}
-16:I[5953,["953","$2","974","$3"],"ShownPage"]
-18:I[1024,["953","$2","974","$3"],"Scene"]
+0:{"P":null,"c":["",""],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/9328e1454fe542f7.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","suppressHydrationWarning":true,"children":["$","body",null,{"children":[["$","$L4",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L6",null,{}],["$","main",null,{"id":"content","children":["$","$L7",null,{"children":["$","$L8",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L9",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[["$","section",null,{"className":"scene not-found","aria-labelledby":"name","children":[["$","input",null,{"className":"sr","type":"checkbox","id":"still"}],["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","img",null,{"src":"/static/camp.svg","alt":"","width":"600","height":"284"}],["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$a"}}],"$Lb","$Lc","$Ld"]}],"$Le","$Lf"]}],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],"$L10"]}],"$L11"]}]}]]}],"p":false,"v":null},"c":"$Q12"},"h":{"r":"$L14","p":false,"v":null}},"m":"$undefined","G":["$15",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"271f46a397208b6ce0ae"}
+16:I[5953,["590","$2","974","$3"],"ShownPage"]
+18:I[1024,["590","$2","974","$3"],"Scene"]
 28:"ViewportBoundary"
 29:I[484,[],"$28"]
 2b:"MetadataBoundary"
@@ -271,17 +271,17 @@ f:["$","label",null,{"className":"motion","htmlFor":"still","children":[["$","sp
 <g transform="translate(254 197)"><g class="bird" style="--delay:-11.02s;--offset:96px;--beat:1.88s"><rect x="-1" width="2" height="1" fill="#6a375b"/><path fill="#6a375b" d="M-4 -2h2v1h2v1h1v-1h2v-1h2v1H3v1H2v1h-3V0h-1v-1h-2Z"/></g></g>
 <defs><radialGradient id="fire"><stop stop-color="#ff9e26" stop-opacity=".48"/><stop offset="1" stop-color="#fa5c19" stop-opacity="0"/></radialGradient></defs><circle fill="url(#fire)" cx="179" cy="217" r="36"/><ellipse class="cabin" fill="url(#fire)" cx="476" cy="149" rx="42" ry="25"/></svg>13:["$","$1","c",{"children":[[["$","$L18",null,{"children":[["$","div",null,{"className":"art","aria-hidden":"true","children":[["$","div",null,{"className":"sky","dangerouslySetInnerHTML":{"__html":"$19"}}],"$L1a"]}],"$L1b"]}],"$L1c","$L1d","$L1e","$L1f","$L20","$L21","$L22","$L23","$L24","$L25","$L26"],null,"$L27"]}]
 14:["$","$1","h",{"children":[null,["$","$L29",null,{"children":"$L2a"}],["$","$L2c",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$2d",null,{"name":"Next.Metadata","children":"$L2e"}]}],null]}],null]}]
-2f:I[3941,["953","$2","974","$3"],"SiteText"]
-30:I[5012,["953","$2","974","$3"],"default"]
-32:I[3173,["953","$2","974","$3"],"default"]
-33:I[9884,["953","$2","974","$3"],"default"]
-34:I[1670,["953","$2","974","$3"],"default"]
-3c:I[5953,["953","$2","974","$3"],"Shown"]
-3d:I[5953,["953","$2","974","$3"],"PluginLink"]
-41:I[5953,["953","$2","974","$3"],"PluginCount"]
-42:I[623,["953","$2","974","$3"],"default"]
-43:I[1024,["953","$2","974","$3"],"Playground"]
-45:I[8838,["953","$2","974","$3"],"default"]
+2f:I[3941,["590","$2","974","$3"],"SiteText"]
+30:I[5012,["590","$2","974","$3"],"default"]
+32:I[3173,["590","$2","974","$3"],"default"]
+33:I[9884,["590","$2","974","$3"],"default"]
+34:I[1670,["590","$2","974","$3"],"default"]
+3c:I[5953,["590","$2","974","$3"],"Shown"]
+3d:I[5953,["590","$2","974","$3"],"PluginLink"]
+41:I[5953,["590","$2","974","$3"],"PluginCount"]
+42:I[623,["590","$2","974","$3"],"default"]
+43:I[1024,["590","$2","974","$3"],"Playground"]
+45:I[8838,["590","$2","974","$3"],"default"]
 4c:I[484,[],"OutletBoundary"]
 :HL["/static/cinder.svg","image"]
 1a:["$","div",null,{"className":"meteor"}]
@@ -322,9 +322,9 @@ f:["$","label",null,{"className":"motion","htmlFor":"still","children":[["$","sp
 25:["$","section",null,{"className":"rail late","id":"questions","children":[["$","h2",null,{"children":"Questions"}],["$","$L45",null,{}],["$","details",null,{"id":"phoenix","children":[["$","summary",null,{"children":"What is Discord Phoenix?"}],["$","p",null,{"children":"It’s Discord’s app, rebuilt in the programming language Rust. It’s a native app instead of a web page in a window. Some people call it Project Phoenix or Discord’s Rust client. Cinder is made only for this app."}]]}],["$","details",null,{"id":"get-phoenix","children":[["$","summary",null,{"children":"How do I get Discord Phoenix?"}],["$","p",null,{"children":["That’s up to Discord. Nitro subscribers get early access first, and Discord says everyone will get the app once it’s ready."," ",["$","a",null,{"href":"https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access","children":"Discord’s help page"}]," ","shows you how to switch."]}],["$","p",null,{"children":["On Windows, Cinder’s installer can download the app from Discord for you. If your account doesn’t have access yet, read ",["$","a",null,{"href":"#access","children":"Do I need access to Discord’s new app?"}]]}]]}],["$","details",null,{"children":[["$","summary",null,{"children":"Is Cinder safe, or can I get banned?"}],["$","p",null,{"children":"You could get banned, as with any client mod. Discord’s Terms of Service don’t allow modified clients, so using Cinder puts your account at risk. If you can’t afford to lose your account, don’t use Cinder with it."}],["$","a",null,{"className":"textlink","href":"/security","children":"What Cinder and its plugins can do"}]]}],["$","details",null,{"id":"access","children":[["$","summary",null,{"children":"Do I need access to Discord’s new app?"}],["$","p",null,{"children":"Cinder needs that app, but Discord only gives some accounts access to it. If yours isn’t one of them, you’ll see “No Access” after you sign in."}],["$","p",null,{"children":"On Windows, Cinder changes that check in its own copy of Discord. This doesn’t work with every version of Discord. If it doesn’t work with yours, you’ll still see “No Access”."}],["$","p",null,{"children":"If you don’t want Cinder to change the check, you can say no when you install it:"}],["$","ul",null,{"children":[["$","li",null,{"children":"In the installer window, untick “Let me in where Discord shows ‘No Access’”."}],["$","li",null,{"children":"In PowerShell, answer no when it asks."}]]}],["$","p",null,{"children":"On Mac and Linux, Cinder doesn’t change the check. Either way, your regular Discord app keeps working."}],["$","a",null,{"className":"textlink","href":"/security","children":"What changes on your computer"}]]}],["$","details",null,{"children":[["$","summary",null,{"children":"Is it like Vencord?"}],["$","p",null,{"children":"Cinder is based on Vencord, and many of its plugins come from there. It’s a separate project, made for Phoenix, Discord’s native desktop app. You can bring your settings with you, because Cinder can read a settings file from Vencord."}],["$","a",null,{"className":"textlink","href":"/vencord","children":"Vencord plugins on Discord Phoenix"}]]}],["$","details",null,{"children":[["$","summary",null,{"children":"Does it change my normal Discord?"}],["$","p",null,{"children":"Discord’s own files stay as they are. On Windows and Mac, Cinder works as a patcher: it changes its own copy of Discord, so you sign in there once more. On Linux it loads when you start Discord through Cinder’s launcher."}],["$","p",null,{"children":"On Windows, your usual Discord icon will open Discord with Cinder. If you’d rather keep that icon for regular Discord, choose Alongside when you install Cinder, and it’ll get its own icon. If you uninstall Cinder, everything goes back to the way it was."}]]}],["$","details",null,{"children":["$L46","$L47","$L48"]}],"$L49","$L4a"]}]
 4b:T42a,M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.011c3.928 1.794 8.18 1.794 12.061 0a.074.074 0 0 1 .079.01c.12.099.246.198.373.292a.077.077 0 0 1-.007.128 12.3 12.3 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.363 1.225 1.993a.076.076 0 0 0 .084.029 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.055c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029ZM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419Zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419Z26:["$","section",null,{"className":"rail late","id":"last","children":[["$","img",null,{"src":"/static/spark.svg","alt":"","width":"64","height":"64","loading":"lazy"}],["$","h2",null,{"children":"Ready when you are"}],["$","p",null,{"children":"Get Cinder, or come say hi first."}],["$","div",null,{"className":"actions","children":[["$","a",null,{"className":"primary","href":"#get","children":"Get Cinder"}],["$","a",null,{"href":"https://discord.gg/qjFwxh7JRA","children":[["$","svg",null,{"className":"discord-icon","width":"20","height":"20","viewBox":"0 0 24 24","aria-hidden":"true","children":["$","path",null,{"fill":"currentColor","d":"$4b"}]}],"Join the Discord"]}]]}],["$","p",null,{"className":"help","children":["Cinder gets better with help from the people who use it. ",["$","a",null,{"href":"/contributing","children":"Help us make it better"}]]}]]}]
 27:["$","$L4c",null,{"children":["$","$2d",null,{"name":"Next.MetadataOutlet","children":"$@4d"}]}]
-4e:I[9488,["953","$2","974","$3"],"default"]
-51:I[5092,["953","$2","974","$3"],"default"]
-52:I[6581,["953","$2","974","$3"],"default"]
+4e:I[9488,["590","$2","974","$3"],"default"]
+51:I[5092,["590","$2","974","$3"],"default"]
+52:I[6581,["590","$2","974","$3"],"default"]
 35:["$","svg",null,{"viewBox":"0 0 16 16","children":["$","path",null,{"d":"m4 8 3 3 5-6","fill":"none","stroke":"#fff","strokeWidth":"2"}]}]
 36:["$","div",null,{"className":"installer-status","children":[["$","p",null,{"children":"Client mods are against Discord's Terms of Service and can put your account at risk."}],["$","p",null,{"children":[["$","span",null,{"className":"track","children":["$","i",null,{}]}],"Setting up Cinder for Discord…"]}],["$","p",null,{"children":"Cinder is ready. Open Discord as usual."}]]}]
 37:["$","$L4e",null,{"targets":[".channels span",".installer-buttons span:first-child",".installer-status",".installer-buttons span:last-child"]}]

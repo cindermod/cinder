@@ -5819,6 +5819,34 @@ node tools/private-check.mjs --range upstream/develop..HEAD  # nothing private, 
 
 ---
 
+From https://cinder.inimi.dev/changelog
+
+# Cinder changelog
+
+## Cinder 1.0.0
+
+25 December 2026
+
+The first release. Cinder adds plugins and themes to Discord's new desktop app on Windows 11, on 64-bit PCs (x64).
+
+### New
+
+- **Plugins.** Pin chats, hide that you are typing, translate messages and much more. You choose which ones are on. [See all plugins](https://cinder.inimi.dev/library)
+- **Themes.** Change Discord's colors with a small file. [How to add a theme](https://cinder.inimi.dev/install#themes)
+- **Plugins of your own.** Cinder asks before it runs one. [Make your first plugin](https://cinder.inimi.dev/learn)
+- **Two ways to install.** Use the installer with a window, or one PowerShell command that also gets Discord's new app if you don't have it. [How to install](https://cinder.inimi.dev/install)
+- **Updates.** A banner in Discord tells you about a new Cinder. You can also look in **Cinder Settings → Plugins → Updater**. [How to update](https://cinder.inimi.dev/install#updates)
+
+### Good to know
+
+- Client mods are against Discord's Terms of Service and can put your account at risk. [Is Cinder safe?](https://cinder.inimi.dev/security)
+- **Not everything is tested.** Some plugins aren't fully tested yet or have parts missing. The [plugin list](https://cinder.inimi.dev/library) says which.
+- **Discord Canary** isn't supported.
+
+What is planned next is on https://cinder.inimi.dev/changelog
+
+---
+
 From https://raw.githubusercontent.com/cindermod/cinder/main/docs/mcp.md
 
 # Cinder's docs for AI tools
