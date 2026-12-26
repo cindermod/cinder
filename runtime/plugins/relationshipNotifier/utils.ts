@@ -39,8 +39,20 @@ const guilds = new Map<string, SimpleGuild>();
 const groups = new Map<string, SimpleGroupChannel>();
 const friends = {
     friends: [] as string[],
-    requests: [] as string[]
+    requests: [] as string[],
+    // Cinder: the name each had at the last look, so a notice can still say who it was when Discord can't be asked. Saved
+    // only on this PC, with the lists, and only for who is in them: whoever left goes with the next save
+    names: {} as Record<string, string>
 };
+type SavedFriends = Record<"friends" | "requests", string[]> & { names?: Record<string, string>; };
+
+// Cinder: who it was, when Discord can't be asked about them (no connection, or the look-ups are paused for a while):
+// the name from the store, else the one saved at the last look, else the id. The notice is shown anyway, as it is never
+// found again: the new lists are saved already.
+export function knownName(id: string, saved: Record<string, string> | undefined = friends.names) {
+    const user = UserStore.getUser(id);
+    return user ? getUniqueUsername(user) : saved?.[id] ?? id;
+}
 
 const guildsKey = () => `relationship-notifier-guilds-${UserStore.getCurrentUser().id}`;
 const groupsKey = () => `relationship-notifier-groups-${UserStore.getCurrentUser().id}`;
@@ -63,9 +75,9 @@ export async function syncAndRunChecks() {
         guildsKey(),
         groupsKey(),
         friendsKey()
-    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, Record<"friends" | "requests", string[]> | undefined];
+    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, SavedFriends | undefined];
 
-    await Promise.all([syncGuilds(), syncGroups(), syncFriends()]);
+    await Promise.all([syncGuilds(), syncGroups(), syncFriends(oldFriends?.names)]);
 
     if (settings.store.offlineRemovals) {
         if (settings.store.groups && oldGroups?.size) {
@@ -88,13 +100,12 @@ export async function syncAndRunChecks() {
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
                 if (switched()) return;
-                if (user)
-                    notify(
-                        `You are no longer friends with ${getUniqueUsername(user)}.`,
-                        user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id),
-                        who
-                    );
+                notify(
+                    `You are no longer friends with ${user ? getUniqueUsername(user) : knownName(id, oldFriends.names)}.`,
+                    user?.getAvatarURL(undefined, undefined, false),
+                    () => openUserProfile(id),
+                    who
+                );
             }
         }
 
@@ -107,13 +118,12 @@ export async function syncAndRunChecks() {
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
                 if (switched()) return;
-                if (user)
-                    notify(
-                        `Friend request from ${getUniqueUsername(user)} has been revoked.`,
-                        user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id),
-                        who
-                    );
+                notify(
+                    `Friend request from ${user ? getUniqueUsername(user) : knownName(id, oldFriends.names)} has been revoked.`,
+                    user?.getAvatarURL(undefined, undefined, false),
+                    () => openUserProfile(id),
+                    who
+                );
             }
         }
     }
@@ -194,10 +204,13 @@ export async function syncGroups() {
     await DataStore.set(groupsKey(), groups);
 }
 
-export async function syncFriends() {
+// previous: the names saved before, for whoever the store doesn't have now
+export async function syncFriends(previous?: Record<string, string>) {
     if (!UserStore.getCurrentUser()) return;
+    const before = { ...previous, ...friends.names };
     friends.friends = [];
     friends.requests = [];
+    friends.names = {};
 
     const relationShips = RelationshipStore.getMutableRelationships();
     for (const [id, type] of relationShips) {
@@ -208,7 +221,11 @@ export async function syncFriends() {
             case RelationshipType.INCOMING_REQUEST:
                 friends.requests.push(id);
                 break;
+            default:
+                continue;
         }
+        const user = UserStore.getUser(id), name = user ? getUniqueUsername(user) : before[id];
+        if (name) friends.names[id] = name;
     }
 
     await DataStore.set(friendsKey(), friends);
