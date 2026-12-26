@@ -1,5 +1,5 @@
 // platform/linux/a11y_text.cpp with the real marks of core/inline_icons.cpp and core/word_mark.h: what a screen reader
-// gets of a text with icons, an icon's tooltip or MessageLogger's marks in it. Run from runtime/: sh test/a11y_text_test.sh
+// gets of a text with icons, an icon's tooltip, MessageLogger's marks or NUL in it. Run from runtime/: sh test/a11y_text_test.sh
 #include "core/inline_icons.cpp"
 #include "platform/linux/a11y_text.cpp"
 
@@ -130,6 +130,21 @@ int main() {
     const std::string foreign = "\xE8\x91\x9B\xF3\xA0\x84\x80";   // a Han character with a selector that picks its form
     set(3, foreign);
     check(g_got == foreign, "a selector that somebody wrote stays");
+
+    // NUL would end the connection to screen readers
+    using namespace std::string_literals;
+    set(3, "It\0 is said\0"s);
+    check(g_got == "It is said", "a NUL is left out, the rest stays");
+    set(18, "\0"s);
+    check(g_got.empty(), "a text of nothing else is empty");
+    set(1, "a\0b"s);
+    check(g_got == "a b", "a run of a text field keeps its length");
+    set(3, "a\0"s + plain + "\0b"s);
+    check(g_got == "ab", "next to an icon too");
+    set(3, "Alice" + inline_icon_marker_tip("icons/Screen.svg", "", 0, 16, "On\0line"s));
+    check(g_got == "Alice Online", "and in an icon's tooltip");
+    set(3, std::string(2u << 20, 'x') + "\0y"s);
+    check(g_got.size() == (2u << 20) + 1 && g_got.back() == 'y', "at the end of a very long text as well");
 
     set(3, plain, 5);
     check(g_got_kind == 5, "another kind of value is passed on");
