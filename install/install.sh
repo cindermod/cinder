@@ -695,7 +695,11 @@ now10() {
    case $n10 in *N | '') n10=$(($(date +%s) * 10)) ;; *) n10=$((n10 / 100000000)) ;; esac
    printf '%s' "$n10"
 }
-elapsed() { e=$(($(now10) - $1)); printf '%d.%ds' $((e / 10)) $((e % 10)); }
+elapsed() {
+   e=$(($(now10) - $1))
+   if [ "${os:-}" = linux ] && [ "$e" -ge 600 ]; then printf '%d min %d s' $((e / 600)) $((e / 10 % 60))
+   else printf '%d.%ds' $((e / 10)) $((e % 10)); fi
+}
 
 # run_step N FUNCTION [ARGS]: runs a step with a spinner. Output goes to the log (and to the
 # terminal with --verbose). Returns the function's status; on failure the run stops.
@@ -3156,7 +3160,9 @@ do_install() {
       case $CINDER_BASE_URL in https://*)
          want_phoenix=1
          [ -z "$prev_phoenix$phoenix_arg" ] || want_phoenix=
-         linux_preflight ;;
+         pf_first="They come first: with them it can check that what it downloads is really Cinder's."
+         linux_preflight
+         pf_first= ;;
       esac
    fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
@@ -3233,9 +3239,7 @@ do_install() {
    need_note=
    if [ -n "$want_phoenix" ] && [ "$action" != install ]; then discord_can_run; fi
    discord_folders
-   if [ "$os" = linux ]; then linux_preflight; fi
    [ -n "$want_phoenix" ] && phoenix_room
-   if [ -n "$want_phoenix" ] || [ "$action" = install ]; then discord_needs; fi
 
    # A Phoenix this script downloaded earlier that this install stops using (--phoenix or --dir
    # elsewhere): offer to remove it, as --uninstall does, rather than leave it with no record.
@@ -3284,6 +3288,9 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   # (what the system lacks comes after the plan: whoever is asked for a password knows by then what it is for)
+   if [ "$os" = linux ]; then linux_preflight; fi
+   if [ -n "$want_phoenix" ] || [ "$action" = install ]; then discord_needs; fi
    if [ -n "$dry_run" ]; then
       dl_n=${a_size:-0}
       script_asset && dl_n=$((dl_n + ${a_size:-0}))
@@ -3591,15 +3598,17 @@ plain_plan() {
    [ -z "$want_phoenix" ] && [ "$phx_how" = search ] && plan_line "use the Discord in $(tilde "$(linux_phoenix_root "$phx")")"
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$os" = linux ] && [ -n "$want_phoenix" ]; then
-      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) plan_line "need about $(human $((pick_size * PHOENIX_UNPACKED))) on your disk for it" ;; esac
+      if pn_kb=$(phoenix_need); then plan_line "need about $(human $((pn_kb * 1024))) of free disk space for it"; fi   # (what phoenix_room looks for)
    fi
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
    [ "$os" = linux ] && [ "$mode" = alongside ] && [ "$links" = on ] && plan_line "open discord:// links"
    asks_login && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
+   pn_app=${want_phoenix:+ and of this app}
+   [ -n "$pn_app" ] || pn_app=${phx_owned:+" and of the Discord app it downloaded"}
    [ "$os" = linux ] && [ "$(updates_mode)" = auto ] &&
-      plan_line "look for new versions of itself${want_phoenix:+ and of this app}, and put them in when Discord starts"
+      plan_line "look for new versions of itself$pn_app, and put them in when Discord starts"
    return 0
 }
 # dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
@@ -3719,8 +3728,9 @@ pkg_hint() {
 # zone, would wait unseen: DEBIAN_FRONTEND.
 can_sudo() { [ -z "$(fixed_system)" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; }
 run_sudo() {
-   say "  Installing them now. This can take a few minutes."
-   sudo sh -c "export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }" </dev/tty >>"$log" 2>&1
+   # (said from in there: that is after the password)
+   sudo sh -c "echo '  Installing them now. This can take a few minutes.'
+      { export DEBIAN_FRONTEND=noninteractive; $1 || { command -v apt-get >/dev/null && apt-get update && $1; }; } >&2" </dev/tty 2>>"$log"
 }
 
 # Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and brotli when a
@@ -3747,6 +3757,7 @@ linux_preflight() {
       section "Required Linux packages"
       say "  Cinder needs$miss. The installer can run this command for you."
       say "    $(whole "sudo $pf_cmd")"
+      [ -z "${pf_first:-}" ] || say "  $pf_first"
       if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
          if run_sudo "$pf_cmd"; then
             pf_missing

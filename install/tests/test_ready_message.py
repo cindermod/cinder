@@ -143,9 +143,17 @@ fetch() {{ return {code}; }}
         assert want in out, out
 
 
-def test_a_wait_for_packages_is_said(tmp_path):
-    out, _ = ready(tmp_path, [], then="log=$HOME/log; (run_sudo true) 2>/dev/null; :")
-    assert "Installing them now. This can take a few minutes." in out
+def test_the_plan_names_the_discord_that_is_updated_too(tmp_path):
+    for i, (given, said) in enumerate((({}, "itself, and put"), ({"want_phoenix": "1", "phx_owned": "/x"}, "itself and of this app, and put"),
+                                       ({"phx_owned": "/x"}, "itself and of the Discord app it downloaded, and put"))):
+        out, _ = ready(tmp_path / str(i), [], then="remove_owned= links= pick_size=\nplain_plan", **given)
+        assert f"look for new versions of {said} them in when Discord starts" in out, out
+
+
+@pytest.mark.parametrize("tenths,said", [(3, "0.3s"), (599, "59.9s"), (600, "1 min 0 s"), (20569, "34 min 16 s")])
+def test_a_long_step_says_its_minutes(tmp_path, tenths, said):
+    out, _ = ready(tmp_path, [], then=f"now10() {{ echo $((5 + {tenths})); }}; echo; elapsed 5; echo; os=macos; elapsed 5")
+    assert out.splitlines()[-2:] == [said, f"{tenths // 10}.{tenths % 10}s"], out
 
 
 def test_no_colour_codes_in_the_log(tmp_path):

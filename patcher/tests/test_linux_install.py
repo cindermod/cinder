@@ -310,7 +310,7 @@ def test_packages_install_without_hidden_questions():
         write(os.path.join(tools, "sudo"), '#!/bin/sh\n[ "$1" = sh ] && exec "$@"\n', 0o755)
         write(os.path.join(tools, "apt-get"), f'#!/bin/sh\necho "$DEBIAN_FRONTEND $*" >>"{h.home}/ran"\nexit 1\n', 0o755)
         script = write(os.path.join(h.home, "run.sh"), functions + f"""
-yes=1 verbose= dry_run= gui= win= os=linux state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
+yes=1 verbose= dry_run= gui= win= os=linux pf_first='Why they come first.' state_dir='{h.root}' work='{h.home}' log='{h.home}/install.log'
 ui_setup
 pf_missing() {{ miss=' python3'; }}
 linux_preflight
@@ -333,6 +333,7 @@ linux_preflight
         said = said.decode()
         with open(os.path.join(h.home, "ran"), encoding="utf-8") as f:
             assert f.read().splitlines() == ["noninteractive install -y python3", "noninteractive update"], said
+        assert "    sudo apt-get install -y python3" in said and "  Why they come first." in said, said
         assert "could not install: python3. Try: sudo apt install python3" in said and f"{h.home}/install.log" not in said, said
 
 

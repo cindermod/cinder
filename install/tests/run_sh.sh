@@ -119,9 +119,9 @@ has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu."
 has linux-no-phoenix "Log in once in Discord's new app"
-has linux-no-phoenix "need about 6.0 MB on your disk for it"
+has linux-no-phoenix "need about 8.0 MB of free disk space for it"
 has linux-no-phoenix "Some plugins don't work on Linux yet. Cinder's Plugins page shows which."
-lacks macos-no-phoenix "on your disk"
+lacks macos-no-phoenix "disk space"
 lacks macos-no-phoenix "Some plugins don't work on Linux yet"
 lacks linux-update "Some plugins don't work on Linux yet"
 lacks linux-no-phoenix "SHA-256"
@@ -456,6 +456,7 @@ lacks linux-no-decoder "could not be unpacked"
 # ...and without the module too: a real run fetches it, a dry run only says so and goes on.
 with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
 has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+before linux-no-brotli "Cinder will" "would fetch the brotli module"   # (what the system lacks comes after the plan)
 has linux-no-brotli "Set up Discord's new app"
 lacks linux-no-brotli "setting up a Python venv"
 # ...also when python3 has the module at first and no longer later: a venv that is there is a real
