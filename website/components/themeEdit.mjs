@@ -1,4 +1,4 @@
-// Puts one colour into the text of a theme, for the colour fields of /docs-themes. Everything else in the text stays as it is.
+// Puts one colour into the text of a theme, for the colour fields of /docs-themes and /theme-builder. Everything else in the text stays as it is.
 import { BASES, basesOf, blankCss, convert, isBrand, readTheme, toHex, withoutComments } from './themeFile.mjs';
 
 const DARK = [0, 2, 3];
@@ -38,7 +38,7 @@ function values(clean) {
 
 // Which of these names gives a token its colour? They are in the order in which Cinder uses them.
 const winner = (all, name, names) =>
-  all.findLast((one) => (name === 'brand' ? isBrand(one) : one === name || (!Object.hasOwn(names.tokens, one) && names.aliases[one]?.includes(name)) || (isBrand(one) && names.shades.includes(names.tokens[name]?.slice(0, 7)))));
+  all.findLast((one) => (name === 'brand' ? isBrand(one) : one === name || (!Object.hasOwn(names.tokens, one) && Object.hasOwn(names.aliases, one) && names.aliases[one].includes(name)) || (isBrand(one) && names.shades.includes(names.tokens[name]?.slice(0, 7)))));
 
 function inJson(text, base, name, hex, names) {
   const all = values(withoutComments(text));
@@ -116,4 +116,16 @@ export function withColour(text, kind, base, name, rgba, names) {
   const theme = readTheme(text, kind, names);
   const again = convert({ ...theme, used: [...theme.used, [[base], name, rgba]] }, kind, names);
   return theme.unknown.length || theme.wrong.length ? null : wanted(again.text);
+}
+
+// The same for any name that Discord may have, also one that this page doesn't know.
+export function withName(text, kind, base, name, rgba, names) {
+  const known = name === 'brand' || Object.hasOwn(names.tokens, name) || Object.hasOwn(names.aliases, name);
+  return withColour(text, kind, base, name, rgba, known ? names : { ...names, tokens: { ...names.tokens, [name]: '' } });
+}
+
+// A name as somebody may write or paste it, or null for what can't be one.
+export function nameIn(words) {
+  const name = /^\s*(?:var\()?["']?(?:--)?([a-z0-9]+(?:-[a-z0-9]+)*)["']?\)?\s*[:;]?\s*$/i.exec(words)?.[1].toLowerCase();
+  return name && name.length <= 80 ? name : null;
 }

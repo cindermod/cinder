@@ -1,0 +1,6 @@
+/* The page around the theme builder. It takes the whole width of the window. */
+.builder { width:min(95%,1640px); margin-inline:auto; padding-block:14px 70px }
+.builder h1 { margin:2px 0 4px; font-size:clamp(1.9rem,3vw,2.6rem) }
+.builder .lead { margin-bottom:16px }
+/* The room is kept until the builder is there. */
+@media(scripting:enabled) { .lab-wait { min-height:1600px } }

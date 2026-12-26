@@ -167,7 +167,7 @@ def check_menu(page, text):
     entry = re.search(r'<a\b[^>]*href="/developers"[^>]*>', menu)
     if 'href="/docs"' in menu or not entry:
         raise ValueError(f'{page}: the menu needs Developers and no entry for the docs')
-    inside = page in ('learn.html', 'developers.html', 'docs.html') or page.startswith(('dev-', 'docs-'))
+    inside = page in ('learn.html', 'developers.html', 'docs.html', 'theme-builder.html') or page.startswith(('dev-', 'docs-'))
     if ('aria-current=' in entry[0]) != inside:
         raise ValueError(f'{page}: Developers is {"not " * inside}marked in the menu')
     if 'href="/docs"' not in footer or page == 'developers.html' and text.count('href="/docs"') < 2:
@@ -217,7 +217,7 @@ def check_preview(preview=False):
             raise ValueError(f'{page.name}: {parser.placeholders} parts are not made yet')
     required = {'index.html','install.html','library.html','developers.html','project.html',
                 'contributing.html','vencord.html','security.html','privacy.html','guide.html',
-                'builds.html','docs.html','learn.html','changelog.html'}
+                'builds.html','docs.html','learn.html','changelog.html','theme-builder.html'}
     if not required <= pages.keys() or len([p for p in pages if p.startswith('dev-')]) < 6:
         raise ValueError('Incomplete site export')
     if (OUTPUT / 'builds.html').read_text().count('<td data-target=') != 18:

@@ -259,7 +259,9 @@ def for_agents(output):
              f'3. [A small complete plugin]({RAW}website/examples/plugins/wave/index.ts) and [its test]({RAW}website/examples/test/wave_test.mjs)',
              f'4. [The rules for privacy and security notes]({RAW}docs/writing-plugins.md#privacy-and-security-notes)',
              '5. [How to test it](https://cinder.inimi.dev/docs-testing)', '',
-             '## Make a theme', '', f'- [Themes]({RAW}docs/themes.md): a theme is one file with colours, without code', '',
+             '## Make a theme', '', f'- [Themes]({RAW}docs/themes.md): a theme is one file with colours, without code',
+             '- [Make a theme](https://cinder.inimi.dev/docs-themes): the guide for people, with what each colour name changes',
+             '- [Theme builder](https://cinder.inimi.dev/theme-builder): a page where people pick the colours themselves', '',
              '## Documentation', '']
     for file in linked:
         title = re.search(r'^# (.+)$', (REPO / file).read_text(encoding='utf-8'), re.M)

@@ -61,11 +61,13 @@ export function Site({ children }) {
   );
 }
 
+// The theme builder belongs to the theme guide, and that one to the docs.
+const BELONGS = { 'theme-builder': ['docs', 'docs-themes'] };
 export function PageContent({ children }) {
   const page = current(usePathname());
   const { hiddenPages, pageNotes } = useSite();
   const note = pageNotes[page];
-  if (hiddenPages.includes(page) && page !== 'admin')
+  if ([page, ...(BELONGS[page] ?? [])].some((one) => hiddenPages.includes(one)) && page !== 'admin')
     return (
       <section className="rail inner">
         <h1>Page paused</h1>
