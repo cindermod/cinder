@@ -387,7 +387,7 @@ a new text showed up with the next hover over the list or the next thing that Di
 
 The functions of `ui/message_header.cpp`, `ui/member_row.cpp` and `ui/dm_row.cpp` are in Linux Phoenix as well, in the
 System V calling convention, with the same structs. Read on 2.0.101686 and 2.0.101989; 2.0.102170 and
-2.0.102204 have the same functions at other addresses. Drawn by 2.0.101989 against a pretend Discord, not with the real one yet.
+2.0.102204 have the same functions at other addresses. Drawn by 2.0.101989 and 2.0.102204 against a pretend Discord, not with the real one yet.
 
 | symbol | 2.0.101686 | 2.0.101989 | anchor |
 |---|---|---|---|
