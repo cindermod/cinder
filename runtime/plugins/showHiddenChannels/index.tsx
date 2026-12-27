@@ -27,6 +27,7 @@
  */
 
 import { sendBotMessage } from "@api/Commands";
+import { onlyChanged } from "@api/Gateway";
 import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
@@ -96,31 +97,59 @@ const BATCH = 50, BATCH_MS = 50;        // CHANNEL_UPDATEs handed to Phoenix per
 const SELECT_WINDOW_MS = 2000;          // a refused message fetch opens the lock screen this soon after a select
 
 const big = (v: any) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
+// Of a permission number, only the two bits that decide here. Discord writes them as text, and in the READY of a big account
+// are 100,000 and more, but few different ones: BigInt is asked once for each.
+const VIEW = Number(VIEW_CHANNEL), ADMIN = Number(ADMINISTRATOR);
+const known = new Map<string, number>();
+function bits(v: any) {
+    let b = known.get(v);
+    if (b === undefined) {
+        b = Number(big(v) & (VIEW_CHANNEL | ADMINISTRATOR));
+        if (known.size >= 5000) known.clear();
+        if (typeof v === "string") known.set(v, b);
+    }
+    return b;
+}
 const now = () => globalThis.__native?.now?.() ?? Date.now();
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
+// The same of a channel, without the way over text for most of it (READY can have thousands).
+function copyChannel(c: any) {
+    const out = { ...c };
+    for (const k in out) {
+        const v = out[k];
+        if (!v || typeof v !== "object") continue;
+        out[k] = k === "permission_overwrites" && Array.isArray(v) ? v.map(o => ({ ...o })) : clone(v);
+    }
+    return out;
+}
 
-// serverPerms: your permissions in the server before a channel's overwrites, worked out for its first
-// channel and kept for the others (each pass makes its own guild object, for one user's roles).
-type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: bigint; };
+// serverPerms: your permissions in the server before a channel's overwrites, and yours: your roles, worked out for
+// its first channel and kept for the others (each pass makes its own guild object, for one user's roles).
+type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: number; yours?: Set<string>; };
 function serverPerms(guild: Info, myRoles: string[]) {
-    let perms = big(guild.roles[guild.id]?.permissions);
-    for (const r of myRoles) perms |= big(guild.roles[r]?.permissions);
+    let perms = bits(guild.roles[guild.id]?.permissions);
+    for (const r of myRoles) perms |= bits(guild.roles[r]?.permissions);
     return perms;
 }
 
 function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
     if (guild.ownerId === me) return true;
-    let perms = guild.serverPerms ??= serverPerms(guild, myRoles);
-    if (perms & ADMINISTRATOR) return true;
-    const ows: any[] = channel.permission_overwrites ?? [];
-    const everyone = ows.find(o => o.id === guild.id);
-    if (everyone) perms = (perms & ~big(everyone.deny)) | big(everyone.allow);
-    let allow = 0n, deny = 0n;
-    for (const o of ows) if (o.type === 0 && o.id !== guild.id && myRoles.includes(o.id)) { allow |= big(o.allow); deny |= big(o.deny); }
-    perms = (perms & ~deny) | allow;
-    const mine = ows.find(o => o.type === 1 && o.id === me);
-    if (mine) perms = (perms & ~big(mine.deny)) | big(mine.allow);
-    return (perms & VIEW_CHANNEL) !== 0n;
+    const perms = guild.serverPerms ??= serverPerms(guild, myRoles);
+    if (perms & ADMIN) return true;
+    // Yours goes before your roles', those before everyone's (each time the first one for that id), and allowed before denied.
+    const ows: any[] = channel.permission_overwrites ?? [], yours = guild.yours ??= new Set(myRoles);
+    let everyone: any, mine: any, roles = 0, denied = 0;
+    for (let i = 0; i < ows.length; i++) {
+        const o = ows[i], id = o.id;
+        if (id === guild.id) everyone ??= o;
+        else if (o.type === 1) { if (id === me) mine ??= o; }
+        else if (o.type === 0 && yours.has(id)) { roles |= bits(o.allow); denied |= bits(o.deny); }
+    }
+    if (mine) { if (bits(mine.allow) & VIEW) return true; if (bits(mine.deny) & VIEW) return false; }
+    if (roles & VIEW) return true;
+    if (denied & VIEW) return false;
+    if (everyone) { if (bits(everyone.allow) & VIEW) return true; if (bits(everyone.deny) & VIEW) return false; }
+    return (perms & VIEW) !== 0;
 }
 
 function wanted(channel: any, hasUsers: (channelId: string) => boolean) {
@@ -157,7 +186,7 @@ function isHiddenFor(channel: any, guild: any, me: string, myRoles: string[], ha
 
 // Gives `channel` (Discord's data, changed in place) the overwrite and the prefix; keeps the original.
 function addOverwrite(channel: any, guildId: string, me: string) {
-    const original = clone(channel);
+    const original = copyChannel(channel);
     original.guild_id ??= guildId;   // a GUILD_CREATE's channels carry none; a CHANNEL_UPDATE needs it
     original.permission_overwrites ??= [];   // handed back, it must replace the overwrite in Cinder's stores too
     const ows = channel.permission_overwrites ??= [];
@@ -192,17 +221,18 @@ function reveal(channel: any, guild: any, me: string, myRoles: string[], hasUser
 
 function guildInfo(g: any) {
     const list = g.roles ?? g.properties?.roles ?? [];
-    const roles = Array.isArray(list) ? Object.fromEntries(list.map((r: any) => [r.id, r])) : list;
+    let roles = list;
+    if (Array.isArray(list)) { roles = {}; for (const r of list) roles[r.id] = r; }
     return { id: g.id, ownerId: g.owner_id ?? g.properties?.owner_id, roles };
 }
 
 function revealGuild(g: any, me: string, myRoles: string[]) {
-    if (!g?.channels) return false;
+    const at: number[] = [];   // the places in g.channels of those it changed
+    if (!g?.channels) return at;
     const info = guildInfo(g);
     const hasUsers = occupied(() => (g.voice_states ?? []).map((v: any) => v?.channel_id));
-    let any = false;
-    for (const c of g.channels) any = reveal(c, info, me, myRoles, hasUsers) || any;
-    return any;
+    for (let i = 0; i < g.channels.length; i++) if (reveal(g.channels[i], info, me, myRoles, hasUsers)) at.push(i);
+    return at;
 }
 
 const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
@@ -582,17 +612,17 @@ export default definePlugin({
             guessed.clear();
             pending.clear();
             scan++;
-            let any = false;
+            const places: (string | number)[][] = [];
             const perGuild: [number, number][] = [];   // hidden text channels, all hidden
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
                 const before = hidden.size;
-                any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
+                const at = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me));
+                for (const k of at) places.push(["guilds", i, "channels", k]);
                 const n = hidden.size - before;
-                const text = (g.channels ?? []).filter((c: any) => c?.type === 0 && hidden.has(c.id)).length;
-                if (n) perGuild.push([text, n]);
+                if (n) perGuild.push([at.filter(k => g.channels[k].type === 0).length, n]);
             });
-            if (any) {
+            if (places.length) {
                 console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
                 perGuild.sort((a, b) => b[0] - a[0]);
                 console.info(`ShowHiddenChannels: by server (text/all) ${perGuild.slice(0, 12).map(([t, n]) => `${t}/${n}`).join(", ")}`);
@@ -604,7 +634,7 @@ export default definePlugin({
                 early.clear();
                 setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
             }
-            return any ? d : undefined;
+            return places.length ? onlyChanged(places) : undefined;
         },
         GUILD_CREATE(d: any) { return this.onGuild(d); },
         INITIAL_GUILD(d: any) { return this.onGuild(d); },
@@ -665,10 +695,11 @@ export default definePlugin({
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
-        if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
+        const at = revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!));
+        if (!at.length) return;
         if (!current) guessed.set(d.id, me!);
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in a server`);
-        return d;
+        return onlyChanged(at.map(k => ["channels", k]));
     },
 
     onChannel(d: any) {
