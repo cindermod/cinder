@@ -20,7 +20,7 @@ foreach ($name in $functions) {
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderLeft', 'CinderApps', 'CinderAppFiles', 'DiscordLnks'
+$lists = 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderDataFolders', 'CinderLeft', 'CinderApps', 'CinderAppFiles', 'DiscordLnks'
 foreach ($name in $lists) {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))

@@ -17,7 +17,7 @@ MARK = re.compile(r'\*\*(?=\S)([^*]+)(?<=\S)\*\*|`([^`\s](?:[^`]*[^`\s])?)`|\[([
 
 def number(version):
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        raise ValueError(f'{FOLDER}: {version} is not a version such as 1.0.2')
+        raise ValueError(f'{FOLDER}: {version} is not a version such as 1.1.0')
     return tuple(map(int, version.split('.')))
 
 
@@ -117,7 +117,7 @@ def planned(repo, state):
     [plan] = parts('next.txt', (Path(repo) / FOLDER / 'next.txt').read_text(encoding='utf-8'))
     version = plan['title'].removeprefix(PLANNED)
     if not plan['title'].startswith(PLANNED) or plan['texts'] or not plan['items']:
-        raise ValueError(f'{FOLDER}/next.txt: needs "# {PLANNED}1.0.2" and a list')
+        raise ValueError(f'{FOLDER}/next.txt: needs "# {PLANNED}1.1.0" and a list')
     if state['released'] and number(version) <= number(state['version']):
         print(f'{FOLDER}/next.txt still has the plans for {version}, which is out: the changelog shows none')
         return None

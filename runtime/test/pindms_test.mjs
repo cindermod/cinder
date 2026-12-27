@@ -18,6 +18,7 @@ const C = bootCinder({
     iconMarker: (src, svg) => (svg.includes("M5.3 9.3") ? "[v]" : "[>]"),
     nativeHelpers: p => (p === "PinDMs" ? JSON.stringify(["setPins"]) : "[]"),
     nativeCall: (p, name, args) => { sent.push(JSON.parse(args)[0]); return "null"; },
+    modalOpen: () => true, modalClose: key => C.modalClosed(key),
     contextMenuOpen: navId => { menus.push(navId); return true; },
 });
 const flux = (type, d) => C.flux(type, JSON.stringify({ op: 0, t: type, d }));
@@ -106,6 +107,61 @@ flux("CHANNEL_CREATE", dm("14", "900"));   // reopened from a profile, newest in
 await settle();
 check("by last message: reopened, it moves to the top of its category with the header",
     [last().ids, headers()["dm-top:14"], headers()["dm-top:10"]], [["12", "99", "14", "10", "11"], "Friends[>]", undefined]);
+
+// A DM's own menu, where no header is drawn (a PC): its menus have no submenus, so "Pin DMs" is one entry that opens a window
+// with the categories and, for each, what Vencord has in its header's menu.
+const labels = (nav, id) => JSON.parse(C.navMenu(nav, "8" + id, "")).filter(i => i.plugin === "PinDMs").map(i => i.label);
+const press = async (nav, id, label) => {
+    const item = JSON.parse(C.navMenu(nav, "8" + id, "")).find(i => i.label === label);
+    C.menuAction("PinDMs", `${nav}|${item.id}`);
+    await settle();
+};
+const windows = () => [...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => JSON.parse(v));
+const shownText = () => windows().map(text).join("|");
+const click = async (label, n = 0) => {
+    const at = nodes(windows()[0]).filter(x => x.click && text(x).trim() === label)[n];
+    if (!at) throw new Error(`no "${label}" to click in ${shownText()}`);
+    C.uiClick(at.click, 0);
+    await settle();
+};
+const names = () => data.currentUserCategories.map(c => c.name);
+const saved = () => JSON.parse(JSON.stringify(Plugin.settings.store.userBasedCategoryList["1"])).map(c => [c.name, c.channels]);
+check("before: Work, Friends and an empty category", saved(), [["Work", ["12", "99"]], ["Friends", ["14", "10", "11"]], ["Empty", []]]);
+check("a DM that isn't pinned: one entry, whatever the number of categories", labels("user-context", "13"), ["Pin DMs"]);
+await press("user-context", "13", "Pin DMs");
+check("it opens one window: Add Category, every category in order, with the header menu's items",
+    [windows().length, /Pin DMs.*Add Category.*Work.*Edit Category.*Move Down.*Delete Category.*Friends.*Edit Category.*Move Up.*Move Down.*Delete Category.*Empty.*Edit Category.*Move Up.*Delete Category/s.test(shownText())], [1, true]);
+await click("Work");
+check("a click on a category pins the DM there and closes the window", [data.getCategory("y").channels, last().ids.slice(0, 3), windows().length], [["12", "99", "13"], ["13", "12", "99"], 0]);
+check("a pinned DM: Unpin DM, and the categories", labels("user-context", "13"), ["Pin DMs: Unpin DM", "Pin DMs: Categories"]);
+Plugin.settings.store.pinOrder = 1;
+check("... with the moves in a custom order", [labels("user-context", "12"), labels("user-context", "13")], [["Pin DMs: Unpin DM", "Pin DMs: Move Down", "Pin DMs: Categories"], ["Pin DMs: Unpin DM", "Pin DMs: Move Up", "Pin DMs: Categories"]]);
+Plugin.settings.store.pinOrder = 0;
+await press("user-context", "13", "Pin DMs: Categories");
+check("its window has the categories, and nothing to pin", [/Work.*Friends.*Empty/s.test(shownText()), shownText().includes("Add Category"), nodes(windows()[0]).some(x => x.click && text(x).trim() === "Work")], [true, false, false]);
+await click("Move Up");   // the first category has none: this is Friends'
+check("Move Up: the window stays, the order is the new one, in the list too", [names(), /Friends.*Work.*Empty/s.test(shownText()), last().ids[0]], [["Friends", "Work", "Empty"], true, "14"]);
+await click("Move Down");
+check("Move Down", names(), ["Work", "Friends", "Empty"]);
+await click("Delete Category", 2);
+check("a category without DMs can be deleted, and the change is saved", [names(), saved().length, windows().length], [["Work", "Friends"], 2, 1]);
+await click("Delete Category", 0);
+check("deleting the DM's own category unpins it: the window now offers to pin it", [names(), last().ids.includes("13"), shownText().includes("Add Category")], [["Friends"], false, true]);
+await click("Edit Category");
+check("Edit Category: Vencord's window for it, instead of this one", [windows().length, /Edit Category.*Name.*Color.*Save/s.test(shownText())], [1, true]);
+await click("✕");
+await press("user-context", "13", "Pin DMs");
+await click("Add Category");
+check("Add Category: Vencord's window for a new one", [windows().length, /New Category.*Create/s.test(shownText())], [1, true]);
+await click("Create");
+check("the new category has the DM", saved(), [["Friends", ["14", "10", "11"]], ["Pin Category 2", ["13"]]]);
+await press("user-context", "13", "Pin DMs: Categories");
+await click("Delete Category", 0);
+await click("Delete Category", 0);
+check("without a category: Add Category at once, as before", [saved(), labels("user-context", "13")], [[], ["Pin DMs: Add Category"]]);
+await click("✕");
+const page = JSON.parse(C.describe()).find(p => p.name === "PinDMs");
+check("the plugin's page says that the names aren't in the list yet", [page.options[0].key, String(Plugin.settings.def.headings.hidden()), JSON.stringify(Plugin.settings.def.headings.component()).includes("aren't shown in the DM list yet")], ["headings", "false", true]);
 
 enabled = false;
 C.sync();

@@ -341,6 +341,9 @@ int main() {
         fflush(stdout);
         pid_t p = fork();
         if (p == 0) {
+            // These children test the default action after Cinder's guard. An inherited
+            // handler (e.g. ASan) would exit with its own status instead of SIGSEGV.
+            if (how < kAbort && signal(SIGSEGV, SIG_DFL) == SIG_ERR) _exit(2);
             if (how == kFaultTwice) cinder_before_crash([] { if (write(to, "x", 1) == 1) (void)*(const volatile uint8_t*)bad; });
             else cinder_before_crash([] { (void)!write(to, "x", 1); });
             if (how == kAbortHandled) signal(SIGABRT, [](int) { (void)!write(to, "h", 1); });

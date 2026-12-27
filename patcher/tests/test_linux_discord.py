@@ -1596,7 +1596,7 @@ def with_installer(h):
     h.put("data/.cinder-folder", "")
     with open(os.path.join(h.root, "install.conf"), "a") as f:
         f.write(f"version=1.0.0+abc\nphoenix={h.binary}\n")
-    manifest = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0+abc\n" + "".join(
+    manifest = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0+abc\nsystem\tlinux\n" + "".join(
         f"compat\tlinux-{a}\t{v}\tok\t1.0.0\n" for a in ("x86_64", "aarch64") for v in (OLD, NEW))
     h.put("manifest", manifest)
     h.put("manifest.sig", sign_release.signature(SEED, manifest.encode(), b"cinder-release-text"))

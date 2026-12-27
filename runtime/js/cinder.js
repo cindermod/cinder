@@ -399,7 +399,7 @@
         const no = all.some(f => hostState(f) === "no");   // else: nothing on this platform is to blame
         const where = !no ? "this version of Discord" : hostPlatform() === "linux" ? "Linux yet" : "this platform";
         return `Does nothing on ${where}` + (parts.length ? `. Missing: ${list(parts.slice(0, 8).map(featureWords))}`
-            : no ? ": Cinder can't make its change inside Discord there" : ": Cinder can't find what it changes there")
+            : no ? ": Cinder can't change this part of Discord" : ": Cinder can't find what it changes there")
             + (savedOn(p) ? ". It starts by itself once this works" : "");
     }
     // The plugins that are off for that, though the user has them on: [{ name, protects }].
@@ -1045,6 +1045,7 @@
     const USER_PRIVACY = "Doesn't say what it does with your data.";
     const NOTES = 5, NOTE_LENGTH = 140;
     let defining = null, usersOnly = false;
+    let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
@@ -1056,7 +1057,9 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
+        const instead = !!old && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
+        if (old && !reloading && !instead) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
+            : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -1064,6 +1067,7 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
+            if (instead) { replaces.delete(name); fromUser.add(name); defining?.push(name); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
@@ -2511,7 +2515,7 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked) {
+    function httpBody(key, path, status, text, asked, uploadId) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2527,6 +2531,7 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -2985,6 +2990,8 @@
                 required: requiredOf(p),
                 hidden: !!p.hidden && !fromUser.has(p.name),
                 protects: !!protects(p.name),
+                ...(protects(p.name) ? { protected: protects(p.name) } : {}),   // for Cinder's question about a file that replaces it
+                ...(typeof p.version === "string" ? { version: p.version } : {}),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -3033,14 +3040,14 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        beginUser() { usersOnly = true; defining = []; },
+        // may: { name: version } of Cinder's own plugins that it replaces.
+        beginUser(may) { usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}"))); },
         endUser() {
             const names = new Set(defining ?? []);
             defining = null;
+            replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
-        // The user plugins that wait for the user's answer changed: js/cinder/userplugins.js asks.
-        userPluginsChanged() { globalThis.__cinder.askUserPlugins?.(); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
@@ -3206,10 +3213,10 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked) {
+        http(key, path, status, text, asked, uploadId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked);
+            return httpBody(key, path, status, text, asked, uploadId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open

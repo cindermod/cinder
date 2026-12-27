@@ -17,7 +17,7 @@ these ways:
 Please include:
 
 - what the problem is and what an attacker could do with it;
-- the Cinder version (`version.txt` in Cinder's install folder), the
+- the Cinder version (`version.txt` in Cinder's install folder; on Linux, `cinder --version` prints it), the
   operating system and the Discord build and channel (stable, PTB or canary);
 - steps to reproduce, or a proof of concept;
 - whether the problem is already public anywhere.
@@ -42,7 +42,7 @@ In scope, for example:
 - **Patch maps and their signing:** a way to get the installer to apply a map that is not
   validly signed, or one made for another Discord build, or to patch files whose hashes do not
   match the map.
-- **The patcher and the runtime** (`vpcore`): memory-safety bugs reachable from data that comes
+- **The patcher and the runtime** (`cindercore`, `libcinder`): memory-safety bugs reachable from data that comes
   from Discord or from other users (messages, embeds, profiles, gateway events).
 - **The bundled plugins and the plugin API:** a bundled plugin, or a Cinder API, that leaks your
   token, your messages or other account data to anyone other than Discord, or that another user
@@ -227,8 +227,8 @@ list also says which versions of Discord are known not to work with Cinder. If y
 
 Discord goes on talking to its own servers. Cinder changes this:
 
-- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
-  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+- **Crash reports:** Cinder switches Discord's crash reports (Sentry) off in the Discord it starts, on
+  Windows, macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
   crashes that may be Cinder's fault. There is no setting for it.
 - **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.

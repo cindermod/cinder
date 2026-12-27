@@ -1,0 +1,125 @@
+#pragma once
+// The question before a file of the user plugins folder runs, as Cinder's own page draws it (ui/native_page.cpp, on top of
+// Plugins). core/user_plugins.h decides what is asked and keeps the answers, core/js.cpp carries them between the two. All of
+// it is C++: what a plugin's JavaScript does has no part in the question or its answer. No Phoenix in here: test/user_plugins_test.cpp.
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "json.hpp"
+#include "core/json_get.h"
+
+namespace userplugins {
+
+struct Shown {
+    uint64_t id = 0;                 // of exactly this question: other files, or asked once more, is another one
+    std::string key, hash;           // what the answer is about
+    std::string title;
+    std::vector<std::string> intro, important, can;
+    std::string trust;
+    bool question = true;            // false: only says why something doesn't run, title is all of it
+    bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
+};
+
+// A yes counts only when the question has been on the screen for this long: a click may have been meant for what was there before.
+constexpr int64_t kReadMs = 1500;
+
+// protects: what a plugin of Cinder's protects ("file names"), "" for the others.
+template <class Protects> Shown shown_question(const nlohmann::json& q, Protects protects) {
+    Shown s;
+    const std::string name = json_str(q, "name", ""), file = json_str(q, "file", ""), problem = json_str(q, "problem", "");
+    s.key = json_str(q, "key", ""), s.hash = json_str(q, "sha256", "");
+    if (!problem.empty()) {
+        s.question = false;
+        s.title = problem == "big" ? name + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
+                                   : name + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
+                                         ". You can switch it on again in Cinder's settings.";
+        return s;
+    }
+    if (json_bool(q, "changed")) {
+        s.title = name + " has changed";
+        s.intro = {"The files of this plugin (" + file + ") are not the ones you allowed. That is normal if you have just updated it. If not, keep it off."};
+    } else {
+        s.title = "Run " + name + "?";
+        s.intro = {file + " is in your plugins folder, but Cinder hasn't run it yet."};
+    }
+    if (q.contains("replaces") && q["replaces"].is_array()) for (const auto& r : q["replaces"]) {
+        const std::string ours = json_str(r, "name", ""), what = protects(ours);
+        s.important.push_back("This replaces Cinder's own " + ours + " (" + json_str(r, "ours", "") + ") with " + json_str(r, "version", "") + "." +
+                              (what.empty() ? "" : " It protects " + what + ". That protection then comes from this file."));
+    }
+    s.can = {"read your messages and what you type", "write, change and delete things in your name", "send what it sees to anybody on the internet"};
+    s.trust = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
+    return s;
+}
+
+class Questions {
+public:
+    // What waits for the user now (Loader::questions). True when that is something else than before.
+    template <class Protects> bool set(const nlohmann::json& all, Protects protects) {
+        std::vector<Shown> now;
+        if (all.is_array()) for (const auto& q : all) now.push_back(shown_question(q, protects));
+        std::lock_guard<std::mutex> lk(mu_);
+        for (size_t i = 0; i < now.size(); i++) {
+            const std::string what = now[i].key + '\n' + now[i].hash + '\n' + json_str(all[i], "problem", "") + '\n' + std::to_string(all[i].value("count", 0));
+            uint64_t& id = ids_[what];
+            now[i].id = id ? id : (id = ++last_);
+        }
+        if (now == list_) return false;
+        list_ = std::move(now);
+        seen_.clear();   // (they stand in other places now: the second click of a double click is no yes to the next one)
+        return true;
+    }
+    // For the page, which draws them now.
+    std::vector<Shown> drawn(int64_t now_ms) {
+        std::lock_guard<std::mutex> lk(mu_);
+        std::vector<Shown> out;
+        for (const Shown& s : list_) if (s.question) {
+            seen_.emplace(s.id, now_ms);
+            out.push_back(s);
+        }
+        return out;
+    }
+    // A click on one of them. None: there is no such question any more. Soon: a yes that came too soon.
+    enum class Click { None, Soon, Ok };
+    Click answer(uint64_t id, bool yes, int64_t now_ms, Shown& out) {
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto it = std::find_if(list_.begin(), list_.end(), [&](const Shown& s) { return s.question && s.id == id; });
+        if (it == list_.end()) return Click::None;
+        const auto seen = seen_.find(id);
+        if (yes && (seen == seen_.end() || now_ms - seen->second < kReadMs)) return Click::Soon;
+        out = *it;
+        return Click::Ok;
+    }
+    // What the notice says that hasn't been said yet, "" for nothing: each problem for itself, and one line for all questions.
+    std::string news() {
+        std::lock_guard<std::mutex> lk(mu_);
+        std::string one;
+        size_t open = 0;
+        bool fresh = false;
+        for (const Shown& s : list_) {
+            if (!s.question) { if (!told_[s.id]) { told_[s.id] = true; return s.title; } continue; }
+            open++;
+            one = s.title;
+            fresh = fresh || !told_[s.id];
+        }
+        if (!fresh) return "";
+        for (const Shown& s : list_) if (s.question) told_[s.id] = true;
+        return (open == 1 ? one + (one.back() == '?' ? "" : ".") : std::to_string(open) + " plugins in your plugins folder wait for your answer.") + " Decide under Plugins in Cinder's settings." + (open == 1 ? " Until then it stays off." : " Until then they stay off.");
+    }
+private:
+    std::mutex mu_;
+    std::vector<Shown> list_;
+    std::map<std::string, uint64_t> ids_;
+    std::map<uint64_t, int64_t> seen_;   // when each was drawn first
+    std::map<uint64_t, bool> told_;
+    uint64_t last_ = 0;
+};
+
+}  // namespace userplugins
+
+// core/js.cpp. The questions for the Plugins page, and the user's click on one of them (id: Shown's).
+std::vector<userplugins::Shown> cinder_user_questions();
+void cinder_user_answer(uint64_t id, bool yes);
