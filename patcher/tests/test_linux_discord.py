@@ -1234,6 +1234,24 @@ def test_another_cinder_tries_the_one_that_crashed_again():
                 assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED}
 
 
+def test_a_refused_one_that_runs_after_all_is_not_refused_any_more():
+    """Put in by hand, and it lasted before any look: nothing says that it crashes. How another copy ran says nothing about it."""
+    for other in (False, True):
+        with home(mode="auto", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            st = h.state
+            LD.refuse(st, OLD, linux.patcher_hash(), LD.CRASHED)
+            LD.save(h.root, st)
+            if other:
+                linux.save_conf(h.root, dict(linux.load_conf(h.root), phoenix=h.put("phx/bin/discord-phoenix", program(NEWER, NOW), 0o755)))
+            linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+            assert (OLD in h.state["refused"]) == other
+            h.look()
+            if other:
+                assert h.state["crashed"] == OLD
+            else:
+                assert "crashed" not in h.state and "closes right after" not in said_by(linux.status, h.root)
+
+
 def test_a_refused_one_that_was_put_in_by_hand():
     """The next good one takes its place. When it runs after all, it stays."""
     for works in (False, True):

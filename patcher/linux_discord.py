@@ -895,9 +895,10 @@ def _refresh(root, lx, opener, now, say, question):
         left = end - now if end else None
         patcher = lx.patcher_hash()
         broken = bool(there) and crashed(st, there[0], patcher)
+        installed = there or marker(lx.install_conf(root).get("phoenix_owned") or "")   # (also while `cinder --phoenix` took another one)
         st.pop("crashed", None)   # (another Discord or another Cinder may be here since)
-        if there and broken:
-            st["crashed"] = there[0]
+        if installed and crashed(st, installed[0], patcher):
+            st["crashed"] = installed[0]
         if st.get("state") == TRIAL and folder and left is not None and left > WARN and not broken:   # (the old one is still needed)
             save(root, st)
             return 0
@@ -1234,18 +1235,22 @@ def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
     st, good = load(root), secs >= lx.CRASH_SECS
-    if st.get("state") != TRIAL and not (good and st.get("crashed")):   # (without the lock, which a download may hold for minutes)
-        return False
     try:
+        mine = own_folder(root, lx, lx.load_conf(root).get("phoenix"))   # (None after `cinder --phoenix`: another one ran)
+        here = (marker(mine) or ("",))[0] if mine else ""
+        works = good and (st.get("crashed") == here or crashed(st, here, lx.patcher_hash()))   # (after all)
+        if st.get("state") != TRIAL and not works:   # (without the lock, which a download may hold for minutes)
+            return False
         with lock(root, timeout=15):
             st = load(root)
-            if good and st.get("crashed"):   # it works after all
-                (st.get("refused") or {}).pop(st.pop("crashed"), None)
+            if works:
+                (st.get("refused") or {}).pop(here, None)
+                st.pop("crashed", None)
                 save(root, st)
             t, folder = st.get("trial"), lx.install_conf(root).get("phoenix_owned")
             if st.get("state") != TRIAL or not t or not folder or lx.exit_kind(rc) == "killed":
                 return False
-            if not own_folder(root, lx, lx.load_conf(root).get("phoenix")):   # (`cinder --phoenix`: another one ran)
+            if not mine:
                 return False
             have = marker(folder)
             if not have or have[0] != t.get("version") or good:
