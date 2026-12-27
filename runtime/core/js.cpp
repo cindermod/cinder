@@ -2883,7 +2883,7 @@ std::string cinder_js_open_link(const std::string& url) {
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
 constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked) {
+                           const std::string& asked, const std::string& upload_id) {
     if (!cinder_js_wants(key)) return {};
     if (!token_guard::key_is_logout(key, path)) {
         if (token_guard::key_is_private(key, path)) return {};
@@ -2929,7 +2929,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;
-    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, upload_id}, &threw);
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));

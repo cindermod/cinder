@@ -118,6 +118,59 @@ click("5");
 enter("same words", "5"); now += 5 * 60000;
 check("a decision at Enter waits longer only for files: the same text later, without one, is asked anew", silent(post(body("same words"), "5")), false);
 
+const photo = token => ({ attachments: [{ id: "0", filename: "image.png", uploaded_filename: token }] });
+function reserve(ch, token) {
+    slot(["image.png"], ch);
+    C.http("res:POST /channels/:id/attachments", "/channels/" + ch + "/attachments", 200,
+        JSON.stringify({ attachments: [{ id: "0", upload_filename: token }] }));
+}
+click("31");
+reserve("31", "one/image.png"); reserve("31", "two/image.png");
+const first = body("", photo("two/image.png"));
+check("second file finishes first", silent(post(first, "31")), true);
+check("retry leaves the other slot intact", silent(post(first, "31")), true);
+check("first upload keeps its own decision", silent(post(body("", photo("one/image.png")), "31")), true);
+click("32"); reserve("32", "cancel/image.png"); click("32"); reserve("32", "next/image.png");
+check("cancelled upload does not silence another file", silent(post(body("", photo("next/image.png")), "32")), false);
+click("33"); slot(["image.png"], "33"); click("33"); slot(["image.png"], "33");
+check("new audible slot without response", silent(post(body("", files(["image.png"])), "33")), false);
+click("34"); enter("duplicate", "34"); now += 60000; enter("duplicate", "34");
+check("failed silent caption then audible", silent(post(body("duplicate", FILE), "34")), false);
+enter("duplicate", "34"); now += 60000; click("34"); enter("duplicate", "34");
+check("failed audible caption then silent", silent(post(body("duplicate", FILE), "34")), true);
+
+function pendingPhoto(ch, id) {
+    const path = "/channels/" + ch + "/attachments";
+    C.http("req:POST /channels/:id/attachments", path, 0,
+        JSON.stringify({ files: [{ id: "0", filename: "image.png" }] }), "", id);
+    return () => C.http("res:POST /channels/:id/attachments", path, 200,
+        JSON.stringify({ attachments: [{ id: "0", upload_filename: id + "/image.png" }] }), "", id);
+}
+for (const ch of ["41", "42", "43", "44"]) {
+    const caption = +ch > 42 ? "same caption" : "";
+    click(ch);
+    if (caption) enter(caption, ch);
+    const one = pendingPhoto(ch, "early");
+    if (caption) enter(caption, ch);
+    else click(ch);
+    const two = pendingPhoto(ch, "late");
+    if (+ch % 2) { one(); two(); } else { two(); one(); }
+    click(ch);
+    check(ch + " audible upload leaves the next toggle on", [silent(post(body(caption, photo("late/image.png")), ch)), isOn(ch)], [false, true]);
+    check(ch + " silent upload stays silent", [silent(post(body(caption, photo("early/image.png")), ch)), isOn(ch)], [true, true]);
+    click(ch);
+}
+
+click("45"); enter("text only", "45");
+pendingPhoto("45", "unrelated")();
+check("unrelated reservation cannot steal text", silent(post(body("text only"), "45")), true);
+check("unrelated upload remains audible", silent(post(body("", photo("unrelated/image.png")), "45")), false);
+click("46"); enter("caption on retry", "46");
+pendingPhoto("46", "fail");
+C.http("res:POST /channels/:id/attachments", "/channels/46/attachments", 503, "{}", "", "fail");
+pendingPhoto("46", "retry")();
+check("caption survives failed reservation", silent(post(body("caption on retry", photo("retry/image.png")), "46")), true);
+
 // NoReplyMention: decided on the request, where the reply is known, with files or not.
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "70", channel_id: "6", type: 0, flags: 0, content: "q", author: { id: "880000000000000001", username: "someone" } } }));
 const reply = extra => ({ message_reference: { channel_id: "6", message_id: "70" }, allowed_mentions: { parse: ["users"], replied_user: true }, ...extra });

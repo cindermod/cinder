@@ -526,6 +526,38 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// Enter precedes the upload reservation. Keep its decision attached to the
+// reservation even when the same caption is sent again before the upload ends.
+function rememberEnter(entry) {
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const old = prepared[i];
+        if (!old.uploadId && old.channelId === entry.channelId && old.plain.trim() === entry.plain.trim()) prepared.splice(i, 1);
+    }
+    prepared.push(entry);
+}
+
+const reservation = "POST /channels/:id/attachments";
+addHttpInterceptor("request", reservation, (body, { path, uploadId }) => {
+    if (!uploadId || !Array.isArray(body?.files) || !body.files.length) return;
+    const channel = path.split("/")[2];
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const e = prepared[i];
+        if (e.channelId !== channel) continue;
+        if (!e.uploadId && nowMs() - e.at <= PREPARED_MS) e.uploadId = uploadId;
+        break;
+    }
+});
+addHttpInterceptor("response", reservation, (body, { path, uploadId }) => {
+    if (!uploadId) return;
+    const channel = path.split("/")[2];
+    const i = prepared.findIndex(e => e.channelId === channel && e.uploadId === uploadId);
+    if (i < 0) return;
+    const names = Array.isArray(body?.attachments) ? body.attachments.map(a => a?.upload_filename).filter(Boolean) : [];
+    // A failed reservation can retry without a fresh Enter.
+    if (!names.length) delete prepared[i].uploadId;
+    else prepared[i].uploads = new Set(names);
+});
+
 function preSend(text, channelId) {
     entering = null;
     for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > FILES_MS) prepared.splice(i, 1);
@@ -550,7 +582,7 @@ function preSend(text, channelId) {
             // through: this Enter sends it (however long after), unless a listener that ran was
             // switched off (or off and on) since: then a fresh run below, and its note says so
             if (!gone && stands(w.ran)) {
-                if (w.entry) prepared.push({ ...w.entry, at: nowMs() });
+                if (w.entry) rememberEnter({ ...w.entry, at: nowMs() });
                 return "";
             }
             again = true;
@@ -562,7 +594,7 @@ function preSend(text, channelId) {
     const out = step(run, 0, true);
     if (out === "WAIT") return "HOLD";   // a protecting listener is still at work: kept in the box meanwhile
     if (out === "CANCEL") return "CANCEL";
-    if (run.entry) prepared.push(run.entry);
+    if (run.entry) rememberEnter(run.entry);
     return "";
 }
 C.preSendAtEnter = preSend;
@@ -594,8 +626,16 @@ function enterSend(body, info) {
     // Phoenix kept the prefix after all, and it goes back in front, without the flag (raw).
     const keptFor = body.attachments?.length ? FILES_MS : PREPARED_MS;
     const ok = e => e.channelId === channelId && nowMs() - e.at <= keptFor;
-    let i = prepared.findIndex(e => ok(e) && e.plain.trim() === t), raw = false;
-    if (i === -1) { i = prepared.findIndex(e => ok(e) && e.silent && e.typed.trim() === t); raw = i !== -1; }
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const matches = e => ok(e) && (e.plain.trim() === t || (e.silent && e.typed.trim() === t));
+    let i = prepared.findIndex(e => matches(e) && e.uploads && attachments.some(a => e.uploads.has(a?.uploaded_filename)));
+    if (i < 0) {
+        for (let j = prepared.length - 1; j >= 0; j--) {
+            const e = prepared[j];
+            if (matches(e) && (!attachments.length || !e.uploads)) { i = j; break; }
+        }
+    }
+    const raw = i >= 0 && prepared[i].plain.trim() !== t;
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
