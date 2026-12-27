@@ -66,18 +66,21 @@ bool cinder_smolstr_filter(SmolStrFilter) { g_filters++; return true; }
 struct Text { u64 cap; char* ptr; u64 len; };
 static u64 g_room = 19;
 static char g_buf[32];             // the room, and bytes after it that nobody may write
-// Phoenix's: only kind 2 is written, for a draft far from the limit; near it the whole props are.
+// Phoenix's: only kind 2 is written, for a draft far from the limit; near it the whole props are, and from 2001
+// characters on too, with the flair and, up to the last tenth, without the number (kind 0).
 static uint8_t g_props[0x80];
 static int64_t* at(size_t offset) { return (int64_t*)(g_props + g_shift + offset); }
 [[gnu::noinline]] static u64 props(uint8_t* out, const char* text, u64 len, u64 max) {
     (void)text;
     *(u64*)out = 2;
-    if (len + 200 < max) return 0;
-    *(u64*)out = 1;
+    const bool near = len + max / 10 >= max, flair = len >= 2001;
+    if (!near && !flair) return 0;
+    *(u64*)out = near;
     *at(8) = (int64_t)(max - len);
     out[g_shift + 0x28] = 1;
     *at(0x30) = (int64_t)max;
     *at(0x38) = (int64_t)len;
+    out[g_shift + 0x40] = flair;
     return 0;
 }
 [[gnu::noinline]] static u64 number(Text* out, const int64_t* left) {
@@ -107,6 +110,7 @@ static std::string counter(const std::string& text, u64 max) {
     g_shown.clear();
     hooked(props)(g_props, text.data(), text.size(), max);
     if (*(u64*)g_props == 2) return "";
+    if (*(u64*)g_props == 0) return "only the flair";
     if (hooked(render)(g_props, 0, 0xabcdef) != 0xabcdef) return "the render's answer is lost";
     return g_shown;
 }
@@ -123,6 +127,11 @@ int main() {
     CHECK(counter(std::string(1990, 'a'), 2000) == "1990/2000");     // Phoenix's own counter, near the limit
     CHECK(g_props[0x28] == 1);                                       // (its offer stays)
     CHECK(counter(std::string(2005, 'a'), 2000) == "2005/2000");     // and past it
+    // Nitro: a limit of 4000. The number stays when the flair comes, and the flair stays.
+    CHECK(counter(std::string(2000, 'a'), 4000) == "2000/4000" && g_props[0x40] == 0);
+    CHECK(counter(std::string(2001, 'a'), 4000) == "2001/4000" && g_props[0x40] == 1 && g_props[0x28] == 1);
+    CHECK(*at(8) == 1999 && *at(0x30) == 4000 && *at(0x38) == 2001);
+    CHECK(counter(std::string(3700, 'a'), 4000) == "3700/4000" && counter(std::string(4005, 'a'), 4000) == "4005/4000");
     // Only as long as it fits: Phoenix's number stays, and no byte after the String is touched.
     for (u64 room : {9ull, 8ull}) {
         g_room = room;
@@ -137,6 +146,7 @@ int main() {
     // Off: Phoenix's own.
     g_enabled = false;
     CHECK(counter("abc", 2000) == "" && counter(std::string(1990, 'a'), 2000) == "10");
+    CHECK(counter(std::string(2500, 'a'), 4000) == "only the flair");
     g_enabled = true;
 
     // Other offsets, from the map.

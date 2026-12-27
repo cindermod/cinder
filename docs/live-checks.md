@@ -419,6 +419,7 @@ Linux.
    since", or a message with `<t:N:R>`, N being the Unix time 100 minutes ago.
 2. Plugin off: it says "2 hours ago". Plugin on: "1 hour ago" ("an hour ago").
 3. `<t:N:R>` with N 100 minutes ahead: "in an hour", not "in 2 hours".
+4. `<t:N:R>` with N 50 minutes and a half ago: "51 minutes ago" with the plugin off, "50 minutes ago" with it on, not "an hour ago".
 
 ## GifPaste (Linux)
 Linux.
@@ -439,7 +440,8 @@ Linux.
 2. An emoji counts as 2, a letter with an accent as 1.
 3. Paste 1990 letters: "1990/2000". Paste 20 more: "2010/2000", in Discord's red.
 4. Plugin off: nothing until 1800 letters, then the number left.
-5. Hold a key down in a long draft: typing is as quick as with the plugin off.
+5. With Nitro: 2500 letters show "2500/4000" beside Discord's Nitro mark; with the plugin off the mark alone.
+6. Hold a key down in a long draft: typing is as quick as with the plugin off.
 
 ## CustomIdle (Linux)
 Linux. Nothing playing, no call. The other account watches your status.

@@ -47,7 +47,7 @@ ss = alt ? -1 : 44;  sT = alt ? 60 : 45
 if s <= ss         -> {0, 0}        "a few seconds"
 elif s < sT        -> {0, 1, s}     "{n} seconds"
 elif m <= 1        -> {1, 0}        "a minute"
-elif m < 45 (=sT)  -> {1, 1, m}
+elif m < sT         -> {1, 1, m}     minutes end where seconds do: 60 with alt, else 45
 elif h <= 1        -> {2, 0};  elif h < 22 -> {2, 1, h}
 elif d <= 1        -> {3, 0};  elif d < 26 -> {3, 1, d}
 elif Mo <= 1       -> {4, 0};  elif Mo < 11 -> {4, 1, Mo}
