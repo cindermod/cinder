@@ -1929,6 +1929,11 @@ def start_previous(a, src, folder, dst, retry):
         retry_shortcut(True)
 
 
+def clear_crash_count(key):
+    """Check under the state lock. A normal start usually leaves nothing to clear."""
+    return update_state(lambda st: st["crashes"].pop(key, _UNCHANGED)) is not _UNCHANGED
+
+
 def tidy_state(st):
     """Forget failures and crashes of builds that are gone (Discord or Cinder moved on). A build that is only
     left in a backup isn't gone: previous_build may offer it, unless it crashed."""
@@ -2137,7 +2142,7 @@ def launch(a):
             start_stock(src, a, why, retry=True)
             return 0
         log.info("crashed %d times at start, trying with Cinder again (asked)", crash["count"])
-        update_state(lambda st: st["crashes"].pop(key, None))
+        clear_crash_count(key)
     p = open_discord(a, exe)
     a.started = None if p is False else (p, key, src, exe)
     return 0
@@ -2215,8 +2220,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
         try:
             rc = wait_with_links(proc, secs)
         except subprocess.TimeoutExpired:
-            if update_state(lambda st: st["crashes"].pop(key, None)):
-                log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
+            if clear_crash_count(key):
+                log.info("Discord with Cinder is still running after %d s following an earlier crash", secs)
             if getattr(a, "previous", False):   # says nothing about the Cinder that is installed now
                 return None
             retry_shortcut(False)
@@ -2230,7 +2235,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             log.info("Discord was ended (exit 0x%08x) within %d s; crash count unchanged", rc & 0xFFFFFFFF, secs)
             return rc
         if not is_crash_exit(rc):
-            update_state(lambda st: st["crashes"].pop(key, None))
+            clear_crash_count(key)
             log.info("Discord exited with %d within %d s (handed over to a running Discord?)", rc, secs)
             return rc
 
@@ -2249,7 +2254,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             start_stock(src, a, f"Discord {ver} closed {n} times right after starting with Cinder", retry=True)
             return rc
         log.info("crashed %d times at start, trying with Cinder again (asked)", n)
-        update_state(lambda st: st["crashes"].pop(key, None))
+        clear_crash_count(key)
         a.link_sent = False     # (it went to the Discord that crashed)
         proc = open_discord(a, exe) or None     # (None too when another start opened it meanwhile)
     return rc
