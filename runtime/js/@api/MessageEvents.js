@@ -526,15 +526,36 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
-// Enter has no upload ID. A new send of the same words supersedes a
-// cancelled upload, including when a silent prefix has been added or removed.
+// Enter precedes the upload reservation. Keep its decision attached to the
+// reservation even when the same caption is sent again before the upload ends.
 function rememberEnter(entry) {
     for (let i = prepared.length - 1; i >= 0; i--) {
         const old = prepared[i];
-        if (old.channelId === entry.channelId && old.plain.trim() === entry.plain.trim()) prepared.splice(i, 1);
+        if (!old.uploadId && old.channelId === entry.channelId && old.plain.trim() === entry.plain.trim()) prepared.splice(i, 1);
     }
     prepared.push(entry);
 }
+
+const reservation = "POST /channels/:id/attachments";
+addHttpInterceptor("request", reservation, (body, { path, uploadId }) => {
+    if (!uploadId || !Array.isArray(body?.files) || !body.files.length) return;
+    const channel = path.split("/")[2];
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const e = prepared[i];
+        if (e.channelId !== channel) continue;
+        if (!e.uploadId && nowMs() - e.at <= PREPARED_MS) e.uploadId = uploadId;
+        break;
+    }
+});
+addHttpInterceptor("response", reservation, (body, { path, uploadId }) => {
+    if (!uploadId) return;
+    const channel = path.split("/")[2];
+    const i = prepared.findIndex(e => e.channelId === channel && e.uploadId === uploadId);
+    if (i < 0) return;
+    const names = Array.isArray(body?.attachments) ? body.attachments.map(a => a?.upload_filename).filter(Boolean) : [];
+    if (!names.length) prepared.splice(i, 1);
+    else prepared[i].uploads = new Set(names);
+});
 
 function preSend(text, channelId) {
     entering = null;
@@ -604,8 +625,16 @@ function enterSend(body, info) {
     // Phoenix kept the prefix after all, and it goes back in front, without the flag (raw).
     const keptFor = body.attachments?.length ? FILES_MS : PREPARED_MS;
     const ok = e => e.channelId === channelId && nowMs() - e.at <= keptFor;
-    let i = prepared.findIndex(e => ok(e) && e.plain.trim() === t), raw = false;
-    if (i === -1) { i = prepared.findIndex(e => ok(e) && e.silent && e.typed.trim() === t); raw = i !== -1; }
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const matches = e => ok(e) && (e.plain.trim() === t || (e.silent && e.typed.trim() === t));
+    let i = prepared.findIndex(e => matches(e) && e.uploads && attachments.some(a => e.uploads.has(a?.uploaded_filename)));
+    if (i < 0) {
+        for (let j = prepared.length - 1; j >= 0; j--) {
+            const e = prepared[j];
+            if (matches(e) && !e.uploads && (!e.uploadId || attachments.length)) { i = j; break; }
+        }
+    }
+    const raw = i >= 0 && prepared[i].plain.trim() !== t;
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed

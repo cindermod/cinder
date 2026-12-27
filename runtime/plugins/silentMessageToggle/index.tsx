@@ -29,11 +29,12 @@ let enabledIn: string | undefined;      // otherwise: the channel it was switche
 let turn = 0;                           // counts how often it was switched on
 
 // Track each file separately. A new audible upload can reuse a cancelled one's name.
-type Upload = { channelId: string; id: string; name: string; turn: number; at: number; upload?: string; };
+type Upload = { channelId: string; id: string; name: string; turn: number; at: number; upload?: string; uploadId?: string; };
 let uploads: Upload[] = [];
 const UPLOAD_MS = 60 * 60000;
 // The messages sent silently (their nonce, which stays the same when one is tried again).
 const silentNonces = new Set<string>();
+const audibleNonces = new Set<string>();
 
 // A retry belongs to one channel. Never match a missing nonce or a malformed value.
 function retryKey(channelId: string, nonce: unknown) {
@@ -134,17 +135,18 @@ export default definePlugin({
         enabledIn = undefined;
         uploads = [];
         silentNonces.clear();
+        audibleNonces.clear();
     },
 
     httpResponse: {
-        "POST /channels/:id/attachments"(body: any, { path }: any) {
+        "POST /channels/:id/attachments"(body: any, { path, uploadId }: any) {
             if (!Array.isArray(body?.attachments)) return;
             const channelId = channelOf(path);
             body.attachments.forEach((file: any, i: number) => {
                 const upload = file?.upload_filename;
                 if (typeof upload !== "string" || !upload) return;
                 const id = String(file.id ?? i);
-                const open = uploads.filter(u => u.channelId === channelId && !u.upload && u.id === id);
+                const open = uploads.filter(u => u.channelId === channelId && !u.upload && u.uploadId === uploadId && u.id === id);
                 const name = nameOf({ filename: upload.split("/").pop() });
                 const match = open.reverse().find(u => u.name === name) ?? (open.length === 1 ? open[0] : undefined);
                 if (match) match.upload = upload;
@@ -154,13 +156,13 @@ export default definePlugin({
 
     // (these run before onBeforeMessageSend does on the same request)
     httpRequest: {
-        "POST /channels/:id/attachments"(body: any, { path }: any) {
+        "POST /channels/:id/attachments"(body: any, { path, uploadId }: any) {
             if (!Array.isArray(body?.files)) return;
             const channelId = channelOf(path);
             const at = Date.now(), enabled = isEnabled(channelId);
             body.files.forEach((file: any, i: number) => {
                 const name = nameOf(file);
-                if (name) uploads.push({ channelId, id: String(file?.id ?? i), name, turn: enabled ? turn : 0, at });
+                if (name) uploads.push({ channelId, uploadId, id: String(file?.id ?? i), name, turn: enabled ? turn : 0, at });
             });
             uploads = uploads.filter(u => at - u.at < UPLOAD_MS).slice(-200);
         },
@@ -168,6 +170,7 @@ export default definePlugin({
             if (!body || typeof body !== "object") return;
             const channelId = channelOf(path);
             const key = retryKey(channelId, body.nonce);
+            if (audibleNonces.has(key)) return;
             if (silentNonces.has(key)) return { ...body, flags: (body.flags ?? 0) | SUPPRESS_NOTIFICATIONS };
             const mine: Upload[] = [];
             uploads = uploads.filter(u => Date.now() - u.at < UPLOAD_MS);
@@ -184,10 +187,16 @@ export default definePlugin({
                 }
                 if (i >= 0) {
                     const [slot] = uploads.splice(i, 1);
-                    if (slot.turn) mine.push(slot);
+                    mine.push(slot);
                 }
             }
-            if (!mine.length && !((body.flags ?? 0) & SUPPRESS_NOTIFICATIONS)) return;
+            if (!mine.some(u => u.turn) && !((body.flags ?? 0) & SUPPRESS_NOTIFICATIONS)) {
+                if (mine.length && key) {
+                    audibleNonces.add(key);
+                    if (audibleNonces.size > 200) audibleNonces.delete(audibleNonces.values().next().value!);
+                }
+                return;
+            }
             noteSilent(key);
             // Off again, unless it was switched on anew for another message.
             if (settings.store.autoDisable && isEnabled(channelId) && mine.some(u => u.turn === turn)) setEnabledValue(channelId, false);
@@ -197,7 +206,7 @@ export default definePlugin({
 
     onBeforeMessageSend(channelId: string, _message: any, options: any) {
         const key = retryKey(channelId, options.nonce);
-        if (silentNonces.has(key) || !isEnabled(channelId)) return;   // (silent already, above)
+        if (audibleNonces.has(key) || silentNonces.has(key) || !isEnabled(channelId)) return;   // (silent already, above)
         noteSilent(key);
         if (settings.store.autoDisable) setEnabledValue(channelId, false);
         options.flags = (options.flags ?? 0) | SUPPRESS_NOTIFICATIONS;

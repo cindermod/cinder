@@ -39,7 +39,7 @@ void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 std::string cinder_js_open_link(const std::string& url);
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked = std::string());
+                           const std::string& asked = std::string(), const std::string& upload_id = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 // cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
 // then, for an IDENTIFY, identify_full (core/identify_state.h).

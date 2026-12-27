@@ -139,6 +139,28 @@ check("failed silent caption then audible", silent(post(body("duplicate", FILE),
 enter("duplicate", "34"); now += 60000; click("34"); enter("duplicate", "34");
 check("failed audible caption then silent", silent(post(body("duplicate", FILE), "34")), true);
 
+function pendingPhoto(ch, id) {
+    const path = "/channels/" + ch + "/attachments";
+    C.http("req:POST /channels/:id/attachments", path, 0,
+        JSON.stringify({ files: [{ id: "0", filename: "image.png" }] }), "", id);
+    return () => C.http("res:POST /channels/:id/attachments", path, 200,
+        JSON.stringify({ attachments: [{ id: "0", upload_filename: id + "/image.png" }] }), "", id);
+}
+for (const ch of ["41", "42", "43", "44"]) {
+    const caption = +ch > 42 ? "same caption" : "";
+    click(ch);
+    if (caption) enter(caption, ch);
+    const one = pendingPhoto(ch, "early");
+    if (caption) enter(caption, ch);
+    else click(ch);
+    const two = pendingPhoto(ch, "late");
+    if (+ch % 2) { one(); two(); } else { two(); one(); }
+    click(ch);
+    check(ch + " audible upload leaves the next toggle on", [silent(post(body(caption, photo("late/image.png")), ch)), isOn(ch)], [false, true]);
+    check(ch + " silent upload stays silent", [silent(post(body(caption, photo("early/image.png")), ch)), isOn(ch)], [true, true]);
+    click(ch);
+}
+
 // NoReplyMention: decided on the request, where the reply is known, with files or not.
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "70", channel_id: "6", type: 0, flags: 0, content: "q", author: { id: "880000000000000001", username: "someone" } } }));
 const reply = extra => ({ message_reference: { channel_id: "6", message_id: "70" }, allowed_mentions: { parse: ["users"], replied_user: true }, ...extra });
