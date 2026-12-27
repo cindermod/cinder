@@ -113,7 +113,7 @@ constexpr wchar_t kNotesText[] = L"Each plugin then says if it contacts another 
 
 // What opens Cinder, as install.ps1 -Mode: only for stable, as PTB and Canary always have their own icon.
 constexpr int kChoiceId[2] = {201, 202};
-constexpr const wchar_t* kChoice[2] = {L"Replace (suggested): Discord shortcuts and enabled Windows startup use Cinder.",
+constexpr const wchar_t* kChoice[2] = {L"Replace (suggested): Use Cinder for standard Discord shortcuts and Windows startup if enabled.",
                                        L"Alongside: Cinder gets its own icon, and Discord's shortcuts stay as they are."};
 
 struct State {

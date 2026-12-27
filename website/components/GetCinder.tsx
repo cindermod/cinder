@@ -61,7 +61,7 @@ function InstallerWindow() {
         <div className="modes">
           <p>
             <i></i>
-            <span>Replace (suggested): Discord shortcuts and enabled Windows startup use Cinder.</span>
+            <span>Replace (suggested): Use Cinder for standard Discord shortcuts and Windows startup if enabled.</span>
           </p>
           <p>
             <i></i>

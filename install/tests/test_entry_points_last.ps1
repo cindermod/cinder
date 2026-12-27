@@ -351,12 +351,31 @@ try {
     Start-Pc 'fresh'
     Remove-DiscordIcons
     $onlyLink = Join-Path $script:ProgramsDir 'Startup\Chat.lnk'
-    New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '' $top 'Discord' $null
+    New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '--start-inactive' $top 'Discord' $null
     Check 'only a sign-in shortcut before install' (Install '2.0.0' 'works' 0) 'done'
     Check 'also gives a clickable Start menu icon' (Opens) 'programs\Discord.lnk programs\Startup\Chat.lnk'
+    Check 'preserves inactive launch' (Read-Shortcut $onlyLink).args '-- --start-inactive'
+    $held = [IO.File]::Open($onlyLink, 'Open', 'Read', 'None')
+    try {
+        Give-Back
+        Check 'cannot finish uninstall with an unreadable sign-in shortcut' $script:NotBack.Count 1
+    } finally { $held.Dispose() }
     Give-Back
     Check 'restores the renamed shortcut' (Read-Shortcut $onlyLink).target "$script:DiscordDir\Discord.exe"
+    Check 'restores original argument' (Read-Shortcut $onlyLink).args '--start-inactive'
     Check 'removes only the extra menu icon' (Test-Path -LiteralPath $menu) 'False'
+
+    Start-Pc 'fresh'
+    $signInCommand = '"' + $script:DiscordDir + '\Discord.exe"'
+    Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord' -Value $signInCommand
+    $launchArgs = '--processStart Discord.exe --process-start-args "--start-minimized"'
+    Put "$script:DiscordDir\Update.exe" 'stub'
+    New-Shortcut $onlyLink "$script:DiscordDir\Update.exe" $launchArgs $top 'Discord' $null
+    Check 'sign-in shortcut and Run entry' (Install '2.0.0' 'works' 0) 'done'
+    Check 'both open Cinder' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" ('"' + $exe + '" | ' + $exe)
+    Check 'keeps minimized launch' (Read-Shortcut $onlyLink).args '-- --start-minimized'
+    Give-Back
+    Check 'restores both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).args)" "$signInCommand | $launchArgs"
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'

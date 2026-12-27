@@ -67,7 +67,7 @@ class Pc:
         self.reads.append(path)
         target = Path(path).read_text()
         self.meanwhile()
-        return {"target": target, "args": "", "icon": ICON}
+        return {"target": target, "args": "--processStart Discord.exe" if target.endswith("Update.exe") else "", "icon": ICON}
 
     def write(self, path, target, workdir, description, icon):
         """Changes the copy it gets, which is not the icon itself yet."""
@@ -195,6 +195,17 @@ def test_the_users_original_is_never_replaced(pc):
 def test_an_icon_that_points_somewhere_else_stays(pc, target):
     pc.icons[0].write_text(target)
     assert pc.look() == [] and pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
+
+
+@pytest.mark.parametrize("file,args", [
+    ("Update.exe", "--uninstall"), ("Update.exe", ""), ("Discord.exe", "--custom"),
+    ("Discord.exe", "--start-inactive"), ("Other.exe", ""), ("Update.exe", "--processStart Other.exe"),
+])
+def test_changed_commands_are_left_alone(pc, file, args):
+    target = DISCORD + chr(92) + file
+    pc.icons[0].write_text(target)
+    assert pc.look(read=lambda path: {"target": target, "args": args}) == []
+    assert pc.icons[0].read_text() == target and not pc.writes and not pc.saved()
 
 
 def in_the_start_menu(pc, target):

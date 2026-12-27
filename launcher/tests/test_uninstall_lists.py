@@ -689,7 +689,7 @@ def test_the_tests_that_delete_know_githubs_runners_by_three_things(monkeypatch)
 def test_the_window_asks_what_opens_cinder():
     """Two real radio buttons, for stable only, and install.ps1 makes the shortcuts. Screen readers and tests find them by these."""
     assert "constexpr int kChoiceId[2] = {201, 202};" in CPP and "AUTORADIOBUTTON" in CPP
-    assert 'L"Replace (suggested): Discord shortcuts and enabled Windows startup use Cinder."' in CPP
+    assert 'L"Replace (suggested): Use Cinder for standard Discord shortcuts and Windows startup if enabled."' in CPP
     assert 'L"Alongside: Cinder gets its own icon, and Discord\'s shortcuts stay as they are."' in CPP
     script = body(CPP, "Icons set_icons(const Choice& c, bool saved) {")
     for option in re.findall(r"-(\w+)", " ".join(re.findall(r'L"([^"]*)"', script))):

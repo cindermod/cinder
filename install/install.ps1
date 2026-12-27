@@ -2574,13 +2574,16 @@ function Discord-Shortcuts {
         if (-not $s) { continue }
         foreach ($p in $stock) {
             if (-not $s.target.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { continue }
-            if ($ordinary -notcontains $l) {
-                $rel = $s.target.Substring($p.Length)
-                if ($rel -ieq 'Update.exe') {
-                    if ($s.args -notmatch '^--processStart (Discord\.exe|"Discord\.exe")$') { continue }
-                } elseif ($rel -notmatch '^((app|phoenix)-[0-9.]+\\)?Discord\.exe$' -or $s.args) { continue }
-            }
-            $out += @{ path = $l; info = $s }
+            $forward = ''
+            $rel = $s.target.Substring($p.Length)
+            if ($rel -ieq 'Update.exe') {
+                if ($s.args -notmatch '^--processStart (Discord\.exe|"Discord\.exe")(?: --process-start-args (?:"(?<start>--start-(?:inactive|minimized))"|(?<start>--start-(?:inactive|minimized))))?\z') { continue }
+                if ($Matches['start']) { $forward = '-- ' + $Matches['start'] }
+            } elseif ($rel -match '^((app|phoenix)-[0-9.]+\\)?Discord\.exe\z') {
+                if ($s.args -match '^--start-(inactive|minimized)\z') { $forward = '-- ' + $s.args }
+                elseif ($s.args -and $ordinary -notcontains $l) { continue }
+            } else { continue }
+            $out += @{ path = $l; info = $s; forward = $forward }
             break
         }
     }
@@ -2685,7 +2688,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         if ($s.path -ieq (Menu-Icon)) { $t[$(if ([IO.File]::GetAttributes($s.path) -band [IO.FileAttributes]::ReadOnly) { 'readonly' } else { 'locked' })] = $true }
         $script:Takeover += $t
         Save-Takeover
-        New-Shortcut $s.path $exe '' $script:AppDir 'Discord with Cinder' $icon
+        New-Shortcut $s.path $exe ([string](Prop $s 'forward')) $script:AppDir 'Discord with Cinder' $icon
         [void](Set-ReadOnly $s.path $true)
     }
     # Something always opens Cinder: with no Discord shortcut at all it makes one, and where it can't, Cinder has its own icon.
@@ -2891,10 +2894,8 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
             $known = @(& $DiscordLnks) -contains $t.path; $ours = $t.backup -and (Is-OurBackup $t.backup)
             # Extra links were never created by Cinder. Restore only a recorded,
             # backed-up link that still belongs to this install.
-            if (-not $known -and $ours -and -not $t.created -and $existingLinks -contains $t.path) {
-                $known = Opens-Cinder $t.path
-            }
-            if (-not $known -or ($t.backup -and -not $ours -and -not (Test-Path -LiteralPath $t.path))) {
+            $extra = -not $known -and $ours -and -not $t.created -and $existingLinks -contains $t.path
+            if ((-not $known -and -not $extra) -or ($t.backup -and -not $ours -and -not (Test-Path -LiteralPath $t.path))) {
                 $kept += $t
                 if ($script:LeaveGone -contains $t.path) { "left $($t.path): it is gone"; continue }
                 $script:Gone += @{ path = $t.path; backup = $t.backup; why = ''; left = $true }
@@ -2906,6 +2907,10 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                 $now = Read-Shortcut $t.path
                 if ((Test-Path -LiteralPath $t.path) -and -not ($now -and $now.target) -and -not $DryRun) {
                     throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
+                }
+                if ($extra -and (-not $now -or -not (Is-OurExe $now.target))) {
+                    "left $($t.path): it no longer points at Cinder"
+                    continue
                 }
                 if ($t.created) {
                     if (-not (Test-Path -LiteralPath $t.path)) { if ($script:LeaveGone -contains $t.path) { $kept += $t }; "$($t.path) is gone already" }
@@ -2921,6 +2926,7 @@ function Restore-EntryPoints([switch]$Leaving, [bool]$CopyToo) {
                     if ($saved) { try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "its backup $($t.backup) could not be removed: $($_.Exception.Message)" } }
                     continue
                 }
+                if ($extra -and -not $there) { continue }
                 if ($saved -and -not $DryRun -and -not (Test-Path -LiteralPath $t.path)) {
                     if ($script:LeaveGone -contains $t.path) { $kept += $t; "left $($t.path): it is gone; the original stays in $($t.backup)"; continue }
                     try {

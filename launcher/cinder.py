@@ -3198,7 +3198,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
             continue
         _LNK_RETRY.pop(path, None)
         # (the uninstall gives the one that no backup is recorded for to the Discord in its usual folder: only that one's is taken)
-        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(own if os.path.basename(backup) == MENU_SAVED else dirs):
+        roots = own if os.path.basename(backup) == MENU_SAVED else dirs
+        target = ntpath.normcase(ntpath.abspath(info["target"]))
+        relative = next((target[len(root):] for root in roots if target.startswith(root)), "")
+        args = info.get("args") or ""
+        # Only repair a stock launch. Leave custom commands and sign-in flags intact.
+        direct = not args and re.fullmatch(r"(?:(?:app|phoenix)-[0-9.]+\\)?discord\.exe", relative)
+        updater = relative == "update.exe" and re.fullmatch(r'--processStart (?:Discord\.exe|"Discord\.exe")', args, re.I)
+        if not (direct or updater):
             seen[path] = digest
             continue
 

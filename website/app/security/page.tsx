@@ -50,10 +50,9 @@ export default function Security() {
                   certificate. Cinder also adds shortcuts and an entry in Windows’ list of installed apps.
                 </li>
                 <li>
-                  <strong>Windows, in the background.</strong> With Replace, Cinder follows Discord’s existing startup preference.
-                  Alongside leaves Discord’s startup entry alone. The updater
-                  runs while Discord is open and checks for updates. It ends about two minutes after
-                  you close Discord.
+                  <strong>Windows, in the background.</strong> Replace opens Discord with Cinder through its standard Windows startup entry when enabled.
+                  Alongside leaves Discord startup unchanged and keeps Cinder closed by default.
+                  The updater runs while Discord with Cinder is open and stops about two minutes after you quit.
                 </li>
                 <li>
                   <strong>macOS.</strong> The launcher makes a separate copy of Discord, signs it locally
