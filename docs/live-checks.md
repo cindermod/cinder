@@ -407,7 +407,7 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
 
 Linux, 2.0.102204 or newer, once on Wayland and once on X11. `cindercore.log` should say `input: hook gpui_input:
 MH_OK, plugin keybinds on`, and never name a key. Against a pretend Discord on X11, 2.0.102204 did all of this but the
-input method in 3.
+input method in 3, and on Wayland (GNOME's compositor) the replies in 1 and the typing in 3.
 1. QuickReply on, in a private test channel with a few messages of both accounts: Ctrl+Up starts a reply to
    the newest message of the other account, again goes one up, Ctrl+Down one down. Ctrl+Shift+Up starts an
    edit of your newest message. Hold Ctrl+Up: it walks up, stops at the oldest loaded message and
