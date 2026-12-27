@@ -1,5 +1,6 @@
 """Plan release checks from source changes and published file names. Does not publish or skip CI.
 
+    python tools/update_levels.py --map-indexes old/index.json new/index.json
     python tools/update_levels.py --base v1.0.1
     python tools/update_levels.py --urgent maps/stable-win-x64-2.0.7.json
 """
@@ -13,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP = re.compile(r"(stable|ptb|canary)-(win|linux|osx)-(x64|arm64)-[0-9]+[.][0-9]+[.][0-9]+[.]json")
 CHECKS = {
     "L0": ("signed release list",),
-    "L1": ("map validation", "live start on each affected Discord build"),
-    "L2": ("runtime and plugins", "native integration", "live start"),
+    "L1": ("map validation", "map signature verification", "live start on each affected Discord build"),
+    "L2": ("runtime and plugins", "native integration", "live start", "update from previous release",
+           "scan changed Windows DLLs"),
     "L3": ("full release checks", "install, upgrade and rollback", "live start"),
 }
 
@@ -38,11 +40,41 @@ def classify(path):
     return "L3", None
 
 
-def plan(paths, urgent=False):
+def map_entries(index):
+    """Read published index entries for planning only. A flag is no proof of a signature."""
+    if not isinstance(index, dict) or type(index.get("format")) is not int or index["format"] != 1 or not isinstance(index.get("maps"), list):
+        raise ValueError("expected a format 1 map index")
+    entries = {}
+    for entry in index["maps"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not MAP.fullmatch(entry["name"]):
+            raise ValueError("invalid map name")
+        name, discord = entry["name"], entry.get("discord")
+        if name in entries:
+            raise ValueError(f"duplicate entry for {name}")
+        if not isinstance(discord, dict) or any(discord.get(k) != part for k, part in
+                zip(("channel", "platform", "arch", "build"), name[:-5].split("-"))):
+            raise ValueError(f"wrong target for {name}")
+        digest = entry.get("sha256")
+        if entry.get("signed") is not True or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"missing signature flag or checksum for {name}")
+        entries[name] = entry
+    return entries
+
+
+def plan(paths, urgent=False, indexes=None):
     by_level = {}
     extra = set()
     targets = set()
-    for path in sorted(set(paths)):
+    paths = set(paths)
+    if indexes is not None:
+        before, after = map(map_entries, indexes)
+        delta = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+        paths.update("maps/" + name for name in delta)
+        if delta:
+            paths.add("maps/index.json")
+        if before.keys() - after.keys():
+            extra.add("verify fallback for withdrawn maps")
+    for path in sorted(paths):
         level, check = classify(path)
         if level:
             by_level.setdefault(level, []).append(path)
@@ -50,7 +82,7 @@ def plan(paths, urgent=False):
             extra.add(check)
         if level == "L1" and path != "maps/index.json":
             targets.add(path.removeprefix("maps/")[:-5])
-    if "maps/index.json" in by_level.get("L1", []):
+    if indexes is None and "maps/index.json" in by_level.get("L1", []):
         extra.add("compare map indexes to identify affected builds")
     # Keep the more specific checks too, even for a release with a higher level.
     checks = list(dict.fromkeys(check for level in sorted(by_level) for check in CHECKS[level]))
@@ -76,13 +108,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="compare this commit to --head")
     parser.add_argument("--head", help="defaults to HEAD")
+    parser.add_argument("--map-indexes", nargs=2, type=Path, metavar=("OLD", "NEW"), help="compare two local published map indexes")
     parser.add_argument("--urgent", action="store_true", help="flag urgency independently of the level")
     parser.add_argument("paths", nargs="*", help="repository or download paths, with forward slashes")
     args = parser.parse_args()
-    if bool(args.base) == bool(args.paths) or (args.head and not args.base):
-        parser.error("give paths or --base REF [--head REF]")
+    if (args.base and args.paths) or (args.head and not args.base) or not (args.base or args.paths or args.map_indexes):
+        parser.error("give paths, --base REF [--head REF] or --map-indexes OLD NEW")
     paths = changed(args.base, args.head or "HEAD") if args.base else args.paths
-    print(json.dumps(plan(paths, args.urgent), indent=2))
+    try:
+        indexes = [json.loads(p.read_text(encoding="utf-8")) for p in args.map_indexes] if args.map_indexes else None
+        print(json.dumps(plan(paths, args.urgent, indexes), indent=2))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

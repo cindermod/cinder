@@ -54,3 +54,40 @@ def test_when_to_keep_the_published_client():
         assert levels.plan([path])["windows_client"] == "keep published client build"
     assert levels.plan(["runtime/core/js.cpp"])["windows_client"] == "review runtime separately"
     assert levels.plan(["installer/version_info.py"])["windows_client"] == "review new client build"
+
+
+def index(*names):
+    return {"format": 1, "maps": [
+        {"name": name + ".json", "signed": True, "sha256": "a" * 64,
+         "discord": dict(zip(("channel", "platform", "arch", "build"), name.split("-")))}
+        for name in names]}
+
+
+def test_map_index_changes_include_replacements_and_withdrawals():
+    a, b, c, d = "stable-win-x64-2.0.7", "ptb-linux-x64-2.0.8", "stable-osx-arm64-2.0.7", "canary-win-x64-2.0.7"
+    old, new = index(a, b, c), index(b, d, a)
+    new["maps"][0]["sha256"] = "b" * 64
+    report = levels.plan([], indexes=(old, new))
+    assert report["level"] == "L1" and report["map_targets"] == sorted([b, c, d])
+    assert "map signature verification" in report["checks"]
+    assert "verify fallback for withdrawn maps" in report["checks"]
+    assert levels.plan([], indexes=(old, index(b, a, c)))["level"] is None
+    mixed = levels.plan(["runtime/core/js.cpp"], indexes=(old, new))
+    assert mixed["level"] == "L2" and mixed["map_targets"] == report["map_targets"]
+    assert "update from previous release" in mixed["checks"]
+
+
+def test_an_unclear_index_cannot_produce_a_shorter_plan():
+    a = "stable-win-x64-2.0.7"
+    unsigned, mismatch, missing = index(a), index(a), index(a)
+    unsigned["maps"][0]["signed"] = False
+    mismatch["maps"][0]["discord"]["channel"] = "ptb"
+    del missing["maps"][0]["sha256"]
+    numeric = index(a)
+    numeric["maps"][0]["sha256"] = 10 ** 63
+    for bad in [index(a, a), unsigned, mismatch, missing, numeric, {}]:
+        try:
+            levels.plan([], indexes=(index(), bad))
+        except ValueError:
+            continue
+        raise AssertionError("an invalid index was accepted")
