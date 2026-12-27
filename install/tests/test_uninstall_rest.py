@@ -123,6 +123,30 @@ def test_the_settings_after_an_uninstall(tmp_path):
     assert rc == 0 and "Nothing to do" in out and "Your settings" not in out, out
 
 
+def test_the_logs_alone(tmp_path):
+    """--purge deletes them too. install.log can be of the last run of this script."""
+    data = tmp_path / ".local" / "share" / "cinder"
+    for name in (".cinder-folder", "cindercore.log"):
+        put(data / name)
+    rc, out = uninstall(tmp_path)
+    assert rc == 0 and "Nothing to do" in out and "Your settings" not in out and (data / "cindercore.log").exists(), out
+    rc, out = uninstall(tmp_path, "--purge")
+    assert rc == 0 and "Nothing to do" not in out and not data.exists(), out
+
+
+def test_an_uninstall_that_cannot_go_on_deletes_no_settings(tmp_path):
+    """It says that nothing was deleted: Cinder's program is gone, and only that can put a menu entry back."""
+    data = tmp_path / ".local" / "share" / "cinder"
+    put(data / ".cinder-folder")
+    put(data / "settings.json")
+    put(tmp_path / ".local" / "share" / "applications" / "discord.desktop", "[Desktop Entry]\nX-Cinder=true\n")
+    put(tmp_path / ".local" / "bin" / "cinder", f"#!/bin/sh\n# Discord (Phoenix) with Cinder x linux.py --install\ndata={data}\ncli={data}/app/patcher/linux.py\n")
+    before = left(tmp_path)
+    rc, out = uninstall(tmp_path, "--purge")
+    assert rc == 1 and "Nothing was deleted." in out, out
+    assert [f for f in left(tmp_path) if not f.endswith("install.log")] == before, out
+
+
 def test_everything_goes_when_nothing_else_is_there(tmp_path):
     data = tmp_path / ".local" / "share" / "cinder"
     for name in (".cinder-folder", "settings.json", "themes/a.css"):

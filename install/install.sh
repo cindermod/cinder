@@ -4666,10 +4666,16 @@ is_data() {
 }
 # (and the folders of it, as DATA_FOLDERS there)
 data_folders="userplugins themes plugin-types plugin-builds userplugins-removed"
-# has_data: is something of it still in the data folder? Not the logs alone.
+# has_data: is something of it still in the data folder? Not the logs alone, but --purge deletes those too. (Not install.log:
+# a run of this script can have made it anew.)
 has_data() {
    for hd_f in settings.json settings.json.last-good.json datastore.json msglog.jsonl notification-log.json user-plugins.json $data_folders; do
       if there "$state_dir/$hd_f"; then return 0; fi
+   done
+   [ -n "$purge" ] || return 1
+   for hd_f in "$state_dir"/*; do
+      case ${hd_f##*/} in install.log*) continue ;; esac
+      if is_data "${hd_f##*/}" && { [ -f "$hd_f" ] || [ -L "$hd_f" ]; }; then return 0; fi
    done
    return 1
 }
@@ -4708,11 +4714,8 @@ data_note() {
 # `cinder --uninstall` does), back to this.
 linux_uninstall() {
    undo_extras || { fail_step; return 1; }
-   if [ -n "$purge" ] && [ -z "$unproven" ] && [ ! -f "$state_dir/app/patcher/linux.py" ]; then
-      # (the mark first: when this is cut short, the folder has to be known the next time)
-      [ -n "$dry_run" ] || [ ! -d "$state_dir" ] || there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
-      purge_data || { fail_step; return 1; }
-   fi
+   lu_data=
+   if [ -n "$purge" ] && [ -z "$unproven" ] && [ ! -f "$state_dir/app/patcher/linux.py" ]; then lu_data=1; fi   # (else linux.py deletes them)
    if [ -f "$state_dir/app/patcher/linux.py" ]; then
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
@@ -4732,6 +4735,11 @@ linux_uninstall() {
    elif [ -x "$own_cinder" ] && lu=$(launcher_value "$own_cinder" data) && [ -n "$lu" ] && same_folder "$lu" "$state_dir"; then
       # (one of the user's with that name is not started, nor one that is for another folder)
       act env CINDER_INSTALLER=1 "$own_cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
+   fi
+   if [ -n "$lu_data" ]; then
+      # (the mark first: when this is cut short, the folder has to be known the next time)
+      [ -n "$dry_run" ] || [ ! -d "$state_dir" ] || there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
+      purge_data || { fail_step; return 1; }
    fi
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
