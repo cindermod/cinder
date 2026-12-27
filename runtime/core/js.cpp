@@ -1589,8 +1589,8 @@ bool write_running(const std::string& text) {
     std::lock_guard<std::mutex> lk(g_note_mu);
     if (g_note_over) return false;
     if (text.empty()) { std::filesystem::remove(user_running_path(), ec); g_note_there = false; return !ec; }
-    static const bool once = [] { atexit(note_at_exit); return true; }();
-    (void)once;
+    static const bool asked = atexit(note_at_exit) == 0;
+    if (!asked) return false;   // Discord is quitting at this moment: nothing would take the note away
     g_note_there = true;
     std::ofstream f(user_running_path(), std::ios::binary | std::ios::trunc);
     f << text;

@@ -36,6 +36,8 @@ cat >"$dir/quit.cpp" <<'CPP'
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <mutex>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -48,16 +50,31 @@ int main(int, char** v) {
     atexit([] { say("first "); });
     atexit([] { say("second "); });
     if (!strcmp(how, "child")) {
-        if (!fork()) _exit(3);
+        if (!fork()) _exit(0);   // ended well, but it isn't the program: the steps are not its own
         int st = 0;
         wait(&st);
-        say(WEXITSTATUS(st) == 3 ? "child=3 " : "child? ");
+        say(WIFEXITED(st) && !WEXITSTATUS(st) ? "child=0 " : "child? ");
     }
     if (!strcmp(how, "thread")) std::thread([] { _exit(0); }).join();
     if (!strcmp(how, "panic")) _exit(101);
 #ifdef FAULTS
     if (!strcmp(how, "crash")) cinder_crashed = true;
 #endif
+    // A step that asks itself, and one that waits for a thread that does.
+    if (!strcmp(how, "late")) atexit([] { say(atexit([] { say("asked "); }) ? "refused " : "taken "); });
+    if (!strcmp(how, "waits")) atexit([] { std::thread([] { say(atexit([] { say("asked "); }) ? "refused " : "taken "); }).join(); });
+    // A thread that makes a file while the steps already run, and only when it will be taken away again.
+    if (!strcmp(how, "race")) {
+        static std::mutex mu;
+        static std::atomic<bool> ends{false};
+        static const char* file = v[2];
+        std::thread([] {
+            while (!ends) usleep(100);
+            std::lock_guard<std::mutex> lk(mu);
+            if (atexit([] { std::lock_guard<std::mutex> lk(mu); unlink(file); }) == 0) close(open(file, O_CREAT | O_WRONLY, 0600));
+        }).detach();
+        atexit([] { ends = true; usleep(100000); });
+    }
     if (!strcmp(how, "throws")) atexit([] { throw 1; });
     if (!strcmp(how, "stuck")) atexit([] { for (;;) pause(); });
     if (!strcmp(how, "exit")) exit(4);
@@ -69,12 +86,16 @@ ends() { code=0; got=$("$dir/$1" "$2") || code=$?; [ "$got" = "$3" ] && [ $code 
 for p in quit quit-DFAULTS; do
     ends $p quit "second first " 0
     ends $p exit "second first " 4
-    ends $p child "child=3 second first " 0
+    ends $p child "child=0 second first " 0
     ends $p thread "second first " 0
     ends $p throws "second first " 0
+    ends $p late "refused second first " 0
+    ends $p waits "refused second first " 0
     ends $p panic "" 101
 done
 ends quit-DFAULTS crash "" 0
+"$dir/quit" race "$dir/note" >/dev/null
+[ ! -e "$dir/note" ] || { echo "race: the file is left"; exit 1; }
 ends quit stuck "" 142   # SIGALRM after 10 s
 
 # As Cinder is there: a preloaded library asks, a program that knows nothing of it quits.
