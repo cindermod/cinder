@@ -208,6 +208,41 @@ def windows_content(path):
         return {"list_sha256": hashlib.sha256(data).hexdigest(), "content_sha256": app_content_id(hashes)}
 
 
+def linux_content(path):
+    """Fingerprint the regular files copied by linux.copy_app without extracting the archive."""
+    hashes = {}
+    seen = set()
+    modules = []
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            for entry in archive:
+                name = entry.name
+                if not entry.isfile() or name in seen:
+                    return {}
+                seen.add(name)
+                if name in ("VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+                    continue
+                if re.fullmatch(r"patcher/[A-Za-z0-9_]+[.]py", name):
+                    modules.append(name.split("/")[1])
+                elif name not in ("libcinder.so", "cinder-scan"):
+                    return {}
+                stream = archive.extractfile(entry)
+                if stream is None:
+                    return {}
+                digest = hashlib.sha256()
+                with stream:
+                    for chunk in iter(lambda: stream.read(1 << 20), b""):
+                        digest.update(chunk)
+                hashes[name] = digest.hexdigest()
+    except (OSError, EOFError, tarfile.TarError):
+        return {}
+    if not {"libcinder.so", "cinder-scan", "patcher/linux.py", "patcher/updater.py", "VERSION"} <= seen:
+        return {}
+    listing = "".join(name + "\n" for name in sorted(modules))
+    hashes["cinder-modules.txt"] = hashlib.sha256(listing.encode("ascii")).hexdigest()
+    return {"content_sha256": app_content_id(hashes)}
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -337,6 +372,8 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
                       "sha256": sha256_file(dst), "url": f"{sub}/{name}" if sub else name})
         if os_ == "windows" and role == "app":
             files[-1].update(windows_content(dst))
+        elif os_ == "linux" and role == "bundle":
+            files[-1].update(linux_content(dst))
     for name in SCRIPTS:
         dst = os.path.join(out, name)
         write_script(os.path.join(HERE, name), dst)

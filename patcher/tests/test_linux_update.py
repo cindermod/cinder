@@ -248,6 +248,42 @@ def test_a_release_for_another_system_is_refused():
     assert len(web.asked) > 1 and not U.load_state(h.paths).get("error")       # (this one says linux)
 
 
+def test_only_identical_linux_payloads_can_skip_the_offer():
+    import make_manifest
+
+    web = Web()
+    bundle = web.manifest["files"][0]
+    with tempfile.TemporaryDirectory() as folder:
+        bundle.update(make_manifest.linux_content(write(os.path.join(folder, LU.BUNDLE), web.files[LU.BUNDLE])))
+    assert bundle.get("content_sha256")
+    for changed in ("", "app/libcinder.so", "app/cinder-scan", "app/patcher/linux.py", "app/patcher/extra.py",
+                    "app/cinder-modules.txt", "install.sh", "current minimum", "managed minimum",
+                    "older minimum", "old manifest"):
+        h = Home("notify")
+        write(os.path.join(h.root, "install.sh"), web.files["install.sh"])
+        write(os.path.join(h.app, "libcinder.so"), b"\x7fELF new")
+        scanner = write(os.path.join(h.app, "cinder-scan"), b"\x7fELF scan")
+        os.chmod(scanner, 0o755)
+        write(os.path.join(h.app, "patcher", "linux.py"), "# new linux.py")
+        write(os.path.join(h.app, "patcher", "updater.py"), "# new updater.py")
+        write(os.path.join(h.app, "cinder-modules.txt"), "linux.py\nupdater.py\n")
+        builds = web.manifest["discord"]["linux-x86_64"]["builds"] = {DISCORD: {"status": "ok"}}
+        if changed == "current minimum":
+            write(os.path.join(h.root, "paused"), DISCORD)
+            builds[DISCORD]["cinder"] = "0.15.0"
+        elif changed in ("managed minimum", "older minimum"):
+            LU.set_install_conf(h.root, phoenix_owned="/opt/cinder-phoenix")
+            builds["2.0.101990" if changed == "managed minimum" else "2.0.101988"] = {"status": "ok", "cinder": "0.15.0"}
+        elif changed == "old manifest":
+            bundle.pop("content_sha256")
+        elif changed:
+            write(os.path.join(h.root, changed), "changed")
+        h.tick(web, now=1000)
+        state = U.load_state(h.paths)
+        assert state["state"] == ("idle" if changed in ("", "older minimum") else "available"), (changed, state)
+        assert state["current"] == OLD and not state.get("error")
+
+
 def test_a_check_waits_its_interval():
     h = Home("notify")
     w = Web()
