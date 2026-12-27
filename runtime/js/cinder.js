@@ -1745,6 +1745,7 @@
     const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4 };
     const nameUses = new Map();   // plugin -> its bits
     let missedTimer = 0, missedAt = -Infinity;
+    let cutTimer = 0, cutAt = -Infinity, cutWait = 300;
     // On Linux a redraw is worth it only when a plugin says something else than what is there (a presence comes all
     // the time). So what the last message headers got is remembered, and when that isn't what a plugin says now,
     // everything is drawn again, at most once a second.
@@ -3394,6 +3395,18 @@
                 missedAt = globalThis.__native.now();
                 tellNames();
             }, now - missedAt > 5000 ? 300 : 2000);
+        },
+        // The same for an answer that took too long and was cut off (core/js.cpp ask_names). When it is again right after,
+        // it is a slow plugin rather than a busy moment, and each time costs all of it: twice as long until the next one.
+        namesCut() {
+            if (cutTimer) return;
+            const now = globalThis.__native.now();
+            cutWait = now - cutAt > 5000 ? 300 : Math.min(Math.max(2000, cutWait * 2), 600000);
+            cutTimer = timerApi.setTimeout(() => {
+                cutTimer = 0;
+                cutAt = globalThis.__native.now();
+                tellNames();
+            }, cutWait);
         },
         // Text after the name in a server member list row: every member list decorator, joined.
         // "" = none. Called while Phoenix draws the row (ui/member_row.cpp).
