@@ -50,6 +50,7 @@ int main() {
     check("none is written as none", g_written.back() == "selected_channel=none");
     set("selected_channel", "100000000000000003");
     set("selected_channel", "100000000000000003//shop");
+    check("each one opened is counted", cinder_places_opened == 6);
     check("a page has no channel", g_seen.back() == 0 && g_seen.size() == 5);
 
     check("an id's digits", open_channel_id("18446744073709551615") == UINT64_MAX && open_channel_id("7") == 7);

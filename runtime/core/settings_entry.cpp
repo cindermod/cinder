@@ -41,6 +41,10 @@
 #include "core/wpath.h"
 std::wstring native_page_cinder_dir();   // core/vpcore.cpp
 #include "core/log.h"
+#ifdef __linux__
+// How often something was opened over or in place of a chat (platform/linux/open_channel.cpp).
+extern "C" __attribute__((visibility("hidden"))) std::atomic<uint32_t> cinder_places_opened;
+#endif
 
 namespace {
 constexpr int kMaxPages = 3;
@@ -214,6 +218,9 @@ bool asked_for_sidebar(void* ret) {
 bool hook_visible(uint8_t page, uint64_t gates) {
     bool r = g_visible(page, gates);
     if (!g_active || index_of(page) < 0) return r;
+#ifdef __linux__
+    cinder_places_opened.fetch_add(1, std::memory_order_relaxed);   // Settings is drawn: over the chat, if one is open
+#endif
     decide(r);
     const bool on = g_mode == 1;
 #ifdef _WIN32

@@ -1,6 +1,7 @@
 // platform/linux/input_keys.h and input.cpp without Phoenix: gpui's key events as virtual keys, which
 // of them a plugin takes, that a taken event is freed once and answered as handled and any other one
-// goes on unchanged, and that a layout this build doesn't have turns keybinds off. Symbols, MinHook and the held keys are stubbed below.
+// goes on unchanged, that a layout this build doesn't have turns keybinds off, and right clicks that
+// reach Phoenix as left ones. Symbols, MinHook and the held keys are stubbed below.
 //   sh test/linux_input_test.sh   (from runtime/; Linux)
 #include <MinHook.h>
 #include <cstdarg>
@@ -22,7 +23,7 @@ static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 enum { CTRL = 1, SHIFT = 2, ALT = 4, META = 8 };
-constexpr uint32_t kKeyDown = 7, kKeyUp = 8, kMove = 12;
+constexpr uint32_t kKeyDown = 7, kKeyUp = 8, kPress = 10, kRelease = 11, kMove = 12;
 
 // ---- the build: its symbols and fields
 static uint8_t g_handler[16];
@@ -36,7 +37,8 @@ uint8_t* cinder_symbol_opt(const char* name) {
     return n == "gpui_input" ? g_handler : n == "gpui_input_drop" ? (uint8_t*)&drop_event : nullptr;
 }
 int64_t cinder_field_opt(const char* name, int64_t absent) {
-    static const std::map<std::string, int64_t> f = {{"input_key_down", 7}, {"input_key", 8}, {"input_key_mods", 0x38}, {"input_key_held", 0x40}};
+    static const std::map<std::string, int64_t> f = {{"input_key_down", 7}, {"input_key", 8}, {"input_key_mods", 0x38}, {"input_key_held", 0x40},
+        {"input_mouse_down", 10}, {"input_mouse_pos", 8}, {"input_mouse_button", 0x18}};
     const auto it = f.find(name);
     return it == f.end() || g_no.count(name) ? absent : it->second;
 }
@@ -91,6 +93,16 @@ static Event key_event(uint32_t tag, const char* key, int mods, bool held = fals
     e.b[0x41] = 0;
     return e;
 }
+static Event mouse_event(uint32_t tag, uint8_t button, float x, float y) {
+    Event e;
+    memset(e.b, 0xEE, sizeof e.b);
+    memcpy(e.b, &tag, 4);
+    memcpy(e.b + 8, &x, 4);
+    memcpy(e.b + 12, &y, 4);
+    e.b[0x18] = button;
+    return e;
+}
+
 static std::vector<std::string> g_heard;
 static void listener(int vk, int mods, bool repeat) { g_heard.push_back(std::to_string(vk) + ":" + std::to_string(mods) + (repeat ? "r" : "")); }
 static std::string heard() { return g_heard.empty() ? "" : g_heard.back(); }
@@ -112,6 +124,19 @@ static bool reaches(Event e) {
     return true;
 }
 static bool key(const char* k, int mods, bool held = false) { return reaches(key_event(kKeyDown, k, mods, held)); }
+// The button Phoenix gets for this mouse event; what else it says must be as it was.
+static int button(uint32_t tag, uint8_t b, float x, float y) {
+    Event e = mouse_event(tag, b, x, y);
+    const Event was = e;
+    const int runs = g_runs;
+    g_hook((void*)0x77, e.b);
+    CHECK(g_runs == runs + 1 && memcmp(e.b, was.b, sizeof e.b) == 0);
+    const uint8_t got = g_seen[0x18];
+    g_seen[0x18] = b;
+    CHECK(memcmp(g_seen, was.b, sizeof g_seen) == 0);
+    return got;
+}
+
 static int vk(const char* k) { return vk_of_key(k, strlen(k)); }
 static void names() {
     CHECK(vk("a") == 'A' && vk("z") == 'Z' && vk("Q") == 'Q' && vk("0") == '0' && vk("9") == '9');
@@ -150,7 +175,7 @@ static void layout() {
 
 static void keybinds() {
     // Nothing is wanted: every event goes on, and no held key is asked for.
-    CHECK(key("up", CTRL) && key("k", 0) && key("1", SHIFT) && reaches(key_event(kKeyUp, "k", 0)) && reaches(key_event(kMove, "", 0)));
+    CHECK(key("up", CTRL) && key("k", 0) && key("1", SHIFT) && reaches(key_event(kKeyUp, "k", 0)) && reaches(mouse_event(kMove, 0, 5, 5)));
     CHECK(g_held_asked == 0 && g_heard.empty());
 
     cinder_key_want(0x26, CTRL, true);
@@ -267,6 +292,23 @@ static void history() {
     g_held = {};
 }
 
+static bool g_in = true;
+static float g_at[2];
+static bool inside(float x, float y) { g_at[0] = x; g_at[1] = y; return g_in; }
+static void clicks() {
+    CHECK(button(kPress, 3, 10, 20) == 3 && button(kRelease, 3, 10, 20) == 3);   // nobody asks
+    CHECK(linux_right_click_as_left(&inside));
+    CHECK(button(kPress, 3, 10.5f, 20) == 2 && g_at[0] == 10.5f && g_at[1] == 20);
+    CHECK(button(kRelease, 3, 90, 90) == 2);   // with its press, wherever it is let go
+    CHECK(button(kRelease, 3, 90, 90) == 3);
+    g_in = false;
+    CHECK(button(kPress, 3, 1, 2) == 3 && button(kRelease, 3, 1, 2) == 3);
+    g_in = true;
+    g_at[0] = -1;
+    CHECK(button(kPress, 2, 1, 2) == 2 && button(kRelease, 2, 1, 2) == 2 && button(kPress, 4, 1, 2) == 4 && button(kRelease, 4, 1, 2) == 4);
+    CHECK(button(kMove, 3, 1, 2) == 3 && g_at[0] == -1);
+}
+
 static bool logged(const char* what) {
     for (const auto& l : g_log) if (l.find(what) != std::string::npos) return true;
     return false;
@@ -282,12 +324,16 @@ static bool installs(std::set<std::string> no, const char* line) {
 
 static void builds() {
     cinder_key_want(0x26, CTRL, true);
-    CHECK(installs({"gpui_input"}, "input handler not found on this build, plugin keybinds off") && !g_hook);
-    // No way to free an event, or a part of it unknown: nothing is hooked.
-    for (const char* no : {"gpui_input_drop", "input_key_down", "input_key", "input_key_mods", "input_key_held"})
-        CHECK(installs({no}, "key events aren't known on this build, plugin keybinds off") && !g_hook);
+    CHECK(installs({"gpui_input"}, "not found on this build") && !g_hook);
+    // No way to free an event: none is taken. Clicks still work, and the other way round.
+    CHECK(installs({"gpui_input_drop"}, "plugin keybinds off (key events unknown on this build), rewritten clicks on"));
+    CHECK(g_hook && !linux_keybinds_on() && key("up", CTRL) && button(kPress, 3, 1, 2) == 2 && button(kRelease, 3, 1, 2) == 2);
+    CHECK(installs({"input_key_mods"}, "plugin keybinds off") && !linux_keybinds_on() && key("up", CTRL));
+    CHECK(installs({"input_mouse_button"}, "plugin keybinds on, rewritten clicks off"));
+    CHECK(linux_keybinds_on() && !key("up", CTRL) && !linux_right_click_as_left(&inside) && button(kPress, 3, 1, 2) == 3);
+    CHECK(installs({"input_key", "input_mouse_down"}, "not found on this build") && !g_hook);
     g_enable = MH_ERROR_MEMORY_PROTECT;
-    CHECK(installs({}, "hook gpui_input: failed, plugin keybinds off") && !linux_keybinds_on());
+    CHECK(installs({}, "hook gpui_input: failed") && !linux_keybinds_on() && !linux_right_click_as_left(&inside));
     g_enable = MH_OK;
 
     // Key events of another layout: keybinds off with one line that has nothing of the key in it.
@@ -298,18 +344,20 @@ static void builds() {
     CHECK(reaches(e) && reaches(e) && !linux_keybinds_on() && key("up", CTRL));
     CHECK(g_bad == std::vector<std::string>{"hook gpui_input"});
     CHECK(g_log.size() == 1 && logged("keys: a key event is not laid out as expected") && !logged("up"));
+    CHECK(button(kPress, 3, 1, 2) == 2);   // clicks don't depend on it
 }
 
 int main() {
     names();
     layout();
-    CHECK(!linux_keybinds_on());
-    CHECK(installs({}, "input: hook gpui_input: MH_OK, plugin keybinds on") && linux_keybinds_on());
+    CHECK(!linux_keybinds_on() && !linux_right_click_as_left(&inside));
+    CHECK(installs({}, "input: hook gpui_input: MH_OK, plugin keybinds on, rewritten clicks on") && linux_keybinds_on());
     cinder_set_key_listener(&listener);
     keybinds();
     repeats();
     history();
     CHECK(g_log.size() == 1);   // no key is ever logged
+    clicks();
     builds();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

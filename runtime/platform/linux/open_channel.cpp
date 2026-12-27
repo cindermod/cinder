@@ -15,6 +15,10 @@
 #include "core/open_channel.h"
 #include "core/symbols.h"
 
+// How often something was opened, Settings too (core/settings_entry.cpp). betterUploadButton/native.cpp: a chat drawn
+// before the last time may be gone, or covered.
+extern "C" { __attribute__((visibility("hidden"))) std::atomic<uint32_t> cinder_places_opened{0}; }
+
 namespace {
 
 using KvSet = bool (*)(void* store, const char* key, size_t key_len, const char* value, size_t value_len);
@@ -27,6 +31,7 @@ std::atomic<void (*)(uint64_t)> g_listener{nullptr};
 bool hook_kv_set(void* store, const char* key, size_t key_len, const char* value, size_t value_len) {
     if (open_channel_key(key, key_len)) {
         const uint64_t id = value ? open_channel_id({value, value_len}) : 0;
+        cinder_places_opened.fetch_add(1, std::memory_order_relaxed);
         g_open.store(id);
         if (auto fn = g_listener.load()) fn(id);
     }
