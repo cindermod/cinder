@@ -4664,9 +4664,11 @@ is_data() {
    esac
    return 1
 }
+# (and the folders of it, as DATA_FOLDERS there)
+data_folders="userplugins themes plugin-types plugin-builds userplugins-removed"
 # has_data: is something of it still in the data folder? Not the logs alone.
 has_data() {
-   for hd_f in settings.json settings.json.last-good.json datastore.json msglog.jsonl notification-log.json user-plugins.json userplugins themes; do
+   for hd_f in settings.json settings.json.last-good.json datastore.json msglog.jsonl notification-log.json user-plugins.json $data_folders; do
       if there "$state_dir/$hd_f"; then return 0; fi
    done
    return 1
@@ -4676,7 +4678,8 @@ purge_data() {
    for pd_f in "$state_dir"/*; do
       if is_data "${pd_f##*/}" && { [ -f "$pd_f" ] || [ -L "$pd_f" ]; }; then act rm -f "$pd_f" || return 1; fi
    done
-   for pd_f in "$state_dir/userplugins" "$state_dir/themes"; do
+   for pd_f in $data_folders; do
+      pd_f=$state_dir/$pd_f
       if [ -L "$pd_f" ]; then act rm -f "$pd_f" || return 1
       elif [ -d "$pd_f" ]; then
          if holds_discord "$pd_f"; then echo "left $pd_f: Discord's app is in there"

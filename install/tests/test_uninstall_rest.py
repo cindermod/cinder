@@ -110,7 +110,7 @@ def test_only_a_discord_with_cinders_mark(tmp_path):
 def test_the_settings_after_an_uninstall(tmp_path):
     data = tmp_path / ".local" / "share" / "cinder"
     for name in (".cinder-folder", "settings.json", "settings.json.last-good.json", "datastore.json", "install.log", "msglog.jsonl", "themes/a.css",
-                 "userplugins/b/index.js", "notes.txt", "my settings.json"):
+                 *(f"{folder}/b/index.js" for folder in lx.DATA_FOLDERS), "notes.txt", "my settings.json"):
         put(data / name)
     before = left(tmp_path)
     rc, out = uninstall(tmp_path)
