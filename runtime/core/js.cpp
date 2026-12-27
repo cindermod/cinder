@@ -2312,19 +2312,20 @@ void cinder_user_answer(uint64_t id, bool yes) {
 
 // What can't be saved is said on the screen, once: the page has the rest (ui/native_page.cpp saving_cards). On a thread of
 // its own, because the writers call this with their lock held.
-static void say_unsaved(unsaved::What what, bool failing) {
-    plat::start_thread(256 << 10, [what, failing] {
+static void say_unsaved(unsaved::What what, bool) {
+    plat::start_thread(256 << 10, [what] {
         static std::mutex mu;
         static unsaved::Said said[unsaved::kCount];
         native_page_request_page_redraw();
+        bool failing;
         {
             std::lock_guard<std::mutex> lk(mu);
+            failing = unsaved::failing(what);   // (as it is by now: two of these threads can pass each other)
             if (!said[what].say(failing, plat::now_ms())) return;
         }
-        const std::string who = what == unsaved::kData ? "Plugins can" : "Cinder can";
-        const std::string text = failing ? who + "'t save " + (what == unsaved::kData ? "their data" : "your settings") +
-                                           " right now. User Settings \xE2\x86\x92 Cinder Settings says more."
-                                         : who + " save " + (what == unsaved::kData ? "their data" : "your settings") + " again.";
+        const bool data = what == unsaved::kData;
+        const std::string text = failing ? std::string(data ? "Plugins can't save their data." : "Your settings aren't saved.") + " See Cinder's settings page."   // (a toast has two lines)
+                                         : data ? "Plugins can save their data again." : "Cinder can save your settings again.";
         if (toast_available()) toast_show(text, failing ? 2 : 1);
         else cinder_notify("Cinder", text, nullptr);
     });
