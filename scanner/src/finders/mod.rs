@@ -3,6 +3,7 @@
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod access;
+pub mod calls;
 pub mod clicks;
 pub mod clipboard;
 pub mod footer;
