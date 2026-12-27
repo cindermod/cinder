@@ -23,6 +23,7 @@ const people = {
 const profile = { user_profile: { pronouns: "they/them", bio: "Hi", theme_colors: [1, 2], accent_color: 5, profile_effect: { id: "400000000000000001", expires_at: null } }, badges: [{ id: "b", description: "Badge", icon: "5555" }], premium_type: 2, premium_since: "2026-01-02T03:04:05.000Z" };
 
 const asked = [], slots = new Map(), loaded = new Set(), wanted = new Set(), logged = [];
+let holdProfile, releaseProfile;
 let online = true, now = 1_800_000_000_000;
 Date.now = () => now;
 const picture = (url, w, h, r) => `${url} ${w}x${h} r${r}`;
@@ -39,7 +40,9 @@ const C = bootCinder({
             : !people[who] ? [404, { code: 10013, message: "Unknown User" }]
             : !sub ? [200, people[who]]
             : who === FRIEND || who === SHARED ? [200, { user: people[who], ...profile }] : [403, { code: 50001, message: "Missing Access" }];
-        setImmediate(() => globalThis.__cinderRestDone(id, String(status), body && JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`));
+        const reply = () => globalThis.__cinderRestDone(id, String(status), body && JSON.stringify(body), status === 200 ? "" : `HTTP ${status}`);
+        if (sub === "profile" && who === holdProfile) releaseProfile = reply;
+        else setImmediate(reply);
         return true;
     },
 });
@@ -328,5 +331,27 @@ await advanceLookups();
 check("no retry loop after refusal", questions(), []);
 check("no cards from a refused lookup", credit(), []);
 C.prepareCredits("");
+// A store fallback and a separate profile request must both belong to the same sign-in.
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+const first = "100000000000000098", second = "100000000000000097";
+check("fresh profile", (await fetchUserProfile(FRIEND))?.bio, "Hi");
+C.accountCertain = () => false;
+check("hide the cached profile during uncertainty", UserProfileStore.getUserProfile(FRIEND), undefined);
+C.accountCertain = certain;
+check("same sign-in can use the cache", UserProfileStore.getUserProfile(FRIEND)?.bio, "Hi");
+says({ id: queued, username: "previous" });
+const pendingLook = look_(queued, { profile: true });
+login(second);
+check("do not fall back to the old user after switching", await wait(pendingLook), undefined);
+login(first);
+check("returning to an account needs a new profile", UserProfileStore.getUserProfile(FRIEND), undefined);
+says(people[SHARED]);
+holdProfile = SHARED;
+const pendingProfile = look_(SHARED, { profile: true });
+for (let i = 0; i < 40 && !releaseProfile; i++) { await new Promise(setImmediate); now += 50; C.tick(); }
+if (!releaseProfile) throw new Error("profile request never started");
+login(second);
+releaseProfile();
+check("discard the whole look if the profile finishes after a switch", await wait(pendingProfile), undefined);
 ok("nothing about them in the log", !logged.some(t => /10000000000000000\d|alice|bob|carol|dave|erin/i.test(t)), logged.join("\n"));
 done();
