@@ -43,12 +43,18 @@ let namesVersion = 0;
 C.namesVersion = () => namesVersion;
 const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
+// Which connection a user or a presence was last heard of in: a number that goes up when Discord signs in again
+// (newConnection), under a symbol, so that no plugin finds it in an object.
+const HEARD = Symbol("heard");
+let connection = 0;
+
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
     const before = prev.id ? userName(prev) : null;
     const user = asUser(Object.assign(prev, u));
+    user[HEARD] = connection;
     if (before !== null && before !== userName(user)) namesVersion++;
     users.delete(u.id); users.set(u.id, user);
     tooManyPeople();
@@ -116,6 +122,7 @@ export function asUser(user) {
 
 function putChannel(c, guildId) {
     if (!c?.id) return undefined;
+    closedDMs?.delete(c.id);
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
     const oldGuild = old?.guild_id;
@@ -149,6 +156,26 @@ function dropChannel({ id }) {
     privateChannels.delete(id);
     dropFromGuild(ch.guild_id, id);
     namesVersion++;
+}
+// One of a server you left, or that was deleted: nobody asks about it any more.
+function forgetChannel(id) {
+    dropChannel({ id });
+    lastMessageIds.delete(id);
+    if (!isOpen(id)) dropMessages(id);
+}
+function forgetGuild(id) {
+    const g = guilds.get(id);
+    if (g) {
+        guilds.delete(id);
+        fileItems(emojis, g, g.emojis);
+        fileItems(stickers, g, g.stickers);
+        namesVersion++;
+    }
+    dropVoiceStates(id);
+    onlineCounts.delete(id);
+    for (const cid of [...guildChannels.get(id)?.keys() ?? []]) forgetChannel(cid);
+    members.delete(id);
+    openedGuilds.delete(id);
 }
 
 function putMember(guildId, m) {
@@ -212,14 +239,13 @@ function trackMyVoice(uid, channelId, sessionId) {
 // (READY_SUPPLEMENTAL, a server sent again, a passive update) doesn't say who left and came back meanwhile, so
 // it makes the time unknown: null.
 const otherSession = (a, b) => !!a && !!b && a !== b;
-let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, if it said who is in voice; until its READY
+let sentAhead = null;   // the INITIAL_GUILD of the connection that is starting, until its READY has come
 function* forgetJoinTimes() {
     let k = 0;
     for (const [gid, list] of voiceStates) {
-        if (gid === initialGuildId) continue;   // it is this connection's own
+        if (gid === sentAhead?.id && Array.isArray(sentAhead.voice_states)) continue;   // it is this connection's own
         for (const v of list.values()) { v.connectedAt = null; if (++k % STEP === 0) yield; }
     }
-    initialGuildId = null;
 }
 // Whose voice events came between READY and READY_SUPPLEMENTAL: they are newer than its lists. null: it has come.
 // (A bot can be in voice in several servers: for each of them.)
@@ -275,6 +301,41 @@ function dropVoiceStates(gid) {
 // steps other threads may run JS. A handler that yields is a generator (storeSteps).
 const STEP = 256;
 
+// ---- what is gone after a reconnect ---------------------------------------------------------------
+// While the connection was away nobody told of the servers you left, the channels that were deleted, the groups
+// that were closed and the people who went offline. The next READY doesn't either: they are missing in its lists. A list
+// says so only when it is a whole one: not when Discord leaves out what it thinks the client has cached (`partial`, or
+// a server's data_mode "partial" with only what changed), and a server in an outage has no lists at all.
+const allChannels = g => !g.unavailable && Array.isArray(g.channels) && (g.data_mode === undefined ? g.channels.length > 0 : g.data_mode === "full");
+const allListed = d => !!login && !d.partial && !d.read_state?.partial && Array.isArray(d.guilds)
+    && !d.guilds.some(g => g?.data_mode === "partial" && g.id !== sentAhead?.id);
+function newConnection() { connection++; oldPeopleGo = false; }
+// The DMs and groups READY didn't name. READY_SUPPLEMENTAL can still bring some (lazy_private_channels), so they go after it.
+let closedDMs = null;
+let wholeReady = false;   // the last READY was a whole one (allListed)
+function* forgetGuildsBut(d, session) {
+    const named = new Set(d.guilds.map(g => g?.id));
+    if (sentAhead) named.add(sentAhead.id);
+    for (const id of [...guilds.keys()]) {
+        if (named.has(id)) continue;
+        if (session !== login) return;
+        forgetGuild(id);
+        yield;
+    }
+}
+// known: the channels the server had before a whole list of them came. Its threads aren't a whole list: only the active ones
+// you are in. So one that isn't in it goes only with the channel it was in.
+function* forgetChannelsBut(g, known) {
+    for (const c of g.channels) known.delete(c?.id);
+    for (const t of g.threads ?? []) known.delete(t?.id);
+    let k = 0;
+    for (const id of known) {
+        const ch = channels.get(id);
+        if (ch && !(ch.isThread() && channels.has(ch.parent_id) && !known.has(ch.parent_id))) forgetChannel(id);
+        if (++k % STEP === 0) yield;
+    }
+}
+
 function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
@@ -292,8 +353,10 @@ function* putGuildSteps(g) {
     fileItems(emojis, guild, oldEmojis, guild.emojis);
     fileItems(stickers, guild, oldStickers, guild.stickers);
     let k = 0;
+    const known = allChannels(g) && guildChannels.has(g.id) ? new Set(guildChannels.get(g.id).keys()) : null;
     for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
     for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
+    if (known) yield* forgetChannelsBut(g, known);
     for (const m of g.members ?? []) { putMember(g.id, m); if (++k % STEP === 0) yield; }
     for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
@@ -342,6 +405,7 @@ function putPresence(p) {
     if (names !== namesVersion) presencesStale = true;
     tooManyPeople();
     const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
+    now[HEARD] = connection;
     presences.set(uid, now);
     if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
 }
@@ -424,13 +488,15 @@ function openedChannel(before) {
 // comes by in a member list is stored; above 20,000 those not heard of for longest are forgotten again. Never
 // somebody Cinder may be asked about without Discord sending them again (peopleInUse). READY's people are all
 // among those (you, friends, DMs), so what is forgotten is what every start of Discord begins without.
+// After a reconnect that goes for everybody else not heard of since: a sign-in brings a few thousand people who are in voice
+// somewhere, and a laptop that sleeps often had them all from every time.
 const MAX_PEOPLE = 20_000;
 let peopleAt = MAX_PEOPLE * 1.1;   // how many there are before the next look: a tenth more than were left
 let peopleTimer = 0;
+let oldPeopleGo = false;   // READY and READY_SUPPLEMENTAL have come since those of the connection before
 const openedGuilds = new Set();    // the servers opened last, the latest at the end
-function tooManyPeople() {
-    if (!peopleTimer && (users.size > peopleAt || presences.size > peopleAt)) peopleTimer = setTimeout(forgetPeople, 1000);
-}
+const lookAtPeople = () => { peopleTimer ||= setTimeout(forgetPeople, 1000); };
+function tooManyPeople() { if (users.size > peopleAt || presences.size > peopleAt) lookAtPeople(); }
 function peopleInUse() {
     const keep = new Set([me?.id, ...relationships.keys(), ...ignored, ...voiceGuild.keys(), ...userAffinities.keys()]);
     for (const g of guilds.values()) keep.add(g.owner_id);
@@ -454,15 +520,20 @@ function peopleInUse() {
 // A few hundred at a time: Discord's own threads may be waiting for the JS lock.
 function forgetPeople() {
     peopleTimer = 0;
-    const keep = peopleInUse(), gone = [];
-    for (const [from, tooMany] of [[users, () => users.size - gone.length > MAX_PEOPLE], [presences, () => presences.size - gone.length > MAX_PEOPLE]])
+    const keep = peopleInUse(), gone = new Set();
+    // (users are in the order they were heard of)
+    if (oldPeopleGo) for (const [id, user] of users) {
+        if (gone.size >= 500 || user[HEARD] === connection) break;
+        if (!keep.has(id) && presences.get(id)?.[HEARD] !== connection) gone.add(id);
+    }
+    for (const [from, tooMany] of [[users, () => users.size - gone.size > MAX_PEOPLE], [presences, () => presences.size - gone.size > MAX_PEOPLE]])
         for (const id of from.keys()) {
-            if (gone.length >= 500 || !tooMany()) break;
-            if (!keep.has(id) && (from === users || !users.has(id))) gone.push(id);
+            if (gone.size >= 500 || !tooMany()) break;
+            if (!keep.has(id) && (from === users || !users.has(id))) gone.add(id);
         }
     for (const id of gone) { users.delete(id); presences.delete(id); }
     for (const list of members.values()) for (const id of gone) list.delete(id);
-    if (gone.length >= 500) peopleTimer = setTimeout(forgetPeople, 100);
+    if (gone.size >= 500) peopleTimer = setTimeout(forgetPeople, 100);
     else peopleAt = Math.max(MAX_PEOPLE, users.size, presences.size) * 1.1;
 }
 // For core/js_memory.h's report (CINDER_DIAG): how many of what there are.
@@ -812,6 +883,7 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        if (!sentAhead) newConnection();
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
@@ -822,6 +894,8 @@ const handlers = {
             sessionUsers.set(mySessionId, login.id);
         }
         if (switched) accountSwitched();
+        // (what came ahead of READY is this account's, and went with the old one's)
+        if (switched && d.guilds?.some(g => g?.id === sentAhead?.id)) yield* putGuildSteps(sentAhead);
         if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
         yield* forgetJoinTimes();
         heardInVoice = new Set();
@@ -830,6 +904,10 @@ const handlers = {
         unavailableGuilds.clear();
         for (const g of d.guilds ?? []) noteAvailability(g);
         let k = 0;
+        wholeReady = allListed(d);
+        closedDMs = wholeReady && Array.isArray(d.private_channels) ? new Set(privateChannels.keys()) : null;
+        if (wholeReady) yield* forgetGuildsBut(d, login);
+        sentAhead = null;
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
         for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
@@ -856,7 +934,7 @@ const handlers = {
     },
     // Soon after READY, which doesn't say who is in voice: each server's list, the members in it, and presences.
     *READY_SUPPLEMENTAL(d) {
-        let k = 0, voice = false;
+        let k = 0, changed = false;
         const servers = d.guilds ?? [];
         const together = new Set(servers.filter(g => g?.id && Array.isArray(g.voice_states)).map(g => g.id));
         const heard = (gid, uid) => !!heardInVoice?.has(heardKey(gid, uid));
@@ -864,11 +942,11 @@ const handlers = {
             const gid = servers[i]?.id;
             if (!gid) continue;
             if (together.has(gid)) for (const uid of voiceStates.get(gid)?.keys() ?? []) {
-                if (!heard(gid, uid)) { dropVoiceState(gid, uid); voice = true; }
+                if (!heard(gid, uid)) { dropVoiceState(gid, uid); changed = true; }
                 if (++k % STEP === 0) yield;
             }
             if (together.has(gid)) for (const v of servers[i].voice_states) {
-                if (v?.user_id && !heard(gid, v.user_id)) { putVoiceState(v, gid, false, together); voice = true; }
+                if (v?.user_id && !heard(gid, v.user_id)) { putVoiceState(v, gid, false, together); changed = true; }
                 if (++k % STEP === 0) yield;
             }
             for (const m of d.merged_members?.[i] ?? []) {
@@ -881,10 +959,19 @@ const handlers = {
         heardInVoice = null;
         for (const p of d.merged_presences?.friends ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
-        if (voice) presencesChanged();   // lists that are drawn already show it too
+        // Nobody says who went offline while you were: those who aren't in these lists, nor were heard of since READY.
+        if (login && Array.isArray(d.merged_presences?.friends) && Array.isArray(d.merged_presences.guilds)) for (const [uid, p] of presences) {
+            if (p[HEARD] !== connection && uid !== me?.id) { presences.delete(uid); changed = true; }
+            if (++k % STEP === 0) yield;
+        }
+        if (login) for (const c of d.lazy_private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
+        if (login) for (const id of closedDMs ?? []) { forgetChannel(id); if (++k % STEP === 0) yield; }
+        closedDMs = null;
+        if (login && wholeReady) { oldPeopleGo = true; lookAtPeople(); }
+        if (changed) presencesChanged();   // lists that are drawn already show it too
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
+    GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { newConnection(); sentAhead = g?.id ? g : null; yield* putGuildSteps(g); },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -896,23 +983,7 @@ const handlers = {
     GUILD_DELETE(d) {
         noteAvailability(d);
         if (d.unavailable) return;
-        const g = guilds.get(d.id);
-        if (g) {
-            guilds.delete(d.id);
-            fileItems(emojis, g, g.emojis);
-            fileItems(stickers, g, g.stickers);
-            namesVersion++;
-        }
-        dropVoiceStates(d.id);
-        onlineCounts.delete(d.id);
-        // You left it, or it is gone: nobody asks about its channels and members any more.
-        for (const id of [...guildChannels.get(d.id)?.keys() ?? []]) {
-            dropChannel({ id });
-            lastMessageIds.delete(id);
-            if (!isOpen(id)) dropMessages(id);
-        }
-        members.delete(d.id);
-        openedGuilds.delete(d.id);
+        forgetGuild(d.id);
     },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE: dropChannel, THREAD_DELETE: dropChannel,
@@ -1608,7 +1679,7 @@ C.currentLogin = currentLogin;
 export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
 C.accountCertain = accountCertain;
 const leaveLogin = next => { login = null; resuming = next; };
-watchGatewayDispatch("send:2", () => leaveLogin(null));
+watchGatewayDispatch("send:2", () => { leaveLogin(null); sentAhead = null; });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
@@ -1748,7 +1819,7 @@ C.wantMessage = id => {
 // read states, settings, ...). Users stay (a user's object is the same whoever asks) and so does what
 // is not about an account. accountGeneration() goes up on each switch: work started for one account
 // (a request, a lookup) can check it when it completes and drop what is no longer for the account
-// in. A READY of the same account (a reconnect) changes nothing here.
+// in. A READY of the same account (a reconnect) drops only what its lists don't have any more (allListed, above).
 // Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
 // (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
 // answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
@@ -1762,6 +1833,7 @@ function switchAccount(id) {
     if (accountId === null || accountId === id) { accountId = id; return false; }
     accountId = id;
     accountGen++;
+    closedDMs = null;
     for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, openedGuilds]) m.clear();
     messageCount = 0;

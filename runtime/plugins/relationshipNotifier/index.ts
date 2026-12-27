@@ -21,7 +21,7 @@ import definePlugin from "@utils/types";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
-import { syncAndRunChecks, syncFriends, syncGroups, syncGuilds } from "./utils";
+import { syncAndCheckGroups, syncAndRunChecks, syncFriends, syncGroups, syncGuilds } from "./utils";
 
 export default definePlugin({
     name: "RelationshipNotifier",
@@ -54,12 +54,14 @@ export default definePlugin({
             onRelationshipRemove(e);
             syncFriends();
         },
-        CONNECTION_OPEN: syncAndRunChecks
+        CONNECTION_OPEN: syncAndRunChecks,
+        READY_SUPPLEMENTAL: syncAndCheckGroups
     },
 
     async start() {
         setTimeout(() => {
             syncAndRunChecks();
+            syncAndCheckGroups();
         }, 5000);
     },
 

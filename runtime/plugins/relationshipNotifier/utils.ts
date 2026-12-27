@@ -71,22 +71,14 @@ export async function syncAndRunChecks() {
     const me = UserStore.getCurrentUser().id;
     const switched = () => UserStore.getCurrentUser()?.id !== me;
 
-    const [oldGuilds, oldGroups, oldFriends] = await DataStore.getMany([
+    const [oldGuilds, oldFriends] = await DataStore.getMany([
         guildsKey(),
-        groupsKey(),
         friendsKey()
-    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, SavedFriends | undefined];
+    ]) as [Map<string, SimpleGuild> | undefined, SavedFriends | undefined];
 
-    await Promise.all([syncGuilds(), syncGroups(), syncFriends(oldFriends?.names)]);
+    await Promise.all([syncGuilds(), syncFriends(oldFriends?.names)]);
 
     if (settings.store.offlineRemovals) {
-        if (settings.store.groups && oldGroups?.size) {
-            for (const [id, group] of oldGroups) {
-                if (!groups.has(id))
-                    notify(`You are no longer in the group ${group.name}.`, group.iconURL, undefined, who);
-            }
-        }
-
         if (settings.store.servers && oldGuilds?.size) {
             for (const [id, guild] of oldGuilds) {
                 if (!guilds.has(id) && !GuildAvailabilityStore.isUnavailable(id))
@@ -126,6 +118,23 @@ export async function syncAndRunChecks() {
                 );
             }
         }
+    }
+}
+
+// Cinder: Discord can send some of the groups only after CONNECTION_OPEN (READY_SUPPLEMENTAL), so they are compared then.
+export async function syncAndCheckGroups() {
+    const who = noticeAccountNow();
+    const me = UserStore.getCurrentUser()?.id;
+    if (!me) return;
+
+    const oldGroups = await DataStore.get<Map<string, SimpleGroupChannel>>(groupsKey());
+    if (UserStore.getCurrentUser()?.id !== me) return;   // another account, which has a check of its own
+    await syncGroups();
+
+    if (!settings.store.offlineRemovals || !settings.store.groups) return;
+    for (const [id, group] of oldGroups ?? []) {
+        if (!groups.has(id))
+            notify(`You are no longer in the group ${group.name}.`, group.iconURL, undefined, who);
     }
 }
 
