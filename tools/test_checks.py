@@ -565,7 +565,11 @@ def test_a_test_that_takes_its_helpers_from_another_one():
 def test_away_from_github_nothing_that_deletes(monkeypatch):
     for n in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
         monkeypatch.delenv(n, raising=False)
-    for t in ("launcher/tests/test_updater.py", "install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
+    monkeypatch.setattr(checks, "system", lambda: "windows")
+    for t in ("launcher/tests/test_launcher.py", "launcher/tests/test_regular_discord.py", "launcher/tests/test_second_start.py",
+              "launcher/tests/test_update_content.py", "launcher/tests/test_updater.py"):
+        assert checks.why_not(t, checks.tests()[t]) == checks.THERE, t
+    for t in ("install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
               "runtime/plugins/messageLogger/test/build.cmd"):
         assert checks.why_not(t, checks.tests()[t]), t
     assert checks.ONLY_THERE <= set(checks.tests())
