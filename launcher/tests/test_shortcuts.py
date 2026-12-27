@@ -184,11 +184,11 @@ def test_one_on_another_drive_that_cannot_be_replaced_or_was_changed(pc, other_d
 def test_the_users_original_is_never_replaced(pc):
     pc.backups[0].parent.mkdir()
     pc.backups[0].write_text("the user's own")
-    for version in ("one", "two", "one"):
+    for version in ("app-1.0.1", "app-1.0.2", "app-1.0.1"):
         pc.icons[0].write_text(DISCORD + rf"\{version}\Discord.exe")
         assert pc.look() and pc.icons[0].read_text() == pc.exe
-    assert pc.saved() == {"shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": DISCORD + r"\one\Discord.exe",
-                          "shortcut-1.lnk.kept-2": DISCORD + r"\two\Discord.exe"}
+    assert pc.saved() == {"shortcut-1.lnk": "the user's own", "shortcut-1.lnk.kept-1": DISCORD + r"\app-1.0.1\Discord.exe",
+                          "shortcut-1.lnk.kept-2": DISCORD + r"\app-1.0.2\Discord.exe"}
 
 
 @pytest.mark.parametrize("target", [r"C:\Games\Other.exe", DISCORD + r"PTB\Update.exe"])
