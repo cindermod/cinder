@@ -1522,6 +1522,26 @@
     const guardsSend = (p, type) => !!protects(p.name) && isEnabled(p) && !!handlerOf(p, "gatewaySend", type);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
+    // A handler that changed little of a big event can say what: onlyChanged([["user"], ["guilds", 3, "name"]]) as its answer
+    // stands for d with these places changed. Writing a whole READY anew is the longest part of its rewrite.
+    const changesOf = new WeakMap();   // that answer -> its places
+    function onlyChanged(places) {
+        const answer = Object.freeze({});
+        changesOf.set(answer, places);
+        return answer;
+    }
+    // These places with what is there now: "PARTS[place,value,place,value,...]" (core/json_parts.h). "" when one isn't there.
+    function partsText(d, places) {
+        const list = new Map();
+        for (const place of places) {
+            let value = d;
+            for (const key of place) value = value?.[key];
+            const text = JSON.stringify(value);
+            if (text === undefined) return "";
+            list.set(JSON.stringify(["d", ...place]), text);
+        }
+        return list.size ? `PARTS[${Array.from(list, ([place, text]) => `${place},${text}`).join(",")}]` : "";
+    }
     // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
     function sendable(d) {
         const text = JSON.stringify(d);
@@ -3009,7 +3029,8 @@
         // those can be changed but not dropped. Plugins never see the account token: in an outgoing
         // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
         // out with the real token in its place, whatever token the handlers returned.
-        intercept(type, frameText) {
+        // parts: the caller takes "PARTS" (partsText) in place of a big frame's whole text.
+        intercept(type, frameText, parts = false) {
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
@@ -3036,17 +3057,21 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
+            let places = [];   // what changed, null when that isn't known
             const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
             const asCame = () => own ?? (own = JSON.stringify(JSON.parse(frameText).d));
             const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
                 if (guarded && protects(o)) held = true;   // (another one's failure goes back to good, which has what was hidden)
                 changed = good !== null;
+                places = changed ? null : [];
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
             };
             for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
                 try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, o, e); continue; }
+                const only = r && typeof r === "object" ? changesOf.get(r) : undefined;
+                if (only) r = frame.d;
                 if (guarded && protects(o)) {
                     // Only an answer that can be read, or none, is a pass; anything else holds. What it saw is what goes
                     // on from here, also what it or one before it only changed in place: never the frame as it came.
@@ -3065,6 +3090,7 @@
                 if (r === undefined) continue;
                 if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, o, new TypeError("no payload")); continue; }
                 if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, o, e); continue; }
+                places = only && places ? places.concat(only) : null;
                 frame.d = r;
                 changed = true;
                 by = [who, o];
@@ -3076,9 +3102,11 @@
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };
             let out = "";
-            try { out = whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
+            try { out = parts && !keeps && !outgoing && places && partsText(frame.d, places) || whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
             return held ? "HOLD" + out : out;
         },
+        interceptParts(type, frameText) { return globalThis.__cinder.intercept(type, frameText, true); },
+        onlyChanged,
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")), names = who.map(p => p.name).join(", ");

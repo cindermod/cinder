@@ -23,6 +23,10 @@ export function addGatewayInterceptor(type, fn) {
     return () => removeGatewayInterceptor(type, fn);
 }
 
+// The answer of a handler (also of `gateway`) that changed only some places of d: onlyChanged([["user"], ["guilds", 3, "name"]]).
+// Cinder then puts these into READY's text and doesn't write its megabytes anew (js/cinder.js partsText).
+export const onlyChanged = C.onlyChanged;
+
 export function removeGatewayInterceptor(type, fn) {
     remove(type, fn);
 }

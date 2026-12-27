@@ -71,14 +71,15 @@ int main(int argc, char** argv) {
     if (argc < 2) return 2;
     const std::filesystem::path dir = argv[1];   // new and empty: test/js_busy_test.sh makes it
     std::filesystem::create_directory(dir / "userplugins");
-    std::ofstream(dir / "userplugins" / "Busy.js") << R"(import definePlugin from "@utils/types";
+    std::ofstream(dir / "userplugins" / "Busy.js") << R"(import { onlyChanged } from "@api/Gateway";
+import definePlugin from "@utils/types";
 // asks for the time, then does enough for QuickJS to look whether the call is over
 const work = d => { Date.now(); let n = 0; for (let i = 0; i < 100000; i++) n += i; return { ...d, changed: n > 0 }; };
 const forever = () => { for (;;); };
 export default definePlugin({ name: "Busy", description: "d", authors: [], enabledByDefault: true,
     httpRequest: { "PUT /busy/work": work, "PUT /busy/forever": forever },
     httpResponse: { "GET /busy/forever": forever },
-    gateway: { BUSY_WORK: work, BUSY_FOREVER: forever },
+    gateway: { BUSY_WORK: work, BUSY_FOREVER: forever, READY: d => d.a === 3 ? (d.user.name = "Bob", onlyChanged([["user"]])) : work(d) },
     gatewaySend: { VOICE_STATE_UPDATE: work } });
 )";
     // (a protecting plugin comes before the others, and what it left is sent when one of them is cut off)
@@ -112,6 +113,12 @@ export default definePlugin({ name: "Guard", description: "d", authors: [], enab
     check(w.away && w.text.empty(), "three times the limit is the end in any case");
     w = request("/busy/work", 0);
     check(changed(w), "the plugin works on afterwards");
+    // A big READY: only what the plugin says it changed is written anew, the rest is Discord's own text (its 1.0 too).
+    const std::string big = R"({"op":0,"s":2,"t":"READY","d":{"a":3,"n":1.0,"long":")" + std::string(1 << 20, 'x') + R"(","user":{"name":"%"}}})", was = "%";
+    auto named = [&](const char* name) { std::string t = big; return t.replace(t.find(was), 1, name); };
+    const std::string before = named("Alice");
+    w = run(0, [&] { std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)before.data(), before.size(), &shown); });
+    check(w.text == named("Bob"), "in a big READY only what a plugin says it changed is written anew");
     std::printf("%d failed\n", g_fail);
     std::fflush(stdout);
     _exit(g_fail ? 1 : 0);   // Cinder's own threads run on

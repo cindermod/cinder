@@ -67,6 +67,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
 #include "core/updater_native.h"
@@ -3145,6 +3146,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
+constexpr char kPartsAnswer[] = "PARTS";   // cinder.js interceptParts: a list for json_parts::put follows
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
@@ -3199,7 +3202,13 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     {
         // runs on Phoenix's gateway task: keep it short
         JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-        res = call_cinder("intercept", {type, text});
+        res = call_cinder("interceptParts", {type, text});
+    }
+    if (res.rfind(kPartsAnswer, 0) == 0) {   // only what changed in a big one
+        std::string whole;
+        if (!json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole))
+            vp_log("js: %s: what plugins changed has no clear place in it", type.c_str());
+        res = std::move(whole);
     }
     res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};
