@@ -13,4 +13,10 @@ trap 'rm -rf "$dir"' EXIT
 # test -e stats the path; it doesn't open a directory, so the seccomp filter leaves it alone.
 printf '#!/bin/sh\nif [ -e /proc/self/fd/77 ]; then s=open; else s=closed; fi\necho "$2 77=$s" > "$1.tmp"\nmv "$1.tmp" "$1"\n' > "$dir/prog"
 chmod +x "$dir/prog"
+# Launchers that make a support report, or don't (os_support_report).
+launcher() { printf '#!/bin/sh\n%s\n' "$2" > "$dir/$1"; chmod +x "$dir/$1"; }
+launcher good '[ "$*" = "--doctor --share" ] && printf "Cinder support report\\nSystem: Linux (x86_64)\\n"'
+launcher failed 'echo "Cinder support report"; echo "System: Linux"; exit 1'
+launcher other 'echo "Welcome to /home/alice"'
+launcher endless 'echo "Cinder support report"; while :; do echo "System: Linux System: Linux System: Linux System: Linux"; done'
 out/linux_spawn_test "$dir" "$dir/prog"

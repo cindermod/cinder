@@ -64,4 +64,4 @@ body:
     attributes:
       label: Anything else?
       description: |
-        A cropped picture, the plugins that are on, or an error message. On Linux, `cinder --doctor --share` prints a report without paths. Read it, and any log, before you post it.
+        A cropped picture, the plugins that are on, or an error message. On Linux, **Get Help** on Cinder's page in Discord's settings has a report without paths to copy, and `cinder --doctor --share` prints the same one. Read it, and any log, before you post it.

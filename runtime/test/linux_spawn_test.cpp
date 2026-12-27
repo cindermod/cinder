@@ -20,6 +20,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -141,6 +142,28 @@ int main(int argc, char** argv) {
     std::string out = wait_file(m0);
     check("plain: fd 77 was closed in the child", out.find("77=closed") != std::string::npos);
     check("plain: nothing logged", slurp(g_dir + "/vp.log").empty());
+
+    // A program that may hang, or never stop writing
+    auto now = [] { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; };
+    int rc = 0;
+    const char* slow[] = {"sh", "-c", "echo first; sleep 30", nullptr};
+    double from = now();
+    check("os_run_for: one that hangs is ended in time, without an answer", os_run_for(slow, &rc, 300, 1000).empty() && rc == -1 && now() - from < 5);
+    const char* closed[] = {"sh", "-c", "echo first; exec >&-; sleep 30", nullptr};
+    from = now();
+    check("os_run_for: also one that has said all it says", os_run_for(closed, &rc, 300, 1000).empty() && rc == -1 && now() - from < 5);
+    const char* fine[] = {"sh", "-c", "printf 'a b'; exit 3", nullptr};
+    check("os_run_for: what it says and its status", os_run_for(fine, &rc, 20000, 1000) == "a b" && rc == 3);
+    check("os_run_for: more than it may say is nothing", os_run_for(fine, &rc, 20000, 2).empty() && rc == -1);
+    const char* none[] = {"cinder-no-such-program", nullptr};
+    check("os_run_for: a missing program", os_run_for(none, &rc, 1000, 1000).empty() && rc == -1);
+
+    auto report = [](const char* name) { return os_support_report((g_dir + "/" + name).c_str()); };
+    check("the support report, without the last line's end", report("good") == "Cinder support report\nSystem: Linux (x86_64)");
+    check("... not one that ended with an error", report("failed").empty());
+    check("... nor what another program says", report("other").empty());
+    check("... nor one without an end", report("endless").empty());
+    check("... nor without a launcher", report("missing").empty() && os_support_report(nullptr).empty() && os_support_report("").empty());
 
     // The filtered part runs in a child process, so the filter stays out of this one; its results
     // come back on stdout (shared) and its exit status carries its failure count.
