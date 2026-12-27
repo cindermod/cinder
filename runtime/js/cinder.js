@@ -1332,6 +1332,7 @@
         stopping.delete(p.name); unreadHeld.delete(p.name);
         if (!p.started) return;
         p.started = false;
+        retireMessageActions(p);
         const left = timersOf(p.name);
         busy.add(p.name);
         try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
@@ -2004,6 +2005,17 @@
         return out;
     }
 
+    // A queued click on a message menu must not run a newer item's callback.
+    // Opt-in actions live only until the next message menu for this plugin.
+    const shortLivedActions = new WeakMap();
+    let nextMessageAction = 0;
+    function retireMessageActions(p) {
+        const previous = shortLivedActions.get(p);
+        if (!previous) return;
+        for (const key of previous) actions.delete(key);
+        shortLivedActions.delete(p);
+    }
+
     // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
     // side, or null. Only a started plugin that has patches asks for the message.
     function messageMenuOf(p, getMessage) {
@@ -2013,6 +2025,7 @@
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        retireMessageActions(p);
         const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
@@ -2024,10 +2037,21 @@
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
+        const reserved = added.some(it => it.freshMessageAction === true)
+            ? new Set(added.map(it => cutId(String(it.id)))) : null;
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
-            const id = cutId(String(it.id));
-            setAction(`${pluginName}\0${id}`, it, pluginName);
+            const transient = it.freshMessageAction === true;
+            let id = cutId(String(it.id));
+            if (transient) {
+                do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
+            }
+            const key = `${pluginName}\0${id}`;
+            if (transient) {
+                if (!shortLivedActions.has(p)) shortLivedActions.set(p, new Set());
+                shortLivedActions.get(p).add(key);
+            }
+            setAction(key, it, pluginName);
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
