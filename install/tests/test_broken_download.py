@@ -291,7 +291,8 @@ def test_a_package_made_long_ago_stays_when_its_check_is_stopped(tmp_path, cert,
     if not stop:
         (tmp_path / "opt").mkdir()
         (tmp_path / "opt" / PART).write_bytes(FILE)
-        os.utime(tmp_path / "opt" / PART, (time.time() - 13 * 86400,) * 2)
+        then = time.time() - 13 * 86400
+        os.utime(tmp_path / "opt" / PART, (then, then))
     rc, out = run(tmp_path, cert, server, program=program, more='printf "remote-time\\n" >>"$HOME/.curlrc"\n' + (stop or "install_phoenix() { return 1; }"))
     assert rc and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).stat().st_mtime > time.time() - 3600, (rc, out)
 
