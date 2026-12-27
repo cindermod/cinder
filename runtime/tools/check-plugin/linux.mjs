@@ -61,7 +61,7 @@ export const LINUX_ANSWERS = {
 };
 
 // Functions that a plugin's native.cpp uses in place of others on older builds or another system: it does without them.
-const INSTEAD = ["char_counter_state", "gif_picker_new", "gif_picker_view_store"];
+const INSTEAD = ["char_counter_state", "gif_picker_new", "gif_picker_view_store", "spotify_auto_pause_poll"];
 
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.
 export function symbolPlatforms() {

@@ -1,10 +1,14 @@
 // Copyright (c) 2026 Cinder contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SpotifyCrack, noSpotifyAutoPause: Discord pauses your Spotify after you have been talking in
-// voice for a while. Vencord makes that function return early.
+// SpotifyCrack, noSpotifyAutoPause: Discord pauses your Spotify while you share Spotify's own window
+// with its sound in a call: 30 seconds after the start, and again every 30 seconds. (Talking alone
+// starts nothing on 2.0.102204.) Vencord makes that function return early.
 //
-// Phoenix (2.0.101321) sends the pause as an async task: its poll function (0xf8c0c20, an
+// On Linux the function is hooked itself (spotify_auto_pause): it does nothing while the setting is
+// on, so the bar "Spotify playback paused while transmitting audio." doesn't come either.
+//
+// On Windows: Phoenix (2.0.101321) sends the pause as an async task: its poll function (0xf8c0c20, an
 // `async` state machine named "spotify: auto pause" in its error context; state byte at +0x330,
 // 0 = not started) issues PUT /me/player/pause. Phoenix itself sends no other pause (Cinder's
 // SpotifyControls uses its own requests). While the setting is on, the first poll answers
@@ -26,6 +30,35 @@
 #include "core/hook_batch.h"
 
 namespace {
+
+// Whether this pause is to be left out.
+bool skip() {
+    if (!cinder_plugin_enabled("SpotifyCrack", false) || !cinder_setting_bool("SpotifyCrack", "noSpotifyAutoPause", true)) return false;
+    static volatile LONG n = 0;
+    if (InterlockedIncrement(&n) <= 5) vp_log("SpotifyCrack: Spotify auto-pause skipped");
+    return true;
+}
+
+#ifdef __linux__
+
+using pause_t = void (*)(void* spotify);
+pause_t g_orig = nullptr;
+
+void pause_hook(void* spotify) {
+    if (!skip()) g_orig(spotify);
+}
+
+void start() {
+    uint8_t* exe = cinder_exe_base();
+    if (!exe) return;
+    uint8_t* p = cinder_symbol_opt("spotify_auto_pause");
+    if (!p) { vp_log("SpotifyCrack: Spotify auto-pause not found on this build"); return; }
+    MH_STATUS st = MH_CreateHook(p, (void*)&pause_hook, (void**)&g_orig);
+    if (st == MH_OK) st = cinder_enable_hook(p);
+    vp_log("SpotifyCrack: auto-pause hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+}
+
+#else
 
 using poll_t = uint8_t(__fastcall*)(uint8_t* fut, void* cx);
 poll_t g_orig = nullptr;
@@ -50,12 +83,7 @@ int64_t state_from_code(const uint8_t* p) {
 }
 
 uint8_t __fastcall poll_hook(uint8_t* fut, void* cx) {
-    if (fut && fut[g_state] == 0 && cinder_plugin_enabled("SpotifyCrack", false) &&
-        cinder_setting_bool("SpotifyCrack", "noSpotifyAutoPause", true)) {
-        static volatile LONG n = 0;
-        if (InterlockedIncrement(&n) <= 5) vp_log("SpotifyCrack: Spotify auto-pause skipped");
-        return 0;   // Poll::Ready(())
-    }
+    if (fut && fut[g_state] == 0 && skip()) return 0;   // Poll::Ready(())
     return g_orig(fut, cx);
 }
 
@@ -80,6 +108,8 @@ void start() {
     vp_log("SpotifyCrack: auto-pause hook @ +%#llx (state +%#zx): %s", (unsigned long long)(p - exe), g_state,
            MH_StatusToString(st));
 }
+
+#endif
 
 }  // namespace
 

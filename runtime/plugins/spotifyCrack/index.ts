@@ -8,8 +8,8 @@
  * Cinder port of Vencord's SpotifyCrack (Devs.Cyn, Devs.Nuckyz).
  *
  * What it does on Phoenix: noSpotifyAutoPause stops Discord from pausing your Spotify while you
- * talk in voice (native.cpp: Phoenix's auto-pause request is answered as done without being
- * sent). Not ported: the premium spoof for free listen-along (left alone on purpose: it is paid
+ * share Spotify's window with its sound (native.cpp: on Windows Phoenix's auto-pause request is
+ * answered as done without being sent, on Linux the function that sends it is left out). Not ported: the premium spoof for free listen-along (left alone on purpose: it is paid
  * gating, and Phoenix reads your Spotify product natively).
  *
  * keepSpotifyActivityOnIdle: Vencord removes web's `!isIdle()` from SpotifyStore.shouldShowActivity,
