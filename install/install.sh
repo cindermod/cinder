@@ -3356,6 +3356,8 @@ choose_phoenix() {
       menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=$(stable_offer)   # the build this release was tested with, or Discord's newest once that one is about to end
+      # (an install or a repair over an app, with a refused one on offer: what is left can be older than the one there)
+      if [ -n "$phx" ] && cut -d'|' -f6 "$offers" | grep -qx no; then pick=$(newest_offer "${phx_version:-0}"); fi
       [ "$pick" != "$keep" ] || [ -n "$phx" ] || [ -z "$po_net" ] || die "could not ask Discord for its new app. $NET_HINT"
       [ "$pick" != "$keep" ] || [ -n "$phx" ] || die "Discord named no stable build of its new app for $osarch, and this release knows none that still works. Nothing was changed. Try again later"
       vlog "Phoenix build: $(sed -n "${pick}p" "$offers" | cut -d'|' -f1)"

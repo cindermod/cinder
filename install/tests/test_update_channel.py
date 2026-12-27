@@ -155,8 +155,13 @@ def test_a_discord_that_was_taken_out_again_does_not_come_back(tmp_path):
         out = dated(tmp_path, 12, **{**new, **more})[0]
         assert "Discord 2.0.200 stays" in out and "2.0.250 stable" not in out and "Up to date" not in out, (more, out)
     assert dated(tmp_path, 12, **{**new, "latest": {"stable": "2.0.251"}})[0] == "2.0.251 stable"
-    # one that a release names as tested is no exception
-    assert "2.0.250 pinned" not in dated(tmp_path, 1, pin="2.0.250", **new)[0]
+    # one that a release names as tested is no exception, and nothing older comes instead of it
+    for action in ("update", "install", "repair"):
+        for latest in ("2.0.250", "2.0.200", "2.0.150"):
+            out = dated(tmp_path, 1, pin="2.0.250", **{**new, "action": action, "latest": {"stable": latest}})[0]
+            assert "Discord 2.0.200 stays" in out and " pinned" not in out and " stable" not in out, (action, latest, out)
+        out = dated(tmp_path, 1, pin="2.0.250", **{**new, "action": action, "latest": {"stable": "2.0.251"}})[0]
+        assert out.endswith("2.0.251 stable"), (action, out)
 
 
 @gnu_date
