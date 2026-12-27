@@ -13,7 +13,7 @@ $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: install.ps1 doesn't parse: $($err[0])"; exit 1 }
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
+foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Complete-Install', 'Remove-OldEntries', 'Get-SignInEntry', 'Entries-Before', 'Undo-Install', 'Clear-OldCopy', 'Put-App', 'Save-Settings', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-LinkHandler', 'Do-Shortcuts', 'Register-Cinder', 'Start-Watcher',
         'Restore-EntryPoints', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe', 'Taken-Shortcuts', 'Check-ShortcutBackup',
         'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now',
         'Proto-Before', 'Save-ProtoBefore', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Reload-Settings', 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'Gone-Lines', 'Others-In', 'Is-OurBackup',
@@ -347,6 +347,35 @@ try {
     Check 'they are gone, Discord''s icons open Cinder' (Opens) 'desktop\Discord.lnk programs\Discord.lnk'
     Test-EachStep 'somebody else''s shortcuts called Cinder' { Start-Pc 'Replace'; foreach ($d in 'programs', 'desktop') { New-Shortcut "$top\$d\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null } } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
+
+    Start-Pc 'fresh'
+    Remove-DiscordIcons
+    $onlyLink = Join-Path $script:ProgramsDir 'Startup\Chat.lnk'
+    New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '--start-inactive' $top 'Discord' $null
+    Check 'only a sign-in shortcut before install' (Install '2.0.0' 'works' 0) 'done'
+    Check 'also gives a clickable Start menu icon' (Opens) 'programs\Discord.lnk programs\Startup\Chat.lnk'
+    Check 'preserves inactive launch' (Read-Shortcut $onlyLink).args '-- --start-inactive'
+    $held = [IO.File]::Open($onlyLink, 'Open', 'Read', 'None')
+    try {
+        Give-Back
+        Check 'cannot finish uninstall with an unreadable sign-in shortcut' $script:NotBack.Count 1
+    } finally { $held.Dispose() }
+    Give-Back
+    Check 'restores the renamed shortcut' (Read-Shortcut $onlyLink).target "$script:DiscordDir\Discord.exe"
+    Check 'restores original argument' (Read-Shortcut $onlyLink).args '--start-inactive'
+    Check 'removes only the extra menu icon' (Test-Path -LiteralPath $menu) 'False'
+
+    Start-Pc 'fresh'
+    $signInCommand = '"' + $script:DiscordDir + '\Discord.exe"'
+    Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord' -Value $signInCommand
+    $launchArgs = '--processStart Discord.exe --process-start-args "--start-minimized"'
+    Put "$script:DiscordDir\Update.exe" 'stub'
+    New-Shortcut $onlyLink "$script:DiscordDir\Update.exe" $launchArgs $top 'Discord' $null
+    Check 'sign-in shortcut and Run entry' (Install '2.0.0' 'works' 0) 'done'
+    Check 'both open Cinder' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" ('"' + $exe + '" | ' + $exe)
+    Check 'keeps minimized launch' (Read-Shortcut $onlyLink).args '-- --start-minimized'
+    Give-Back
+    Check 'restores both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).args)" "$signInCommand | $launchArgs"
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'

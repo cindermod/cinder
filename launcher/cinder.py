@@ -421,6 +421,9 @@ def save_state(st, path=None):
                 os.remove(tmp)
 
 
+_UNCHANGED = object()
+
+
 def update_state(fn, path=None):
     """Read, change with fn(state), write, under a small lock (launchers and the watcher share the
     file). Returns fn's result. Without the lock in 10 s it goes on anyway: losing a count is
@@ -433,6 +436,8 @@ def update_state(fn, path=None):
             log.warning("%s.lock: %s; going on without it", path, e)
         st, known = _read_json(path)
         r = fn(_whole_state(st))
+        if r is _UNCHANGED:
+            return r
         if known:
             save_state(st, path)
         else:
@@ -1236,8 +1241,11 @@ def regular_procs(a, *, fallback=None):
     try:
         paths = updater.process_paths(strict=True) if fallback is not None else updater.process_paths()
         for pid, p in paths.items():
+            # Resolving junctions opens files on Windows. Do it only for Discord.
+            if os.path.basename(p).lower() not in names:
+                continue
             folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
-            if os.path.basename(p).lower() in names and os.path.dirname(folder) in roots and session_of(pid) == here:
+            if os.path.dirname(folder) in roots and session_of(pid) == here:
                 if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
                     found[pid] = p
                 elif buildinfo.parse_version(os.path.basename(folder)):
@@ -1246,7 +1254,7 @@ def regular_procs(a, *, fallback=None):
         log.debug("processes not listed: %s", e)
         if fallback is not None:
             return fallback
-    return found if marked_runs(load_state().get("stock_started"), new) else {**found, **new}
+    return found if not new or marked_runs(load_state().get("stock_started"), new) else {**found, **new}
 
 
 def ask_window(title, text, yes, no, obsolete=None):
@@ -1449,8 +1457,11 @@ def regular_open(a):
     if a.stock or a.gate_only or a.build_only or load_config(RECORD_PATH).get("mode") != "Replace":
         return False
     cfg = load_config()
-    name, regular = pick_build(a.source, cfg), regular_procs(a)
-    if not name or is_paused(cfg, name) or not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
+    name = pick_build(a.source, cfg)
+    if not name or is_paused(cfg, name):
+        return False
+    regular = regular_procs(a)
+    if not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
         return False
     with contextlib.ExitStack() as held:
         try:
@@ -1747,7 +1758,7 @@ def _open_discord(a, exe, called=None, made=None):
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     rc = p.wait(timeout=SETTLE_SECS)     # under the lock: the next one looks at what runs
             stock = is_stock(a, exe)
-            if is_crash_exit(rc) and stock:
+            if rc is not None and is_crash_exit(rc) and stock:
                 raise OSError(f"Discord closed right after it was started (exit 0x{rc & 0xFFFFFFFF:08x})")
             if rc is None:      # (else it handed over to a Discord that was open already, or crashed)
                 pid, procs = getattr(p, "pid", None), {i: path for i, path in discord_procs(a).items() if is_stock(a, path)}
@@ -1913,10 +1924,14 @@ def tidy_state(st):
             return not os.path.isdir(build_dir) and not backups_of(build_dir)
         except OSError:
             return True
+    # A routine launch should not flush a new state file just to remove nothing.
+    before = len(st["failed"]) + len(st["crashes"])
     for d in [d for d in st["failed"] if not os.path.isdir(d)]:
         del st["failed"][d]
     for k in [k for k in st["crashes"] if gone(k.split("|", 1)[0])]:
         del st["crashes"][k]
+    if len(st["failed"]) + len(st["crashes"]) == before:
+        return _UNCHANGED
 
 
 def built_access(build_dir):
@@ -2163,7 +2178,7 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
-def wait_with_links(proc, secs):
+def wait_with_links(proc, secs) -> int:
     """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
     waited = 0
     for at in (t for t in LINK_LOOKS if t < secs):
@@ -3183,7 +3198,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
             continue
         _LNK_RETRY.pop(path, None)
         # (the uninstall gives the one that no backup is recorded for to the Discord in its usual folder: only that one's is taken)
-        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(own if os.path.basename(backup) == MENU_SAVED else dirs):
+        roots = own if os.path.basename(backup) == MENU_SAVED else dirs
+        target = ntpath.normcase(ntpath.abspath(info["target"]))
+        relative = next((target[len(root):] for root in roots if target.startswith(root)), "")
+        args = info.get("args") or ""
+        # Only repair a stock launch. Leave custom commands and sign-in flags intact.
+        direct = not args and re.fullmatch(r"(?:(?:app|phoenix)-[0-9.]+\\)?discord\.exe", relative)
+        updater = relative == "update.exe" and re.fullmatch(r'--processStart (?:Discord\.exe|"Discord\.exe")', args, re.I)
+        if not (direct or updater):
             seen[path] = digest
             continue
 
