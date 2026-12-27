@@ -543,10 +543,19 @@ def app_content_id(hashes):
 
 def sha256_file(path):
     """The one copy (linux.py and install/make_manifest.py import it)."""
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        while chunk := f.read(1 << 22):
-            h.update(chunk)
+        # Startup checks the entire file. Reuse a buffer even on Python 3.9 and 3.10.
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = memoryview(bytearray(256 * 1024))
+        while True:
+            n = f.readinto(buf)
+            if n == 0:
+                break
+            if n is None:
+                raise BlockingIOError("file read would block")
+            h.update(buf[:n])
     return h.hexdigest()
 
 
