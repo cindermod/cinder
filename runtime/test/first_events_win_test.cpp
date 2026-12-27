@@ -57,11 +57,16 @@ static nlohmann::json ask() { return nlohmann::json::parse(cinder_js_nav_menu("t
 int main(int argc, char** argv) {
     if (argc != 3) return 2;   // middle or flood, and a folder for what Cinder writes
     const bool flood = !strcmp(argv[1], "flood");
-    const std::filesystem::path dir = std::filesystem::absolute(argv[2]);
-    if (!dir.has_relative_path() || !std::filesystem::is_directory(dir)) return 2;
-    _wputenv_s(L"CINDER_DATA_DIR", dir.c_str());
-    _wputenv_s(L"LOCALAPPDATA", dir.c_str());
-    _putenv_s("CINDER_JS_DIR", "");
+    if ((!flood && strcmp(argv[1], "middle")) || !*argv[2]) return 2;
+    const auto parent = std::filesystem::absolute(argv[2]);
+    if (!parent.has_relative_path() || !std::filesystem::is_directory(parent)) return 2;
+    // Never use a previous run's settings or plugins, even when reusing the build.
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = parent / (std::string(argv[1]) + "-" + std::to_string(stamp));
+    if (!std::filesystem::create_directory(dir)) return 2;
+    if (_wputenv_s(L"CINDER_DATA_DIR", dir.c_str()) ||
+        _wputenv_s(L"LOCALAPPDATA", dir.c_str()) ||
+        _putenv_s("CINDER_JS_DIR", "")) return 2;
     cinder_settings_init(dir / "settings.json");
 
     cinder_js_expect();
