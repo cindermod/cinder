@@ -14,9 +14,10 @@ RUN = r"""
 $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 2
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:T_SCRIPT, [ref]$null, [ref]$null)
 . (Join-Path (Split-Path $env:T_SCRIPT) 'tests\copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
+$all = @{}; foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { if (-not $all[$f.Name]) { $all[$f.Name] = $f } }
 foreach ($n in 'Move-Whole', 'Held-File', 'Files-In', 'Raw-Path', 'Is-There', 'Is-Link', 'App-Leftovers', 'Join-Halves', 'Only-In', 'Lock-Held', 'Put-App',
         'Is-Unfinished', 'Restore-OldApp', 'Swap-OldApp') {
-    . ([scriptblock]::Create($ast.Find({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true).Extent.Text))
+    . ([scriptblock]::Create($all[$n].Extent.Text))
 }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
 function Log([string]$Text) { "log: $Text" | Out-Host }

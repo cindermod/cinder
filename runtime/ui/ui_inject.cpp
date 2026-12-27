@@ -816,7 +816,8 @@ static void redraw_slot(const std::string& name, bool from_event) {
     (void)from_event;
     // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
     // setting, openModal, a credit's window).
-    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0 || name.rfind("credit:", 0) == 0) modal_refresh_soon();
+    // The queued refresh already requests a frame after invalidating the cached view.
+    if ((name.starts_with("setting:") || name.starts_with("modal:") || name.starts_with("credit:")) && modal_refresh_soon()) return;
 #endif
     if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__

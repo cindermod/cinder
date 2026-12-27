@@ -14,7 +14,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-foreach ($name in 'Restore-EntryPoints', 'Is-OurBackup', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+foreach ($name in 'Find-DiscordLinks', 'Discord-StartupCommand', 'Set-DiscordStartup', 'Restore-EntryPoints', 'Is-OurBackup', 'Is-There', 'Is-Link', 'Raw-Path', 'Discord-Own', 'Plain-Folder', 'Surely-Gone', 'Discord-Gone', 'Gone-Discord', 'Read-Shortcut', 'Opens-Cinder', 'Is-OurExe', 'New-Shortcut', 'Menu-Icon', 'Set-ReadOnly', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
         'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Remove-Later', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Set-OwnIcons', 'New-DiscordPlace', 'Discord-Icon', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue', 'Gone-Lines') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
@@ -39,6 +39,7 @@ $script:AppDir = "$top\Cinder\app"; $script:DiscordDir = "$top\Discord"; $script
 $script:CinderHome = "$top\Cinder"; $script:Side = 'stable'
 $script:ProgramsDir = "$top\programs"; $script:DesktopDir = "$top\desktop"; $script:TaskbarDir = "$top\taskbar"
 $reg = 'HKCU:\Software\' + (Split-Path -Leaf $top)
+$script:RunKey = "$reg\Run"
 $script:ProtoRoot = "$reg\discord"; $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"; $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
 function Url([string]$Command) {
     foreach ($k in @($script:ProtoKey, $Command), @($script:ProtoIcon, $Command)) { New-Item -Path $k[0] -Force | Out-Null; Set-ItemProperty -LiteralPath $k[0] -Name '(default)' -Value $k[1] }

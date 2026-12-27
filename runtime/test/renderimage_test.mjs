@@ -39,7 +39,9 @@ check("a slot free again: the next render sends the picture, once",
 
 const ui = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8"), modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8");
 check("a component's new tree refreshes the open modal it is drawn in, others don't",
-    /if \(name\.rfind\("setting:", 0\) == 0 \|\| name\.rfind\("modal:", 0\) == 0 \|\| name\.rfind\("credit:", 0\) == 0\) modal_refresh_soon\(\);/.test(ui), true);
+    /if \(\(name\.starts_with\("setting:"\) \|\| name\.starts_with\("modal:"\) \|\| name\.starts_with\("credit:"\)\) && modal_refresh_soon\(\)\) return;/.test(ui), true);
+check("a posted refresh checks for closed windows before requesting a frame",
+    /if \(m == kMsgRefresh\) \{\s*(?:\/\/[^\n]*\n\s*)?poll\(\);\s*refresh_open_modal\(hwnd\);/.test(modal), true);
 check("the refresh does nothing with no modal open",
     /void refresh_open_modal\(HWND hwnd\) \{\s*if \(!g_modal_open\.load\(std::memory_order_relaxed\)\) \{ g_refresh_gate\.drop\(\); return; \}/.test(modal), true);
 

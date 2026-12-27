@@ -320,13 +320,16 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
         path = os.path.join(spec["out"], "m.json")
         json.dump(a_map(t), open(path, "w"))
         am.mapbehind.record(spec["out"], t["name"], a_map(t), "c" * 64)
-        json.dump({"map": path, "phases": {"scan": 2}}, open(os.path.join(job, "answer.json"), "w"))
+        json.dump({"map": path, "phases": {"scan": 2}, "sampled_private_mb": {"scan": 98}}, open(os.path.join(job, "answer.json"), "w"))
         return 0, 123
 
     a = am.make(t, root, run, args, lambda b, f: download(b, f, 500), works)
     assert a["again"] and "cut off" in a["error"] and len(am.runs(root.work, "package")) == 1
     a = am.make(t, root, run, args, download, works)            # goes on from a copy, in a folder of its own
+    assert isinstance(a["found"], dict) and isinstance(a["phases"], dict)
+    assert isinstance(a["sampled_private_mb"], dict)
     assert a["found"]["discord"]["build"] == "2.0.9" and a["peak_mb"] == 123 and a["phases"]["scan"] == 2 and asked == [0, 500]
+    assert a["sampled_private_mb"]["scan"] == 98
     assert a["made_by"] == "c" * 64
 
     def scans(cmd, log, timeout):

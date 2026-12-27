@@ -46,14 +46,18 @@ function movingAvatar(user, size, decoration) {
  * A round avatar with its decoration over it, which stands out by a tenth on every side as in Discord and takes no room.
  * It moves in the sizes 16, 20, 24, 32, 40, 44, 48, 56, 72, 80, 96, 120 and 152.
  * Until the picture is there, and without a connection: fallback (null: nothing), else the first letter of the name.
- * @param {{ user: any, size?: number, decoration?: boolean, fallback?: any }} props
+ * @param {{ user: any, size?: number, decoration?: boolean, fallback?: any, preloadDecoration?: boolean }} props
  */
-export function UserAvatar({ user, size = 40, decoration = true, fallback }) {
+export function UserAvatar({ user, size = 40, decoration = true, fallback, preloadDecoration = false }) {
     const url = IconUtils.getUserAvatarURL(user, false, size * 2);
-    const there = pictureReady(url, size, size, size / 2);
-    if (!there && fallback !== undefined) return fallback;
+    // While preloading a partial credit, a missing field means the avatar is
+    // still unknown. Only null confirms a default avatar. Warm the decoration
+    // independently even while the basic user lookup is pending.
+    const there = (!preloadDecoration || user.avatar !== undefined) && pictureReady(url, size, size, size / 2);
     const out = Math.round(size / 10), full = size + 2 * out;
-    const over = there && decoration ? decorationURL(user, full * 2) : null;
+    const over = (there || preloadDecoration) && decoration ? decorationURL(user, full * 2) : null;
+    const decorated = over && pictureReady(over, full, full, 0);
+    if (!there && fallback !== undefined) return fallback;
     const look = there ? movingAvatar(user, size, decoration) : null;
     return h(look ? "cinder-look" : "div", { look, style: { position: "relative", width: size, height: size } },
         there
@@ -64,7 +68,7 @@ export function UserAvatar({ user, size = 40, decoration = true, fallback }) {
                     background: "#5865f2", color: "#ffffff", fontSize: Math.round(size * 0.43), fontWeight: 700,
                 },
             }, Array.from(displayNameOf(user))[0].toUpperCase()),
-        over && pictureReady(over, full, full, 0)
+        there && decorated
             ? h("img", { src: over, alt: "", style: { position: "absolute", top: -out, left: -out, width: full, height: full } })
             : null);
 }

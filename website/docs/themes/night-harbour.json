@@ -1,0 +1,28 @@
+{
+  "name": "Night Harbour",
+  "author": "Cinder",
+  "description": "Dark sea blue with lamp light.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#1f7a8c",
+        "app-frame-background": "#0b1620",
+        "background-base-lowest": "#0f1e2b",
+        "background-base-lower": "#142737",
+        "chat-background": "#142737",
+        "background-surface-high": "#1b3346",
+        "background-surface-higher": "#214059",
+        "background-surface-highest": "#284b67",
+        "channeltextarea-background": "#1b3346",
+        "modal-background": "#1b3346",
+        "text-strong": "#fff4dc",
+        "text-default": "#dbe7ee",
+        "text-subtle": "#b3c7d3",
+        "text-muted": "#93abb9",
+        "text-link": "#ffc56b",
+        "mention-foreground": "#ffd899"
+      }
+    }
+  ]
+}

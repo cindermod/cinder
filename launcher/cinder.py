@@ -421,6 +421,9 @@ def save_state(st, path=None):
                 os.remove(tmp)
 
 
+_UNCHANGED = object()
+
+
 def update_state(fn, path=None):
     """Read, change with fn(state), write, under a small lock (launchers and the watcher share the
     file). Returns fn's result. Without the lock in 10 s it goes on anyway: losing a count is
@@ -433,6 +436,8 @@ def update_state(fn, path=None):
             log.warning("%s.lock: %s; going on without it", path, e)
         st, known = _read_json(path)
         r = fn(_whole_state(st))
+        if r is _UNCHANGED:
+            return r
         if known:
             save_state(st, path)
         else:
@@ -1228,27 +1233,46 @@ def session_of(pid):
         return None
 
 
-def regular_procs(a):
+def regular_procs(a, *, fallback=None, initial=False):
     """{pid: exe} of the Discord of this channel that is open in this session and isn't Cinder's: the classic app or the
     new one. A stock Discord that Cinder started is Cinder's."""
     roots, here = regular_roots(a), session_of(os.getpid())
     names, found, new = {n.lower() for n in buildinfo.CHANNEL_EXES.values()}, {}, {}
     try:
-        for pid, p in updater.process_paths().items():
+        try:
+            paths = updater.process_paths(strict=True) if initial or fallback is not None else updater.process_paths()
+        except OSError:
+            if not initial:
+                raise
+            # A partial list may still identify an open Discord. Never reuse a negative result from it.
+            paths = updater.process_paths()
+            initial = False
+        candidate = False
+        for pid, p in paths.items():
+            # Resolving junctions opens files on Windows. Do it only for Discord.
+            if os.path.basename(p).lower() not in names:
+                continue
+            candidate = True
             folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
-            if os.path.basename(p).lower() in names and os.path.dirname(folder) in roots and session_of(pid) == here:
+            if os.path.dirname(folder) in roots and session_of(pid) == here:
                 if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
                     found[pid] = p
                 elif buildinfo.parse_version(os.path.basename(folder)):
                     new[pid] = p
+        # The very next question on a cold Replace start is whether any Discord is already open.
+        # Both checks use CHANNEL_EXES. If there was a candidate or a prompt, always look again.
+        if initial and paths and not candidate:
+            a.was_open = False
     except (OSError, AttributeError) as e:      # (AttributeError: not on Windows)
         log.debug("processes not listed: %s", e)
-    return found if marked_runs(load_state().get("stock_started"), new) else {**found, **new}
+        if fallback is not None:
+            return fallback
+    return found if not new or marked_runs(load_state().get("stock_started"), new) else {**found, **new}
 
 
-def ask_window(title, text, yes, no):
+def ask_window(title, text, yes, no, obsolete=None):
     """A question with these two buttons. True only for a click on yes, or Enter or Space on it; False for no, Esc, the X and a
-    window that went wrong. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
+    window that went wrong. None when the question no longer applies. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
     try:
         import tkinter as tk
         root = tk.Tk()
@@ -1274,6 +1298,15 @@ def ask_window(title, text, yes, no):
             b.pack(side="left", padx=(8, 0))
         root.update_idletasks()
         root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
+        if obsolete is not None:
+            def check():
+                if said:
+                    return
+                if obsolete():
+                    end(None)
+                else:
+                    root.after(1000, check)
+            root.after(1000, check)
         b.focus_force()   # (no)
         root.mainloop()
     except Exception as e:
@@ -1281,7 +1314,7 @@ def ask_window(title, text, yes, no):
         with contextlib.suppress(Exception):
             root.destroy()
         return False
-    return said == [True]
+    return None if said == [None] else said == [True]
 
 
 def to_front(pids):
@@ -1437,8 +1470,11 @@ def regular_open(a):
     if a.stock or a.gate_only or a.build_only or load_config(RECORD_PATH).get("mode") != "Replace":
         return False
     cfg = load_config()
-    name, regular = pick_build(a.source, cfg), regular_procs(a)
-    if not name or is_paused(cfg, name) or not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
+    name = pick_build(a.source, cfg)
+    if not name or is_paused(cfg, name):
+        return False
+    regular = regular_procs(a, initial=True)
+    if not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
         return False
     with contextlib.ExitStack() as held:
         try:
@@ -1450,9 +1486,19 @@ def regular_open(a):
             return True
         except OSError as e:
             log.info("waiting.lock: %s", e)     # (asked without it)
-        yes = ask_window(REGULAR_TITLE, REGULAR_TEXT, "Open with Cinder", "Keep it open")
+        # A failed or truncated process listing is no evidence that Discord closed.
+        def gone():
+            return not regular_procs(a, fallback=regular)
+
+        yes = ask_window(REGULAR_TITLE, REGULAR_TEXT, "Open with Cinder", "Keep it open", gone)
         gc.collect()   # (that window's remains, as in wait_here)
-        log.info("Discord is open without Cinder: the user was asked, and chose to %s", "open it with Cinder" if yes else "keep it open")
+        if yes is None:
+            log.info("Discord closed while the question was open")
+            if gone():
+                return False    # continue the original click, including any waiting update
+            yes = False         # another Discord appeared: never close it without asking
+        else:
+            log.info("Discord is open without Cinder: the user was asked, and chose to %s", "open it with Cinder" if yes else "keep it open")
         if yes and with_window(lambda: close_regular(a), "Cinder", "Discord is closing. It opens with Cinder in a moment.", 1):
             return False
         regular = regular_procs(a)
@@ -1725,7 +1771,7 @@ def _open_discord(a, exe, called=None, made=None):
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     rc = p.wait(timeout=SETTLE_SECS)     # under the lock: the next one looks at what runs
             stock = is_stock(a, exe)
-            if is_crash_exit(rc) and stock:
+            if rc is not None and is_crash_exit(rc) and stock:
                 raise OSError(f"Discord closed right after it was started (exit 0x{rc & 0xFFFFFFFF:08x})")
             if rc is None:      # (else it handed over to a Discord that was open already, or crashed)
                 pid, procs = getattr(p, "pid", None), {i: path for i, path in discord_procs(a).items() if is_stock(a, path)}
@@ -1883,6 +1929,11 @@ def start_previous(a, src, folder, dst, retry):
         retry_shortcut(True)
 
 
+def clear_crash_count(key):
+    """Check under the state lock. A normal start usually leaves nothing to clear."""
+    return update_state(lambda st: st["crashes"].pop(key, _UNCHANGED)) is not _UNCHANGED
+
+
 def tidy_state(st):
     """Forget failures and crashes of builds that are gone (Discord or Cinder moved on). A build that is only
     left in a backup isn't gone: previous_build may offer it, unless it crashed."""
@@ -1891,10 +1942,14 @@ def tidy_state(st):
             return not os.path.isdir(build_dir) and not backups_of(build_dir)
         except OSError:
             return True
+    # A routine launch should not flush a new state file just to remove nothing.
+    before = len(st["failed"]) + len(st["crashes"])
     for d in [d for d in st["failed"] if not os.path.isdir(d)]:
         del st["failed"][d]
     for k in [k for k in st["crashes"] if gone(k.split("|", 1)[0])]:
         del st["crashes"][k]
+    if len(st["failed"]) + len(st["crashes"]) == before:
+        return _UNCHANGED
 
 
 def built_access(build_dir):
@@ -2087,7 +2142,7 @@ def launch(a):
             start_stock(src, a, why, retry=True)
             return 0
         log.info("crashed %d times at start, trying with Cinder again (asked)", crash["count"])
-        update_state(lambda st: st["crashes"].pop(key, None))
+        clear_crash_count(key)
     p = open_discord(a, exe)
     a.started = None if p is False else (p, key, src, exe)
     return 0
@@ -2141,7 +2196,7 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
-def wait_with_links(proc, secs):
+def wait_with_links(proc, secs) -> int:
     """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
     waited = 0
     for at in (t for t in LINK_LOOKS if t < secs):
@@ -2165,8 +2220,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
         try:
             rc = wait_with_links(proc, secs)
         except subprocess.TimeoutExpired:
-            if update_state(lambda st: st["crashes"].pop(key, None)):
-                log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
+            if clear_crash_count(key):
+                log.info("Discord with Cinder is still running after %d s following an earlier crash", secs)
             if getattr(a, "previous", False):   # says nothing about the Cinder that is installed now
                 return None
             retry_shortcut(False)
@@ -2180,7 +2235,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             log.info("Discord was ended (exit 0x%08x) within %d s; crash count unchanged", rc & 0xFFFFFFFF, secs)
             return rc
         if not is_crash_exit(rc):
-            update_state(lambda st: st["crashes"].pop(key, None))
+            clear_crash_count(key)
             log.info("Discord exited with %d within %d s (handed over to a running Discord?)", rc, secs)
             return rc
 
@@ -2199,7 +2254,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             start_stock(src, a, f"Discord {ver} closed {n} times right after starting with Cinder", retry=True)
             return rc
         log.info("crashed %d times at start, trying with Cinder again (asked)", n)
-        update_state(lambda st: st["crashes"].pop(key, None))
+        clear_crash_count(key)
         a.link_sent = False     # (it went to the Discord that crashed)
         proc = open_discord(a, exe) or None     # (None too when another start opened it meanwhile)
     return rc
@@ -2511,7 +2566,10 @@ def look_for_discord(a, cfg, up, asked=False, now=None):
             st.pop("since", None)
         elif since("since") is None:
             st["since"] = int(now)
-        st["new"], st["offline"] = ".".join(map(str, new)) if new > here else "", False
+        offered = ".".join(map(str, new)) if new > here else ""
+        if offered != st.get("new"):
+            st.pop("why", None)   # the result belonged to a different download
+        st["new"], st["offline"] = offered, False
         if mine and not end:    # (no date: a newer one that has been out for days says that this one is old)
             old = "since" in st and now - st["since"] >= DISCORD_OUT
         if mine and not (old or late or asked) or "since" not in st:
@@ -2545,7 +2603,7 @@ def get_new_discord(a, cfg, look, **kw):
     discord_looked(look, rc)
     mark_renewed(load_config())
     follow_source(a, load_config())
-    if pick_build(a.source, load_config()) == was:
+    if rc in (0, CHECK_ASKED, CHECK_FAILED) and pick_build(a.source, load_config()) == was:
         def stays(st):
             s = st.get("newer_discord")
             if isinstance(s, dict) and s.get("have") == was:
@@ -2555,8 +2613,8 @@ def get_new_discord(a, cfg, look, **kw):
 
 
 def no_newer(st):
-    """Why there is no newer Discord for Cinder yet, by the state: "unsupported", "failed" (the download), "offline" or "none"."""
-    return "offline" if st.get("offline") else "none" if not st.get("new") else st.get("why") or "failed"
+    """Why there is no newer Discord yet, or an empty string until a download has been tried."""
+    return "offline" if st.get("offline") else "none" if not st.get("new") else st.get("why") or ""
 
 
 TOO_OLD = {"unsupported": "This version of Discord has stopped working, and Cinder doesn't support the new one yet.",
@@ -2621,10 +2679,11 @@ def tell_end(a, cfg, usable, now=None, go=0, tried=0):
         return None
     name, exe = run
     kept = load_state().get("newer_discord")
-    st: dict = kept if isinstance(kept, dict) else {}
+    # After a switch the last check can still describe the previous build.
+    st: dict = kept if isinstance(kept, dict) and kept.get("have") == name else {}
     made = when_made(name, exe)
     end = made + DISCORD_LASTS if made else 0
-    if not end and st.get("have") == name and st.get("signed"):
+    if not end and st.get("signed"):
         end = st["signed"] + DISCORD_LASTS - DISCORD_SPARE
     if not end:
         discord_end.say(CINDER_HOME, None)
@@ -3157,7 +3216,14 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=shortcut.cha
             continue
         _LNK_RETRY.pop(path, None)
         # (the uninstall gives the one that no backup is recorded for to the Discord in its usual folder: only that one's is taken)
-        if not ntpath.normcase(ntpath.abspath(info["target"])).startswith(own if os.path.basename(backup) == MENU_SAVED else dirs):
+        roots = own if os.path.basename(backup) == MENU_SAVED else dirs
+        target = ntpath.normcase(ntpath.abspath(info["target"]))
+        relative = next((target[len(root):] for root in roots if target.startswith(root)), "")
+        args = info.get("args") or ""
+        # Only repair a stock launch. Leave custom commands and sign-in flags intact.
+        direct = not args and re.fullmatch(r"(?:(?:app|phoenix)-[0-9.]+\\)?discord\.exe", relative)
+        updater = relative == "update.exe" and re.fullmatch(r'--processStart (?:Discord\.exe|"Discord\.exe")', args, re.I)
+        if not (direct or updater):
             seen[path] = digest
             continue
 
@@ -3816,7 +3882,9 @@ def main(argv=None):
         if regular_open(a):
             icons_again(a)      # (Discord is there: this click has had its answer)
             return 0
-        a.was_open, a.began = discord_exe(a) is not None, time.time()
+        if not hasattr(a, "was_open"):
+            a.was_open = discord_exe(a) is not None
+        a.began = time.time()
         if not a.build_only and installing_now(a):
             return 0
         if install_before_start(a, argv):

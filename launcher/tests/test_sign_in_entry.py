@@ -72,10 +72,21 @@ def test_a_watcher_removes_it_even_when_another_one_runs():
     went.assert_called_once_with()
 
 
-def test_no_installer_writes_one():
+def test_no_installer_creates_a_watcher_at_sign_in():
     ps = (ROOT / "install" / "install.ps1").read_text(encoding="utf-8")
     cpp = (ROOT / "installer" / "installer.cpp").read_text(encoding="utf-8")
     writes = [line.strip() for line in ps.splitlines() if "Set-ItemProperty" in line and "RunKey" in line]
-    assert writes == ["if ($null -ne $Was.run) { Set-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName -Value $Was.run }"]   # (Undo-Install)
+    update = "Set-ItemProperty -LiteralPath $script:RunKey -Name Discord -Value $next -ErrorAction Stop"
+    assert writes == [
+        "if ($null -ne $Was.run) { Set-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName -Value $Was.run }",  # Undo-Install
+        update,
+    ]
+    # Only an existing Discord setting can change. Respect removal or an edit during setup.
+    startup = ps.split("function Set-DiscordStartup(", 1)[1].split("\n}", 1)[0]
+    steps = ["$now = Get-RegValue $script:RunKey 'Discord'", "if ($now -isnot [string] -or -not $now) { return }",
+             "$next = Discord-StartupCommand $now", "if (-not $next) { return }",
+             "if ((Get-RegValue $script:RunKey 'Discord') -ceq $now) {", update]
+    positions = [startup.index(step) for step in steps]
+    assert positions == sorted(positions)
     assert re.findall(r"(\w+)\(HKEY_CURRENT_USER, kRunKey", cpp) == ["RegGetValueW", "RegDeleteKeyValueW", "RegDeleteKeyValueW"]
     assert "--gate-only'" not in ps and not [line for line in cpp.splitlines() if "make_shortcut(" in line and "gate" in line]
