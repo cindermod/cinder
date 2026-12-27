@@ -437,7 +437,7 @@ def update_state(fn, path=None):
         st, known = _read_json(path)
         r = fn(_whole_state(st))
         if r is _UNCHANGED:
-            return None
+            return r
         if known:
             save_state(st, path)
         else:
@@ -1758,7 +1758,7 @@ def _open_discord(a, exe, called=None, made=None):
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     rc = p.wait(timeout=SETTLE_SECS)     # under the lock: the next one looks at what runs
             stock = is_stock(a, exe)
-            if is_crash_exit(rc) and stock:
+            if rc is not None and is_crash_exit(rc) and stock:
                 raise OSError(f"Discord closed right after it was started (exit 0x{rc & 0xFFFFFFFF:08x})")
             if rc is None:      # (else it handed over to a Discord that was open already, or crashed)
                 pid, procs = getattr(p, "pid", None), {i: path for i, path in discord_procs(a).items() if is_stock(a, path)}
@@ -2178,7 +2178,7 @@ def ask_crash_fallback(a, ver, count):
         f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
-def wait_with_links(proc, secs):
+def wait_with_links(proc, secs) -> int:
     """proc.wait(timeout=secs), with discord:// put back at LINK_LOOKS on the way (main() does it once more at the end)."""
     waited = 0
     for at in (t for t in LINK_LOOKS if t < secs):
