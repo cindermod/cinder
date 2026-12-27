@@ -433,6 +433,10 @@ python3 patcher/check.py phx/Discord.app --baseline old-map.json --out new-map.j
 - `--json` prints the machine report instead of the text one.
 - `patcher/check.py` also reads a Linux binary (with the Python Linux finders, the Rust scan's
   oracle: same report, ~45 s); on 2.0.101989 both print the same text and JSON byte for byte.
+- No scan covers two of libc's functions that Cinder stands in front of on Linux: `_exit()` (`runtime/platform/linux/exit.cpp`:
+  the last changes are written when Discord quits) and `flock()` (`first.cpp`: Discord opened again right after a quit gets
+  Cinder). On a new Linux build `nm -D bin/discord-phoenix` has to list both, `grep -c app.lock` has to find that name in the
+  program, and when you quit Discord and open it again at once, ten times, Cinder has to be in it each time.
 - Exit codes:
   - 0: every required symbol was found;
   - 1: a required symbol is missing;

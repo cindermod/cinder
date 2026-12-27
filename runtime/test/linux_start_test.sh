@@ -13,7 +13,8 @@ lib=$(readlink -f "$lib")
 case $lib in */libcinder.so) ;; *) echo "$lib: the file has to be called libcinder.so" >&2; exit 1 ;; esac
 dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-start-test.XXXXXX")
 dir=$(cd "$dir" && pwd -P)   # as /proc/self/exe names it
-trap 'rm -rf "$dir"' EXIT
+holder=""
+trap '[ -z "$holder" ] || kill "$holder" 2>/dev/null || true; rm -rf "$dir"' EXIT
 # The library may be a sanitizer build (out/sanitize). The stand-in is a plain program, as Phoenix is.
 san=""
 case $(readelf -d "$lib" 2>/dev/null || true) in *libasan*) san="$(${CXX:-g++} -print-file-name=libasan.so):" ;; esac
@@ -104,6 +105,57 @@ on=$(grep -c "js info: plugin .* started" "$log" || true)
 off=$(sed -n 's/.*features: \([0-9]*\) plugin(s) can do nothing here.*/\1/p' "$log")
 if [ "${off:-0}" -gt 0 ] && [ $((on + off)) = $((plugins + 1)) ]; then echo "PASS log: $on plugins started, $off can do nothing here"
 else fail "log: $on plugins started and ${off:-no word of any} can do nothing here, of $((plugins + 1))"; fi
+
+# Opened again while the last one still ends: that one has Cinder's lock, and Phoenix's own is free (platform/linux/first.cpp)
+held() {   # held COMMAND...: it holds the lock until it ends
+  flock -F "$data/core.lock" "$@" &
+  holder=$!
+  while flock -n "$data/core.lock" true; do kill -0 "$holder" 2>/dev/null || { fail "nothing holds the lock"; return; }; sleep 0.1; done
+}
+prepare reopened
+"$dir/phoenix" map | sed 's/"head": "[^"]*"/"head": "0000"/' > "$at/lib-ö/vp-symbols.json"   # (a line of the constructor's for the log)
+mkdir -m 700 "$data"
+held "$dir/phoenix" ends 5
+start on "cinder: hooks off"
+wait "$holder" || fail "the last one ended with $?"
+holder=""
+expect "start: the last Discord was still ending, waited "
+expect "symbol crash_reports_gate_branch: bytes at "
+expect "js: $plugins plugin(s) loaded, 0 failed"
+
+# without MODE TEXT [COMMAND...]: a start (through COMMAND) that ends without Cinder, and says TEXT
+without() {
+  mode=$1 text=$2
+  shift 2
+  "$@" env -i HOME="$at/Jörg" XDG_RUNTIME_DIR="$at/run" PATH="$at/none" ASAN_OPTIONS=detect_leaks=0 CINDER_DATA_DIR="$data" \
+    CINDER_TARGET="$dir/phoenix" LD_PRELOAD="$san$at/lib-ö/libcinder.so" "$dir/phoenix" "$mode" 2> "$at/said" || fail "ended with $?"
+  kill "$holder"
+  wait "$holder" 2>/dev/null || true
+  holder=""
+  if grep -qF "Discord runs without Cinder: $text" "$at/said" && [ ! -e "$data/cindercore.log" ]; then echo "PASS it says that Cinder isn't in it, and leaves the log"
+  else fail "without Cinder: said $(cat "$at/said"), folder $(ls "$data")"; fi
+}
+prepare stuck
+mkdir -m 700 "$data"
+held sleep 60
+without stuck "The last Discord hasn't ended yet."
+
+# Another Discord with a folder of its own runs, and has Cinder
+prepare beside
+mkdir -m 700 "$data" "$at/other"
+held flock -F "$at/other/app.lock" sleep 60
+while flock -n "$at/other/app.lock" true; do kill -0 "$holder" 2>/dev/null || { fail "nothing holds the other lock"; break; }; sleep 0.1; done
+without beside "another Discord has it"
+
+# The system doesn't say who holds the lock: nobody waits. (In a pid namespace of its own; not every system allows one.)
+in_one="unshare -Urpf --mount-proc"
+if $in_one true 2>/dev/null; then
+  prepare unknown
+  mkdir -m 700 "$data"
+  held sleep 60
+  # shellcheck disable=SC2086
+  without beside "another Discord has it" $in_one
+else echo "SKIP a holder that the system doesn't show: no namespaces here"; fi
 
 # Settings that can't be read
 prepare broken-settings
