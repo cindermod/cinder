@@ -3,8 +3,8 @@
 # GitHub's image turns most of Defender off and excludes whole drives. This turns it on again, proves with the standard
 # harmless test file (EICAR) that it finds something, and only then scans. The result is the first line of the job's summary:
 #   CLEAN (exit code 0): scanned on disk with real-time protection on, nothing found.
-#   FOUND (1): something was found, or a file is gone.
-#   NOT COMPLETE (3): the scan found nothing, but real-time protection never came on, so that was not checked.
+#   FOUND (1): a detection names a final file.
+#   NOT COMPLETE (3): the scan found nothing, but some required protection was unavailable.
 #   NOT RUN (3): the files were not scanned, or not reliably.
 # Only CLEAN is a pass. Cinder isn't started here, so none of them says what Defender does while it runs.
 # The cloud part stays off: it would send files that aren't released yet to Microsoft.
@@ -30,11 +30,19 @@ function Get-Blocker($Status, $Settings) {
     if ($Settings.MAPSReporting -ne 0 -or $Settings.SubmitSamplesConsent -ne 2) { return 'the cloud part of Defender is not off, so it could send the files to Microsoft' }
     ''
 }
-# $Code: MpCmdRun's for the files (0 nothing found, 2 something found, or an error that its text names)
+# Require a detection for this exact path. Neither a write error nor exit code 2
+# distinguishes a detection from an unrelated failure.
+function Test-DetectionPath($Detection, [string]$Path) {
+    foreach ($resource in $Detection.Resources) {
+        if (($resource -replace '^(?:file|containerfile):_?', '') -ieq $Path) { return $true }
+    }
+    return $false
+}
 function Get-Verdict([int]$Code, [int]$Gone, [int]$Findings, [bool]$Live, [int]$Files) {
-    if ($Code -eq 2 -or $Gone -or $Findings) { return @{ exit = 1; line = "FOUND: Defender reported something in the final files (code $Code, $Gone files gone, $Findings findings)." } }
+    if ($Findings) { return @{ exit = 1; line = "FOUND: Defender reported something in the final files (code $Code, $Gone files gone, $Findings findings)." } }
+    if ($Gone) { return @{ exit = 3; line = "NOT RUN: $Gone files disappeared without a confirmed detection." } }
     if ($Code -ne 0) { return @{ exit = 3; line = "NOT RUN: the scan of the final files ended with code $Code, so it says nothing about them." } }
-    if (-not $Live) { return @{ exit = 3; line = "NOT COMPLETE: $Files files were scanned on disk and nothing was found. Real-time protection stayed off, so it was NOT checked." } }
+    if (-not $Live) { return @{ exit = 3; line = "NOT COMPLETE: $Files files were scanned on disk and nothing was found. At least one required protection was unavailable (real-time, behaviour or download monitoring)." } }
     @{ exit = 0; line = "CLEAN: $Files files were scanned on disk with real-time protection on, and nothing was found. Not checked: Cinder while it runs, and the cloud part of Defender." }
 }
 
@@ -81,13 +89,27 @@ New-Item -ItemType Directory -Path $proof | Out-Null
 $sample = Join-Path $proof 'sample.com'
 # in two parts, so that this script isn't a finding itself
 $text = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
-$caught = $false
-try { [IO.File]::WriteAllText($sample, $text); $caught = (Invoke-Scan $sample) -eq 2 } catch [IO.IOException], [UnauthorizedAccessException] { $caught = $live }     # (real-time protection was faster)
-if (-not $caught -and -not ($live -and -not (Test-Path -LiteralPath $sample))) { Exit-NotRun 'Defender did not find the harmless test file' }
+try {
+    [IO.File]::WriteAllText($sample, $text)
+    $proofCode = Invoke-Scan $sample
+} catch [IO.IOException], [UnauthorizedAccessException] {
+    $proofCode = 'file unavailable'
+}
+# Real-time protection can act before the explicit scan. Allow time for its report.
+for ($attempt = 0; $attempt -lt 6; $attempt++) {
+    if ($attempt) { Start-Sleep -Seconds 2 }
+    $proofHits = @(Get-MpThreatDetection | Where-Object { Test-DetectionPath $_ $sample })
+    if ($proofHits.Count) { break }
+}
+if (-not $proofHits.Count) { Exit-NotRun "no confirmed detection for the test file ($proofCode)" }
 
 $code = Invoke-Scan $Folder
 $gone = @($before | Where-Object { -not (Test-Path -LiteralPath $_.Path) })
-$found = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join "`n").Contains($Folder) })
+$found = @(foreach ($hit in Get-MpThreatDetection) {
+    foreach ($file in $files) {
+        if (Test-DetectionPath $hit $file.FullName) { $hit; break }
+    }
+})
 if ($found) { $found | Format-List | Out-String }
 $before | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetRelativePath($Folder, $_.Path))" }
 $verdict = Get-Verdict $code $gone.Count $found.Count $live $files.Count

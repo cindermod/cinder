@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot 'check_defender.ps1')), [ref]$null, [ref]$err)
 if ($err) { "FAIL: check_defender.ps1 doesn't parse: $($err[0])"; exit 1 }
-foreach ($name in 'Test-Live', 'Wait-Live', 'Get-Blocker', 'Get-Verdict') {
+foreach ($name in 'Test-Live', 'Wait-Live', 'Get-Blocker', 'Test-DetectionPath', 'Get-Verdict') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $f) { "FAIL: check_defender.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
@@ -43,10 +43,16 @@ foreach ($cloud in (New-Settings $null 2 2), (New-Settings $null 0 1)) {
 
 function Say([int]$Code, [int]$Gone, [int]$Findings, [bool]$Live) { $v = Get-Verdict $Code $Gone $Findings $Live 3; "$($v.exit) $($v.line)" }
 Check 'nothing found' (Say 0 0 0 $true) '0 CLEAN: 3 files were scanned on disk with real-time protection on, and nothing was found. Not checked: Cinder while it runs, and the cloud part of Defender.'
-Check 'nothing found, but no real-time protection' (Say 0 0 0 $false) '3 NOT COMPLETE: 3 files were scanned on disk and nothing was found. Real-time protection stayed off, so it was NOT checked.'
+Check 'nothing found, but no real-time protection' (Say 0 0 0 $false) '3 NOT COMPLETE: 3 files were scanned on disk and nothing was found. At least one required protection was unavailable (real-time, behaviour or download monitoring).'
 Check 'the scan broke' (Say 5 0 0 $true) '3 NOT RUN: the scan of the final files ended with code 5, so it says nothing about them.'
+$proofPath = 'X:\mock\sample.com'
+Check 'confirmed detection for this sample' (Test-DetectionPath @{ Resources = @("file:_$proofPath") } $proofPath) 'True'
+Check 'similar file name is unrelated' (Test-DetectionPath @{ Resources = @("file:_$proofPath.bak") } $proofPath) 'False'
+Check 'write error without a detection proves nothing' (Test-DetectionPath @{ Resources = @() } $proofPath) 'False'
 foreach ($live in $true, $false) {
-    foreach ($case in @(2, 0, 0), @(0, 1, 0), @(0, 0, 1), @(5, 1, 0)) {
+    Check 'ambiguous scan code' ((Say 2 0 0 $live) -like '3 NOT RUN:*') 'True'
+    Check 'missing file without detection' ((Say 0 1 0 $live) -like '3 NOT RUN:*') 'True'
+    foreach ($case in @(2, 0, 1), @(0, 1, 1), @(0, 0, 1), @(5, 1, 1)) {
         $said = Say $case[0] $case[1] $case[2] $live
         Check "found ($case, real-time protection $live)" ($said -clike '1 FOUND: *') 'True'
     }
