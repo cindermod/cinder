@@ -50,6 +50,10 @@ In Replace mode, the installer uses Discord's existing Windows startup entry whe
 it stays off. Alongside leaves regular Discord startup alone and does not add Cinder at sign-in. Switching back or
 uninstalling restores the original command if it still points to this installation.
 
+If you used Replace in 1.0.1 and Cinder updated automatically, open the new Windows installer once,
+keep **Replace** selected and choose **Repair / Update** to include startup. An automatic update
+leaves the shortcuts and startup command you already had in place.
+
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
 On Linux, the installer chooses a mode based on the Discord app it finds and names the app to
 open at the end. See [Modes](#modes) to override that choice.

@@ -411,7 +411,8 @@ def test_a_sign_in_entry_goes_only_when_it_is_cinders():
     """Any program can have an entry with that name: all four places compare what it starts."""
     assert CPP.count("RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, ") == CPP.count("has_sign_in_entry() ? RegDeleteKeyValueW(") + CPP.count("if (has_sign_in_entry()) RegDeleteKeyValueW(") == 2
     assert re.findall(r"Get-RegValue \$script:RunKey [^)\s]+", PS) == (
-        ["Get-RegValue $script:RunKey $script:LnkName"] * 2 + ["Get-RegValue $script:RunKey 'Discord'"] * 2
+        ["Get-RegValue $script:RunKey $script:LnkName", "Get-RegValue $script:RunKey 'Discord'",
+         "Get-RegValue $script:RunKey $script:LnkName"] + ["Get-RegValue $script:RunKey 'Discord'"] * 2
     )
     startup = PS[PS.index("function Set-DiscordStartup"):PS.index("function Set-EntryPoints")]
     assert "Remove-ItemProperty" not in startup and "New-Item" not in startup

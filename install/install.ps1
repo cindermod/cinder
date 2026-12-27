@@ -2370,7 +2370,15 @@ function Entries-Before {
     $l = Join-Path $script:ProgramsDir $script:LnkName; $desk = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
     $n = Proto-Now
     $links = Opens-Cinder "$l.lnk"; $taken = @(Taken-Shortcuts)
+    if ($script:Side -eq 'stable') {
+        # Include renamed and Startup shortcuts only while they are still ours.
+        $recorded = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' } | ForEach-Object { Prop $_ 'path' })
+        if ($recorded.Count) {
+            $taken += @(Find-DiscordLinks | Where-Object { $recorded -contains $_ -and $taken -notcontains $_ -and (Opens-Cinder $_) })
+        }
+    }
     return @{ there = [IO.File]::Exists((Join-Path $script:AppDir 'Cinder.exe')); entry = $entry; run = (Get-SignInEntry); settings = $script:LCfg.Clone(); record = $script:Record.Clone()
+        discordRun = $(if ($script:Side -eq 'stable') { Get-RegValue $script:RunKey 'Discord' })
         lnk = $l; links = $links; taken = $taken; opens = $links -or $taken.Count -gt 0 -or (Into-Cinder $n.command) -or (Into-Cinder $n.icon)
         mode = $(if ($script:Record['mode']) { [string]$script:Record['mode'] } else { 'Alongside' })
         gate = $(if ($script:Record['gate']) { [string]$script:Record['gate'] } else { 'Leave' })
@@ -2638,7 +2646,7 @@ function Discord-StartupCommand([string]$Original) {
     }
 }
 
-function Set-DiscordStartup([switch]$Restore) {
+function Set-DiscordStartup([switch]$Restore, [hashtable]$Was) {
     if ($script:Side -ne 'stable') { return }
     $now = Get-RegValue $script:RunKey 'Discord'
     if ($now -isnot [string] -or -not $now) { return }
@@ -2651,6 +2659,11 @@ function Set-DiscordStartup([switch]$Restore) {
     } else {
         $next = Discord-StartupCommand $now
         if (-not $next) { return }
+        if ($Was) {
+            # Undo may restore an existing choice, never extend it to an unmanaged entry.
+            $prior = @($Was.record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'startup' })
+            if ($prior.Count -ne 1 -or $Was.discordRun -ine $next -or (Prop $prior[0] 'old') -cne $now) { return }
+        }
         $script:Takeover += @{ kind = 'startup'; old = $now }
         Save-Takeover
         $action = 'Open Discord with Cinder at Windows sign-in when enabled'
@@ -2675,6 +2688,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
     $bk = Join-Path $script:CinderHome 'takeover'
     $n = 0
     $found = @(Discord-Shortcuts)
+    if ($Was) { $found = @($found | Where-Object { $Was.taken -contains $_.path }) }
     if ($DryRun) { $found += @(Taken-Shortcuts | ForEach-Object { @{ path = $_; info = (Read-Shortcut $_) } }) }   # (none of them went back)
     foreach ($s in $found) {
         $n++
@@ -2724,7 +2738,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk, [hashtable]$Was) {
         New-Item -Path $script:ProtoIcon -Force | Out-Null
         Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $icon
     }
-    Set-DiscordStartup
+    Set-DiscordStartup -Was $Was
     if (-not $own) { Set-OwnIcons $false $Desk }   # (last: until here they were what surely opens Cinder)
     "took over $n shortcut(s) and discord://"
 }

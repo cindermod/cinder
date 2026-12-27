@@ -48,7 +48,12 @@ ${function:Save-Json-Real} = ${function:Save-Json}
 function Step-Now([string]$What) { $script:Now++; $script:Names += $What.Replace("$top\", ''); if ($script:Now -eq $script:FailAt) { throw "made up: $What" } }
 function Act([string]$What, [scriptblock]$Do, [string]$Real) { if ($script:Counts) { Step-Now $What }; & $Do }
 function Save-Json([string]$Path, $Obj) { if ($script:Counts) { Step-Now "write $(Split-Path -Leaf $Path)" }; Save-Json-Real $Path $Obj }
-function Run-Step([int]$I, [scriptblock]$Body) { $script:Order += $I; & $Body | Out-Null }
+$script:FailAfterLinks = $false
+function Run-Step([int]$I, [scriptblock]$Body) {
+    $script:Order += $I
+    if ($script:FailAfterLinks -and $I -eq $script:stepOf.finish) { throw 'failure after shortcuts' }
+    & $Body | Out-Null
+}
 function Log { }
 function Say([string]$Text) { $script:Said += $Text.Trim() }
 function Short([string]$Path) { return $Path.Replace("$top\", '') }
@@ -376,6 +381,24 @@ try {
     Check 'keeps minimized launch' (Read-Shortcut $onlyLink).args '-- --start-minimized'
     Give-Back
     Check 'restores both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).args)" "$signInCommand | $launchArgs"
+
+    # A previous Replace installation left sign-in alone. A failed mode switch must do the same.
+    Start-Pc 'Replace'
+    Set-ItemProperty -LiteralPath $script:RunKey -Name 'Discord' -Value $signInCommand
+    New-Shortcut $onlyLink "$script:DiscordDir\Discord.exe" '--start-inactive' $top 'Discord' $null
+    foreach ($managed in $false, $true) {
+        if ($managed) {
+            Check 'explicit Replace upgrade' (Install '2.0.0' 'works' 0) 'done'
+            Check 'upgrade uses the existing startup entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" ('"' + $exe + '" | ' + $exe)
+        }
+        $beforeSwitch = Entries
+        $script:FailAfterLinks = $true
+        try { Check "failed switch, managed=$managed" (Install '2.0.1' 'works' 0 'Alongside') 'failure after shortcuts' }
+        finally { $script:FailAfterLinks = $false }
+        Check "restores exactly the prior startup choices, managed=$managed" (Entries) $beforeSwitch
+    }
+    Check 'switching to Alongside succeeds on retry' (Install '2.0.1' 'works' 0 'Alongside') 'done'
+    Check 'Alongside returns both entries' "$(Get-RegValue $script:RunKey 'Discord') | $((Read-Shortcut $onlyLink).target)" "$signInCommand | $script:DiscordDir\Discord.exe"
 
     Test-EachStep 'no Discord shortcut, new' { Start-Pc 'fresh'; Remove-DiscordIcons } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'one is made in the Start menu, read-only' "$(Opens) $((Get-Item -LiteralPath $menu).IsReadOnly)" 'programs\Discord.lnk True'
