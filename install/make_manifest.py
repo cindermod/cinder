@@ -231,7 +231,7 @@ def linux_content(path):
                     return {}
                 digest = hashlib.sha256()
                 with stream:
-                    for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    while chunk := stream.read(1 << 20):
                         digest.update(chunk)
                 hashes[name] = digest.hexdigest()
     except (OSError, EOFError, tarfile.TarError):
@@ -437,7 +437,7 @@ def manifest_text(m):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--collect", metavar="DIST", help="gather this checkout's build outputs into DIST and stop")
     ap.add_argument("--dist", help="folder with the release's asset files")
     ap.add_argument("--out", help="empty folder to write the release into")
