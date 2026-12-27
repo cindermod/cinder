@@ -125,9 +125,11 @@ def test_cached_start_defers_date_readers():
     import ast
 
     for module in (cinder, discord_end):
-        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        filename = module.__file__
+        assert filename
+        tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
         imports = {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
-        imports.update(node.module for node in tree.body if isinstance(node, ast.ImportFrom))
+        imports.update(node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module is not None)
         assert not {"calendar", "mmap"} & imports
 
 
