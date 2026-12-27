@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
@@ -418,6 +419,22 @@ def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):
     assert checks.main(["run", "--files", "tools/test_version.py", "--only", "py"]) == 1
     said = log.getvalue().decode("cp1252")
     assert "want ? this" in said and "\nFAILED: tools/test_version.py" in said
+
+
+@pytest.mark.parametrize("within, expected", [(1, [60]), (3, [120, 120])])
+def test_timeout_with_a_clock_that_has_not_ticked(monkeypatch, within, expected):
+    calls = []
+
+    def timeout(command, folder, seconds):
+        calls.append(seconds)
+        return None, ""
+
+    monkeypatch.setattr(checks, "time", SimpleNamespace(monotonic=lambda: 10))
+    monkeypatch.setattr(checks, "start", timeout)
+    bad, _ = checks.run(["tools/test_checks.py", "tools/test_version.py"], 2, within=within)
+    assert calls == expected
+    assert len(bad) == 2 and "stopped after" in bad[0]
+    assert ("not started" if within == 1 else "stopped after") in bad[1]
 
 
 def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
