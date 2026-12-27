@@ -16,7 +16,7 @@ def has_probes(data):
     return b"probes.txt" in data or "probes.txt".encode("utf-16-le") in data
 
 
-def packed_dll(raw):
+def packed_dll(raw, hashes=None):
     """Walk CNDRPAK1 in memory. Ignore marks in the launcher or other dependencies."""
     if raw[:8] != b"CNDRPAK1":
         raise ValueError("invalid installer archive")
@@ -35,6 +35,11 @@ def packed_dll(raw):
         pos += 8
         if size > len(raw) - pos:
             raise ValueError("truncated installer file")
+        if hashes is not None:
+            path = name.decode("utf-8")
+            if path in hashes:
+                raise ValueError("duplicate installer entry")
+            hashes[path] = hashlib.sha256(memoryview(raw)[pos:pos + size]).hexdigest()
         if name.lower() == RUNTIME_DLL.encode():
             if dll is not None:
                 raise ValueError(f"duplicate {RUNTIME_DLL}")
@@ -69,7 +74,7 @@ def _unpack_windows(payload, size):
         cab.CloseDecompressor(handle)
 
 
-def runtime_evidence(payload, stamp):
+def runtime_evidence(payload, stamp, hashes=None):
     """Windows checks the DLL directly. Other hosts require the matching build-time stamp."""
     if len(payload) <= 16 or payload[:8] != b"CNDRLZMS":
         raise ValueError("missing installer payload")
@@ -82,7 +87,9 @@ def runtime_evidence(payload, stamp):
         raw = _unpack_windows(payload[16:], size)
         if stamp and runtime_stamp(raw, payload) != stamp:
             raise ValueError("runtime stamp differs from the packed DLL")
-        return packed_dll(raw)
+        return packed_dll(raw, hashes)
+    if hashes is not None:
+        raise ValueError("verify the packed application files on Windows")
     if not stamp:
         raise ValueError("rebuild with an installer stamp or check the installer on Windows")
     if stamp[32:] and not QJS_MARK.fullmatch(stamp[32:]):

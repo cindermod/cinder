@@ -162,6 +162,19 @@ update from the last release, an update that is cut off halfway, and an uninstal
 the settings have to be there afterwards, and a damaged download has to be refused. Write down
 the commit, the Discord build and the result of each test. A maintainer then decides whether it goes out.
 
+For a Windows x64 runtime-only release, first compare the previous Windows build commit
+with the release commit using `python tools/update_levels.py --base <commit>`. Expect L2.
+Only reuse the preserved, verified frozen app directory from that exact build. Use
+`installer/build.py --no-freeze` with the new runtime and collect the full release as usual.
+Add `--check-runtime-only` to both the dry run with `--older` and the draft. It checks
+the previous source commit, the launcher files, their list, the install script, the
+minimum updater version and the changed DLL. Run these checks on Windows so the
+installer can be unpacked in memory and compared with the standalone files. If this comparison fails, the dry run
+returns a nonzero exit code and the draft stops. If the previous build is unavailable
+or anything requires a new launcher, rebuild from scratch for a full release instead.
+Keep the full package for new installations and for clients whose files differ.
+Test both upgrade paths and rollback before signing.
+
 `tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
 https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
 the draft and the `/dl` upload are published by hand.
