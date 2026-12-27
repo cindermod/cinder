@@ -283,7 +283,12 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 1. **Stage** while Discord is running. The Windows watcher checks the downloads in
    `updates/.new-<version>/`, unpacks them and records every app file and `install.ps1`
-   in `staged.json`. It saves the receipt's SHA-256 in `update.json` and publishes the folder as
+   in `staged.json`. When the installed launcher, its libraries, file list and script match the
+   signed manifest, the watcher downloads only the runtime DLL. It copies the matching files
+   into a fresh stage and checks the complete result against the signed hashes and build stamp.
+   A changed launcher (including a rebuilt version resource), changed script or older manifest
+   still needs the full download. Both paths use the same swap and rollback.
+   It saves the receipt's SHA-256 in `update.json` and publishes the folder as
    `updates/<version>/`. The stage lock keeps cleanup away until publication finishes. If that is
    cut short, the next start first puts the folder the receipt names (or a complete one, when that
    one is gone) in its place, and only then deletes the others. While `update.json` is there but

@@ -900,41 +900,51 @@ def _ready_to_install(paths, st, version, current, discord_build):
 
 # ---------------------------------------------------------------- check and stage
 
-def installed_matches(paths, manifest):
-    """Only skip an offer if all installed components match the published content.
-    Never use a path from the manifest. Check the local file list before reading its entries.
-    Unreadable, missing or old metadata means the usual update path.
-    """
+def _matching_launcher(paths, files):
+    """Return file hashes only for the exact signed launcher, libraries, file list and script."""
     try:
-        files = assets(manifest, paths.os_arch)
         app = files["app"]
         if not app.get("content_sha256") or not app.get("list_sha256") or not _directory(paths.app):
-            return False
+            return None
         if _digest(paths.script) != files["script"]["sha256"]:
-            return False
-        if _digest(os.path.join(paths.app, buildinfo.RUNTIME_DLL)) != files["runtime"]["sha256"]:
-            return False
+            return None
         listing = os.path.join(paths.app, APP_LIST)
         if _directory(listing):
-            return False
+            return None
         with open(listing, "rb") as f:
             data = f.read((1 << 20) + 1)
         if len(data) > 1 << 20 or hashlib.sha256(data).hexdigest() != app["list_sha256"]:
-            return False
+            return None
         hashes = {}
+        seen = set()
         for name in data.decode("utf-8").splitlines():
+            if name.casefold() in seen or name.casefold() in (APP_LIST, "version", "version.txt"):
+                return None
+            seen.add(name.casefold())
             if name == buildinfo.RUNTIME_DLL:
                 continue
-            if not PLAIN_PATH.fullmatch(name) or name in hashes:
-                return False
+            if not PLAIN_PATH.fullmatch(name) or name.casefold() == buildinfo.RUNTIME_DLL:
+                return None
             folder = paths.app
             parts = name.split("/")
             for part in parts[:-1]:
                 folder = os.path.join(folder, part)
                 if not _directory(folder):
-                    return False
+                    return None
             hashes[name] = _digest(os.path.join(folder, parts[-1]))
-        return "Cinder.exe" in hashes and buildinfo.app_content_id(hashes) == app["content_sha256"]
+        if "Cinder.exe" not in hashes or buildinfo.RUNTIME_DLL not in seen or buildinfo.app_content_id(hashes) != app["content_sha256"]:
+            return None
+        return {**hashes, APP_LIST: app["list_sha256"]}
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def installed_matches(paths, manifest):
+    """Skip an offer only when the runtime also matches. Older manifests follow the regular path."""
+    try:
+        files = assets(manifest, paths.os_arch)
+        return (_matching_launcher(paths, files) is not None
+                and _digest(os.path.join(paths.app, buildinfo.RUNTIME_DLL)) == files["runtime"]["sha256"])
     except (OSError, KeyError, TypeError, ValueError):
         return False
 
@@ -1136,18 +1146,12 @@ def stage(paths, m, fbase, opener=open_url):
         raise ValueError("the build does not match the release version")
     files = assets(m, paths.os_arch)
     with new_stage(paths, version, receipt=True) as dest:
-        _stage_windows(m, files, fbase, opener, dest, paths.os_arch)
+        _stage_windows(m, files, fbase, opener, dest, paths)
     _log("Cinder %s is staged in %s", version, paths.stage(version))
     return version
 
 
-def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
-    version = m["version"]
-    dl = os.path.join(dest, "files")
-    for role in ("app", "runtime", "script"):
-        f = files[role]
-        download(join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
-    app = os.path.join(dest, "app")
+def _unpack_launcher(files, dl, app):
     with zipfile.ZipFile(os.path.join(dl, files["app"]["name"])) as z:
         for n in z.namelist():
             p = os.path.normpath(os.path.join(app, n))
@@ -1158,10 +1162,50 @@ def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
     shutil.rmtree(os.path.join(dl, "app"), ignore_errors=True)
     if not os.path.isfile(os.path.join(app, "Cinder.exe")):
         raise ValueError(f"{files['app']['name']} has no Cinder.exe")
+
+
+def _stage_windows(m, files, fbase, opener, dest, paths):
+    version = m["version"]
+    os_arch = paths.os_arch
+    dl = os.path.join(dest, "files")
+    app = os.path.join(dest, "app")
+    script = os.path.join(dest, "install.ps1")
+    build = m.get("build") or version
+    reuse = _matching_launcher(paths, files)
+    for role in (("runtime",) if reuse else ("app", "runtime", "script")):
+        f = files[role]
+        download(join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
+
+    if reuse:
+        # Only the signed list, never a directory copy. Leave the live installation alone.
+        for name in reuse:
+            source = os.path.join(paths.app, *name.split("/"))
+            target = os.path.join(app, *name.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if _directory(source):
+                raise ValueError("the installed files changed during the update")
+            _copy_file(source, target)
+        shutil.copyfile(paths.script, script, follow_symlinks=False)
+        with open(os.path.join(app, "VERSION"), "xb") as f:
+            f.write((build + "\n").encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+    else:
+        _unpack_launcher(files, dl, app)
+        shutil.copyfile(os.path.join(dl, files["script"]["name"]), script)
     shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, buildinfo.RUNTIME_DLL))
     with open(os.path.join(app, "version.txt"), "w", encoding="utf-8") as f:
-        f.write(m.get("build") or version)
-    shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.ps1"))
+        f.write(build)
+    payload = _payload(app, script)
+    if reuse:
+        # Recheck the staged bytes, including files that could have changed during the download.
+        expected = {"app/" + name: digest for name, digest in reuse.items()}
+        expected["install.ps1"] = files["script"]["sha256"]
+        expected["app/" + buildinfo.RUNTIME_DLL] = files["runtime"]["sha256"]
+        expected["app/VERSION"] = hashlib.sha256((build + "\n").encode("utf-8")).hexdigest()
+        expected["app/version.txt"] = hashlib.sha256(build.encode("utf-8")).hexdigest()
+        if payload != expected:
+            raise ValueError("the installed files changed during the update")
     d = (m.get("discord") or {}).get("-".join(os_arch)) or {}
     d = {**d, "builds": good_builds(d), "bad": bad_builds(d)}
     write_json(os.path.join(dest, "staged.json"), {"trust": RELEASE_KEY, "version": version, "build": m.get("build") or version,
@@ -1169,7 +1213,7 @@ def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
                                                     "staged": now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                     "discord_bad": d["bad"],
                                                     "unlisted": d.get("unlisted"),
-                                                    "payload": _payload(app, os.path.join(dest, "install.ps1"))})
+                                                    "payload": payload})
 
 
 # ---------------------------------------------------------------- processes (Windows)
