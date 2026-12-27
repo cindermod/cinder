@@ -161,6 +161,16 @@ for (const ch of ["41", "42", "43", "44"]) {
     click(ch);
 }
 
+click("45"); enter("text only", "45");
+pendingPhoto("45", "unrelated")();
+check("unrelated reservation cannot steal text", silent(post(body("text only"), "45")), true);
+check("unrelated upload remains audible", silent(post(body("", photo("unrelated/image.png")), "45")), false);
+click("46"); enter("caption on retry", "46");
+pendingPhoto("46", "fail");
+C.http("res:POST /channels/:id/attachments", "/channels/46/attachments", 503, "{}", "", "fail");
+pendingPhoto("46", "retry")();
+check("caption survives failed reservation", silent(post(body("caption on retry", photo("retry/image.png")), "46")), true);
+
 // NoReplyMention: decided on the request, where the reply is known, with files or not.
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "70", channel_id: "6", type: 0, flags: 0, content: "q", author: { id: "880000000000000001", username: "someone" } } }));
 const reply = extra => ({ message_reference: { channel_id: "6", message_id: "70" }, allowed_mentions: { parse: ["users"], replied_user: true }, ...extra });

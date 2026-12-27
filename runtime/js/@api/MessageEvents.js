@@ -553,7 +553,8 @@ addHttpInterceptor("response", reservation, (body, { path, uploadId }) => {
     const i = prepared.findIndex(e => e.channelId === channel && e.uploadId === uploadId);
     if (i < 0) return;
     const names = Array.isArray(body?.attachments) ? body.attachments.map(a => a?.upload_filename).filter(Boolean) : [];
-    if (!names.length) prepared.splice(i, 1);
+    // A failed reservation can retry without a fresh Enter.
+    if (!names.length) delete prepared[i].uploadId;
     else prepared[i].uploads = new Set(names);
 });
 
@@ -631,7 +632,7 @@ function enterSend(body, info) {
     if (i < 0) {
         for (let j = prepared.length - 1; j >= 0; j--) {
             const e = prepared[j];
-            if (matches(e) && !e.uploads && (!e.uploadId || attachments.length)) { i = j; break; }
+            if (matches(e) && (!attachments.length || !e.uploads)) { i = j; break; }
         }
     }
     const raw = i >= 0 && prepared[i].plain.trim() !== t;
