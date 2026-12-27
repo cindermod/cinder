@@ -2440,6 +2440,9 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        // A deferred send still belongs to the account that started it.
+        const sendGeneration = key === "req:POST /channels/:id/messages" && hostFull() && !hostHas("wait") ? globalThis.__cinder.accountGeneration?.() : undefined;
+        if (key === SLOT_KEY) Object.defineProperty(info, "sendGeneration", { value: globalThis.__cinder.accountGeneration?.() });
         if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
@@ -2462,11 +2465,11 @@
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
-        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
+        const job = { key, fns, info, sendGeneration, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
             guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
-        info.isAnswered = () => job.over;
+        info.isAnswered = () => job.over || (job.deferred === true && staleSend(job));
         // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
         // and the plugin whose listener runs now (who failed, when the time runs out).
         info.progress = v => { if (!job.over) job.partial = serial(job, v); };
@@ -2707,12 +2710,16 @@
         return { done: got.done, value: got.value, failed: got.done && !got.ok };
     }
 
+    function staleSend(job) {
+        return job.sendGeneration !== undefined && job.sendGeneration !== globalThis.__cinder.accountGeneration?.();
+    }
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
     function later(job, out) {
+        job.deferred = true;
         const n = ++laterSeq;
         const q = queueOf(job.key);
         if (!laterQueues.has(q)) laterQueues.set(q, []);
-        const entry = { n, done: false, answer: "", timer: 0 };
+        const entry = { n, done: false, answer: "", timer: 0, sendGeneration: job.sendGeneration };
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
@@ -2741,6 +2748,7 @@
         const work = job.work;
         const go = (r, failed) => {
             if (entry.done) return;   // too late: the host has its answer
+            if (staleSend(job)) return finish("CANCEL");
             job.resumed = true;
             let out;
             if (failed) report(`${who} http ${job.key}`, r);
@@ -2767,6 +2775,11 @@
         if (!list) return;
         while (list.length && list[0].done) {
             const e = list.shift();
+            // A completed send can still be queued behind a slower one.
+            if (staleSend(e)) {
+                e.answer = "CANCEL";
+                try { if (realFn("toast")) N.toast("Message not sent because the account changed. Check the account and try again.", "failure"); } catch { }
+            }
             try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
         }
         if (!list.length) laterQueues.delete(q);

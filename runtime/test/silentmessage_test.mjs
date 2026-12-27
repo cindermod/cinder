@@ -181,5 +181,26 @@ check("... a reply with only a file doesn't either", pings(post(body("", reply(F
 
 // SilentTyping: the typing request itself is blocked, whatever is sent.
 check("SilentTyping: blocked", C.http("block:POST /channels/:id/typing", "/channels/6/typing", 0, ""), "BLOCK");
+const signIn = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+signIn("1");
+const oldClick = button("55").props.onClick;
+click("50");
+enter("same text", "50");
+click("51");
+slot(["again.png"], "51");
+click("51");
+const retry = body("retry");
+click("52");
+check("first send is silent", silent(post(retry, "52")), true);
+click("53");
+signIn("1");
+check("the same account keeps its toggle", isOn("53"), true);
+signIn("2");
+check("another account starts with a fresh toggle", isOn("53"), false);
+oldClick();
+check("a queued click belongs to its original account", isOn("55"), false);
+check("the same text does not reuse an old Enter", silent(post(body("same text"), "50")), false);
+check("the same file name does not reuse an old upload", silent(post(body("", files(["again.png"])), "51")), false);
+check("the same nonce cannot inherit another account's choice", silent(post({ ...retry, flags: 0 }, "52")), false);
 Date.now = realNow;
 done();

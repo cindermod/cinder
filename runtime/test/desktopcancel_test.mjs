@@ -577,4 +577,19 @@ check("cut off, a protecting listener is on: kept in the box, with a note", [C.p
 // ---- __cinder.preSend never throws -------------------------------------------------------------
 check("preSend with no text: sent", C.preSend(undefined, "1"), "");
 
+// An unfinished check belongs to the account that started it.
+const signIn = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+signIn("1");
+reset();
+check("a pending check on the first account", C.preSend("keylate switch", "61"), "HOLD");
+const earlier = gates.late;
+signIn("2");
+reset();
+earlier.ok(); await settled();
+check("the old result cannot signal readiness on the new account", [calls, toasts], [[], []]);
+check("the second account runs its own check", C.preSend("keylate switch", "61"), "HOLD");
+check("a separate check is pending", gates.late !== earlier, true);
+gates.late.ok(); await settled();
+check("the second result counts", [C.preSend("keylate switch", "61"), rest("keylate switch", undefined, "61").content], ["", "***late switch"]);
+
 done();
