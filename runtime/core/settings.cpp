@@ -501,18 +501,28 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
     g_inflight_drops.clear();
 }
 
+// The standalone test executable returns from main while its workers are still
+// running. Let it join them before static destruction. Never join from DLL exit.
+#ifdef CINDER_SETTINGS_TEST
+std::thread test_writer, test_snapshot;
+bool test_stop = false, test_hold_snapshot = false, test_completed = false;
+#else
+constexpr bool test_stop = false;
+#endif
+
 void writer() {
     cinder_thread_name("cinder-settings");
     std::unique_lock<std::mutex> lk(g_mu);
     for (;;) {
         const auto failing = [] { return g_dirty && g_write_failed; };
         const bool waits = failing();
-        const auto due = [&] { return !g_writing && !g_exiting && (g_look || g_write_now || failing() != waits || (g_dirty && !waits)); };
+        const auto due = [&] { return test_stop || (!g_writing && !g_exiting && (g_look || g_write_now || failing() != waits || (g_dirty && !waits))); };
         if (waits) g_cv->wait_until(lk, g_next_try, due);
         else g_cv->wait(lk, due);
+        if (test_stop) return;
         if (g_writing || g_exiting) {
             // (a flush, an import or the exit has it now; the time of the next try may be over)
-            g_cv->wait(lk, [] { return !g_writing && !g_exiting; });
+            g_cv->wait(lk, [] { return test_stop || (!g_writing && !g_exiting); });
             continue;
         }
         if (std::exchange(g_look, false)) { Busy busy; reload_locked(lk); }
@@ -553,7 +563,11 @@ void flush_at_exit() {
 void start_writer_locked() {
     if (g_writer) return;
     try {
+#ifdef CINDER_SETTINGS_TEST
+        test_writer = std::thread(writer);
+#else
         std::thread(writer).detach();
+#endif
         g_writer = true;
         atexit(flush_at_exit);   // a change made just before Discord quits
     } catch (const std::system_error&) {   // no more threads: tried again with the next change
@@ -580,6 +594,20 @@ const json* plugin(const char* name) {
 }
 } // namespace
 
+#ifdef CINDER_SETTINGS_TEST
+void cinder_hold_test_snapshot() { test_hold_snapshot = true; }
+bool cinder_finish_settings_test() {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        test_stop = true;
+        g_cv->notify_all();
+    }
+    if (test_writer.joinable()) test_writer.join();
+    if (test_snapshot.joinable()) test_snapshot.join();
+    return !test_hold_snapshot || test_completed;
+}
+#endif
+
 void cinder_settings_init(const std::filesystem::path& path) {
     std::unique_lock<std::mutex> lk(g_mu);
     g_cv->wait(lk, [] { return !g_writing; });
@@ -592,10 +620,25 @@ void cinder_settings_init(const std::filesystem::path& path) {
     g_starting = false;
     // Once per start, and only from a file that was read as it is: never from defaults, and not while the notice about a
     // damaged one is there, because its way back is this backup.
-    if (existing && !g_blocked && g_warning.empty() && !g_disk.empty())
-        std::thread([path, bytes = g_disk] {   // (parsed again there: quicker for this thread than a copy of all the values)
+    if (existing && !g_blocked && g_warning.empty() && !g_disk.empty()) {
+        std::thread snapshot([path, bytes = g_disk] {   // (parsed again there: quicker for this thread than a copy of all the values)
+#ifdef CINDER_SETTINGS_TEST
+            if (test_hold_snapshot) {
+                std::unique_lock<std::mutex> wait(g_mu);
+                g_cv->wait(wait, [] { return test_stop; });
+            }
+#endif
             if (!save_snapshot(path, for_backup(json_file(bytes)))) vp_log("settings: could not refresh the last good backup");
-        }).detach();
+#ifdef CINDER_SETTINGS_TEST
+            test_completed = true;
+#endif
+        });
+#ifdef CINDER_SETTINGS_TEST
+        test_snapshot = std::move(snapshot);
+#else
+        snapshot.detach();
+#endif
+    }
 }
 
 // The plugins' options, by name, and whether each is on by default. Under g_mu: Phoenix's threads read settings while
