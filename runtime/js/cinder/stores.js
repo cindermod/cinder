@@ -585,11 +585,55 @@ function changeReaction(d, emoji, userId, burst, delta) {
     });
 }
 
+function relationshipId(d) {
+    return d.user_id ?? d.id ?? d.user?.id;
+}
+
 function setRelationship(d) {
-    const id = d.id ?? d.user?.id;
-    if (d.type !== undefined) relationships.set(id, d.type);
+    const id = relationshipId(d);
+    if (!id) return;
+    if (d.type != null) relationships.set(id, d.type);
     if (d.user_ignored !== undefined) d.user_ignored ? ignored.add(id) : ignored.delete(id);
     if (d.nickname !== undefined) d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
+}
+
+function forgetRelationship(id) {
+    relationships.delete(id);
+    ignored.delete(id);
+    nicknames.delete(id);
+}
+
+// Keep the previous list visible while a reconnect is arriving in steps. Only a complete
+// list for the logged-in user can tell us who was removed while we were offline.
+function* refreshRelationships(d, session) {
+    if (!session || session !== login || !Array.isArray(d.relationships)) return;
+    const previous = relationships.size || ignored.size || nicknames.size;
+    let seen = previous && !d.partial && !d.relationships_partial ? new Set() : null;
+    let k = 0;
+    for (const r of d.relationships) {
+        const id = r && relationshipId(r);
+        if (!id || r.type == null) seen = null;
+        if (id) {
+            if (r.user) putUser(r.user);
+            setRelationship(r);
+            seen?.add(id);
+        }
+        if (++k % STEP === 0) {
+            yield;
+            if (session !== login) return;
+        }
+    }
+    if (!seen) return;
+    // A partial update may have supplied only a nickname or ignored flag.
+    for (const store of [relationships, ignored, nicknames]) {
+        for (const id of store.keys()) {
+            if (!seen.has(id)) forgetRelationship(id);
+            if (++k % STEP === 0) {
+                yield;
+                if (session !== login) return;
+            }
+        }
+    }
 }
 
 const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -888,6 +932,7 @@ const handlers = {
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
         login = d.user?.id ? { id: String(d.user.id) } : null;
+        const session = login;
         resuming = null;
         if (login && mySessionId) {
             if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);
@@ -911,13 +956,7 @@ const handlers = {
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
         for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
-        for (const r of d.relationships ?? []) {
-            if (r.user) putUser(r.user);
-            relationships.set(r.user_id ?? r.id ?? r.user?.id, r.type);
-            if (r.user_ignored) ignored.add(r.user_id ?? r.id ?? r.user?.id);
-            if (r.nickname) nicknames.set(r.user_id ?? r.id ?? r.user?.id, r.nickname);
-            if (++k % STEP === 0) yield;
-        }
+        yield* refreshRelationships(d, session);
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
         for (const e of d.read_state?.entries ?? d.read_state ?? []) {
@@ -1058,7 +1097,7 @@ const handlers = {
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
-    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
+    RELATIONSHIP_REMOVE(d) { forgetRelationship(relationshipId(d)); },
     MESSAGE_CREATE(d) {
         putMessage(d);
         // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
