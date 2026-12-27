@@ -6,7 +6,7 @@
 
 /*
  * Cinder port of Vencord's CustomRPC profile editor (RpcSettings.tsx): the same fields, labels,
- * validation and options. Differs: no activity preview, the "Add profile" option has no plus icon,
+ * validation and options. Differs: the preview follows the fields, the "Add profile" option has no plus icon,
  * a disabled field is shown as text (Cinder's text field has no disabled state), and the notes
  * Vencord shows above the settings are at the top of the editor.
  */
@@ -71,10 +71,15 @@ const updateRPC = debounce(() => {
     }
 }, 1500);
 
-function editProfile(changes: Partial<RpcProfile>) {
-    const selected = selectedProfile()!;
+// Phoenix sends text changes asynchronously. Keep a field stable while
+// typing, and retire it on a profile switch even if the layout is identical.
+let showing: string | undefined, formNumber = 0;
+const fieldId = (key: SettingsKey | "label") => `rpc-${key}`;
+
+function editProfile(id: string, changes: Partial<RpcProfile>) {
+    if (selectedProfile()?.id !== id) return;
     settings.store.profiles = getProfiles().map(profile =>
-        profile.id === selected.id ? { ...profile, ...changes } : profile
+        profile.id === id ? { ...profile, ...changes } : profile
     );
     updateRPC();
 }
@@ -134,6 +139,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
     const current = state.id === profile.id ? state : { id: profile.id, value: profile[settingsKey] ?? "", error: null };
 
     function handleChange(newValue: any) {
+        if (selectedProfile()?.id !== profile.id) return;
         if (transform) newValue = transform(newValue);
 
         const valid = isValid?.(newValue) ?? true;
@@ -141,7 +147,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
         setState({ id: profile.id, value: newValue, error: resolveError(valid) });
 
         if (valid === true) {
-            editProfile({ [settingsKey]: newValue });
+            editProfile(profile.id, { [settingsKey]: newValue });
         }
     }
 
@@ -151,6 +157,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
             {disabled
                 ? <Paragraph style={disabledStyle}>{String(current.value) || "Enter a value"}</Paragraph>
                 : <TextInput
+                    id={fieldId(settingsKey)} inputRevision={formNumber}
                     type="text"
                     placeholder={"Enter a value"}
                     value={String(current.value)}
@@ -162,6 +169,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
 }
 
 function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOption<T>) {
+    const profile = selectedProfile()!;
     return (
         <div style={column}>
             <Heading>{label}</Heading>
@@ -171,9 +179,9 @@ function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOptio
                 maxVisibleItems={5}
                 closeOnSelect={true}
                 select={v => {
-                    editProfile({ [settingsKey]: v });
+                    editProfile(profile.id, { [settingsKey]: v });
                 }}
-                isSelected={v => v === selectedProfile()![settingsKey]}
+                isSelected={v => v === profile[settingsKey]}
                 serialize={v => String(v)}
                 isDisabled={disabled}
             />
@@ -227,6 +235,11 @@ export function RPCSettings() {
     const { enablePresence } = settings.store;
     const profiles = getProfiles();
     const profile = selectedProfile();
+
+    if (showing !== profile?.id) {
+        showing = profile?.id;
+        formNumber++;
+    }
 
     function addProfile() {
         const id = newId();
@@ -301,7 +314,7 @@ export function RPCSettings() {
             {profile && (
                 <Card defaultPadding style={{ ...column, gap: 12 }}>
                     <Heading>Profile name</Heading>
-                    <TextInput value={profile.label} onChange={label => editProfile({ label })} />
+                    <TextInput id={fieldId("label")} inputRevision={formNumber} value={profile.label} onChange={label => editProfile(profile.id, { label })} />
 
                     <ActivityEditor profile={profile} />
                     {/* Vencord has it above the fields. It comes with the first letter and grows with the
