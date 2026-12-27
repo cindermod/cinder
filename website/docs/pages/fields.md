@@ -132,7 +132,7 @@ flux: {
 
 ### `gateway`
 
-Runs before Discord handles an event, with the data as Discord's server sent it. Return a changed object to change it, `null` to drop the event, or nothing to leave it alone. Keep it fast, because Discord waits.
+Runs before Discord handles an event, with the data as Discord's server sent it. Return a changed object to change it, `null` to drop the event, or nothing to leave it alone. Keep it fast, because Discord waits: a handler that takes too long is stopped, and its change is lost.
 
 ```ts
 gateway: {

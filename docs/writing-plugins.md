@@ -729,8 +729,9 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
   event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task. All plugins
-  together have 0.1 s for an event and 2 s for `READY`, which is up to 15 MB on a big account. When
-  that is used up, Discord gets the event as it came.
+  together have 0.1 s for an event and 2 s for `READY`, which is up to 15 MB on a big account. A
+  plugin that uses that up loses its change; in `READY` (and `INITIAL_GUILD`) the other plugins'
+  handlers then run once more without it, so theirs stay.
   Writing all of `READY` anew takes longer than anything else about it. So a handler that changes only
   some places of `d` returns those: `onlyChanged([["user"], ["guilds", 3, "channels", 7]])` from
   `@api/Gateway` instead of `d`. A change it doesn't name can get lost. When a handler gives back the

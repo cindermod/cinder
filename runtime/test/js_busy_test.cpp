@@ -79,15 +79,19 @@ const forever = () => { for (;;); };
 export default definePlugin({ name: "Busy", description: "d", authors: [], enabledByDefault: true,
     httpRequest: { "PUT /busy/work": work, "PUT /busy/forever": forever },
     httpResponse: { "GET /busy/forever": forever },
-    gateway: { BUSY_WORK: work, BUSY_FOREVER: forever, READY: d => d.a === 3 ? (d.user.name = "Bob", onlyChanged([["user"]])) : work(d) },
+    gateway: { BUSY_WORK: work, BUSY_FOREVER: forever, READY: d => d.a === 2 ? forever() : d.a === 3 ? (d.user.name = "Bob", onlyChanged([["user"]])) : work(d) },
     gatewaySend: { VOICE_STATE_UPDATE: work } });
+)";
+    // (its name comes after Busy's: cut off, Busy must not take what this one does to a READY with it)
+    std::ofstream(dir / "userplugins" / "Later.js") << R"(import definePlugin from "@utils/types";
+export default definePlugin({ name: "Later", description: "d", authors: [], enabledByDefault: true, gateway: { READY: d => d.a === 3 ? undefined : { ...d, later: true } } });
 )";
     // (a protecting plugin comes before the others, and what it left is sent when one of them is cut off)
     std::ofstream(dir / "userplugins" / "Guard.js") << R"(import definePlugin from "@utils/types";
 export default definePlugin({ name: "Guard", description: "d", authors: [], enabledByDefault: true, protects: "names",
     httpResponse: { "GET /busy/forever": d => ({ ...d, name: "Al\0ice", path: "\\u0000" }) } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Guard": {"enabled": true}}})";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Guard": {"enabled": true}, "Later": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
     for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
@@ -113,12 +117,17 @@ export default definePlugin({ name: "Guard", description: "d", authors: [], enab
     check(w.away && w.text.empty(), "three times the limit is the end in any case");
     w = request("/busy/work", 0);
     check(changed(w), "the plugin works on afterwards");
+    // (last: cut off once more, the plugin is switched off for a while)
+    w = event("READY", 0);
+    check(changed(w) && w.text.find("\"later\":true") != std::string::npos, "every plugin changes READY");
     // A big READY: only what the plugin says it changed is written anew, the rest is Discord's own text (its 1.0 too).
     const std::string big = R"({"op":0,"s":2,"t":"READY","d":{"a":3,"n":1.0,"long":")" + std::string(1 << 20, 'x') + R"(","user":{"name":"%"}}})", was = "%";
     auto named = [&](const char* name) { std::string t = big; return t.replace(t.find(was), 1, name); };
     const std::string before = named("Alice");
     w = run(0, [&] { std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)before.data(), before.size(), &shown); });
     check(w.text == named("Bob"), "in a big READY only what a plugin says it changed is written anew");
+    w = run(0, [] { const std::string f = R"({"op":0,"s":2,"t":"READY","d":{"a":2}})"; std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)f.data(), f.size(), &shown); });
+    check(!changed(w) && w.text.find("\"later\":true") != std::string::npos && w.ms >= 1900, "one that never ends is cut off, and READY keeps what the others changed");
     std::printf("%d failed\n", g_fail);
     std::fflush(stdout);
     _exit(g_fail ? 1 : 0);   // Cinder's own threads run on

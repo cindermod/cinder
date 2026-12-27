@@ -1522,6 +1522,7 @@
     const guardsSend = (p, type) => !!protects(p.name) && isEnabled(p) && !!handlerOf(p, "gatewaySend", type);
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
+    let cutHandler = null;   // the plugin that ran when a call was cut off, until the next frame (interceptAgain)
     // A handler that changed little of a big event can say what: onlyChanged([["user"], ["guilds", 3, "name"]]) as its answer
     // stands for d with these places changed. Writing a whole READY anew is the longest part of its rewrite.
     const changesOf = new WeakMap();   // that answer -> its places
@@ -3029,16 +3030,17 @@
         // those can be changed but not dropped. Plugins never see the account token: in an outgoing
         // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
         // out with the real token in its place, whatever token the handlers returned.
-        // parts: the caller takes "PARTS" (partsText) in place of a big frame's whole text.
-        intercept(type, frameText, parts = false) {
+        // parts: the caller takes "PARTS" (partsText) in place of a big frame's whole text. without: this plugin isn't asked.
+        intercept(type, frameText, parts = false, without = undefined) {
+            cutHandler = null;
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
-                if (!p.started) continue;
+                if (!p.started || p.name === without) continue;
                 const fn = handlerOf(p, outgoing ? "gatewaySend" : "gateway", type);
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
-            for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+            for (const fn of gatewayInterceptors.get(type) ?? []) if (!without || ownerOf(fn) !== without) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
             // What others see of you (IDENTIFY's presence, a presence update): when a plugin that protects it is on but hasn't
             // started, or fails, the core leaves the activities out (core/presence_guard.h). "HOLD" says so.
             let held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
@@ -3106,6 +3108,14 @@
             return held ? "HOLD" + out : out;
         },
         interceptParts(type, frameText) { return globalThis.__cinder.intercept(type, frameText, true); },
+        // interceptParts was cut off by its time budget (core/js.cpp, for READY): again without the plugin that ran then, so
+        // that the others' changes aren't lost for the whole session. "" when no plugin did.
+        interceptAgain(type, frameText) {
+            const slow = cutHandler;
+            if (!slow) return "";
+            console.warn(`${type}: ${slow} took too long, it goes on without that plugin's changes`);
+            return globalThis.__cinder.intercept(type, frameText, true, slow);
+        },
         onlyChanged,
         // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
         presenceUnchecked() {
@@ -3499,7 +3509,7 @@
         // failed to start (as one whose start() threw): until it is switched off and on its routes are
         // held back (down()), and the log, a toast and a notice that stays say so.
         afterInterrupt() {
-            const slow = owner;   // the finally that puts it back didn't run
+            const slow = cutHandler = owner;   // the finally that puts it back didn't run
             owner = null;
             wentWrong(slow, "It took too long, so Cinder stopped it.");
             waitDepth = 0;

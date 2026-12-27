@@ -3201,8 +3201,15 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-        res = call_cinder("interceptParts", {type, text});
+        bool cut = false;
+        {
+            JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
+            res = call_cinder("interceptParts", {type, text}, &cut);
+        }
+        if (cut && ready && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
+            JsScope js(kGatewayReadyAgainMs);
+            res = call_cinder("interceptAgain", {type, text});
+        }
     }
     if (res.rfind(kPartsAnswer, 0) == 0) {   // only what changed in a big one
         std::string whole;
