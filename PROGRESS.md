@@ -114,7 +114,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | JumpToTop | ✅ | Adds a button to jump to the first message in a channel | Up arrow in the chat bar (Phoenix's channel header has no plugin slot); opens the first message through Phoenix's discord:// handler. Not checked live yet |
 | KeepCurrentChannel | ✅ | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
 | KeywordNotify | ✅ | Sends a notification if a given message matches certain keywords or regexes | Not in Vencord: No "Keywords" tab in the inbox. From Equicord; not checked live yet |
-| LoadingQuotes | ⚠️ | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip; Windows only, not checked live yet |
+| LoadingQuotes | ⚠️ | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip; Windows (not checked live yet) and Linux, not macOS |
 | MemberCount | ✅ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
 | MemberListDecoratorsAPI | ⚠️ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows; hover not checked live yet) |
 | MentionAvatars | ❌ | Shows user avatars and role icons inside mentions | Triage: render-only |

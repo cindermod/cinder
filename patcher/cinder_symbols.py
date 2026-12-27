@@ -55,7 +55,7 @@ GROUPS = [
         ("rust_alloc", "wm", ""),
     ]),
     ("Loading screen: LoadingQuotes' tips on the connecting screen (core/loading_quotes.cpp)", [
-        ("loading_tip_text", "w", ""),
+        ("loading_tip_text", "wl", ""),
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
         ("asset_embedded_get", "w", ""),
@@ -415,6 +415,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "loading_tip_text",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

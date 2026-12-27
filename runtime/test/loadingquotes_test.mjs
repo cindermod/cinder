@@ -73,10 +73,10 @@ C.sync();
 check("unsupported build: still sent (saved for later), reported as not shown", [!!mine(), api.loadingQuotesSupported()], [true, false]);
 check("unsupported Windows build: says the build lacks it", warnings.some(w => /not found on this Discord build/.test(w)), true);
 
-// Linux / macOS: the plugin says Windows only, not "not found on this build".
+// macOS: the plugin says it isn't there yet, not "not found on this build".
 windows = false;
 warnings.length = 0;
-Plugin.settings.store.additionalQuotes = "on linux";
-check("other platforms: Windows only", [api.loadingQuotesPlatformSupported(), warnings.some(w => /Windows only/.test(w)), warnings.some(w => /not found/.test(w))], [false, true, false]);
+Plugin.settings.store.additionalQuotes = "on a mac";
+check("other platforms: not yet", [api.loadingQuotesPlatformSupported(), warnings.some(w => /not on this platform yet/.test(w)), warnings.some(w => /not found/.test(w))], [false, true, false]);
 
 done();

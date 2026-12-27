@@ -1,5 +1,5 @@
 /**
- * Other sentences for the screen while Discord starts. On Windows only: elsewhere nothing changes and you get `false`.
+ * Other sentences for the screen while Discord starts. On Windows and Linux: on macOS nothing changes and you get `false`.
  * @param id a name for your list, to take it away again
  * @param options `discord: true` keeps Discord's own sentences as well
  */

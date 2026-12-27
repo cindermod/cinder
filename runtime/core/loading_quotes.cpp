@@ -1,11 +1,17 @@
 // LoadingQuotes (core/loading_quotes.h). Phoenix's connecting screen asks loading_tip_text(out, idx)
-// for its tip on every render (patcher: sym_loading_tip_text). out is {u64 tag, SmolStr text}, tag
+// for its tip on every render (patcher: sym_loading_tip_text; Linux: scanner/src/finders/loading.rs). out is {u64 tag, SmolStr text}, tag
 // 0 being plain text; idx picks one of Discord's tips (0..max). The detour answers a pick of its
 // own instead: out = {0, SmolStr made by Phoenix's SmolStr::new}, which Phoenix drops as its own.
 // The pick is a pure function of idx and a per-process seed: the screen renders many times, and
 // the same idx has to keep the same text or it would flicker. With Discord's tips kept
 // ("discord": true), some picks fall on Discord's own tips: the original runs for those.
 #include <windows.h>
+#ifdef __linux__
+#include <time.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -60,7 +66,7 @@ uint64_t mix(uint64_t x) {   // splitmix64's finaliser
 // window up before the hook means its first tips were Discord's (the detour never sees those).
 bool window_shown() {
 #ifndef _WIN32
-    return false;
+    return false;   // (Linux: this goes in before Phoenix's main(), vpcore.cpp session_hooks)
 #else
     bool shown = false;
     EnumWindows([](HWND w, LPARAM p) -> BOOL {
@@ -77,7 +83,26 @@ bool window_shown() {
 // Milliseconds since this process started (0 if unknown).
 uint64_t since_start_ms() {
 #ifndef _WIN32
-    return 0;   // (the symbol is Windows only: the hook never installs elsewhere)
+    uint64_t ms = 0;
+#ifdef __linux__
+    // Field 22 of /proc/self/stat: the start in clock ticks since boot. The name (field 2) can hold anything, ")" too.
+    if (FILE* f = fopen("/proc/self/stat", "re")) {
+        char line[1024];
+        const size_t n = fread(line, 1, sizeof line - 1, f);
+        fclose(f);
+        line[n] = 0;
+        const char* p = strrchr(line, ')');
+        for (int field = 2; p && field < 22; field++) p = strchr(p + 1, ' ');
+        timespec now{};
+        const long hz = sysconf(_SC_CLK_TCK);
+        if (p && hz > 0 && clock_gettime(CLOCK_BOOTTIME, &now) == 0) {
+            const uint64_t started = strtoull(p + 1, nullptr, 10) * 1000 / (uint64_t)hz;
+            const uint64_t t = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+            if (t > started) ms = t - started;
+        }
+    }
+#endif
+    return ms;
 #else
     FILETIME created, a, b, c, now;
     if (!GetProcessTimes(GetCurrentProcess(), &created, &a, &b, &c)) return 0;
@@ -140,11 +165,16 @@ const Pool* make_pool(const nlohmann::json& all, bool enabled_only) {
     return p;
 }
 
-// The bound idx is checked against at the start of loading_tip_text: `cmp rdx, imm8` (0x39 on
-// 2.0.101321 to 101989: 58 tips). 0 when it is not there (the hook stays off).
+// The bound idx is checked against at the start of loading_tip_text: `cmp rdx, imm8` (Linux: rsi; 0x39 on
+// 2.0.101321 to 102204: 58 tips). 0 when it is not there (the hook stays off).
 uint64_t tip_count(const uint8_t* fn) {
+#ifdef _WIN32
+    constexpr uint8_t kCmpIdx = 0xFA;
+#else
+    constexpr uint8_t kCmpIdx = 0xFE;
+#endif
     for (int i = 0; i + 4 <= 0x40; i++)
-        if (fn[i] == 0x48 && fn[i + 1] == 0x83 && fn[i + 2] == 0xFA) return (uint64_t)fn[i + 3] + 1;
+        if (fn[i] == 0x48 && fn[i + 1] == 0x83 && fn[i + 2] == kCmpIdx) return (uint64_t)fn[i + 3] + 1;
     return 0;
 }
 
@@ -153,7 +183,7 @@ uint64_t tip_count(const uint8_t* fn) {
 void loading_quotes_install() {
     uint8_t* fn = cinder_symbol_opt("loading_tip_text");
     if (!fn) { vp_log("loading quotes: loading_tip_text not in this build's map, off"); return; }
-    if (!cinder_symbol_opt("smolstr_new")) { vp_log("loading quotes: no SmolStr::new on this build, off"); return; }
+    if (!cinder_smolstr_can_make()) { vp_log("loading quotes: no SmolStr::new on this build, off"); return; }
     g_discord_count = tip_count(fn);
     if (g_discord_count < 8) { vp_log("loading quotes: loading_tip_text does not start as expected, off"); return; }
     g_seed = mix((uint64_t)std::chrono::steady_clock::now().time_since_epoch().count() ^ ((uint64_t)GetCurrentProcessId() << 32));

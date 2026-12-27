@@ -6,7 +6,7 @@
  * Cinder port of Vencord's LoadingQuotes (Devs.Ven, Devs.KraXen72, Devs.UlyssesZhan). Vencord
  * patches the quote list in Discord's loading screen module; Phoenix builds its connecting-screen
  * tip natively, so the quotes go there through @api/LoadingQuotes (core/loading_quotes.cpp, Windows
- * only). The pool is the same as Vencord's: its preset quotes, your own, and Discord's own tips if
+ * and Linux). The pool is the same as Vencord's: its preset quotes, your own, and Discord's own tips if
  * you keep them. They are saved for the next start, so the first connecting screen has them too.
  * Phoenix has no separate quotes for events (Halloween, ...), so Vencord's setting for those (replaceEvents)
  * isn't here: every tip is replaced.
@@ -41,7 +41,7 @@ function apply() {
         const { quotes, discord } = quotePool(settings.store);
         if (setLoadingQuotes("LoadingQuotes", quotes, { discord })) return;
         if (!loadingQuotesPlatformSupported())
-            logger.warn("Loading screen quotes are Windows only for now: no quotes shown");
+            logger.warn("Loading screen quotes are not on this platform yet: no quotes shown");
         else
             logger.warn("Phoenix's connecting screen tips are not found on this Discord build: no quotes shown");
     } catch (e) {

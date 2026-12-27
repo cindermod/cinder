@@ -354,7 +354,7 @@ Puts Discord's own file back. Do this in `stop()`.
 - `assetOverridesSupported`: tells you whether it works in this version of Discord.
 - `assetOverridesPlatformSupported`: tells you whether it can work on this system.
 
-## `@api/LoadingQuotes` {on: Windows only}
+## `@api/LoadingQuotes` {on: Windows and Linux}
 
 ### `setLoadingQuotes`
 
