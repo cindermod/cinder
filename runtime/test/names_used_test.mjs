@@ -34,7 +34,7 @@ check("the bits the hooks ask for", [...h.matchAll(/^ +kNames(\w+) = (\d+),/gm)]
 // They are asked while Discord draws, so without what other JavaScript left behind: promise jobs, and a collection of
 // everything there is (JsWork::paint).
 const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");
-check("no jobs and no garbage collection while Discord draws", ["messageDecoration", "messageAuthorName", "authorColor", "memberDecoration", "dmDecoration", "guildOwner"].filter(f => !new RegExp(`JsScope js\\(\\d+, JsWork::paint\\);\\s*(?:std::string r|out) = call_cinder\\("${f}"`).test(js)), []);
+check("no jobs and no garbage collection while Discord draws", ["messageDecoration", "messageAuthorName", "authorColor", "memberDecoration", "dmDecoration", "guildOwner"].filter(f => !new RegExp(`JsScope js\\(\\d+, JsWork::paint\\);\\s*(?:std::string r|out) = ask_names\\("${f}"`).test(js)), []);
 C.sync();
 check("nothing is on", told.filter(b => b), []);
 check("one that shows nothing at names", turn("Other", true).filter(b => b), []);
@@ -72,6 +72,13 @@ const run = ms => { clock += ms; C.tick(); };
 check("a missed row is told a little later", [after(() => { C.namesMissed(); C.namesMissed(); run(299); }), after(() => run(1)), after(() => run(5001))], [[], [24], []]);
 after(() => { C.namesMissed(); run(300); });
 check("again soon after: later", [after(() => { C.namesMissed(); run(1999); }), after(() => run(1))], [[], [24]]);
+// One whose answer was cut off as it took too long, too, but less and less often when it is again each time.
+run(5001);
+check("an answer that was cut off is asked for again", [after(() => { C.namesCut(); C.namesCut(); run(299); }), after(() => run(1)), after(() => run(5001))], [[], [24], []]);
+check("a plugin that is always too slow: twice as long each time", [300, 2000, 4000, 8000].map(ms => [after(() => { C.namesCut(); run(ms - 1); }), after(() => run(1))]), Array(4).fill([[], [24]]));
+run(5001);
+check("a busy moment later on: soon again", after(() => { C.namesCut(); run(300); }), [24]);
+run(5001);
 
 check("a member list", C.memberDecoration("10", "2", "1"), "guild 2 10 owner");
 check("a group's member list has no server", C.memberDecoration("0", "2", "0"), "guild 2");

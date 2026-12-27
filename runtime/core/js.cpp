@@ -1141,7 +1141,7 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
 std::atomic<uint32_t> g_names_used{0};   // core/names_used.h
-std::atomic<bool> g_names_missed{false};
+std::atomic<bool> g_names_missed{false}, g_names_cut{false};
 // Everything is built again once the JavaScript that asked for it is done: on Linux Phoenix's thread wakes at once and
 // asks plugins, and it goes on without them while JavaScript is busy (names_missed: up to two seconds later).
 void names_rebuild() {
@@ -1173,7 +1173,7 @@ JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     uint32_t what = 0;
     if (argc < 1 || JS_ToUint32(ctx, &what, argv[0])) return JS_EXCEPTION;
     g_names_used = what;
-    g_names_missed = false;
+    g_names_missed = g_names_cut = false;
     g_deco_gen.fetch_add(1);
     if (!g_deco_asked.load()) return JS_UNDEFINED;
 #ifdef __linux__
@@ -1189,6 +1189,17 @@ void names_missed() {
 #ifdef __linux__
     if (!g_names_missed.exchange(true)) post([] { call_cinder("namesMissed", {}); });
 #endif
+}
+
+// One of the questions Phoenix asks while it draws a name. When its answer didn't come in time (a busy computer, a slow
+// plugin), the name is drawn without it and, as above, built once more later (cinder.js namesCut). Under g_mu.
+std::string ask_names(const char* fn, std::initializer_list<std::string> args) {
+    bool threw = false;
+    std::string out = call_cinder(fn, args, &threw);
+#ifdef __linux__
+    if (threw && !g_mu.dead() && !g_names_cut.exchange(true)) post([] { call_cinder("namesCut", {}); });
+#endif
+    return out;
 }
 
 // Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
@@ -2550,7 +2561,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20, JsWork::paint);
-    out = call_cinder("messageDecoration", {message.dump()});
+    out = ask_names("messageDecoration", {message.dump()});
     return true;
 }
 
@@ -2726,7 +2737,7 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20, JsWork::paint);
-    out = call_cinder("messageAuthorName", {message.dump(), name});
+    out = ask_names("messageAuthorName", {message.dump(), name});
     return true;
 }
 
@@ -2740,7 +2751,7 @@ bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool c
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20, JsWork::paint);
-    std::string r = call_cinder("authorColor", {message.dump(), name, colored ? "1" : ""});
+    std::string r = ask_names("authorColor", {message.dump(), name, colored ? "1" : ""});
     if (r == "?") return false;   // (as for the other colours: a plugin that knows it later)
     *rgb = r.empty() ? -1 : r == "\x01" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
@@ -2763,7 +2774,7 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20, JsWork::paint);
-    out = call_cinder("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
+    out = ask_names("memberDecoration", {std::to_string(guild), std::to_string(user), is_owner ? "1" : "0"});
     return true;
 }
 
@@ -2814,7 +2825,7 @@ bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20, JsWork::paint);
-    out = call_cinder("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
+    out = ask_names("dmDecoration", {std::to_string(channel), user ? std::to_string(user) : std::string()});
     return true;
 }
 
@@ -2825,7 +2836,7 @@ bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner) {
     if (!g_mu.try_lock()) { names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(20, JsWork::paint);
-    std::string r = call_cinder("guildOwner", {std::to_string(id)});
+    std::string r = ask_names("guildOwner", {std::to_string(id)});
     owner = r.empty() ? 0 : std::strtoull(r.c_str(), nullptr, 10);
     return true;
 }
