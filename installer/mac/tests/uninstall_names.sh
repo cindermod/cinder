@@ -50,7 +50,7 @@ check keep "$ours builds install.tmp" "$data $theirs themes/x userplugins .log.f
 check purge "$ours $data builds install.tmp themes userplugins" "$theirs .log.folder install.old"
 # The names the runtime really writes (runtime/test/settings_test.cpp): settings it can't read, twice, and a good start.
 clang++ -std=c++20 -O1 -fobjc-arc -arch arm64 -mmacosx-version-min=13.0 -Wno-deprecated-declarations -Iruntime -Iruntime/platform/mac/include \
-   -Iruntime/third_party/json runtime/test/settings_test.cpp runtime/core/settings.cpp runtime/platform/mac/platform_mac.mm \
+   -DCINDER_SETTINGS_TEST -Iruntime/third_party/json runtime/test/settings_test.cpp runtime/core/settings.cpp runtime/platform/mac/platform_mac.mm \
    -framework Foundation -framework AppKit -framework ImageIO -framework CoreGraphics -o "$tmp/settings"
 "$tmp/settings" "$tmp/real" snapshot && "$tmp/settings" "$tmp/real" truncated && "$tmp/settings" "$tmp/real" again || fail=1
 for n in settings.json.damaged- settings.json.last-good.json; do ls "$tmp/real" | grep -q "^$n" || { echo "FAIL  the runtime wrote no $n"; fail=1; }; done
