@@ -14,11 +14,44 @@ ROOT = Path(__file__).resolve().parents[1]
 MAP = re.compile(r"(stable|ptb|canary)-(win|linux|osx)-(x64|arm64)-[0-9]+[.][0-9]+[.][0-9]+[.]json")
 CHECKS = {
     "L0": ("signed release list",),
-    "L1": ("map validation", "map signature verification", "live start on each affected Discord build"),
+    "L1": ("map validation", "map signature verification", "live start on each added or changed Discord map"),
     "L2": ("runtime and plugins", "native integration", "live start", "update from previous release",
            "scan changed Windows DLLs"),
     "L3": ("full release checks", "install, upgrade and rollback", "live start"),
 }
+
+
+# These are the focused regression tests to check on isolated runners. They
+# supplement the ordinary CI jobs and the checks against actual release files.
+TEST_FILES = {
+    "L0": ("launcher/tests/test_release_signing.py", "tools/test_release.py"),
+    "L1": ("tools/test_mapshape.py", "tools/test_mapsign.py", "tools/test_mapverify.py",
+           "tools/test_map_rollover.py"),
+    "L2": ("runtime/test/pluginhost_test.mjs", "launcher/tests/test_update_content.py",
+           "patcher/tests/test_linux_update.py", "tools/test_release.py"),
+    "L3": ("launcher/tests/test_updater.py", "launcher/tests/test_updater_stage.py",
+           "launcher/tests/test_updater_steps.py", "patcher/tests/test_linux_steps.py",
+           "patcher/tests/test_linux_update.py", "tools/test_release.py"),
+}
+
+
+def map_checks(target, before, after):
+    """Distinguish a replacement from the absence of a map on the new server."""
+    name = target + ".json"
+    old = before.get(name)
+    new = after.get(name)
+    if old and not new:
+        action = "withdrawn"
+        checks = ["verify withdrawal from the index", "check fallback on this build"]
+    elif new and old != new:
+        action = "changed" if old else "added"
+        checks = ["validate map", "verify signature", "live start on this build"]
+    else:
+        # A supplied file name can precede publication, or contradict the indexes.
+        action = "unconfirmed"
+        checks = ["confirm target against both indexes", "validate map", "verify signature",
+                  "live start on this build"]
+    return {"target": target, "action": action, "checks": checks}
 
 
 def classify(path):
@@ -65,6 +98,7 @@ def plan(paths, urgent=False, indexes=None):
     by_level = {}
     extra = set()
     targets = set()
+    before, after = {}, {}
     paths = set(paths)
     if indexes is not None:
         before, after = map(map_entries, indexes)
@@ -85,12 +119,17 @@ def plan(paths, urgent=False, indexes=None):
     if indexes is None and "maps/index.json" in by_level.get("L1", []):
         extra.add("compare map indexes to identify affected builds")
     # Keep the more specific checks too, even for a release with a higher level.
-    checks = list(dict.fromkeys(check for level in sorted(by_level) for check in CHECKS[level]))
+    tests = {level: list(TEST_FILES[level]) for level in sorted(by_level)}
+    per_build = [map_checks(target, before, after) for target in sorted(targets)]
+    withdrawn_only = bool(per_build) and all(row["action"] == "withdrawn" for row in per_build)
+    checks = list(dict.fromkeys(check for level in sorted(by_level)
+                                if level != "L1" or not withdrawn_only for check in CHECKS[level]))
     # Rebuilding embeds a new version into Cinder.exe. For a metadata or installer
     # change keep the existing client release and its signed files together.
     client = "review new client build" if "L3" in by_level else (
         "review runtime separately" if "L2" in by_level else "keep published client build")
     return {"windows_client": client, "level": max(by_level, default=None), "urgent": urgent, "map_targets": sorted(targets),
+            "test_files": tests, "map_checks": per_build,
             "checks": checks + sorted(extra), "changes": by_level}
 
 
