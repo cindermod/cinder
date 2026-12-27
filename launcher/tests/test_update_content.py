@@ -8,9 +8,10 @@ import zipfile
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / name) for name in ("launcher", "install", "patcher")]
+sys.path[:0] = [str(ROOT / name) for name in ("launcher", "install", "patcher", "installer")]
 import make_manifest  # noqa: E402
 import updater  # noqa: E402
+import version_info  # noqa: E402
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ def release(tmp_path):
     paths = updater.Paths(str(tmp_path))
     app = Path(paths.app)
     app.mkdir()
-    content = {"Cinder.exe": b"launcher", "lib/module": b"module"}
+    content = {"Cinder.exe": version_info.pyinstaller("Cinder.exe", "1.0.1").encode(), "lib/module": b"module"}
     listing = make_manifest.app_list(content).encode()
     archive = tmp_path / "app.zip"
     with zipfile.ZipFile(archive, "w") as z:
@@ -67,3 +68,24 @@ def test_old_manifests_and_missing_files_keep_the_normal_update_path(release):
     assert package.pop("content_sha256")
     assert not updater.installed_matches(paths, manifest)
     assert not updater.installed_matches(paths, {"files": []})
+
+
+@pytest.mark.parametrize("blocked", ["minimum", "discord"])
+def test_identical_payload_does_not_prompt_repair(release, monkeypatch, blocked):
+    paths, manifest = release
+    manifest["min_updater"] = "1.1.0"
+    monkeypatch.setattr(updater, "read_manifest", lambda *args: (manifest, "example"))
+    monkeypatch.setattr(updater, "save_state", lambda *args: True)
+    monkeypatch.setattr(updater, "supports", lambda *args: blocked != "discord")
+    monkeypatch.setattr(updater, "runs_from_map", lambda *args: False)
+
+    def check():
+        return updater.check(paths, {"update_base": "https://example.com"}, {}, "2.0.0")[0]
+
+    state = check()
+    assert state["state"] == "idle" and not state["error"]
+    # A rebuild changes the version resource itself, even with no source edits.
+    (Path(paths.app) / "Cinder.exe").write_bytes(version_info.pyinstaller("Cinder.exe", "1.1.0").encode())
+    state = check()
+    assert state["state"] == "available"
+    assert ("Repair / Update" if blocked == "minimum" else "does not yet list") in state["error"]

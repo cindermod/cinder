@@ -148,7 +148,10 @@ export default function Privacy() {
                 </li>
                 <li>
                   <strong>Discord’s servers</strong>, to download Discord, and as part of the Discord app you
-                  use. <a href="https://discord.com/privacy">Discord’s privacy policy</a> covers what Discord
+                  use. Cinder prepares the four credits in the background. Once you sign in, it asks Discord
+                  through your account for any missing names, avatars, decorations and name styles. It keeps
+                  the results in memory and loads the pictures from Discord. It sends no credit lookups to
+                  Cinder servers. <a href="https://discord.com/privacy">Discord’s privacy policy</a> covers what Discord
                   does.
                 </li>
                 <li>

@@ -109,6 +109,15 @@ The highest level wins. A release list change is L0, a patch map is L1, a runtim
 patcher or bundle change is L3. Changes to the Windows installer download alone need an installer check.
 Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
 
+The Windows recommendation assumes a complete comparison with the published commit. For changes confined
+to the site, release list, maps or installer download, keep the published client build and its signed files together.
+Compare both map indexes even when the report already names individual maps. Check runtime changes separately.
+If a full bundle is needed, follow the normal build and signing process.
+
+The updater ignores ZIP timestamps and the separate VERSION stamp when comparing installed files.
+A rebuild embeds version details in Cinder.exe and counts as a changed file. Never edit those details or
+reuse an old launcher under a new build stamp to suppress an offer.
+
 This is a planning aid. It cannot tell which bytes are already installed on a particular PC.
 Keep the usual CI, signing and release checks in place.
 

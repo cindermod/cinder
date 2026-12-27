@@ -26,6 +26,7 @@ def test_maps_are_per_channel_platform_and_build():
     assert plan["level"] == "L1"
     assert plan["map_targets"] == targets
     assert len(plan["changes"]["L1"]) == 5
+    assert "compare map indexes" in plan["checks"][-1]
     assert "compare map indexes" in levels.plan(["maps/index.json"])["checks"][-1]
 
 
@@ -46,3 +47,10 @@ def test_unknown_files_require_full_review():
     for path in ["future/package", "installer/starter.py", "maps/broken.json", "patcher/update.py",
                  "cinder-linux-x86_64.tar.gz", "CinderInstaller-macos-arm64.zip"]:
         assert levels.plan([path])["level"] == "L3"
+
+
+def test_when_to_keep_the_published_client():
+    for path in ["installer/installer.cpp", "manifest.json", "maps/index.json", "website/version.ts"]:
+        assert levels.plan([path])["windows_client"] == "keep published client build"
+    assert levels.plan(["runtime/core/js.cpp"])["windows_client"] == "review runtime separately"
+    assert levels.plan(["installer/version_info.py"])["windows_client"] == "review new client build"
