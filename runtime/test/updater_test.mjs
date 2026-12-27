@@ -132,6 +132,8 @@ check("off: ... and how to turn updates on, on Linux last", [{}, lx].map(l => de
     ["Updates are off in launcher.json (\"updates\": \"off\"). It is not installed.", "It is not installed. Updates are off. To turn them on, run ~/.local/bin/cinder --updates auto in a terminal."]);
 check("off, but asked for in a terminal: it goes in", (d => [d.status, d.detail, d.action])(U.describe(mk({ state: "staged", latest: "0.5.0", wanted: "off" }, { mode: "off", ...lx }))),
     ["Cinder 0.5.0 is ready.", "It installs the next time Discord starts.", null]);
+check("off, asked for, but it had to wait: says why", detail(mk({ state: "staged", latest: "0.5.0", wanted: "off", error: "Cinder 0.5.0 waits: not enough free space" }, { mode: "off", ...lx })),
+    "Cinder 0.5.0 waits: not enough free space");
 check("off, with a yes from before: it doesn't", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "off", ...lx })).startsWith("It is not installed."), true);
 check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
 check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
