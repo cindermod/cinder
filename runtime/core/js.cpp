@@ -736,18 +736,19 @@ JSValue n_modal_close(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (argc < 1) return JS_FALSE;
     return modal_request_close(arg_str(ctx, argv[0])) ? JS_TRUE : JS_FALSE;
 }
-// appendDraftText(text): adds text at the end of the open message box; false when this build can't.
+// A stale chat returns null, not the unsupported-build clipboard fallback.
+// appendDraftText(text, channel?): adds text at the end of the open message box; false when this build can't.
 JSValue n_append_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !ui_inject_can_write_draft()) return JS_FALSE;
-    ui_inject_append_draft(arg_str(ctx, argv[0]));
-    return JS_TRUE;
+    const auto channel = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    return ui_inject_append_draft(arg_str(ctx, argv[0]), channel) ? JS_TRUE : JS_NULL;
 }
-// replaceDraftText(expected, text): replaces the open message box's text with `text`, if it still
+// replaceDraftText(expected, text, channel?): replaces the open message box's text with `text`, if it still
 // holds `expected` when the next frame applies it; false when this build can't write the box.
 JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2 || !ui_inject_can_write_draft()) return JS_FALSE;
-    ui_inject_replace_draft(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
-    return JS_TRUE;
+    const auto channel = argc > 2 ? arg_str(ctx, argv[2]) : "";
+    return ui_inject_replace_draft(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), channel) ? JS_TRUE : JS_NULL;
 }
 // messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp on
 // Windows, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
