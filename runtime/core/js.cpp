@@ -1571,14 +1571,23 @@ std::filesystem::path user_record_path() { return g_user_dir.parent_path() / "us
 // Which of them started in the last 30 seconds (userplugins::suspects). Gone when Discord closes as usual, so one that is there
 // at the start means that Discord crashed. A fault that the JS lock caught counts as one too.
 std::filesystem::path user_running_path() { return g_user_dir.parent_path() / "user-plugins-running.json"; }
-bool g_note_there = false;
+std::mutex g_note_mu;
+bool g_note_there = false, g_note_over = false;   // over: Discord quits, a plugin that starts now writes no new one
 void note_at_exit() {
     std::error_code ec;
+    for (int i = 0; !g_note_mu.try_lock(); i++) {   // (never for good: Windows may have ended the thread that has it)
+        if (i == 200) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::lock_guard<std::mutex> lk(g_note_mu, std::adopt_lock);
+    g_note_over = true;
     if (g_note_there && !g_mu.dead()) std::filesystem::remove(user_running_path(), ec);
 }
 // Written straight into the file: it has to survive a crash of Discord, not of the computer, and a start waits for it.
 bool write_running(const std::string& text) {
     std::error_code ec;
+    std::lock_guard<std::mutex> lk(g_note_mu);
+    if (g_note_over) return false;
     if (text.empty()) { std::filesystem::remove(user_running_path(), ec); g_note_there = false; return !ec; }
     static const bool once = [] { atexit(note_at_exit); return true; }();
     (void)once;
