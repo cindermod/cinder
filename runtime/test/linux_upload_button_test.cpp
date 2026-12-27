@@ -37,7 +37,8 @@ int64_t cinder_field(const char* name, int64_t) { return std::string(name) == "c
 extern "C" { std::atomic<uint32_t> cinder_places_opened{0}; }   // platform/linux/open_channel.cpp
 
 static bool (*g_inside)(float, float) = nullptr;
-bool linux_right_click_as_left(bool (*inside)(float, float)) { g_inside = inside; return true; }
+static bool g_rewrites = false;   // whether right clicks can be rewritten on this build
+bool linux_right_click_as_left(bool (*inside)(float, float)) { if (g_rewrites) g_inside = inside; return g_rewrites; }
 
 // ---- Phoenix's own functions
 static uint64_t g_count = 0;
@@ -74,6 +75,9 @@ int main() {
     g_start();
     CHECK(g_hooks.empty() && !g_inside);   // without the bounds nothing is hooked
     g_bounds = 0x478;
+    g_start();
+    CHECK(g_hooks.empty() && !g_inside);   // nor where the menu would have no way left to open
+    g_rewrites = true;
     g_start();
     CHECK(g_hooks.size() == 2 && g_inside);
     if (g_fail) return 1;
@@ -113,6 +117,11 @@ int main() {
     CHECK(!g_inside(110, 710) && clicked(1) == 2);
     CHECK(((decltype(&render))g_hooks.at(g_render_fn))(1, v, 3, 4, 5, 6, .1, .2, .3, .4, .5, .6, .7, .8, 11, 12, 13, 14, 15, 16) == (void*)0x55);
     CHECK(memcmp(&g_got, &want, sizeof want) == 0 && g_inside(110, 710) && clicked(1) == 1);
+
+    g_rewrites = false;   // its hook didn't go in after all: a click is Phoenix's
+    CHECK(clicked(1) == 1 && clicked(2) == 2);
+    g_rewrites = true;
+    CHECK(clicked(1) == 2);
 
     g_enabled = false;
     Sleep(1100);   // looked up once a second

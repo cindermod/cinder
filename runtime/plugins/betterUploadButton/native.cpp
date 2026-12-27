@@ -135,6 +135,10 @@ void* __fastcall render_hook(void* out, void* view, void* a2, void* a3, u64 s0, 
 
 u64 __fastcall plus_hook(void* view, u64 count, void* window, void* cx) {
     if (!enabled()) return g_plus_orig(view, count, window, cx);
+#ifdef __linux__
+    // Without the right click nothing would open the menu any more: the "+" stays Discord's.
+    if (!linux_right_click_as_left(&on_plus)) return g_plus_orig(view, count, window, cx);
+#endif
     if (GetTickCount64() - g_right_at.load() < 1500) { g_right_at = 0; return g_plus_orig(view, 1, window, cx); }
     return g_plus_orig(view, count == 1 ? 2 : count, window, cx);
 }
@@ -147,15 +151,25 @@ void start() {
     if (!plus || !render) { vp_log("BetterUploadButton: the composer's + button not found on this build"); return; }
     g_bounds_cell = cinder_field("composer_plus_bounds", 0x410);
     if (g_bounds_cell == kNoField) { vp_log("BetterUploadButton: the + button's bounds not found on this build"); return; }
+#ifdef __linux__
+    if (!linux_right_click_as_left(&on_plus)) {
+        cinder_symbol_opt("gpui_input");   // asked for here too: `cinder --status` names it when it is what is missing
+        vp_log("BetterUploadButton: right clicks can't be rewritten on this build, the + button stays Discord's");
+        return;
+    }
+    HookUnit both;   // a click that uploads, without the menu on a right click, would take the menu away
+#endif
     MH_STATUS st = MH_CreateHook(plus, (void*)&plus_hook, (void**)&g_plus_orig);
     if (st == MH_OK) st = cinder_enable_hook(plus);
 #ifdef __linux__
     if (st == MH_OK) st = MH_CreateHook(render, (void*)&cinder_plus_render_hook, &cinder_plus_render);
-    if (st == MH_OK && !linux_right_click_as_left(&on_plus)) vp_log("BetterUploadButton: right clicks can't be rewritten on this build, a right click does nothing");
 #else
     if (st == MH_OK) st = MH_CreateHook(render, (void*)&render_hook, (void**)&g_render_orig);
 #endif
     if (st == MH_OK) st = cinder_enable_hook(render);
+#ifdef __linux__
+    if (st != MH_OK) cinder_hooks_unit_fail();
+#endif
     vp_log("BetterUploadButton: hooks %s", MH_StatusToString(st));
 }
 
