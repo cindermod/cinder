@@ -3,6 +3,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { planRequest } from './plan-tools.mjs';
 import { part } from './parts.mjs';
 import { defaults, settings } from './settings.mjs';
 
@@ -19,7 +20,7 @@ const getCookie = (req, key) =>
     ?.split('=')[1];
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
-export function server({ owner, file, stats, request = fetch }) {
+export function server({ owner, file, stats, request = fetch, planSite = null }) {
   if (typeof owner !== 'string' || !/^[0-9]{17,20}$/.test(owner))
     throw Error('Missing Discord owner ID');
   const pending = new Map(),
@@ -66,6 +67,16 @@ export function server({ owner, file, stats, request = fetch }) {
       ]),
     );
     return { revision, at, settings };
+  }
+  function save(next) {
+    const updated = [
+      { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
+      ...history.slice(0, 50),
+    ];
+    writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
+    renameSync(file + '.tmp', file);
+    history = updated;
+    return history[0];
   }
   const api = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -174,7 +185,8 @@ export function server({ owner, file, stats, request = fetch }) {
         res.setHeader('Set-Cookie', cookie('session', '', 0));
         return send(200);
       }
-      if (pathname !== '/api/admin') return send(404);
+      const plans = pathname === '/admin/mcp' && typeof planSite === 'function';
+      if (!plans && pathname !== '/api/admin') return send(404);
       if (req.headers['content-type'] !== 'application/json') return send(415);
       const parts = [];
       let size = 0;
@@ -182,6 +194,19 @@ export function server({ owner, file, stats, request = fetch }) {
         size += part.length;
         if (size > 256 * 1024) return send(413);
         parts.push(part);
+      }
+      // A slow request can outlive the session or finish after logout.
+      if (sessions.get(key) !== user || user.expires <= Date.now()) return send(401);
+      if (plans) {
+        let message;
+        try {
+          message = JSON.parse(Buffer.concat(parts).toString());
+        } catch {
+          return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        }
+        const reply = planRequest(message, history, save, planSite());
+        if (!reply) { res.writeHead(202); return res.end(); }
+        return send(200, reply);
       }
       let next;
       try {
@@ -195,13 +220,7 @@ export function server({ owner, file, stats, request = fetch }) {
       } catch {
         return send(400);
       }
-      const updated = [
-        { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
-        ...history.slice(0, 50),
-      ];
-      writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
-      renameSync(file + '.tmp', file);
-      history = updated;
+      save(next);
       return send(200, panel());
     } catch {
       if (req.url.startsWith('/api/auth/callback')) return redirect('/admin?error=discord');
@@ -218,5 +237,12 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     owner: process.env.CINDER_OWNER_ID,
     file: join(process.env.STATE_DIRECTORY, 'history.json'),
     stats: process.env.CINDER_STATS,
+    // Only enable alongside a matching website build. The public docs service remains read-only.
+    planSite: process.env.CINDER_OWNER_PLANS === '1' && process.env.CINDER_SITE_BUILD ? () => {
+      const root = process.env.CINDER_SITE_BUILD;
+      const release = JSON.parse(readFileSync(join(root, 'components/release.json'), 'utf8'));
+      const { planned: built } = JSON.parse(readFileSync(join(root, 'generated/changelog.json'), 'utf8'));
+      return { release, built };
+    } : null,
   }).listen(37194, '127.0.0.1');
 }
