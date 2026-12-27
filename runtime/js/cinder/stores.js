@@ -239,11 +239,11 @@ function trackMyVoice(uid, channelId, sessionId) {
 // (READY_SUPPLEMENTAL, a server sent again, a passive update) doesn't say who left and came back meanwhile, so
 // it makes the time unknown: null.
 const otherSession = (a, b) => !!a && !!b && a !== b;
-let sentAhead = null;   // the INITIAL_GUILD of the connection that is starting, until its READY has come
+const sentAhead = new Map();   // id -> the INITIAL_GUILD of the connection that is starting (one, as far as is known), until its READY has come
 function* forgetJoinTimes() {
     let k = 0;
     for (const [gid, list] of voiceStates) {
-        if (gid === sentAhead?.id && Array.isArray(sentAhead.voice_states)) continue;   // it is this connection's own
+        if (Array.isArray(sentAhead.get(gid)?.voice_states)) continue;   // it is this connection's own
         for (const v of list.values()) { v.connectedAt = null; if (++k % STEP === 0) yield; }
     }
 }
@@ -308,16 +308,15 @@ const STEP = 256;
 // a server's data_mode "partial" with only what changed), and a server in an outage has no lists at all.
 const allChannels = g => !g.unavailable && Array.isArray(g.channels) && (g.data_mode === undefined ? g.channels.length > 0 : g.data_mode === "full");
 const allListed = d => !!login && !d.partial && !d.read_state?.partial && Array.isArray(d.guilds)
-    && !d.guilds.some(g => g?.data_mode === "partial" && g.id !== sentAhead?.id);
+    && !d.guilds.some(g => g?.data_mode === "partial" && !sentAhead.has(g.id));
 function newConnection() { connection++; oldPeopleGo = false; }
 // The DMs and groups READY didn't name. READY_SUPPLEMENTAL can still bring some (lazy_private_channels), so they go after it.
 let closedDMs = null;
 let wholeReady = false;   // the last READY was a whole one (allListed)
 function* forgetGuildsBut(d, session) {
     const named = new Set(d.guilds.map(g => g?.id));
-    if (sentAhead) named.add(sentAhead.id);
     for (const id of [...guilds.keys()]) {
-        if (named.has(id)) continue;
+        if (named.has(id) || sentAhead.has(id)) continue;
         if (session !== login) return;
         forgetGuild(id);
         yield;
@@ -927,7 +926,7 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
-        if (!sentAhead) newConnection();
+        if (!sentAhead.size) newConnection();
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
@@ -940,7 +939,7 @@ const handlers = {
         }
         if (switched) accountSwitched();
         // (what came ahead of READY is this account's, and went with the old one's)
-        if (switched && d.guilds?.some(g => g?.id === sentAhead?.id)) yield* putGuildSteps(sentAhead);
+        if (switched) for (const g of d.guilds ?? []) if (sentAhead.has(g?.id)) yield* putGuildSteps(sentAhead.get(g.id));
         if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
         yield* forgetJoinTimes();
         heardInVoice = new Set();
@@ -952,7 +951,7 @@ const handlers = {
         wholeReady = allListed(d);
         closedDMs = wholeReady && Array.isArray(d.private_channels) ? new Set(privateChannels.keys()) : null;
         if (wholeReady) yield* forgetGuildsBut(d, login);
-        sentAhead = null;
+        sentAhead.clear();
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
         for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
@@ -1010,7 +1009,12 @@ const handlers = {
         if (changed) presencesChanged();   // lists that are drawn already show it too
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { newConnection(); sentAhead = g?.id ? g : null; yield* putGuildSteps(g); },
+    GUILD_CREATE(g) { noteAvailability(g); return putGuildSteps(g); }, GUILD_UPDATE: putGuildSteps,
+    *INITIAL_GUILD(g) {
+        if (!sentAhead.size) newConnection();
+        if (g?.id) sentAhead.set(g.id, g);
+        yield* putGuildSteps(g);
+    },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -1719,7 +1723,7 @@ C.currentLogin = currentLogin;
 export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
 C.accountCertain = accountCertain;
 const leaveLogin = next => { login = null; resuming = next; };
-watchGatewayDispatch("send:2", () => { leaveLogin(null); sentAhead = null; });
+watchGatewayDispatch("send:2", () => { leaveLogin(null); sentAhead.clear(); });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 

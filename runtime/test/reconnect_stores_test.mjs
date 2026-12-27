@@ -103,6 +103,9 @@ check("ahead: it stays with its channels, one that was deleted goes", [await sig
 ahead();
 check("also when READY doesn't name it", [await signIn([library()]), servers(), rooms("10")], [[], ["10", "20"], ["11", "12", "13"]]);
 ahead();
+flux("INITIAL_GUILD", library());
+check("nor when more than one came", [await signIn([]), servers(), rooms("20")], [[], ["10", "20"], ["21"]]);
+ahead();
 check("another one that is gone goes nevertheless", [await signIn([rest()[0]]), servers()], [["You are no longer in the server Moth Library."], ["10"]]);
 
 // ---- who is online
