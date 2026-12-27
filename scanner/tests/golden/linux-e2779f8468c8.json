@@ -540,6 +540,18 @@
     "gpui_input_drop": {
       "rva": 374510800,
       "head": "8b0789c283ea07b90d0000000f43ca85"
+    },
+    "link_open": {
+      "rva": 371571728,
+      "head": "4157415641554154534883ec204489c3"
+    },
+    "composer_plus_clicked": {
+      "rva": 245674432,
+      "head": "4157415641554154534881ec80000000"
+    },
+    "composer_render": {
+      "rva": 245717396,
+      "head": "554157415641554154534881ec001000"
     }
   },
   "fields": {
@@ -597,6 +609,10 @@
     "input_key_down": 7,
     "input_key": 8,
     "input_key_mods": 56,
-    "input_key_held": 64
+    "input_key_held": 64,
+    "input_mouse_down": 10,
+    "input_mouse_pos": 8,
+    "input_mouse_button": 24,
+    "composer_plus_bounds": 1144
   }
 }

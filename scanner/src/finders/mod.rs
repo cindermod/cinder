@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod footer;
 pub mod gateway;
 pub mod input;
+pub mod link_open;
 pub mod links;
 pub mod menus;
 pub mod misc;
@@ -26,6 +27,7 @@ pub mod tasks;
 pub mod text;
 pub mod themes;
 pub mod toast;
+pub mod upload;
 pub mod util;
 
 use util::{Fields, Miss, Scan, R};
@@ -180,6 +182,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rust_panic_cleanup", "panics", panics::symbol),
     ("gpui_input", "input", input::symbol),
     ("gpui_input_drop", "input", input::symbol),
+    ("link_open", "input", link_open::symbol),
+    ("composer_plus_clicked", "input", upload::symbol),
+    ("composer_render", "input", upload::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -210,6 +215,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (input::key_fields, Some("input")),       // input_key_down, input_key, input_key_mods, input_key_held
+    (input::mouse_fields, Some("input")),     // input_mouse_down, input_mouse_pos, input_mouse_button
+    (upload::fields, Some("input")),          // composer_plus_bounds
 ];
 
 pub struct Found {
@@ -557,11 +564,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_139() {
+    fn symbols_are_unique_and_142() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 139);
+        assert_eq!(n.len(), 142);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 139);
+        assert_eq!(n.len(), 142);
     }
 }

@@ -286,9 +286,10 @@ GROUPS = [
         ("menu_search_result_build", "wlm", ""),
         ("context_menu_open", "w", ""),
     ]),
-    ("Input: plugin keybinds and recent keys (platform/linux/input.cpp)", [
-        ("gpui_input", "l", ""),                       # Windows hooks the window's messages
+    ("Input: plugin keybinds, recent keys and opened links (platform/linux/input.cpp, link_hook.cpp)", [
+        ("gpui_input", "l", ""),                       # Windows hooks the window's messages and ShellExecute
         ("gpui_input_drop", "l", ""),
+        ("link_open", "l", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
@@ -319,8 +320,8 @@ GROUPS = [
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
-        ("composer_plus_clicked", "w", ""),            # betterUploadButton
-        ("composer_render", "wm", ""),
+        ("composer_plus_clicked", "wl", ""),           # betterUploadButton
+        ("composer_render", "wlm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
@@ -421,6 +422,9 @@ LINUX_RUST_ONLY = (
     "rust_panic_cleanup",
     "gpui_input",
     "gpui_input_drop",
+    "link_open",
+    "composer_plus_clicked",
+    "composer_render",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -442,6 +446,10 @@ LINUX_RUST_ONLY_FIELDS = (
     "input_key",
     "input_key_mods",
     "input_key_held",
+    "input_mouse_down",
+    "input_mouse_pos",
+    "input_mouse_button",
+    "composer_plus_bounds",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

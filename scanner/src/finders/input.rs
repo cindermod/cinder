@@ -1,4 +1,4 @@
-//! Keys on Linux (runtime/platform/linux/input.cpp): no Python finder, cinder-scan only
+//! Keys and clicks on Linux (runtime/platform/linux/input.cpp): no Python finder, cinder-scan only
 //! (patcher/cinder_symbols.py LINUX_RUST_ONLY).
 //!
 //!   - gpui_input: the closure every real key, click and mouse move goes through on both X11 and
@@ -8,12 +8,14 @@
 //!     itself also gets events Phoenix makes up, so it is not the one to hook.)
 //!   - gpui_input_drop: what frees an event, `drop(&mut PlatformInput)`: the only function the
 //!     update calls with nothing but that copy. Cinder calls it for an event it keeps from Phoenix.
-//!   - field input_key_down: the event's tag, from the enum's names in order (the table
-//!     dispatch_event reads). A key_up is the next one.
+//!   - fields input_key_down, input_mouse_down: the event tags, from the enum's names in order (the
+//!     table dispatch_event reads). A mouse_up is the next tag after mouse_down.
 //!   - input_key: where a key event's Keystroke starts {String key, Option<String> key_char,
 //!     Modifiers}, from gpui_input_drop; input_key_mods: its five modifier bytes {control, alt,
 //!     shift, platform, function}, from the function that makes a Keystroke; input_key_held: the
 //!     byte that is 1 for a key's repeats, from where the platforms make key events.
+//!   - input_mouse_pos, input_mouse_button: a mouse press' position (x, y as f32) and its button
+//!     (2 left, 3 right), from where X11 makes them.
 //!
 //! Every step must give exactly one answer, or the finder misses.
 use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
@@ -27,6 +29,8 @@ const EVENT_SIZE: i64 = 0x48;
 const NAMES: [&str; 15] = ["key_down", "key_up", "modifiers_changed", "mouse_down", "mouse_up", "mouse_pressure", "mouse_move",
     "mouse_exited", "scroll", "pinch", "long_press", "touch_drag", "back_gesture", "file_drop", "touch"];
 const KEY_UP: i64 = 1;
+const MOUSE_DOWN: i64 = 3;
+const MOUSE_UP: i64 = 4;
 /// Modifiers' bytes in order.
 const MODIFIERS: [&str; 5] = ["control", "alt", "shift", "platform", "function"];
 
@@ -48,6 +52,14 @@ pub fn key_fields(s: &Scan) -> R<Fields> {
     held_byte(s, make.f, input.first_tag, held)?;
     Ok(vec![("input_key_down".into(), input.first_tag), ("input_key".into(), input.key),
             ("input_key_mods".into(), mods), ("input_key_held".into(), held)])
+}
+
+pub fn mouse_fields(s: &Scan) -> R<Fields> {
+    let input = input(s)?;
+    names(s, input.first_tag)?;
+    let m = mouse(s, input.first_tag)?;
+    Ok(vec![("input_mouse_down".into(), input.first_tag + MOUSE_DOWN), ("input_mouse_pos".into(), m.pos),
+            ("input_mouse_button".into(), m.button)])
 }
 
 struct Input {
@@ -244,6 +256,51 @@ fn held_byte(s: &Scan, make: u64, key_down: i64, held: i64) -> R<()> {
     Ok(())
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Mouse { pos: i64, button: i64 }
+
+/// A mouse press' layout, from X11's event loop, which also makes the key events: its position (two
+/// floats at once), its button (a byte) and four of the modifier bytes after that.
+fn mouse(s: &Scan, first_tag: i64) -> R<Mouse> {
+    let make = keystroke(s)?.f;
+    let callers: BTreeSet<u64> = s.lx_callers(make).into_iter().filter_map(|c| s.lx_fn(c)).map(|f| f.0).collect();
+    let mut found = BTreeSet::new();
+    for f in callers {
+        let ins = s.lx_body(f, None)?;
+        let (downs, ups) = (event_stores(&ins, first_tag + MOUSE_DOWN), event_stores(&ins, first_tag + MOUSE_UP));
+        if downs.is_empty() || ups.is_empty() { continue; }
+        for e in downs.iter().chain(&ups) {
+            let Some(m) = press_layout(e) else { miss!("{f:#x} makes a mouse press of an unknown layout: {e:x?}") };
+            found.insert((f, m));
+        }
+    }
+    let (f, m) = one(found, "where mouse presses are made")?;
+    // The X11 button's number (1 left, 3 right) goes through two small tables: what it is, and which.
+    let ins = s.lx_body(f, None)?;
+    let tables: BTreeSet<[u8; 4]> = s.lx_direct(&ins).into_iter().filter(|&g| s.lx_fn(g).is_some_and(|(b, e)| b == g && e - b <= 0x40))
+        .filter_map(|g| s.lx_body(g, None).ok()).filter_map(|b| button_tables(&b))
+        .map(|(which, what)| [s.img.read(which, 3)[0], s.img.read(which, 3)[2], s.img.read(what, 3)[0], s.img.read(what, 3)[2]]).collect();
+    let t = one(tables, "X11's mouse button table")?;
+    if t != [2, 3, 0, 0] { miss!("X11's buttons 1 and 3 are {t:?}, not left (2) and right (3)"); }
+    Ok(m)
+}
+
+fn press_layout(stores: &[(i64, String, String)]) -> Option<Mouse> {
+    let button = one(stores.iter().filter(|b| b.1 == "byte" && parse_reg(&b.2) && stores.iter().any(|d| d.0 == b.0 + 1 && d.1 == "dword" && parse_reg(&d.2))).map(|b| b.0), "").ok()?;
+    let pos = one(stores.iter().filter(|p| p.1 == "qword" && p.2.starts_with("xmm")).map(|p| p.0), "").ok()?;
+    Some(Mouse { pos, button })
+}
+
+fn parse_reg(s: &str) -> bool { s.starts_with(|c: char| c.is_ascii_alphabetic()) }
+
+/// `Button -> (what, which)` by two byte tables: `dec edi; cmp edi, 8; ja ..`, then the byte in edx
+/// from the first and in eax from the second.
+fn button_tables(ins: &[Ins]) -> Option<(u64, u64)> {
+    if !(ins.first()?.mnemonic == "dec" && ins[0].op_str == "edi" && ins.get(1)?.mnemonic == "cmp" && ins[1].op_str.starts_with("edi, ")) { return None; }
+    let table = |reg: &str| ins.windows(2).find(|w| w[0].mnemonic == "lea" && w[1].mnemonic == "movzx" && w[1].op_str.starts_with(&format!("{reg}, byte ptr ["))).and_then(|w| rip_target(&w[0]));
+    Some((table("edx")?, table("eax")?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,6 +366,13 @@ mod tests {
         let press = "mov word ptr [rsp + 0x60], 5; call 0x2000; mov word ptr [rsp + 0x60], 0; mov dword ptr [rsp + 0x20], 7; mov dword ptr [rsp + 0x90], 1; call 0x3000";
         assert_eq!(event_stores(&code(press), 7), vec![vec![(0x40, "word".to_string(), "0".to_string())]]);
         assert!(event_stores(&code(press), 8).is_empty());
+        // X11's mouse press
+        let mouse = "movlps qword ptr [rsp + 0x158], xmm0; mov qword ptr [rsp + 0x160], rax; mov byte ptr [rsp + 0x168], bl; \
+            mov dword ptr [rsp + 0x169], r14d; mov word ptr [rsp + 0x16d], 0; mov dword ptr [rsp + 0x150], 0xa";
+        let e = event_stores(&code(mouse), 10);
+        let m = press_layout(&e[0]).unwrap();
+        assert_eq!((m.pos, m.button), (8, 0x18));
+        assert!(press_layout(&e[0][1..]).is_none(), "no position");
     }
 
     #[test]
@@ -318,5 +382,13 @@ mod tests {
         assert_eq!(byte_loaded(&f, "r11b"), Some(0x43e2));
         assert_eq!(byte_loaded(&f, "al"), Some(0x20));
         assert_eq!(byte_loaded(&f, "cl"), None);
+    }
+
+    #[test]
+    fn x11_buttons_come_from_two_tables() {
+        let f = "dec edi; cmp edi, 8; ja 0x1466eab0; mov eax, edi; lea rcx, [rip + 0x100]; movzx edx, byte ptr [rax + rcx]; lea rcx, [rip + 0x200]; movzx eax, byte ptr [rax + rcx]; ret ";
+        let (which, what) = button_tables(&code(f)).unwrap();
+        assert_ne!(which, what);
+        assert!(button_tables(&code(&f.replace("dec edi", "inc edi"))).is_none());
     }
 }
