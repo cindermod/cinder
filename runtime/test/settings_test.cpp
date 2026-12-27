@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #include <share.h>
 #endif
+#include "core/platform.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 
@@ -862,6 +863,22 @@ static int run(int argc, char** argv) {
     }
     const fs::path dir = own_folder(argc > 1 ? argv[1] : nullptr);
     const fs::path path = dir / "settings.json";
+
+    // An ordinary sibling must survive both a successful save and a failed replacement.
+    {
+        const auto sibling = dir / "notes.tmp", notes = dir / "notes";
+        std::ofstream(sibling) << "another file";
+        CHECK(plat::write_file_atomic(notes, "new"));
+        CHECK(file_bytes(notes) == "new");
+        CHECK(file_bytes(sibling) == "another file");
+        remove_file(notes);
+        fs::create_directory(notes);
+        CHECK(!plat::write_file_atomic(notes, "cannot replace a directory"));
+        CHECK(fs::is_directory(notes));
+        CHECK(file_bytes(sibling) == "another file");
+        remove_file(notes);
+        remove_file(sibling);
+    }
 
     // first run: the defaults are written, by the writer thread
     start(path);
