@@ -1129,6 +1129,26 @@ def test_notes_that_github_does_not_take():
     assert release.notes_warnings("x" * 125000) == [] and "--notes" in release.notes_warnings("x" * 125001)[0]
 
 
+def test_urgency_is_part_of_the_signed_release(tmp_path, monkeypatch):
+    monkeypatch.setattr(release.sign_release, "check", lambda *a: None)
+    for urgent in (False, True):
+        m: dict = {"files": [{"os": "windows"}]}
+        if urgent:
+            m["urgent"] = True
+        (tmp_path / "manifest.json").write_text(json.dumps(m))
+        args = types.SimpleNamespace(signed=str(tmp_path), tested="x", linux=False, released=None, min_updater=None)
+        release.use_signed_options(args)
+        assert args.urgent is urgent
+        if not urgent:
+            args.urgent = True
+            try:
+                release.use_signed_options(args)
+            except ValueError as e:
+                assert "--urgent" in str(e)
+            else:
+                raise AssertionError("an ordinary release was relabelled after signing")
+
+
 def test_the_signed_folder_is_of_this_kind(tmp_path, monkeypatch):
     monkeypatch.setattr(release.sign_release, "check", lambda *a: None)
     for os_, linux, says in (("linux", False, "add --linux"), ("windows", True, "leave out --linux"), ("linux", True, None), ("windows", False, None)):

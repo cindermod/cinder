@@ -900,6 +900,45 @@ def _ready_to_install(paths, st, version, current, discord_build):
 
 # ---------------------------------------------------------------- check and stage
 
+def installed_matches(paths, manifest):
+    """Only skip an offer if all installed components match the published content.
+    Never use a path from the manifest. Check the local file list before reading its entries.
+    Unreadable, missing or old metadata means the usual update path.
+    """
+    try:
+        files = assets(manifest, paths.os_arch)
+        app = files["app"]
+        if not app.get("content_sha256") or not app.get("list_sha256") or not _directory(paths.app):
+            return False
+        if _digest(paths.script) != files["script"]["sha256"]:
+            return False
+        if _digest(os.path.join(paths.app, buildinfo.RUNTIME_DLL)) != files["runtime"]["sha256"]:
+            return False
+        listing = os.path.join(paths.app, APP_LIST)
+        if _directory(listing):
+            return False
+        with open(listing, "rb") as f:
+            data = f.read((1 << 20) + 1)
+        if len(data) > 1 << 20 or hashlib.sha256(data).hexdigest() != app["list_sha256"]:
+            return False
+        hashes = {}
+        for name in data.decode("utf-8").splitlines():
+            if name == buildinfo.RUNTIME_DLL:
+                continue
+            if not PLAIN_PATH.fullmatch(name) or name in hashes:
+                return False
+            folder = paths.app
+            parts = name.split("/")
+            for part in parts[:-1]:
+                folder = os.path.join(folder, part)
+                if not _directory(folder):
+                    return False
+            hashes[name] = _digest(os.path.join(folder, parts[-1]))
+        return "Cinder.exe" in hashes and buildinfo.app_content_id(hashes) == app["content_sha256"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     """Read the manifest and update the state. Returns (state, manifest or None, files base)."""
     st = load_state(paths)
@@ -927,7 +966,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         _warn("update check: %s: %s", type(e).__name__, e)
         return st, None, None
     latest = m["version"]
-    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
+    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"), urgent=m.get("urgent") is True,
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = parse_version(cur)
@@ -943,6 +982,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
+    elif installed_matches(paths, m):
+        st["state"] = "idle"
     else:
         st["state"] = "staged" if _verified_stage(paths, st, discord_build) else "available"   # another build: staged again
     if st["state"] not in ("available", "staged"):

@@ -536,6 +536,11 @@ def running_from(folder, unsure=False):
     return None
 
 
+def app_content_id(hashes):
+    """Stable fingerprint of the unpacked Windows launcher and its bundled libraries."""
+    return hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
 def sha256_file(path):
     """The one copy (linux.py and install/make_manifest.py import it)."""
     h = hashlib.sha256()

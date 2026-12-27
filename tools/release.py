@@ -625,7 +625,7 @@ def build(args):
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
                                   min_updater=getattr(args, "min_updater", None), notes=short,
                                   notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
-                                  older=getattr(args, "older", None))
+                                  older=getattr(args, "older", None), urgent=getattr(args, "urgent", False))
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -693,6 +693,9 @@ def use_signed_options(args):
     if dl_page.for_linux(m) != args.linux:
         raise ValueError("the signed folder is the release for Linux: add --linux" if dl_page.for_linux(m) else
                          "the signed folder is not a release for Linux: leave out --linux")
+    if getattr(args, "urgent", False) and m.get("urgent") is not True:
+        raise ValueError("--urgent requires a release signed as urgent")
+    args.urgent = m.get("urgent") is True
     for name in ("released", "min_updater"):
         if getattr(args, name) not in (None, m.get(name)):
             raise ValueError(f"--{name.replace('_', '-')} is not what the signed release has")
@@ -1203,6 +1206,7 @@ def main(argv=None):
                     help="installed launchers older than this only report the release (docs/updater.md)")
     ap.add_argument("--older", metavar="DIR", help="a copy of the tree that is online now at the same address: the download page lists its "
                                                    "versions, and a dry run says whether this release can take its place")
+    ap.add_argument("--urgent", action="store_true", help="label this update as urgent without changing update settings")
     ap.add_argument("--notes", metavar="FILE",
                     help="the release's text (plain, UTF-8) for the update notice and the release page. Default: the commit titles")
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
