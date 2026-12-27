@@ -240,7 +240,8 @@ def test_no_scan_begins_when_the_end_comes_during_the_step_before(tmp_path, monk
             waits()
         return os.path.join(folder, "x")
 
-    def unpack(t, root, run, download, unpacked):
+    def unpack(t, root, run, download, unpacked, samples):
+        assert samples == {}
         download(t["feed"], run)
         unpacks.append(t["channel"])
         if step == "unpack" and t["channel"] == "ptb":
