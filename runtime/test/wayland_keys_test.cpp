@@ -15,6 +15,7 @@
 void vp_log(const char*, ...) {}
 void linux_keys_install();
 short cinder_key_state(int vk);
+int cinder_number_row_key(uint32_t cp, bool* shift);
 bool os_app_focused();
 int os_pointer_inside();
 
@@ -112,10 +113,12 @@ int main() {
     destroy(mouse);
     CHECK(os_pointer_inside() == -1);
     // The layout says which key is Backspace: here Caps Lock (evdev 58), in the second layout only.
-    static const char kKeymap[] = "xkb_keymap { xkb_keycodes \"k\" { minimum = 8; maximum = 255; <BKSP> = 22; <CAPS> = 66; };\n"
-        "xkb_types \"t\" { type \"ONE_LEVEL\" { modifiers = none; level_name[Level1] = \"Any\"; }; }; xkb_compatibility \"c\" { };\n"
+    static const char kKeymap[] = "xkb_keymap { xkb_keycodes \"k\" { minimum = 8; maximum = 255; <BKSP> = 22; <CAPS> = 66; <AE02> = 11; };\n"
+        "xkb_types \"t\" { type \"ONE_LEVEL\" { modifiers = none; level_name[Level1] = \"Any\"; };\n"
+        "type \"TWO_LEVEL\" { modifiers = Shift; map[Shift] = Level2; level_name[Level1] = \"Base\"; level_name[Level2] = \"Shift\"; }; }; xkb_compatibility \"c\" { };\n"
         "xkb_symbols \"s\" { key <BKSP> { type = \"ONE_LEVEL\", symbols[Group1] = [ BackSpace ], symbols[Group2] = [ Escape ] };\n"
-        "key <CAPS> { type = \"ONE_LEVEL\", symbols[Group1] = [ Caps_Lock ], symbols[Group2] = [ BackSpace ] }; }; };";
+        "key <CAPS> { type = \"ONE_LEVEL\", symbols[Group1] = [ Caps_Lock ], symbols[Group2] = [ BackSpace ] };\n"
+        "key <AE02> { type = \"TWO_LEVEL\", symbols[Group1] = [ 2, at ] }; }; };";
     auto send_keymap = [&] {
         int file = memfd_create("keymap", MFD_CLOEXEC);
         if (write(file, kKeymap, sizeof kKeymap) != (ssize_t)sizeof kKeymap) return false;
@@ -142,6 +145,8 @@ int main() {
         CHECK(send(kb, 4, {5, 0, 0, 0, 1}) && held());   // modifiers: the second layout is in use
         CHECK(send_key(kb, 58, 0) && send_key(kb, BACKSPACE, 1) && !held());
         CHECK(send(kb, 4, {6, 0, 0, 0, 0}) && held());
+        bool shift = false;   // the number row's 2 types it, with no key held
+        CHECK(cinder_number_row_key('@', &shift) == '2' && shift && cinder_number_row_key('#', &shift) == 0);
     } else printf("SKIP the layout's part: no libxkbcommon.so.0 here\n");
     destroy(kb);
     destroy(window);

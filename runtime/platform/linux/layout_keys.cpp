@@ -5,7 +5,7 @@
 #include <dlfcn.h>
 #include <sys/mman.h>
 
-bool xkb_backspace_keys(const std::string& keymap, std::vector<std::vector<uint32_t>>& layouts) {
+bool xkb_layouts(const std::string& keymap, std::vector<KeyboardLayout>& layouts) {
     constexpr uint32_t kBackSpace = 0xff08;   // XKB_KEY_BackSpace
     constexpr uint32_t kMaxKey = 767;
     layouts.clear();
@@ -20,7 +20,8 @@ bool xkb_backspace_keys(const std::string& keymap, std::vector<std::vector<uint3
     auto layout_count = (uint32_t (*)(void*))dlsym(h, "xkb_keymap_num_layouts");
     auto key_layouts = (uint32_t (*)(void*, uint32_t key))dlsym(h, "xkb_keymap_num_layouts_for_key");
     auto symbols = (int (*)(void*, uint32_t key, uint32_t layout, uint32_t level, const uint32_t** out))dlsym(h, "xkb_keymap_key_get_syms_by_level");
-    if (!context_new || !context_unref || !from_string || !keymap_unref || !first || !last || !layout_count || !key_layouts || !symbols) return false;
+    auto unicode = (uint32_t (*)(uint32_t keysym))dlsym(h, "xkb_keysym_to_utf32");
+    if (!unicode || !context_new || !context_unref || !from_string || !keymap_unref || !first || !last || !layout_count || !key_layouts || !symbols) return false;
     void* context = context_new(3);   // no include paths, no environment: the text has everything in it
     if (!context) return false;
     void* map = from_string(context, keymap.c_str(), 1, 0);   // XKB_KEYMAP_FORMAT_TEXT_V1
@@ -31,7 +32,10 @@ bool xkb_backspace_keys(const std::string& keymap, std::vector<std::vector<uint3
             for (uint32_t l = 0; n && l < layouts.size(); l++) {
                 const uint32_t* syms = nullptr;
                 // (a key with fewer layouts goes round, as XKB's rule is)
-                if (symbols(map, key, l % n, 0, &syms) == 1 && syms[0] == kBackSpace) layouts[l].push_back(key - 8);
+                if (symbols(map, key, l % n, 0, &syms) == 1 && syms[0] == kBackSpace) layouts[l].backspace.push_back(key - 8);
+                if (key < 10 || key > 19) continue;   // KEY_1 is evdev's 2, KEY_0 its 11
+                for (uint32_t level = 0; level < 2; level++)
+                    if (symbols(map, key, l % n, level, &syms) == 1) layouts[l].row[key - 10][level] = unicode(syms[0]);
             }
         }
         keymap_unref(map);
@@ -59,14 +63,27 @@ void LayoutKeys::layout(uint32_t n) {
     group = n;
 }
 
-bool LayoutKeys::backspace(std::vector<uint32_t>& keys) {
-    std::lock_guard<std::mutex> lk(mu);
+const KeyboardLayout* LayoutKeys::now() {
     if (!text.empty()) {
-        if (!xkb_backspace_keys(text, layouts)) vp_log("keys: the keyboard layout can't be read, Backspace is the usual key");
+        if (!xkb_layouts(text, layouts)) vp_log("keys: the keyboard layout can't be read, Backspace is the usual key");
         text.clear();
         text.shrink_to_fit();
     }
-    if (layouts.empty()) return false;
-    keys = layouts[group % layouts.size()];
-    return true;
+    return layouts.empty() ? nullptr : &layouts[group % layouts.size()];
+}
+
+bool LayoutKeys::backspace(std::vector<uint32_t>& keys) {
+    std::lock_guard<std::mutex> lk(mu);
+    const KeyboardLayout* l = now();
+    if (l) keys = l->backspace;
+    return l;
+}
+
+int LayoutKeys::number_row(uint32_t cp, bool* shift) {
+    std::lock_guard<std::mutex> lk(mu);
+    const KeyboardLayout* l = cp ? now() : nullptr;
+    for (int i = 0; l && i < 10; i++)
+        for (int level = 0; level < 2; level++)
+            if (l->row[i][level] == cp) { *shift = level == 1; return i == 9 ? '0' : '1' + i; }
+    return 0;
 }

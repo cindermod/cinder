@@ -108,10 +108,11 @@ public:
     }
 
     // A key press (UI thread): notes when it was, and whether a plugin wants the combo, with its vk
-    // and mods. `down(vk)`: whether that key is held now; asked only for a sign or a digit while a
-    // plugin wants a digit with these modifiers. `typed(cp, &shift)`: the key of the number row that types this
-    // character, 0 if that isn't known; asked of a sign when no such key is held, as after a quick tap on X11, whose
-    // server says what is held now and not what was when the event came. (Not of a digit: the number pad types those.)
+    // and mods. Two questions, asked only for a sign or a digit while a plugin wants a digit with these modifiers.
+    // `typed(cp, &shift)`: the key of the number row that types this sign, 0 if none does or that isn't known.
+    // `down(vk)`: whether that key is held, for a digit (the number pad types those too) and a sign not known. It is
+    // the second choice: after a quick tap or a slow frame the key is up again, or another one down, when its event
+    // comes here. On X11 the server is asked, and on Wayland Phoenix reads all waiting events before it handles one.
     template <class Down, class Typed>
     bool press(const KeyEvent& k, uint64_t now, Down down, Typed typed, int* vk, int* mods) {
         // While no combo with the Super key is wanted it is left out of the match, as on Windows: a
@@ -119,13 +120,11 @@ public:
         int m = meta_.load(std::memory_order_relaxed) ? k.mods : k.mods & 7;
         int v = vk_of_key(k.key, k.len);
         if (is_sign(k.key, k.len) && digits_[m & ~2].load(std::memory_order_relaxed)) {
-            int digit = 0;
+            bool shift = false;
+            int digit = v ? 0 : typed(sign_codepoint(k.key, k.len), &shift);
             for (int d = '0'; d <= '9' && !digit; d++)
-                if ((wanted(d, m & ~2) || wanted(d, m | 2)) && down(d)) digit = d;
+                if ((wanted(d, m & ~2) || wanted(d, m | 2)) && down(d)) { digit = d; shift = down(0x10); }
             if (digit) {
-                v = digit;
-                m = down(0x10) ? m | 2 : m & ~2;
-            } else if (bool shift = false; !v && (digit = typed(sign_codepoint(k.key, k.len), &shift))) {
                 v = digit;
                 m = shift ? m | 2 : m & ~2;
             }
