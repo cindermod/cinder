@@ -537,7 +537,7 @@ def running_from(folder, unsure=False):
 
 
 def app_content_id(hashes):
-    """Stable fingerprint of the unpacked Windows launcher and its bundled libraries."""
+    """Stable fingerprint of installed application files, independent of archive metadata."""
     return hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
