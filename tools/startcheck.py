@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu", "voicerows", "wake" and "parts" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "wake", "parts" and "keys" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -71,6 +71,7 @@ LINES = {
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
         # what core/features.h says of every part, also of those that no line above is about
         "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
+        "keys": (("input: hook ",), ("plugin keybinds off",)),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -90,7 +91,8 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
          "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle",
-         "parts": "Everything else that plugins use"}
+         "parts": "Everything else that plugins use",
+         "keys": "Plugin keybinds"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {
@@ -102,8 +104,8 @@ IN_GROUPS = {"win": {
     "requests": ("rest_future_poll", "rest_future_drop", "rest_encode_body"),
     "emojimenu": ("menu_emoji_open", "menu_emoji_click"),
     "voicerows": ("channel_list_label",),
-}}
-STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook "}
+}, "linux": {"keys": ("gpui_input",)}}
+STATUS = {"toast: hook ", "inline icons: paint_line hook ", "channel list: name label hook ", "input: hook "}
 LOOK = """The log can't show how it looks. Open these before you call this build tested:
   1. Discord's settings, then every Cinder page: is it filled, do the switches and dropdowns work?
   2. The bottom of the settings list: does Cinder's version stand there?

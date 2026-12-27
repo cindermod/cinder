@@ -23,7 +23,7 @@ SOURCES = {                         # the files that bring up the features of ma
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
                      "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp"),
+                       "platform/linux/ui_task.cpp", "platform/linux/input.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -629,6 +629,17 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+@pytest.mark.parametrize("piece, said", [
+    ("input: hook ", "input: Phoenix's input handler not found on this build, plugin keybinds off"),
+    ("input: hook ", "input: Phoenix's key events aren't known on this build, plugin keybinds off"),
+    ("input: hook ", "input: hook gpui_input: MH_ERROR_NOT_EXECUTABLE, plugin keybinds off"),
+    ("", "keys: a key event is not laid out as expected on this build, plugin keybinds off"),
+    ("", "hooks: batch Cinder: 8 of 9 in at once in 1.0 ms (MH_ApplyQueued: MH_OK); NOT in: gpui_input @ +0x10: MH_ERROR_MEMORY_PROTECT")])
+def test_startcheck_keys_on_linux(piece, said):
+    found = startcheck.check(a_log("linux", {piece}, (said,)), "linux") or {}
+    assert found.pop("keys") == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -720,7 +731,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts", "keys"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

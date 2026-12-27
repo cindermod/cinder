@@ -196,6 +196,7 @@ NICE = {
     "entity_read_rich_text rich_text_set_text entity_handle_clone entity_weak_drop #pane_composer": "plugins that read or write the message box",
     "click_hitbox_is_hovered click_row_render #app_propagate #listeners_mouse_down #listeners_mouse_move #row_message_id":
         "clicks on plugins' parts and on messages",
+    "gpui_input gpui_input_drop #input_key_down #input_key #input_key_mods #input_key_held": "plugin keybinds on Linux",
     "dm_row_render header_author_name header_time_build member_row_a member_row_b member_row_c": "plugins' parts next to names",
 }
 
