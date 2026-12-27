@@ -116,7 +116,7 @@ translation provider. Only install plugins you trust.
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
 - `cinder.inimi.dev/dl` (on Linux `cinder.inimi.dev/dl/linux`) for new Cinder versions: every 6 hours on Windows and Linux, and when Discord has updated.
-  On Windows only while Discord is open, as nothing of Cinder starts with Windows.
+  On Windows, the updater runs with Discord. Replace follows Discord's existing startup preference.
   A Mac only checks after a Discord update, and only if you installed Cinder with the shell command. On Linux,
   `cinder --updates off` turns the 6-hour check off. On Windows, `"updates": "off"` in
   `%LOCALAPPDATA%\Cinder\launcher.json` stops Cinder from looking for and installing new versions. It still reads the
@@ -140,7 +140,7 @@ nothing about your account or messages.
 Plugins you turn on can contact other services. SpotifyControls and SpotifyShareCommands, for example, ask Spotify
 about what you play, with the Spotify account you connected to Discord.
 
-Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
+Cinder switches off Discord’s crash reports (Sentry) in the copy or session it starts. The built-in NoTrack plugin removes
 most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.
 
 Cinder stores settings and logs on your device. Check logs for personal information

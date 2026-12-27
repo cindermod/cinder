@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #include <share.h>
 #endif
+#include "core/platform.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 
@@ -863,6 +864,22 @@ static int run(int argc, char** argv) {
     const fs::path dir = own_folder(argc > 1 ? argv[1] : nullptr);
     const fs::path path = dir / "settings.json";
 
+    // An ordinary sibling must survive both a successful save and a failed replacement.
+    {
+        const auto sibling = dir / "notes.tmp", notes = dir / "notes";
+        std::ofstream(sibling) << "another file";
+        CHECK(plat::write_file_atomic(notes, "new"));
+        CHECK(file_bytes(notes) == "new");
+        CHECK(file_bytes(sibling) == "another file");
+        remove_file(notes);
+        fs::create_directory(notes);
+        CHECK(!plat::write_file_atomic(notes, "cannot replace a directory"));
+        CHECK(fs::is_directory(notes));
+        CHECK(file_bytes(sibling) == "another file");
+        remove_file(notes);
+        remove_file(sibling);
+    }
+
     // first run: the defaults are written, by the writer thread
     start(path);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "image");
@@ -1017,12 +1034,23 @@ static int run(int argc, char** argv) {
 
 // Says what ended it: an exception that nobody catches ends the program on Windows without a word, and what was printed
 // before it but not written yet is lost.
+void cinder_hold_test_snapshot();
+bool cinder_finish_settings_test();
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    int result = 1;
+    // The existing backup can already match. Force this start's backup to
+    // finish after the assertions, as it can on a busy runner.
+    if (argc == 3 && std::string(argv[2]) == "restored") cinder_hold_test_snapshot();
     try {
-        return run(argc, argv);
+        result = run(argc, argv);
     } catch (const std::exception& e) {
         printf("FAIL %s: ended by an exception after %d checks, %d failed: %s\n", argc > 2 ? argv[2] : "settings_test", g_checks, g_failed, e.what());
     }
-    return 1;
+    if (!cinder_finish_settings_test() && result == 0) {
+        printf("FAIL: settings snapshot did not finish before shutdown.\n");
+        return 1;
+    }
+    return result;
 }

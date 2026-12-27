@@ -182,6 +182,46 @@ def assets(m):
     return out
 
 
+def needs_version(root, lx, listed, discord, have, offered):
+    """A version-only upgrade can lift a pause or unlock the next managed Discord."""
+    builds = (listed or {}).get("builds") or {}
+    current = compat_version(listed, discord)
+    managed = lx.install_conf(root).get("phoenix_owned")
+    for version, entry in builds.items():
+        if version != current:
+            if not managed:
+                continue
+            if (builds.get(current) or {}).get("status") != "bad":
+                candidate, installed = U.parse_version(version), U.parse_version(current)
+                if candidate and installed and candidate < installed:
+                    continue
+        required = U.parse_version((entry or {}).get("cinder"))
+        if required and have < required <= offered and entry.get("status") in ("ok", "partial"):
+            return True
+    return False
+
+
+def installed_matches(root, manifest):
+    """Compare local files with the signed release. Never take paths from its metadata."""
+    try:
+        files = assets(manifest)
+        expected = files["bundle"].get("content_sha256")
+        if not expected or U._digest(os.path.join(root, "install.sh")) != files["script"]["sha256"]:
+            return False
+        app = os.path.join(root, "app")
+        folder = os.path.join(app, "patcher")
+        if not U._directory(app) or not U._directory(folder):
+            return False
+        names = {name for name in os.listdir(folder) if name.endswith(".py")}
+        if not {"linux.py", "updater.py"} <= names or not os.access(os.path.join(app, "cinder-scan"), os.X_OK):
+            return False
+        hashes = {name: U._digest(os.path.join(app, name)) for name in ("libcinder.so", "cinder-scan", "cinder-modules.txt")}
+        hashes.update({"patcher/" + name: U._digest(os.path.join(folder, name)) for name in names})
+        return buildinfo.app_content_id(hashes) == expected
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def _payload_hashes(folder):
     """Cover every file the installer can use, including Python modules added after extraction."""
     hashes = {}
@@ -343,7 +383,7 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         U.save_state(paths, st)
         return st, None, None
     latest = m["version"]
-    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
+    st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"), urgent=m.get("urgent") is True,
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
     have = U.parse_version(cur)
@@ -360,6 +400,8 @@ def _check(paths, root, lx, cfg, discord, opener, now):
         st.update(state="idle", error=f"Cinder {latest} was taken back: {why}; waiting for a newer release or Discord build"
                   if crashed else f"Cinder {latest} could not be installed for Discord {discord or ''} here"
                                       f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
+    elif installed_matches(root, m) and not needs_version(root, lx, listed, discord, have, offered):
+        st["state"] = "idle"
     elif not U.supports(m, compat_version(listed, discord), OS_ARCH) and not brings_another(root, lx, listed, discord, have):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:

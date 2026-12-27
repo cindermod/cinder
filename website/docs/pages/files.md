@@ -40,7 +40,7 @@ Restart Discord. Under Cinder Settings, Plugins, Cinder asks if you want to allo
 
 Cinder asks again whenever your file, or one it imports, has changed.
 
-### Replace a built-in plugin {since: 1.0.2}
+### Replace a built-in plugin {since: 1.1.0}
 
 Give your plugin the same name and a higher `version`. A built-in plugin without a version counts as 1.0.0.
 
@@ -58,7 +58,7 @@ export default definePlugin({
 - Settings, Updater and NoTrack can't be replaced.
 - If the built-in plugin has a part in C++, that part stays Cinder's.
 
-### Development mode {since: 1.0.2}
+### Development mode {since: 1.1.0}
 
 Turn it on under Cinder Settings. It's for people who make plugins:
 
@@ -118,7 +118,7 @@ People share this file when they ask for help. Never log names, IDs or anything 
 - If the log says that it imports a module Cinder doesn’t have, that import doesn't exist here. See [all imports](/docs-imports).
 - If it's in the list but can't be turned on, something it needs is missing in this version of Discord. Its settings page tells you what.
 
-### Cinder switched my plugin off {since: 1.0.2}
+### Cinder switched my plugin off {since: 1.1.0}
 
 Its card says "Switched off by Cinder", and its page tells you why. Switch it on to try again.
 

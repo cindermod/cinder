@@ -898,7 +898,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
   without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
-  as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
+  as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`;
+  `options.nonce` is the request's own, missing at Enter and the same when a message is tried again).
   `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
   (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
   listener cancels on the request (it reached the request without that Enter, or a listener cancels

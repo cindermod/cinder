@@ -152,13 +152,13 @@ def program(tmp_path_factory):
     assert "previous.there" in swap and "::" not in swap.replace("std::", "").replace("newest::", "")   # (nothing in there goes past what is replaced)
     assert not lists.re.findall(r"\b(?:Delete|Remove|Create|Replace|Copy|SetFile)\w*\(", swap)
     absolute, same_name, exists = (lists.re.search(rf"(?m)^bool {f}\(.*\}}.*$", cpp)[0] + "\n" for f in ("absolute", "same_name", "exists"))
-    raw, rename_in = (lists.body(cpp, f) + "\n}\n" for f in ("std::wstring raw(", "bool rename_in("))
+    narrow, raw, rename_in = (lists.body(cpp, f) + "\n}\n" for f in ("std::string narrow(", "std::wstring raw(", "bool rename_in("))
     assert rename_in.count("MoveFileExW(") == 1 and rename_in.count(".c_str(), 0)) return true;") == 1   # (it never replaces or copies)
     json = cpp[cpp.index("std::wstring json_unescape("):cpp.index("std::string json_remove(")] + lists.body(cpp, "std::string json_remove(") + "\n}\n"
     ways = [lists.body(cpp, f) + "\n}\n" for f in ("Previous kept_from(", "bool swap_back(", "void install_done(", "std::string member_back(", "bool record_back(", "bool settings_back(", "std::wstring way_back(")]
     assert not lists.re.findall(r"\b(?:Delete|Remove|Create|Replace|SetFile)\w*\(", "".join(ways))
     kept = lists.re.findall(r"(?s)struct Previous \{.*?\n\};\n", cpp)[0] + lists.re.findall(r"const wchar_t kUnfinished\[\].*\n", cpp)[0]
-    parts = [absolute, raw, same_name, exists, rename_in, json, kept, *ways]
+    parts = [absolute, narrow, raw, same_name, exists, rename_in, json, kept, *ways]
     (at / "swap.cpp").write_text(BEFORE + "".join(parts) + RUN.replace("SETTINGS", settings).replace("SWAP", swap), encoding="utf-8")
     (at / "swap.cmd").write_text(f'@echo off\ncall "{build.VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\ncl /nologo /W3 /MT /EHsc /std:c++20 /utf-8 /DUNICODE /D_UNICODE /D_CRT_SECURE_NO_WARNINGS swap.cpp /Fe:swap.exe\n')
     r = subprocess.run(["cmd", "/c", str(at / "swap.cmd")], capture_output=True, text=True, errors="replace", timeout=300)

@@ -11,7 +11,6 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 SHORTEST, LONGEST = 10, 140     # as in tools/commit-title.mjs
-SHOWN = 8
 
 
 def good(text):
@@ -53,4 +52,4 @@ def milestones(repo, file=HERE / 'milestones.json'):
             seen.add(text.lower())
             when = date.fromisoformat(day)
             shown.append({'date': day, 'day': f'{when.day} {when:%b %Y}', 'text': text})
-    return shown[:SHOWN]
+    return shown

@@ -113,7 +113,8 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
     const build = latest && (typeof st.latest_build === "string" && st.latest_build ? st.latest_build : latest);
-    const name = latest ? `Cinder ${latest}` : "A Cinder update";
+    const urgent = st.urgent === true && (st.state === "available" || st.state === "staged");
+    const name = latest ? `Cinder ${latest}${urgent ? " (urgent)" : ""}` : "A Cinder update";
     const notes = typeof st.notes === "string" && st.notes.trim() ? st.notes : undefined;
     const notesUrl = typeof st.notes_url === "string" && st.notes_url.startsWith("https://") ? st.notes_url : undefined;
     const last = st.last && typeof st.last === "object" && typeof st.last.version === "string" ? st.last : undefined;

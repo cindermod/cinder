@@ -99,6 +99,34 @@ change, make and sign the osx maps again before the release.
 
 The check before a release (`tools/mapbehind.py`) says when a published Mac map comes from other finders than the release has, and `allmaps.py` makes a new one then, also when it finds the same.
 
+### Plan update checks
+
+Run `python tools/update_levels.py --base v1.0.1` from the repository to compare a previous release with HEAD.
+For files outside Git, pass their names instead, for example `python tools/update_levels.py maps/stable-win-x64-2.0.7.json`.
+Use `--urgent` to flag a time-sensitive fix at any level.
+
+The highest level wins. A release list change is L0, a patch map is L1, a runtime change is L2 and a launcher,
+patcher or bundle change is L3. Changes to the Windows installer download alone need an installer check.
+Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
+
+Use `test_files` to find the focused tests for each changed level in isolated CI. The list is additive.
+The planner does not run tests, replace regular CI or certify a release.
+Pass `--map-indexes OLD NEW` to get a `map_checks` row for each affected build. Check the signature
+and record one live start for each new or changed map. For a withdrawn map check the index and
+fallback on its build. Resolve any unconfirmed entry against both indexes before signing off.
+
+The Windows recommendation assumes a complete comparison with the published commit. For changes confined
+to the site, release list, maps or installer download, keep the published client build and its signed files together.
+Compare both map indexes even when the report already names individual maps. Check runtime changes separately.
+If a full bundle is needed, follow the normal build and signing process.
+
+The updater ignores ZIP timestamps and the separate VERSION stamp when comparing installed files.
+A rebuild embeds version details in Cinder.exe and counts as a changed file. Never edit those details or
+reuse an old launcher under a new build stamp to suppress an offer.
+
+This is a planning aid. It cannot tell which bytes are already installed on a particular PC.
+Keep the usual CI, signing and release checks in place.
+
 ### Before a release
 
 A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
@@ -139,6 +167,19 @@ Test the files you are going to publish on machines you can reset, for each syst
 update from the last release, an update that is cut off halfway, and an uninstall. Discord's own app and
 the settings have to be there afterwards, and a damaged download has to be refused. Write down
 the commit, the Discord build and the result of each test. A maintainer then decides whether it goes out.
+
+For a Windows x64 runtime-only release, first compare the previous Windows build commit
+with the release commit using `python tools/update_levels.py --base <commit>`. Expect L2.
+Only reuse the preserved, verified frozen app directory from that exact build. Use
+`installer/build.py --no-freeze` with the new runtime and collect the full release as usual.
+Add `--check-runtime-only` to both the dry run with `--older` and the draft. It checks
+the previous source commit, the launcher files, their list, the install script, the
+minimum updater version and the changed DLL. Run these checks on Windows so the
+installer can be unpacked in memory and compared with the standalone files. If this comparison fails, the dry run
+returns a nonzero exit code and the draft stops. If the previous build is unavailable
+or anything requires a new launcher, rebuild from scratch for a full release instead.
+Keep the full package for new installations and for clients whose files differ.
+Test both upgrade paths and rollback before signing.
 
 `tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
 https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
@@ -361,8 +402,8 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
      [a released Cinder gets a new Discord](#a-new-discord-for-a-released-cinder).)
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`, for Linux into the folder
      `linux` in there. Look at the end of that line twice: the wrong folder puts one system's list in the other's place.
-     The page and the scripts are at the root, the files under `<version>/`. Without `--delete` older version folders stay,
-     which is harmless. With it, `/dl/linux` would go too. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
+     The page and the scripts are at the root, the files under `<version>/`. Never add `--delete`. The website still links to the previous
+     installer and its checksum until the site is updated. Deleting older files could also remove `/dl/linux`. HTTPS only. The folder has to be signed first ([Signing a release](#signing-a-release)).
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, the same line for the other address still shows its old one, and a one-line install on a test machine goes through.
    - **With the first Linux release, renew the page at `/dl/`.** The one from Cinder 1.0.0 says "Not available yet" for Linux, until the
@@ -378,8 +419,9 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
      (If a Windows release with the new script is out before the first Linux release, that script can only say on Linux that it
      couldn't download the manifest from `/dl/linux`: nothing is there yet.)
    - **The website comes last**, once `/dl` works, so that it never offers a command or a download that isn't there. In a pull request,
-     set `version` and `installer`, or for Linux `linuxVersion`, and `systems` (only systems with a release) in
-     `website/components/release.json`, and read the install page. With the first Linux release, also take out that there is none yet:
+     for Windows, run `python website/release_day.py ../rel/dl/manifest.json`. It writes the version and the installer's address, size and
+     checksum into `website/components/release.json`. For Linux, update only `linuxVersion`. Set `systems` there too (only systems with a release), and
+     read the install page. With the first Linux release, also take out that there is none yet:
      - [install.md](install.md): the two paragraphs under the commands at the top of the page ("The first release is for Windows only", "Linux and macOS
        come later"), the top of "Linux", step 1 under "Install", and the top of "No terminal: cinder-setup.deb".
      - [README.md](../README.md): the first lines under "Get Cinder" and the Linux row of the table.
@@ -504,7 +546,8 @@ X-Milestone: Themes work on Linux.
 
 - **Only what users would call big news:** a release, a new platform, a large group of new plugins. Not every plugin or fix.
 - **One plain sentence** of 10 to 140 characters, with a full stop. `tools/commit-title.mjs` checks that.
-- **It shows up** once it is on `main` and the website is published again. The page has the newest eight.
+- **It shows up** once it is on `main` and the website is published again. The page always has the newest
+  seven and the very first one. Older ones fold out.
 - **Nobody can change a commit later.** `website/milestones.json` can give one another text or leave it out.
 
 ### Setting the version
@@ -515,13 +558,17 @@ X-Milestone: Themes work on Linux.
   the number you want. No commit that the merge brings in may have another one.
 - **Never a number that is out already.** While a release is prepared, every merge into `main` needs the same `Release-As`, a
   late fix too. Without it the number counts on from there, for example to 1.1.1 instead of 1.1.0, and the notes and the tag no
-  longer fit. The first merge after that release has to name a higher one, or none. Before you build, `git fetch --tags` and then
+  longer fit. Keep the same footer until both platform builds are ready, even if Linux ships first.
+  After both are out, use a higher number or omit the footer. Before you build, `git fetch --tags` and then
   `python tools/version.py --release` on `main` says whether the number is still free. `python tools/version.py --explain`
   shows where it comes from. `release.py` checks it once more, but by then everything is built.
-- **One count for both.** After 1.1.0 for Linux, the next Windows release gets a number above it. A lower one, such as 1.0.2, works with
-  `Release-As`, but `main` counts on from there: the next Linux release then needs a `Release-As` above its last one.
+- **One version for both platforms.** For a coordinated release, keep the same `Release-As: 1.1.0` on the release
+  commit and any follow-up fixes for the platform that has yet to ship. Check each number separately with `tools/version.py --release` and
+  `tools/version.py --release --linux`. The two tags are `v1.1.0` and `v1.1.0-linux`. Each platform has its own notes,
+  downloads and signed manifest. Update only the published platform on the website. Never reuse a tag or replace its files.
 - **`develop` has a number of its own.** It can be one that is out already, because it changes when `main` is merged back. A test
   build from there isn't that release. Don't hand one out with such a number: nobody could tell the two apart.
 - **Never lower than a test build:** a Cinder never updates itself to the same or a lower number. Test builds from `develop` can have a
   higher one than `main`, because every merge into `develop` counts there, but on `main` all of `develop` is one step. So before a release,
   compare `python tools/version.py` with the highest number that anybody got, and set a higher one when needed.
+  Testers already running a higher-numbered development build need to install 1.1.0 manually.

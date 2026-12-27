@@ -2424,7 +2424,7 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked) {
+    function httpBody(key, path, status, text, asked, uploadId) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2440,6 +2440,7 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -3120,10 +3121,10 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked) {
+        http(key, path, status, text, asked, uploadId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked);
+            return httpBody(key, path, status, text, asked, uploadId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
