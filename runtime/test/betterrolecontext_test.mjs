@@ -6,6 +6,7 @@ const uiSlots = new Map(), rests = [], opened = [];
 let uncertain = false, closing;
 let now = 1000, answer = () => [200, "[]", ""];
 const C = bootCinder({
+    settingGet: (plugin, key) => plugin === "Cinder" && key === "welcomeSeen" ? "true" : undefined,
     changesHeld: () => uncertain, now: () => now, pluginEnabled: () => true, openUrl: url => { opened.push(url); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, imageMarker: src => `[img:${src}]`, modalClose: key => closing ? closing.push(key) : C.modalClosed(key),
     rest: (id, method, url) => {
