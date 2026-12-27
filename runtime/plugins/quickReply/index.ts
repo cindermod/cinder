@@ -32,14 +32,17 @@
 // (Phoenix's discord:// handler); the reply or edit then starts once the view has moved, and so do
 // those of presses until then (Cinder waits for it, ui/key_settle.h, and drops them if the channel
 // changes first). Where message clicks are off the keys are left to Phoenix.
-// As Vencord, the keys work wherever focus is in the window, not only in the chat box.
+// A held key stops at the last message there is (Vencord starts again at the newest): Phoenix loads
+// older messages only once the view is there, so the key would run in circles. A new press starts over.
+// As Vencord, the keys work wherever focus is in the window, not only in the chat box, and with a thread
+// open beside its channel they are the channel's.
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { MessageFlags } from "@vencord/discord-types/enums";
+import { ChannelType, MessageFlags } from "@vencord/discord-types/enums";
 import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionsBits, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
 import { PRIMARY_KEY, primaryKey } from "cinder/keys";
 
@@ -136,9 +139,9 @@ export default definePlugin({
         if (!primaryKey(e) || e.altKey) return;
 
         if (e.shiftKey)
-            nextEdit(isUp);
+            nextEdit(isUp, e.repeat);
         else
-            nextReply(isUp);
+            nextReply(isUp, e.repeat);
     },
 
     stop() {
@@ -164,8 +167,15 @@ export default definePlugin({
     }
 });
 
-function getNextMessage(isUp: boolean, isReply: boolean) {
-    const channelId = SelectedChannelStore.getShownChannelIds()[0];
+// The open channel (as Vencord). A forum has no chat of its own: the post open beside it is meant.
+function chatChannelId() {
+    const open = SelectedChannelStore.getChannelId();
+    return [ChannelType.GUILD_FORUM, ChannelType.GUILD_MEDIA].includes(ChannelStore.getChannel(open)?.type) ? SelectedChannelStore.getShownChannelIds()[0] : open;
+}
+
+// held: the key is still down from an earlier press. Where that one can't go on, the place stays.
+function getNextMessage(isUp: boolean, isReply: boolean, held: boolean) {
+    const channelId = chatChannelId();
     if (channelId !== trackedChannelId) {
         reset();
         trackedChannelId = channelId ?? null;
@@ -186,10 +196,8 @@ function getNextMessage(isUp: boolean, isReply: boolean) {
     });
 
     const findNextNonDeleted = (id: string | null) => {
-        if (id === null) return messages[messages.length - 1];
-
         const idx = messages.findIndex(m => m.id === id);
-        if (idx === -1) return messages[messages.length - 1];
+        if (idx === -1) return held ? null : messages[messages.length - 1];
 
         const i = isUp ? idx - 1 : idx + 1;
         return messages[i] ?? null;
@@ -197,10 +205,12 @@ function getNextMessage(isUp: boolean, isReply: boolean) {
 
     if (isReply) {
         const msg = findNextNonDeleted(currentlyReplyingId);
+        if (!msg && held) return null;
         currentlyReplyingId = msg?.id ?? null;
         return msg;
     } else {
         const msg = findNextNonDeleted(currentlyEditingId);
+        if (!msg && held) return null;
         currentlyEditingId = msg?.id ?? null;
         return msg;
     }
@@ -219,20 +229,21 @@ function shouldMention(message: Message) {
 }
 
 function canSend() {
-    const currChannel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
+    const currChannel = ChannelStore.getChannel(chatChannelId());
     if (!currChannel) return false;
     return !currChannel.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, currChannel);
 }
 
 // handle next/prev reply
-function nextReply(isUp: boolean) {
+function nextReply(isUp: boolean, held: boolean) {
     if (!canSend()) return;
 
-    const message = getNextMessage(isUp, true);
+    const message = getNextMessage(isUp, true, held);
     if (!message) {
+        if (held) return;
         return void Dispatcher.dispatch({
             type: "DELETE_PENDING_REPLY",
-            channelId: SelectedChannelStore.getShownChannelIds()[0],
+            channelId: chatChannelId(),
         });
     }
 
@@ -251,10 +262,10 @@ function nextReply(isUp: boolean) {
 }
 
 // handle next/prev edit
-function nextEdit(isUp: boolean) {
+function nextEdit(isUp: boolean, held: boolean) {
     if (!canSend()) return;
 
-    const message = getNextMessage(isUp, false);
+    const message = getNextMessage(isUp, false, held);
     if (!message) return;
 
     MessageActions.startEditMessage(message.channel_id, message.id, message.content);

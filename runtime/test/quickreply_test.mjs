@@ -42,14 +42,22 @@ msg("c1", "101", "2"); msg("c1", "102", "1"); msg("c1", "103", "5"); msg("c1", "
 msg("c2", "201", "2"); msg("c1ro", "301", "2"); msg("dm", "401", "1"); msg("dm", "402", "2");
 
 const UP = "38", DOWN = "40";
-const press = (vk, shift = false) => { cmds = []; C.keyDown(vk, shift ? "3" : "1", "0"); return cmds.map(c => c.cmd === "reply" ? `reply ${c.id}${c.mention ? "" : " (no ping)"}` : `${c.cmd} ${c.id}`).join(", ") || "nothing"; };
+const press = (vk, shift = false, held = false) => { cmds = []; C.keyDown(vk, shift ? "3" : "1", held ? "1" : "0"); return cmds.map(c => c.cmd === "reply" ? `reply ${c.id}${c.mention ? "" : " (no ping)"}` : `${c.cmd} ${c.id}`).join(", ") || "nothing"; };
 const walk = (keys, shift = false) => keys.map(k => press(k, shift));
+const hold = (vk, n, shift = false) => Array.from({ length: n }, (_, i) => press(vk, shift, i > 0));   // the first press, then repeats
 
 check("Ctrl+Up/Down and Ctrl+Shift+Up/Down are its keybinds", [...wants].filter(([, c]) => c > 0).map(([k]) => k).sort(), ["38:1", "38:3", "40:1", "40:3"]);
 C.setSelected("c1");
 check("Ctrl+Up: newest first, then older, skipping ephemeral, a call and the blocked user; past the oldest, nothing",
     walk([UP, UP, UP, UP]), ["reply 106", "reply 102", "reply 101", "nothing"]);
 check("after running out, Ctrl+Up starts at the newest again", press(UP), "reply 106");
+press(UP); press(UP); press(UP);
+check("a held key stops at the oldest message, and going back down goes on from there",
+    [hold(UP, 6), hold(DOWN, 4)], [["reply 106", "reply 102", "reply 101", "nothing", "nothing", "nothing"], ["reply 102", "reply 106", "nothing", "nothing"]]);
+check("... at the end a new press runs out, its repeats don't start over, the next press does",
+    [hold(DOWN, 3), press(UP)], [["nothing", "nothing", "nothing"], "reply 106"]);
+check("... held edits stop too", [hold(UP, 3, true), press(UP, true), press(UP, true)], [["edit 102", "nothing", "nothing"], "nothing", "edit 102"]);
+press(UP, true);
 check("Ctrl+Down goes back toward the newest", walk([UP, DOWN, DOWN]), ["reply 102", "reply 106", "nothing"]);
 check("Ctrl+Shift+Up: only your own messages, as edits", walk([UP, UP], true), ["edit 102", "nothing"]);
 check("the edit and reply places are separate", walk([UP, UP]), ["reply 106", "reply 102"]);
@@ -120,6 +128,7 @@ const first = key();
 for (let i = 0; i < 10; i++) key();
 const jumped = key();
 check("keyDown: no jump, no settle; a jump: settle 400", [first.cmds?.[0]?.cmd, first.settle, jumped.cmds?.[0]?.cmd, jumped.settle], ["reply", undefined, "reply", 400]);
+check("the reply names its channel, so it starts in that chat (a thread can be open beside it)", first.channel, "c3");
 
 // The reply may still be waiting natively (the jump settles): a channel change drops it, so it
 // doesn't start on the new channel's chat box with the old channel's message.
@@ -173,4 +182,17 @@ MessageActions.jumpToMessage({ channelId: "t4", messageId: "1" });
 MessageActions.jumpToMessage({ channelId: "t5", messageId: "1" });
 check("a jump into a thread goes to its server; an unknown channel to the DM route, logged once",
     [navigated, logs.filter(l => l.includes("isn't known, opening it as a DM"))], [["/channels/g1/t2/601", "/channels/@me/t4/1", "/channels/@me/t5/1"], ["jumpToMessage: a channel isn't known, opening it as a DM"]]);
+
+// Linux: Phoenix says which channel is open, and each chat drawn reports too: a thread beside its channel is drawn after it.
+C.flux("CHANNEL_CREATE", JSON.stringify({ op: 0, t: "CHANNEL_CREATE", d: { id: "f1", type: 15, guild_id: "g1" } }));
+C.flux("THREAD_CREATE", JSON.stringify({ op: 0, t: "THREAD_CREATE", d: { id: "p1", type: 11, guild_id: "g1", parent_id: "f1" } }));
+msg("t1", "701", "2"); msg("p1", "801", "2");
+const target = () => { const k = JSON.parse(C.keyDown(38, 1, "0") || "{}"); return [k.cmds?.[0]?.id, k.channel]; };
+enabled = false; C.sync(); enabled = true; C.sync();   // its keys again
+C.openChannel("c2"); C.paneChannel("c2"); C.paneChannel("t1");
+check("a thread open beside its channel: the keys are the channel's, as in Vencord, and the reply goes to its chat", target(), ["201", "c2"]);
+C.openChannel("f1"); C.paneChannel("p1");
+check("a post open in a forum: the post's, and the reply goes to its chat", target(), ["801", "p1"]);
+C.openChannel("");
+check("on the Friends page: nothing", target(), [undefined, undefined]);
 done();
