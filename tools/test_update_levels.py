@@ -91,3 +91,40 @@ def test_an_unclear_index_cannot_produce_a_shorter_plan():
         except ValueError:
             continue
         raise AssertionError("an invalid index was accepted")
+
+
+def test_regression_files_for_each_level_are_present_and_independent():
+    paths = ["manifest.json", "maps/stable-win-x64-2.0.7.json", "runtime/ui/themes.cpp", "launcher/updater.py"]
+    mixed = levels.plan(paths)["test_files"]
+    assert list(mixed) == ["L0", "L1", "L2", "L3"]
+    for i, path in enumerate(paths):
+        level = f"L{i}"
+        assert levels.plan([path], urgent=True)["test_files"] == {level: mixed[level]}
+        assert mixed[level] and all((levels.ROOT / name).is_file() for name in mixed[level])
+    assert levels.plan(["website/version.ts"])["test_files"] == {}
+
+
+def test_per_build_checks_distinguish_withdrawn_and_changed_maps():
+    a, b, c, d = "stable-win-x64-2.0.7", "ptb-linux-x64-2.0.8", "stable-osx-arm64-2.0.7", "canary-win-x64-2.0.7"
+    old, new = index(a, b, c), index(b, d, a)
+    new["maps"][0]["sha256"] = "b" * 64
+    report = levels.plan([], indexes=(old, new))
+    rows = {row["target"]: row for row in report["map_checks"]}
+    assert list(rows) == report["map_targets"] == sorted([b, c, d])
+    assert rows[b]["action"] == "changed" and rows[d]["action"] == "added"
+    assert rows[c]["action"] == "withdrawn" and "check fallback on this build" in rows[c]["checks"]
+    assert all("live start on this build" in rows[target]["checks"] for target in (b, d))
+    assert "verify signature" not in rows[c]["checks"]
+    for comparison in (None, (old, new)):
+        row = levels.plan(["maps/" + a + ".json"], indexes=comparison)["map_checks"]
+        assert row[0]["action"] == "unconfirmed"
+        assert "confirm target against both indexes" in row[0]["checks"]
+
+
+def test_withdrawal_alone_checks_fallback_without_requesting_a_missing_file():
+    old, new = index("stable-win-x64-2.0.7"), index()
+    report = levels.plan([], indexes=(old, new))
+    assert report["level"] == "L1"
+    assert report["checks"] == ["verify fallback for withdrawn maps"]
+    assert levels.plan(["manifest.json"], indexes=(old, new))["checks"] == [
+        "signed release list", "verify fallback for withdrawn maps"]
