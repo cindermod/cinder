@@ -12,8 +12,9 @@
  * which is what Vencord's "@silent " prefix makes Discord's client send. Without "persistState"
  * the toggle only applies to the channel it was switched on in (Vencord's button resets when you
  * change channels); with it, it stays on everywhere until switched off.
- * Messages with attachments are uploaded through a request Cinder does not see yet, so they are
- * sent without the flag.
+ * Files are uploaded before their message is sent, which can take long. A file without a text isn't
+ * asked about at Enter, so whether the toggle is on is noted when its upload starts (uploads), and
+ * its message is silent whatever happens to the toggle meanwhile.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
@@ -25,6 +26,29 @@ const SUPPRESS_NOTIFICATIONS = 1 << 12;
 
 let lastState = false;                  // persistState: on in every channel
 let enabledIn: string | undefined;      // otherwise: the channel it was switched on in
+let turn = 0;                           // counts how often it was switched on
+
+// Uploads that started while it was on, until their message is sent.
+type Upload = { channelId: string; names: string[]; turn: number; at: number; };
+let uploads: Upload[] = [];
+const UPLOAD_MS = 60 * 60000;
+// The messages sent silently (their nonce, which stays the same when one is tried again).
+const silentNonces = new Set<string>();
+
+// A retry belongs to one channel. Never match a missing nonce or a malformed value.
+function retryKey(channelId: string, nonce: unknown) {
+    return (typeof nonce === "string" && nonce !== "" || typeof nonce === "number") ? JSON.stringify([channelId, nonce]) : "";
+}
+
+const channelOf = (path: string) => path.split("/")[2];
+// (the spoiler mark can change after the upload began)
+const nameOf = (file: any) => String(file?.filename ?? "").replace(/^SPOILER_/, "");
+
+function noteSilent(key: string) {
+    if (!key) return;
+    silentNonces.add(key);
+    if (silentNonces.size > 200) silentNonces.delete(silentNonces.values().next().value!);
+}
 
 const settings = definePluginSettings({
     persistState: {
@@ -49,6 +73,7 @@ function isEnabled(channelId: string) {
 function setEnabledValue(channelId: string, value: boolean) {
     if (settings.store.persistState) lastState = value;
     enabledIn = value ? channelId : undefined;
+    if (value) turn++;
 }
 
 function SilentMessageDisabledIcon() {
@@ -107,10 +132,37 @@ export default definePlugin({
     stop() {
         lastState = false;
         enabledIn = undefined;
+        uploads = [];
+        silentNonces.clear();
+    },
+
+    // (these run before onBeforeMessageSend does on the same request)
+    httpRequest: {
+        "POST /channels/:id/attachments"(body: any, { path }: any) {
+            const channelId = channelOf(path);
+            if (!Array.isArray(body?.files) || !isEnabled(channelId)) return;
+            uploads.push({ channelId, names: body.files.map(nameOf), turn, at: Date.now() });
+            if (uploads.length > 200) uploads.shift();
+        },
+        "POST /channels/:id/messages"(body: any, { path }: any) {
+            if (!body || typeof body !== "object") return;
+            const channelId = channelOf(path);
+            const names: string[] = Array.isArray(body.attachments) ? body.attachments.map(nameOf) : [];
+            const mine = uploads.filter(u => u.channelId === channelId && Date.now() - u.at < UPLOAD_MS && u.names.some(n => names.includes(n)));
+            uploads = uploads.filter(u => !mine.includes(u));
+            const key = retryKey(channelId, body.nonce);
+            if (!mine.length && !silentNonces.has(key) && !((body.flags ?? 0) & SUPPRESS_NOTIFICATIONS)) return;
+            noteSilent(key);
+            // Off again, unless it was switched on anew for another message.
+            if (settings.store.autoDisable && isEnabled(channelId) && mine.some(u => u.turn === turn)) setEnabledValue(channelId, false);
+            return { ...body, flags: (body.flags ?? 0) | SUPPRESS_NOTIFICATIONS };
+        },
     },
 
     onBeforeMessageSend(channelId: string, _message: any, options: any) {
-        if (!isEnabled(channelId)) return;
+        const key = retryKey(channelId, options.nonce);
+        if (silentNonces.has(key) || !isEnabled(channelId)) return;   // (silent already, above)
+        noteSilent(key);
         if (settings.store.autoDisable) setEnabledValue(channelId, false);
         options.flags = (options.flags ?? 0) | SUPPRESS_NOTIFICATIONS;
     },

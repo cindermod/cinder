@@ -3722,6 +3722,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'shortcut.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
     'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
+    'update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp',
     'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new', 'update-request.json.new',
     'discord-end.json.<mkstemp>.tmp', 'discord-request.json.tmp', '.log-<guid>',
     # one that could not be read, kept beside the new one
@@ -4251,12 +4252,27 @@ function Clear-OldDownloads {
     try {
         foreach ($d in Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'cinder-install-*' -ErrorAction Stop) {
             if ($d.Name -notmatch '^cinder-install-[0-9a-f]{8}\z' -or $d.FullName -eq $script:Work -or (Is-Link $d.FullName)) { continue }
-            foreach ($n in 'phoenix.distro', 'phoenix.tar') {
-                try {   # (one that can't be deleted keeps none of the others)
-                    $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
-                    if ($f.Exists -and -not (Is-Link $f.FullName) -and $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3)) { Log "delete an old download: $($f.FullName)"; $f.Delete() }
-                } catch { Log "an old download stays: $($_.Exception.Message)" }
-            }
+            # A stopped run releases its exclusive handle, including on power loss. For older
+            # installers without that marker keep the three-hour grace period.
+            $lock = $null
+            try {
+                $marker = Join-Path $d.FullName 'phoenix-download.lock'
+                if ([IO.File]::Exists($marker)) {
+                    if (Is-Link $marker) { continue }
+                    $lock = [IO.File]::Open($marker, 'Open', 'Read', 'None')
+                    if ($lock.Length -ne 0) { continue }
+                }
+                foreach ($n in 'phoenix.distro', 'phoenix.tar') {
+                    try {
+                        $f = New-Object IO.FileInfo (Join-Path $d.FullName $n)
+                        if ($f.Exists -and -not (Is-Link $f.FullName) -and ($lock -or $f.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddHours(-3))) {
+                            Log "delete an old download: $($f.FullName)"
+                            $f.Delete()
+                        }
+                    } catch { Log "an old download stays: $($_.Exception.Message)" }
+                }
+            } catch { Log "download folder left alone: $($_.Exception.Message)" }
+            finally { if ($lock) { $lock.Dispose() } }
         }
     } catch { Log "old downloads: $($_.Exception.Message)" }
 }
@@ -4277,7 +4293,6 @@ function Update-OwnedPhoenix {
     $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
     Dry-Downloads @($app) $true
-    Clear-OldDownloads
     Need-Space $script:PickPhx.Size $(if ($app) { $app.size } else { 0 })
     Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
@@ -4354,9 +4369,14 @@ function Main {
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'
+    $downloadLock = $null
     $tlsBefore = [Net.ServicePointManager]::SecurityProtocol
     try {
         if (-not $Uninstall) { Limit-Tls }   # (an uninstall downloads nothing)
+        if (-not ($Uninstall -or $OnlyShortcuts -or $DryRun)) {
+            $downloadLock = [IO.File]::Open((Join-Path $script:Work 'phoenix-download.lock'), 'CreateNew', 'Write', 'None')
+            Clear-OldDownloads
+        }
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
         elseif ($OnlyShortcuts) { Do-Shortcuts }
@@ -4364,6 +4384,7 @@ function Main {
         $result = 'ok'
     } finally {
         try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
+        if ($downloadLock) { $downloadLock.Dispose() }
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
         # (Do-Install says it at its end, which an install that failed after the files were replaced doesn't get to)

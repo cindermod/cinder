@@ -525,7 +525,8 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
     names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.new-2", "app.setup", "app.failed", "update.json.ab_d3fgh.tmp",
               "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
-              example("update-request.json.<seconds>.<guid>.taking")}
+              example("update-request.json.<seconds>.<guid>.taking"),
+              example("update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp")}
     assert len(names) > 20
     assert [n for n in sorted(names) if not gone(n)] == ["launcher.log", "phoenix"]   # kept without "purge"; phoenix is Discord's copy
 
@@ -631,6 +632,14 @@ def test_the_answers_about_user_plugins_go_with_the_data():
     for n in ("user-plugins.json", "user-plugins.json.tmp", "user-plugins-running.json"):
         assert gone(n, purge=True) and not gone(n), n
     assert [n for n in ("user-plugins.json.bak", "user-plugins", "my user-plugins.json") if gone(n, purge=True)] == []
+
+
+def test_only_the_temporary_name_of_an_interrupted_request_matches():
+    name = example("update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp")
+    assert gone(name)
+    for other in (name + ".bak", name.replace("ab_d3fgh", "ab_d3fg"), name.replace("ab_d3fgh", "notes"),
+                  name.replace("1700000000", "123"), name.replace("01234567", "not-a-guid")):
+        assert not gone(other, purge=True)
 
 
 def test_what_belongs_to_the_user_is_never_matched():
