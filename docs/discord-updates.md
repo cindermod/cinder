@@ -388,6 +388,18 @@ list is about Linux only.
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
   lead to another handle (tag 3), which the runtime follows before it writes a theme's colours.
+- **Modals, since 2.0.102240.** There is one more way to open a modal: a hook with a slot of its own (0xb98 on 2.0.102247),
+  whose opener gets a key that is already made. `smol_str_new` was the one call that all openers without options share, and
+  this one doesn't make it, so none was left. Now only openers of the same slot are compared, and the function has to look
+  like one that makes a SmolStr. The slots of open and close moved (0x668 to 0x648 and 0x6b0 to 0x690) and are read from each
+  build. The code of `modal_open`, `modal_close`, `workspace_lookup` and `smol_str_new` is the same as before.
+- That one miss took eight other names with it, redraws and the text of toasts among them. Each has a search of its own now,
+  and so has each part of `modal_install`: without the lookup or the key there are no modals, but redraws go on, and
+  so do toasts without the lookup (their text needs `smol_str_new`).
+- Moved between 2.0.102220 and 2.0.102247 without a change for Cinder: a Theme has 8 more bytes at +0x40, behind the two handles
+  the runtime reads, and keeps a second set of resolved colour tables; the state of a text field is 8 bytes longer at its end;
+  `ui_field_set_value_call` takes a plain String (the 8 bytes behind it are no longer read); the rows of the server list's
+  view moved behind +0x728, not its list (+0x370/+0x380).
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 
