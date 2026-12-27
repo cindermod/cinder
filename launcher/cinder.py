@@ -1233,23 +1233,36 @@ def session_of(pid):
         return None
 
 
-def regular_procs(a, *, fallback=None):
+def regular_procs(a, *, fallback=None, initial=False):
     """{pid: exe} of the Discord of this channel that is open in this session and isn't Cinder's: the classic app or the
     new one. A stock Discord that Cinder started is Cinder's."""
     roots, here = regular_roots(a), session_of(os.getpid())
     names, found, new = {n.lower() for n in buildinfo.CHANNEL_EXES.values()}, {}, {}
     try:
-        paths = updater.process_paths(strict=True) if fallback is not None else updater.process_paths()
+        try:
+            paths = updater.process_paths(strict=True) if initial or fallback is not None else updater.process_paths()
+        except OSError:
+            if not initial:
+                raise
+            # A partial list may still identify an open Discord. Never reuse a negative result from it.
+            paths = updater.process_paths()
+            initial = False
+        candidate = False
         for pid, p in paths.items():
             # Resolving junctions opens files on Windows. Do it only for Discord.
             if os.path.basename(p).lower() not in names:
                 continue
+            candidate = True
             folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
             if os.path.dirname(folder) in roots and session_of(pid) == here:
                 if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
                     found[pid] = p
                 elif buildinfo.parse_version(os.path.basename(folder)):
                     new[pid] = p
+        # The very next question on a cold Replace start is whether any Discord is already open.
+        # Both checks use CHANNEL_EXES. If there was a candidate or a prompt, always look again.
+        if initial and paths and not candidate:
+            a.was_open = False
     except (OSError, AttributeError) as e:      # (AttributeError: not on Windows)
         log.debug("processes not listed: %s", e)
         if fallback is not None:
@@ -1460,7 +1473,7 @@ def regular_open(a):
     name = pick_build(a.source, cfg)
     if not name or is_paused(cfg, name):
         return False
-    regular = regular_procs(a)
+    regular = regular_procs(a, initial=True)
     if not regular or set(discord_procs(a)) - set(regular):    # (Cinder's own is open too)
         return False
     with contextlib.ExitStack() as held:
@@ -3864,7 +3877,9 @@ def main(argv=None):
         if regular_open(a):
             icons_again(a)      # (Discord is there: this click has had its answer)
             return 0
-        a.was_open, a.began = discord_exe(a) is not None, time.time()
+        if not hasattr(a, "was_open"):
+            a.was_open = discord_exe(a) is not None
+        a.began = time.time()
         if not a.build_only and installing_now(a):
             return 0
         if install_before_start(a, argv):

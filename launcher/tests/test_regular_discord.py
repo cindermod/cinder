@@ -425,3 +425,50 @@ def test_startup_state_only_written_after_cleanup(monkeypatch, gone):
         cinder.update_state(cinder.tidy_state, "test.json")
     assert st["failed"] == {}
     assert len(saved) == int(gone)
+
+
+def test_cold_replace_uses_one_initial_process_list(pc, monkeypatch):
+    queries = []
+
+    def processes(**kw):
+        queries.append(kw)
+        return {i: f"apps/program{i}.exe" for i in range(500)}
+
+    monkeypatch.setattr(updater, "process_paths", processes)
+    assert pc.run() == 0
+    assert queries == [{"strict": True}]
+    assert pc.launched == [(False, [])] and not pc.asked
+
+
+@pytest.mark.parametrize("first", ["empty", "partial", "candidate"])
+def test_uncertain_or_busy_starts_look_again(pc, monkeypatch, first):
+    queries = []
+
+    def processes(**kw):
+        queries.append(kw)
+        if len(queries) == 1:
+            if first == "partial":
+                raise OSError("process list may be incomplete")
+            return {} if first == "empty" else {11: pc.cinder}
+        if first == "partial" and len(queries) == 2:
+            return {17: "apps/other.exe"}
+        return {11: pc.cinder}
+
+    monkeypatch.setattr(updater, "process_paths", processes)
+    assert pc.run() == 0
+    assert len(queries) >= 2 and pc.launched == [(True, [])] and not pc.asked
+
+
+def test_discord_can_appear_after_the_first_list(pc, monkeypatch):
+    pc.procs = {17: "apps/other.exe"}
+    observed = []
+
+    def launch(a):
+        pc.procs[18] = pc.cinder
+        observed.append((a.was_open, cinder.opened_meanwhile(a)))
+        a.started = None
+        return 0
+
+    monkeypatch.setattr(cinder, "launch", launch)
+    assert pc.run() == 0
+    assert observed == [(False, True)] and not pc.started and not pc.asked
