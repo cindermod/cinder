@@ -1698,19 +1698,25 @@ const fetchedAt = new Map();   // channelId -> time of the last history request
 let wanted = null;
 C.wantMessage = id => {
     const ch = shownChannelId();
-    if (!ch || !/^\d+$/.test(String(id))) return;
+    if (!ch || !accountCertain() || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
-    if (wanted) return;
-    // For the account in now: a switch drops the timer (another may start for the new account) and
-    // an answer that lands after one.
+    // Keep one timer. Switching channels while it waits must not lose the new channel's first lookup.
+    if (wanted) {
+        if (wanted.ch !== ch || wanted.session !== login) wanted = { ch, session: login, id };
+        return;
+    }
+    wanted = { ch, session: login, id };
     const gen = accountGen;
-    wanted = setTimeout(() => {
-        if (gen !== accountGen) return;
+    setTimeout(() => {
+        if (gen !== accountGen || !wanted) return;
+        const { ch, session, id } = wanted;
         wanted = null;
+        const sameLogin = () => session === login && accountCertain();
+        if (!sameLogin() || shownChannelId() !== ch) return;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
             .then(r => {
-                if (gen !== accountGen) return;
+                if (gen !== accountGen || !sameLogin()) return;
                 if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
                 N.requestRedraw?.();
             }, () => { });

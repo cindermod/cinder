@@ -8,9 +8,10 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const rest = [];
+let held = false;
 let clock = 1000;
 const C = bootCinder({
-    now: () => clock, pluginEnabled: () => true,
+    now: () => clock, changesHeld: () => held, pluginEnabled: () => true,
     rest: (id, method, url) => { rest.push({ id, method, url }); return true; },
 });
 const [S] = await bundle(["cinder/stores"]);
@@ -129,6 +130,32 @@ C.setSelected("21", "20");
 C.wantMessage("503");
 clock += 310; await settle();
 check("... and B can ask for its own", asked("/channels/21/messages"), 1);
+
+held = true;
+answer("/channels/21/messages", 200, [{ id: "503", channel_id: "21", content: "test", author: { id: "7" } }]);
+await settle();
+check("a second account appeared during the lookup: ignore its answer", MessageStore.getMessage("21", "503") ?? null, null);
+clock += 31_000;
+C.setSelected("22", "20");
+C.wantMessage("504");
+held = false;
+clock += 310; await settle();
+check("a request from an uncertain account is never queued", asked("/channels/22/messages"), 0);
+C.wantMessage("505");
+held = true;
+clock += 310; await settle();
+check("a second account appeared before the timer fired: no request", asked("/channels/22/messages"), 0);
+held = false;
+C.wantMessage("506");
+clock += 310; await settle();
+check("after confirmation the same channel can ask again", asked("/channels/22/messages"), 1);
+
+C.setSelected("23", "20");
+C.wantMessage("507");
+C.setSelected("24", "20");
+C.wantMessage("508");
+clock += 310; await settle();
+check("a quick channel switch keeps the new lookup", [asked("/channels/23/messages"), asked("/channels/24/messages")], [0, 1]);
 
 // ---- voice: the time A joined isn't B's
 readyA();
