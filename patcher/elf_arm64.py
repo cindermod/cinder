@@ -360,7 +360,7 @@ class ElfArm64Image(M.MachOImage):
                 self.secs[alias] = self.secs[n]
         t_rva, t_size, t_off = self.secs["__TEXT,__text"]
         self.text_rva, self.text_off = t_rva, t_off
-        self.text = np.frombuffer(bytes(d[t_off:t_off + t_size - t_size % 4]), dtype="<u4")
+        self.text = np.frombuffer(bytes(memoryview(d)[t_off:t_off + t_size - t_size % 4]), dtype="<u4")
         self.fixups = None
         self.fstarts = None
         self._refs = self._funcs = self._calls = self._qwords = None
@@ -461,7 +461,7 @@ class ElfArm64Image(M.MachOImage):
             if name not in self.secs:
                 continue
             rva, size, fo = self.secs[name]
-            q = np.frombuffer(bytes(self.data[fo:fo + size - size % 8]), dtype="<u8").copy()
+            q = np.frombuffer(memoryview(self.data)[fo:fo + size - size % 8], dtype="<u8").copy()
             lo, hi = np.uint64(rva), np.uint64(rva + len(q) * 8)   # both <= ADDR_LIMIT
             inside = (ra >= lo) & (ra < hi)
             rel = ra[inside] - lo
