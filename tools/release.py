@@ -970,12 +970,14 @@ def runtime_delivery_problems(plan, previous):
     old = previous.get("version")
     base = str(previous.get("build", "")).removeprefix(f"{old}+")
     parse = sign_release.updater.parse_version
-    if not parse(old) or not str(previous.get("build", "")).startswith(f"{old}+") or not re.fullmatch("[0-9a-f]{7,40}", base):
+    current, target = parse(old), parse(plan["version"])
+    if current is None or not str(previous.get("build", "")).startswith(f"{old}+") or not re.fullmatch("[0-9a-f]{7,40}", base):
         return ["cannot identify the previous Windows source commit"]
-    if not plan["head"] or not parse(plan["version"]) or parse(plan["version"]) <= parse(old):
+    if not plan["head"] or target is None or target <= current:
         return ["runtime delivery needs a newer release and its source commit"]
     new = plan["manifest"]
-    if new.get("min_updater") and (not parse(new["min_updater"]) or parse(new["min_updater"]) > parse(old)):
+    minimum = parse(new.get("min_updater"))
+    if new.get("min_updater") and (minimum is None or minimum > current):
         return ["the previous updater cannot install this release"]
     try:
         before, after = (sign_release.updater.assets(m, ("windows", "x86_64")) for m in (previous, new))

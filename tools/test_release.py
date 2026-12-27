@@ -881,7 +881,7 @@ def test_runtime_only_delivery():
         assert check(plan, dict(previous, build="1.1.0"))
         assert check(plan, dict(previous, files=[]))
         assert check(dict(plan, version="1.1.0"), previous)
-        assert check(dict(plan, manifest=dict(plan["manifest"], min_updater="1.1.1")), previous)
+        assert check(dict(plan, manifest=dict(files=files("f"), min_updater="1.1.1")), previous)
         assert check(plan, dict(previous, files=files("f")))
         for index, field in ((0, "list_sha256"), (0, "content_sha256"), (2, "sha256")):
             other = files("a")
