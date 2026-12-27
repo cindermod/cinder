@@ -129,3 +129,32 @@ def test_withdrawal_alone_checks_fallback_without_requesting_a_missing_file():
     assert report["checks"] == ["verify fallback for withdrawn maps"]
     assert levels.plan(["manifest.json"], indexes=(old, new))["checks"] == [
         "signed release list", "verify fallback for withdrawn maps"]
+
+
+def test_reconnect_changes_keep_focused_regressions_even_in_a_full_release():
+    files = ["runtime/js/cinder/stores.js", "runtime/core/js_memory.h", "runtime/js/cinder/lookups.js",
+             "runtime/js/cinder/credits.js", "launcher/updater.py"]
+    plan = levels.plan(files)
+    assert plan == levels.plan(reversed(files))
+    assert plan["level"] == "L3" and "L3" in plan["test_files"]
+    selected = plan["test_files"]["L2"]
+    assert len(set(selected)) == len(selected)
+    assert all((levels.ROOT / path).is_file() for path in selected)
+    assert "runtime/test/stores_memory_test.sh" in selected
+    assert "runtime/test/js_memory_test.sh" in selected
+    assert "runtime/test/credit_arrival_test.mjs" in selected
+    assert any("ten large synthetic sign-ins" in item for item in plan["checks"])
+    for path in levels.STORE_SOURCES:
+        assert levels.plan([path])["test_files"]["L2"] == selected
+
+
+def test_a_credit_change_keeps_account_checks_without_extra_memory_runs():
+    for path in levels.LOOKUP_SOURCES | levels.SESSION_SOURCES:
+        plan = levels.plan([path], urgent=True)
+        assert plan["level"] == "L2"
+        selected = plan["test_files"]["L2"]
+        assert "runtime/test/accountswitch_test.mjs" in selected
+        assert "runtime/test/lookups_test.mjs" in selected
+        assert "runtime/test/stores_memory_test.sh" not in selected
+    assert levels.plan(["runtime/ui/themes.cpp"])["test_files"]["L2"] == list(levels.TEST_FILES["L2"])
+    assert levels.plan(["runtime/test/session_stores_test.mjs"])["test_files"] == {}

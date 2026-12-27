@@ -35,6 +35,30 @@ TEST_FILES = {
 }
 
 
+# Shared state can survive a reconnect. A startup check alone misses retained records
+# and requests that finish for an earlier session. These are isolated runner inputs.
+STORE_SOURCES = {"runtime/js/cinder/stores.js", "runtime/js/cinder.js",
+                 "runtime/core/js.cpp", "runtime/core/js_memory.h"}
+LOOKUP_SOURCES = {"runtime/js/cinder/credits.js", "runtime/js/cinder/lookups.js",
+                  "runtime/js/cinder/userLook.js", "runtime/js/cinder/rest.js",
+                  "runtime/js/@components/UserLook.js"}
+SESSION_SOURCES = {"runtime/js/cinder/accounts.js"}
+
+
+def session_checks(paths, tests, extra):
+    stores = STORE_SOURCES & paths
+    if not stores and paths.isdisjoint(LOOKUP_SOURCES | SESSION_SOURCES):
+        return
+    files = ["accountswitch_test.mjs", "two_accounts_test.mjs", "session_stores_test.mjs"]
+    if stores:
+        files.extend(["flux_steps_test.mjs", "stores_bounds_test.mjs", "stores_memory_test.sh",
+                      "js_memory_test.sh", "relationshipnotifier_start_test.mjs"])
+        extra.add("compare peak and retained memory across ten large synthetic sign-ins")
+        extra.add("check plugin recovery after reconnecting in a long desktop session")
+    files.extend(["lookups_test.mjs", "credit_arrival_test.mjs", "userlook_test.mjs"])
+    tests["L2"].extend("runtime/test/" + name for name in files)
+
+
 def map_checks(target, before, after):
     """Distinguish a replacement from the absence of a map on the new server."""
     name = target + ".json"
@@ -120,6 +144,7 @@ def plan(paths, urgent=False, indexes=None):
         extra.add("compare map indexes to identify affected builds")
     # Keep the more specific checks too, even for a release with a higher level.
     tests = {level: list(TEST_FILES[level]) for level in sorted(by_level)}
+    session_checks(paths, tests, extra)
     per_build = [map_checks(target, before, after) for target in sorted(targets)]
     withdrawn_only = bool(per_build) and all(row["action"] == "withdrawn" for row in per_build)
     checks = list(dict.fromkeys(check for level in sorted(by_level)
