@@ -122,7 +122,13 @@ export async function syncAndRunChecks() {
 }
 
 // Cinder: Discord can send some of the groups only after CONNECTION_OPEN (READY_SUPPLEMENTAL), so they are compared then.
+// In between nothing is compared or saved: a group that is still to come would count as lost.
+let groupsComing = false;
+export const setGroupsComing = (coming: boolean) => { groupsComing = coming; };
+export const syncNewGroup = async () => { if (!groupsComing) await syncGroups(); };
+
 export async function syncAndCheckGroups() {
+    if (groupsComing) return;
     const who = noticeAccountNow();
     const me = UserStore.getCurrentUser()?.id;
     if (!me) return;

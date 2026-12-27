@@ -8,8 +8,8 @@ const user = (id, username) => ({ id, username });
 const ann = user("11", "ann"), bob = user("12", "bob"), cem = user("13", "cem"), dan = user("14", "dan");
 
 // Discord starts: account 1 had ann, bob and cem as friends and a request of ann's, account 2 had dan.
-async function session(names) {
-    let data = JSON.stringify({ VencordStore: {
+async function session(names, saved) {
+    let data = saved ?? JSON.stringify({ VencordStore: {
         "relationship-notifier-friends-1": { friends: ["11", "12", "13"], requests: ["11"], ...(names && { names }) },
         "relationship-notifier-friends-2": { friends: ["14"], requests: [] },
     } });
@@ -38,6 +38,8 @@ async function session(names) {
             await flush();
         },
         said: () => said.splice(0),
+        pass: async ms => { for (const end = now + ms; now < end;) { now += 100; C.tick(); await flush(); } },
+        data: () => data,
         // what is on disk, once DataStore has written it (250 ms after a change)
         kept: async () => { now += 1000; C.tick?.(); await flush(); return JSON.parse(data).VencordStore["relationship-notifier-friends-1"]; },
     };
@@ -86,4 +88,34 @@ check("removed while Discord is open: told", s.said(), ["bob removed you as a fr
 s.flux("RELATIONSHIP_REMOVE", { id: "12", type: 1 });
 await s.signIn("2", [dan]);
 check("... not to another account that signed in meanwhile", s.said(), []);
+
+// Groups: Discord sends some of them only with READY_SUPPLEMENTAL. The plugin's own look, 5 seconds after its start, can fall
+// in between.
+const group = (id, name) => ({ id, type: 3, name, recipient_ids: ["12"] });
+const tea = group("31", "Late tea"), choir = group("32", "Moth choir"), walk = group("33", "Lantern walk");
+const nobody = JSON.stringify({ VencordStore: {} });
+const ready = async private_channels => {
+    s.flux("READY", { user: user("1", "me1"), session_id: "s1", users: [bob], relationships: [], guilds: [], private_channels });
+    await flush();
+};
+const rest = async lazy_private_channels => { s.flux("READY_SUPPLEMENTAL", { guilds: [], lazy_private_channels }); await flush(); };
+s = await session(undefined, nobody);
+await ready([tea]);
+await rest([choir]);
+await s.pass(10_000);
+check("groups at the first start: nothing to tell", s.said(), []);
+s = await session(undefined, s.data());
+await s.pass(4000);
+await ready([tea]);
+await s.pass(2000);
+s.flux("CHANNEL_CREATE", walk);
+await s.pass(1000);
+check("a group that is still to come isn't told as lost", s.said(), []);
+await rest([]);
+check("... only once the rest is there", s.said(), ["You are no longer in the group Moth choir."]);
+await s.pass(1000);
+s = await session(undefined, s.data());
+await ready([tea]);
+await rest([]);
+check("one that came in between is known the next time", s.said(), ["You are no longer in the group Lantern walk."]);
 done();
