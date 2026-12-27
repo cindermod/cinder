@@ -388,7 +388,7 @@ hides a missing redraw.
 
 ## Text and icons at names (Linux)
 
-Linux. Phoenix 2.0.101989 showed all of it against a pretend Discord; not checked with the real one yet.
+Linux. Phoenix 2.0.102204 and 2.0.101989 showed it against a pretend Discord; not checked with the real one yet.
 The log first: `header: time builder hook`, `header: author name hook` and `dm row: hook` with MH_OK,
 and `member row: ready` (`python3 tools/startcheck.py` reads them, "Plugin text next to names and times").
 1. No plugin that shows anything at names (PlatformIndicators, ShowMeYourName, IrcColors, UserVoiceShow
@@ -407,7 +407,11 @@ and `member row: ready` (`python3 tools/startcheck.py` reads them, "Plugin text 
 7. IrcColors on (its steps above): every author's name in its colour, also with step 6's plugin on.
 8. ForceOwnerCrown on, in a server whose owner has a separately shown Administrator role: the crown is there at once.
 9. Settings > Appearance, compact messages: names and colours change there as well, the time stays plain.
-10. Every plugin off again, with a member list open: messages, DMs and members are Discord's own at once.
+10. PlatformIndicators and UserVoiceShow on: somebody in a call has both icons in the lists. Where there is no room
+   for all of them, Discord ends the row with "...".
+11. EditUsers on, a name saved in its window: the chat behind the window shows it at once.
+12. Somebody's nickname changes while ShowMeYourName is on: older messages show the new one too.
+13. Every plugin off again, with a member list open: messages, DMs and members are Discord's own at once.
 
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
