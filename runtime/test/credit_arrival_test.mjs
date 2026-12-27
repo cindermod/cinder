@@ -99,6 +99,57 @@ const removed = card();
 check("a partial user can remove pictures, styles and a display name",
     [removed.username, removed.avatar, removed.avatarDecorationData, removed.displayNameStyles, removed.globalName],
     ["known", null, null, null, null]);
+globalThis.creditStubs.local = undefined;
+const trimmed = card();
+check("trimming the local store never restores removed details",
+    [trimmed?.avatar, trimmed?.avatarDecorationData, trimmed?.displayNameStyles, trimmed?.globalName],
+    [null, null, null, null]);
 globalThis.creditStubs.local = { id, username: "deleted_user_123" };
 check("a deleted user stays hidden", [show(), card(), calls], [undefined, undefined, 10]);
+globalThis.creditStubs.local = undefined;
+check("a deleted user stays hidden after trimming", [show(), calls], [undefined, 10]);
+generation++;
+globalThis.creditStubs.local = { id, username: "here", avatar: "new", global_name: "Here", globalName: "Here",
+    avatar_decoration_data: null, display_name_styles: null };
+show();
+globalThis.creditStubs.local = undefined;
+check("a complete card survives trimming without a request", [show(), card()?.avatar, calls], ["here", "new", 10]);
+globalThis.creditStubs.local = { id, avatar: "later" };
+check("new fragments after trimming still update the same card", [show(), card()?.avatar, calls], ["here", "later", 10]);
+globalThis.creditStubs.local = undefined;
+certain = false;
+check("do not show cached details during a switch", show(), undefined);
+generation++;
+certain = true;
+check("the next account starts fresh", [show(), calls], [undefined, 11]);
+answer({ id, username: "back", avatar: "before" });
+await settle();
+certain = false;
+globalThis.creditStubs.local = { id, username: "deleted_user_456" };
+show();
+globalThis.creditStubs.local = undefined;
+certain = true;
+check("same-account resume cannot restore a deleted profile", [show(), calls], [undefined, 11]);
+generation++;
+show();
+answer({ id, username: "visible", avatar: "before" });
+await settle();
+globalThis.creditStubs.local = { id, avatar: "after" };
+show();
+certain = false;
+globalThis.creditStubs.local = { id, avatar: null };
+show();
+globalThis.creditStubs.local = undefined;
+certain = true;
+check("same-account resume cannot restore a removed avatar", [show(), card()?.avatar, calls], ["visible", undefined, 12]);
+generation++;
+certain = false;
+globalThis.creditStubs.local = { id, username: "unconfirmed", avatar: "old" };
+show();
+globalThis.creditStubs.local = undefined;
+certain = true;
+check("first sighting while uncertain cannot suppress the first lookup", [show(), calls], [undefined, 13]);
+answer({ id, username: "confirmed", avatar: "new" });
+await settle();
+check("the first confirmed answer supplies both fields", [show(), card()?.avatar], ["confirmed", "new"]);
 done();

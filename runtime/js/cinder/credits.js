@@ -8,13 +8,55 @@ import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 const C = globalThis.__cinder;
 let people = "", generation = -1;
 let answers = new Map();
+const seen = new Map();
+
+// The store can evict people between passes. Keep just the four cards' local
+// fields so a trim cannot uncover an older lookup or undo an explicit removal.
+const fields = [
+    ["username", "username"], ["avatar", "avatar"], ["discriminator", "discriminator"],
+    ["global_name", "globalName"], ["avatar_decoration_data", "avatarDecorationData"],
+    ["display_name_styles", "displayNameStyles"],
+];
+
+function remember(id, user, certain) {
+    if (!user) return seen.get(id);
+    const card = seen.get(id) ?? { id };
+    if (user.username?.startsWith("deleted_user_")) {
+        // Do not fall back to any previous lookup, even after a same-account resume.
+        if (!card.deleted) answers.set(id, { user: null, retryAt: Infinity });
+        seen.set(id, { id, deleted: true });
+        return seen.get(id);
+    }
+    if (card.deleted) {
+        if (!certain || !user.username) return card;
+        delete card.deleted;
+    }
+    for (const [raw, key] of fields) {
+        if (user[raw] === undefined) continue;
+        const value = user[raw] === null ? null : user[key];
+        if (certain) card[key] = value;
+        // While switching accounts, only invalidate conflicting details. Never
+        // remember the new values until the store confirms who is signed in.
+        else {
+            const cached = key in card ? card[key] : answers.get(id)?.user?.[key];
+            if (cached !== undefined && value !== cached) {
+                if (answers.get(id)?.user) card[key] = undefined;
+                else delete card[key];
+            }
+        }
+    }
+    seen.set(id, card);
+    return card;
+}
 
 function creditUser(id) {
-    const local = UserStore.getUser(id);
-    if (local?.username?.startsWith("deleted_user_")) return;
-    if (local?.username && local.global_name !== undefined && local.avatar !== undefined && local.avatar_decoration_data !== undefined &&
-        local.display_name_styles !== undefined) return local;
-    if (!C.accountCertain()) return local;
+    const current = UserStore.getUser(id);
+    const certain = C.accountCertain();
+    const local = remember(id, current, certain);
+    if (!certain) return current;
+    if (local?.deleted) return;
+    if (local?.username && local.globalName !== undefined && local.avatar !== undefined &&
+        local.avatarDecorationData !== undefined && local.displayNameStyles !== undefined) return local;
     // One basic user lookup per missing card, never /profile. A timeout or service
     // outage gets one more chance after the shared backoff. Never repeat a refusal.
     const previous = answers.get(id);
@@ -42,20 +84,13 @@ function creditUser(id) {
     }
     const user = answers.get(id).user;
     if (!user || !local) return user ?? local;
-    // Later gateway updates win, including a deliberate removal (null).
-    // A partial update can change the avatar without repeating the username.
-    return { ...user, ...local,
-        username: local.username ?? user.username,
-        avatar: local.avatar === undefined ? user.avatar : local.avatar,
-        avatarDecorationData: local.avatar_decoration_data === undefined ? user.avatarDecorationData : local.avatarDecorationData,
-        displayNameStyles: local.display_name_styles === undefined ? user.displayNameStyles : local.displayNameStyles,
-        globalName: local.global_name === undefined ? user.globalName : local.globalName,
-    };
+    return { ...user, ...local };
 }
 
 const cards = C.unowned(() => {
     if (generation !== C.accountGeneration()) {
         generation = C.accountGeneration();
+        seen.clear();
         answers = new Map();
     }
     const slots = new Map();
@@ -73,6 +108,7 @@ C.prepareCredits = ids => {
     if (people === ids) return;
     if (people) removeSlotProvider(cards);
     people = ids;
+    seen.clear();
     answers = new Map();
     // The regular one-second pass also picks up new images and people seen in chat.
     if (people) addSlotProvider(cards, type => type === "READY" || type === "USER_UPDATE" || type === "CREDIT_READY");
