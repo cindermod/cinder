@@ -1,5 +1,6 @@
 #!/bin/sh
-# platform/linux/layout_keys.cpp's test (test/layout_keys_test.cpp): which keys are Backspace in a keyboard layout.
+# platform/linux/layout_keys.cpp's test (test/layout_keys_test.cpp): which keys are Backspace in a keyboard
+# layout, and what its number row types.
 # Run from runtime/: sh test/layout_keys_test.sh   (Linux)
 set -e
 cd "$(dirname "$0")/.."

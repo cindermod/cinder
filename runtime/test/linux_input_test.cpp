@@ -219,8 +219,8 @@ static void keybinds() {
     // Out of range.
     cinder_key_want(-1, 0, true); cinder_key_want(256, 0, true); cinder_key_want(1, 16, true); cinder_key_want(1, -1, true);
 
-    // The number row: Shift and other layouts type a sign, so the held keys say which it was. They
-    // are asked only for a sign, while a combo with these modifiers is wanted.
+    // The number row: Shift and other layouts type a sign, so the held keys say which it was, where the layout
+    // doesn't (g_row 0). They are asked only for a sign, while a combo with these modifiers is wanted.
     CHECK(g_held_asked == 0);
     cinder_key_want('1', CTRL | SHIFT, true);
     g_held = {'1', 0x10};
@@ -238,7 +238,7 @@ static void keybinds() {
     CHECK(!key("&", CTRL) && heard() == "49:1r");         // the 1 of a French layout
     g_held = {};
     CHECK(!key("1", CTRL) && heard() == "49:1r");         // the number pad's 1
-    // A quick tap: the key is up again when the server is asked, so the layout says which types it.
+    // A quick tap or a slow frame: the key is up again when its event comes here, but the layout says which types it.
     g_row = '1';
     CHECK(!key("&", CTRL) && g_row_asked == '&' && !key("\xC3\xA9", CTRL) && g_row_asked == 0xE9);
     g_row = '1' + 100;
@@ -251,6 +251,11 @@ static void keybinds() {
     cinder_key_want('2', SHIFT, true);
     g_row = '2' + 100;
     CHECK(!key("@", 0) && heard() == "50:2");
+    cinder_key_want('3', SHIFT, true);
+    g_held = {'3'};
+    CHECK(!key("@", 0) && heard() == "50:2r");            // the next key is down already, and Shift up
+    g_held = {};
+    cinder_key_want('3', SHIFT, false);
     g_row_asked = 0;
     CHECK(key("k", 0) && key("@", ALT) && !g_row_asked);  // no letter, and no other modifiers
     g_row = 0;

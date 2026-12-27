@@ -11,7 +11,8 @@
 //   - X11: the server is asked at the click (xcb_query_keymap, on a connection of Cinder's own).
 //     Keycodes are the evdev code + 8, as on every server that uses evdev or libinput. A window is
 //     Discord's when its _NET_WM_PID says so.
-// Which key Backspace is comes from the user's layout on both (platform/linux/layout_keys.h).
+// Which key Backspace is, and which of the number row types a sign, comes from the user's layout on both
+// (platform/linux/layout_keys.h).
 //
 // Only the held state is kept, in memory: keys are not logged, stored or passed to plugins.
 #include <windows.h>
@@ -271,8 +272,7 @@ short cinder_key_state(int vk) {
     return on ? (short)0x8000 : 0;
 }
 
-// Wayland: 0. There a key's own event is heard before Phoenix's (on_keyboard), so what is held is never late.
-int cinder_number_row_key(uint32_t cp, bool* shift) { return g_wayland.load(std::memory_order_relaxed) ? 0 : X11::get().number_row(cp, shift); }
+int cinder_number_row_key(uint32_t cp, bool* shift) { return g_wayland.load(std::memory_order_relaxed) ? g_layout.number_row(cp, shift) : X11::get().number_row(cp, shift); }
 
 bool os_app_focused() { return g_wayland.load(std::memory_order_relaxed) ? g_keyboards.on() == 1 : X11::get().focused(); }
 
