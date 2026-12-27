@@ -526,6 +526,14 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// A second account can send the same text in the same channel. Start its
+// checks from scratch. Pending callbacks already require their waiting entry.
+C.discardPreparedSends = () => {
+    prepared.length = 0;
+    waiting.clear();
+    entering = null;
+};
+
 // Enter precedes the upload reservation. Keep its decision attached to the
 // reservation even when the same caption is sent again before the upload ends.
 function rememberEnter(entry) {
