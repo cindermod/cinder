@@ -3850,7 +3850,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text.
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
@@ -3867,12 +3867,24 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
         return;
     }
-    TreeInput*& f = g_tree_inputs[id];
-    if (!f) {
+    // A controlled input can keep one field across profiles. Its listener
+    // changes on each switch, so pending edits belong to the previous form.
+    const std::string field = has_v ? n.value("field", std::string()) : std::string();
+    TreeInput*& f = g_tree_inputs[field.empty() ? id : field];
+    const bool created = !f;
+    if (created) {
         f = new TreeInput{};
         fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
         WATCH_FIELD(f->entity);
-        if (!v.empty()) entity_field_set(app, f->entity, v);
+    }
+    if (created || (!field.empty() && f->listener != id)) {
+        f->sent.clear();
+        if ((!created || !v.empty()) && !entity_field_set(app, f->entity, v) && !field.empty()) {
+            // Never bind the previous profile's text to a new listener.
+            if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
+            return;
+        }
+        if (!field.empty()) f->listener = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;

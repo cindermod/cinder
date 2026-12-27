@@ -32,7 +32,7 @@ const C = bootCinder({
         return true;
     },
 });
-const { default: Plugin, setRpc } = await bundle("plugins/customRPC/index.tsx");
+const [{ default: Plugin, setRpc }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
 C.sync();
 Object.assign(Plugin.settings.store, { profiles: [{ id: "a", label: "A", appID: "100000000000000001", appName: "Mine", type: 0 }], selectedProfileId: "a" });
 await setRpc();
@@ -181,5 +181,42 @@ for (let i = 0; i < 12; i++) { await new Promise(r => nodeTimeout(r, 50)); C.tic
 const form = [...slots].filter(([k]) => k.startsWith("setting:CustomRPC")).map(([, tree]) => tree).join();
 const lastField = form.indexOf("End Timestamp"), preview = form.indexOf('"s":"My game"');
 check("the preview is drawn, and below the last field", [lastField > 0, preview > lastField], [true, true]);
+
+const fields = () => {
+    const collect = n => n.t === "input" ? [n] : (n.c ?? []).flatMap(collect);
+    return [...slots].filter(([k, tree]) => k.startsWith("setting:CustomRPC") && tree)
+        .flatMap(([, tree]) => collect(JSON.parse(tree)));
+};
+const fieldFor = key => fields().find(field => field.id.endsWith("-" + key));
+const inputFor = key => fieldFor(key).id;
+const nativeLabel = fieldFor("label").field;
+const store = Plugin.settings.store;
+const firstName = inputFor("label"), firstImage = inputFor("imageBig");
+C.uiInput(firstName, "First");
+renderAll();
+check("typing keeps the same field", [inputFor("label"), store.profiles[0].label], [firstName, "First"]);
+store.profiles = [{ ...store.profiles[0] }, { id: "q", label: "Second", type: 1, imageBig: "picture" }];
+store.selectedProfileId = "q";
+C.uiInput(firstName, "late before redraw");
+renderAll();
+const otherName = inputFor("label");
+check("a different listener uses the same native field", !!nativeLabel && fieldFor("label").field === nativeLabel, true);
+C.uiInput(firstName, "late after redraw");
+C.uiInput(firstImage, "wrong picture");
+check("typing from the previous profile cannot change this one",
+    [firstName !== otherName, store.profiles[1].label, store.profiles[1].imageBig], [true, "Second", "picture"]);
+C.uiInput(otherName, "Updated");
+store.selectedProfileId = "p";
+renderAll();
+C.uiInput(firstName, "late on return");
+check("returning gets fresh controls", [store.profiles[0].label, store.profiles[1].label], ["First", "Updated"]);
+
+const closed = inputFor("label");
+C.settingsExpanded("CustomRPC", false);
+C.settingsExpanded("CustomRPC", true);
+renderAll();
+C.uiInput(closed, "late on reopen");
+check("reopening reuses the native field and retires its previous listener",
+    [inputFor("label") !== closed, fieldFor("label").field, store.profiles[0].label], [true, nativeLabel, "First"]);
 
 done();

@@ -122,6 +122,12 @@ function forgetClick(id) {
 // kept by id. The id is the element's id or name, else its position in the slot's tree; the slot's
 // epoch (new each time the slot is made) keeps a reopened modal from getting the old text back.
 const inputFns = new Map();   // id -> onChange
+// The list of clicks belongs to a single render. Keep its input IDs with it
+// so disappearing fields cannot receive late events or retain old forms.
+const inputsByRender = new WeakMap();
+function forgetInputs(slot) {
+    for (const id of inputsByRender.get(slot.clicks) ?? []) inputFns.delete(id);
+}
 let inputPrefix = "", inputSeq = 0, scrollSeq = 0, hoverSeq = 0;
 // Hover: the native side reports the state it sees for each click id, so
 // what is hovered is kept here under the element's place in its slot, and onMouseEnter/Leave only
@@ -241,10 +247,21 @@ function convert(node, out, clicks) {
     if (type === "img") { convertImg(p, out, clicks); return; }
     if (type === "cinder-look") { convertLook(p, out, clicks); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
-        const id = inputPrefix + (p.id ?? p.name ?? "#" + inputSeq++);
+        // The native field stays the same while its listener changes. Include
+        // the slot epoch in events, even when reusing a settings field.
+        const revised = Number.isSafeInteger(p.inputRevision) && typeof p.id === "string" && p.value != null;
+        const id = inputPrefix + (revised ? p.inputRevision + ":" : "") + (p.id ?? p.name ?? "#" + inputSeq++);
         const fn = p.onChange ?? p.onInput;
-        if (typeof fn === "function") inputFns.set(id, { fn, owner: C.currentOwner() });
+        if (typeof fn === "function") {
+            if (!inputsByRender.has(clicks)) inputsByRender.set(clicks, []);
+            inputsByRender.get(clicks).push(id);
+            inputFns.set(id, { fn, owner: C.currentOwner() });
+        }
         const n = { t: "input", id, ph: String(p.placeholder ?? ""), st: styleOf(type, p) };
+        if (revised) {
+            const scope = inputPrefix.startsWith("setting:") ? inputPrefix.slice(0, inputPrefix.lastIndexOf("@")) : inputPrefix;
+            n.field = scope + ":" + p.id;
+        }
         const v = p.value ?? p.defaultValue;
         if (v != null) n.v = String(v);
         out.push(n);
@@ -432,7 +449,7 @@ export function removeSlotRenderer(slot, fn) {
         // Forget the slot: its clicks and inputs go, and a later slot of this name starts fresh.
         for (const id of s.clicks) forgetClick(id);
         const prefix = prefixOf(slot, s);
-        for (const id of inputFns.keys()) if (id.startsWith(prefix)) inputFns.delete(id);
+        forgetInputs(s);
         C.dropHookScope(prefix);
         forgetHovers(prefix);
         if (s.last) N.uiSet?.(slot, "");
@@ -453,6 +470,7 @@ function renderSlot(name, s) {
         for (const fn of s.renderers) {
             try { trees.push(owned(C.callOwned(fn), C.ownerOf(fn))); } catch (e) { C.report?.("ui " + name, e); }
         }
+        forgetInputs(s);
         return describe(trees, clicks, prefix);
     });
     // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
@@ -477,7 +495,7 @@ export function addSlotProvider(fn, changes) { providers.set(C.claim(fn), { had:
 export function removeSlotProvider(fn) {
     const had = providers.get(fn)?.had;
     providers.delete(fn);
-    for (const [name, s] of had ?? []) { for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
+    for (const [name, s] of had ?? []) { forgetInputs(s); for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
 }
 
 function renderProvider(fn, had) {
@@ -485,6 +503,7 @@ function renderProvider(fn, had) {
     try { want = C.callOwned(fn); } catch (e) { C.report?.("ui slots", e); return; }
     for (const [name, s] of had) {
         if (want?.has(name)) continue;
+        forgetInputs(s);
         for (const id of s.clicks) forgetClick(id);
         C.dropHookScope(prefixOf(name, s));
         forgetHovers(prefixOf(name, s));
