@@ -7,6 +7,7 @@ pub mod clicks;
 pub mod clipboard;
 pub mod footer;
 pub mod gateway;
+pub mod input;
 pub mod links;
 pub mod menus;
 pub mod misc;
@@ -177,6 +178,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("gpui_input", "input", input::symbol),
+    ("gpui_input_drop", "input", input::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -206,6 +209,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (input::key_fields, Some("input")),       // input_key_down, input_key, input_key_mods, input_key_held
 ];
 
 pub struct Found {
@@ -331,7 +335,7 @@ const INDEXES: &[(&str, fn(&Scan))] = &[
 pub const MAX_DEFAULT_THREADS: usize = 16;
 
 /// The most threads a scan may be given (--threads, $CINDER_SCAN_THREADS). More only add idle
-/// workers and memory: a full scan has 24 finder chains, 4 index jobs and 6 native parts, and a
+/// workers and memory: a full scan has 25 finder chains, 4 index jobs and 6 native parts, and a
 /// sweep splits into 64 pieces at most.
 pub const MAX_THREADS: usize = 256;
 
@@ -553,11 +557,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_139() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
     }
 }

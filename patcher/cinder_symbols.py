@@ -286,6 +286,10 @@ GROUPS = [
         ("menu_search_result_build", "wlm", ""),
         ("context_menu_open", "w", ""),
     ]),
+    ("Input: plugin keybinds and recent keys (platform/linux/input.cpp)", [
+        ("gpui_input", "l", ""),                       # Windows hooks the window's messages
+        ("gpui_input_drop", "l", ""),
+    ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
         ("channel_list_item", "wm", ""),
@@ -415,6 +419,8 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "gpui_input",
+    "gpui_input_drop",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -432,6 +438,10 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "input_key_down",
+    "input_key",
+    "input_key_mods",
+    "input_key_held",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

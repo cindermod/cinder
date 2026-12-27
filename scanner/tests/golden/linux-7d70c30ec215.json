@@ -532,6 +532,14 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "gpui_input": {
+      "rva": 375352800,
+      "head": "4156534881eca80000004889fb488d57"
+    },
+    "gpui_input_drop": {
+      "rva": 374550096,
+      "head": "8b0789c283ea07b90d0000000f43ca85"
     }
   },
   "fields": {
@@ -585,6 +593,10 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "input_key_down": 7,
+    "input_key": 8,
+    "input_key_mods": 56,
+    "input_key_held": 64
   }
 }
