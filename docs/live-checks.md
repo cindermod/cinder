@@ -438,7 +438,8 @@ Linux.
 2. An emoji counts as 2, a letter with an accent as 1.
 3. Paste 1990 letters: "1990/2000". Paste 20 more: "2010/2000", in Discord's red.
 4. Plugin off: nothing until 1800 letters, then the number left.
-5. Hold a key down in a long draft: typing is as quick as with the plugin off.
+5. With Nitro: 2500 letters show "2500/4000" beside Discord's Nitro mark; with the plugin off the mark alone.
+6. Hold a key down in a long draft: typing is as quick as with the plugin off.
 
 ## BetterGifPicker (Windows and Linux)
 2.0.101989 or newer. An account with a favourite GIF, and one with none.

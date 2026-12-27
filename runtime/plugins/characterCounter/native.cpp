@@ -7,7 +7,8 @@
 // Phoenix (2.0.101321) has its own counter in the composer, shown only in the last 10% of the limit
 // or past it (docs/research-text-injection.md, section 2):
 //   - counter_state (0xbdc9d4d)(out, count, max) fills the counter's props: +0 kind (1 = show the
-//     number, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max, +0x38 count, +0x40 flair.
+//     number, 0 = only the Nitro flair, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max,
+//     +0x38 count, +0x40 flair.
 //     After it, the counter is made visible whenever the draft is not empty.
 //   - counter_render (0x670234f)(props) formats the number inline and makes it a SmolStr with
 //     SmolStr::new (0xaefc9a9): its first SmolStr::new call is the number. While it runs, that one
@@ -61,14 +62,17 @@ thread_local int64_t t_left = 0;   // what is left, as counter_render formats it
 bool enabled() { return cinder_plugin_enabled("CharacterCounter", false); }
 
 // Show the number for a draft Phoenix shows no counter for (kind 2), as the near-the-limit
-// counter does.
+// counter does. With Nitro's limit of 4000 it shows its flair alone (kind 0) from 2001 characters
+// to the last tenth: the number comes beside it, the flair and everything else stay.
 void fill(uint8_t* out, u64 count, u64 max) {
-    if (!out || count == 0 || count > max || *(u64*)out != 2 || !enabled()) return;
+    if (!out || count == 0 || count > max || *(u64*)out == 1 || *(u64*)out > 2 || !enabled()) return;
+    const bool flair = *(u64*)out == 0;
     *(u64*)out = 1;
     *(int64_t*)(out + g_remaining) = (int64_t)(max - count);
-    out[g_upsell] = 0xff;   // no Nitro upsell
     *(u64*)(out + g_max) = max;
     *(u64*)(out + g_count) = count;
+    if (flair) return;
+    out[g_upsell] = 0xff;   // no Nitro upsell
     out[g_flair] = 0;
 }
 
@@ -100,7 +104,7 @@ u64 __fastcall props_hook(ARGS8) {
     if (!logged.exchange(true)) vp_log("CharacterCounter: counter props (draft %llu bytes, limit %llu, kind %llu)",
                                        (unsigned long long)a3, (unsigned long long)a4, a1 ? (unsigned long long)*(u64*)a1 : 0ull);
     u64 count = 0;
-    if (a1 && *(u64*)a1 == 2 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
+    if (a1 && *(u64*)a1 != 1 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
     return r;
 }
 
