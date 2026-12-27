@@ -12,20 +12,26 @@ let answers = new Map();
 function creditUser(id) {
     const local = UserStore.getUser(id);
     if (local?.username?.startsWith("deleted_user_")) return;
-    if (local?.username && local.avatar !== undefined && local.avatar_decoration_data !== undefined &&
+    if (local?.username && local.global_name !== undefined && local.avatar !== undefined && local.avatar_decoration_data !== undefined &&
         local.display_name_styles !== undefined) return local;
     if (!C.accountCertain()) return local;
-    // One basic user lookup per missing card, never /profile. A miss or refusal stays a
-    // miss for this session. Rendering every second must not generate more requests.
-    if (!answers.has(id)) {
+    // One basic user lookup per missing card, never /profile. A timeout or service
+    // outage gets one more chance after the shared backoff. Never repeat a refusal.
+    const previous = answers.get(id);
+    if (!previous || previous.retryAt <= globalThis.__native.now()) {
         const pending = answers;
-        pending.set(id, null);
+        const entry = { user: null, retryAt: Infinity };
+        pending.set(id, entry);
         void fetchUser(id).then(user => {
             if (pending === answers && generation === C.accountGeneration() && C.accountCertain() &&
-                user?.id === id && user.username && !user.username.startsWith("deleted_user_")) pending.set(id, user);
-        }).catch(() => {});
+                user?.id === id && user.username && !user.username.startsWith("deleted_user_")) entry.user = user;
+        }).catch(error => {
+            const temporary = error?.paused ? error.transient : !error?.twoAccounts &&
+                (error?.status === 0 || error?.status === 408 || error?.status >= 500);
+            if (!previous && temporary) entry.retryAt = globalThis.__native.now() + 60_000;
+        });
     }
-    const user = answers.get(id);
+    const user = answers.get(id).user;
     if (!user || !local?.username) return user ?? local;
     // Later gateway updates win, including a deliberate removal (null).
     return { ...user, ...local,
