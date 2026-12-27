@@ -1655,7 +1655,19 @@ C.currentLogin = currentLogin;
 // left (twoAccounts(), cinder/accounts.js). For answers that are kept.
 export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
 C.accountCertain = accountCertain;
-const leaveLogin = next => { login = null; resuming = next; };
+// An editor may be open before the next account is known. Invalidate its
+// actions immediately, without passing any account details to listeners.
+const lostLogin = listeners();
+export function onLoginLost(fn) {
+    lostLogin.addChangeListener(fn);
+    return () => lostLogin.removeChangeListener(fn);
+}
+const leaveLogin = next => {
+    const signedIn = !!login;
+    login = null;
+    resuming = next;
+    if (signedIn) lostLogin.emitChange();
+};
 watchGatewayDispatch("send:2", () => leaveLogin(null));
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });

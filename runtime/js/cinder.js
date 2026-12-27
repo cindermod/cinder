@@ -2113,14 +2113,14 @@
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
-    // A click can arrive after another search menu has replaced the one it came from.
-    const searchActions = new Set();
-    let nextSearchAction = 0;
+    // Delayed clicks belong to the result or role that opened the menu.
+    const transientMenus = new Map([["search-result", new Set()], ["dev-context", new Set()]]);
+    let nextNavAction = 0;
     function navMenu(navId, a, b) {
-        const search = navId === "search-result";
-        if (search) {
-            for (const key of searchActions) actions.delete(key);
-            searchActions.clear();
+        const recent = transientMenus.get(navId);
+        if (recent) {
+            for (const key of recent) actions.delete(key);
+            recent.clear();
         }
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
@@ -2156,9 +2156,9 @@
                     collect(children, stock, added);
                 });
                 for (const it of added) {
-                    const id = search ? "search-" + (++nextSearchAction).toString(36) : String(it.id);
+                    const id = recent ? "nav-" + (++nextNavAction).toString(36) : String(it.id);
                     const key = `${p.name}\0${navId}|${id}`;
-                    if (search) searchActions.add(key);
+                    recent?.add(key);
                     setAction(key, it, p.name);
                     const icon = iconName(it.icon);
                     const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
