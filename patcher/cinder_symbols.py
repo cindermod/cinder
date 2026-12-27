@@ -292,9 +292,9 @@ GROUPS = [
         ("channel_list_click", "w", ""),               # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
-        ("slider_new", "w", ""),                       # volumeBooster
-        ("volume_to_slider_position", "w", ""),
-        ("volume_slider_call_ret", "w", ""),           # a return address, not a function
+        ("slider_new", "wl", ""),                      # volumeBooster
+        ("volume_to_slider_position", "wl", ""),
+        ("volume_slider_call_ret", "wl", ""),          # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wlm", ""),
         ("char_counter_props", "wl", ""),              # (counter_state inlined into it on 2.0.101652)
@@ -309,9 +309,9 @@ GROUPS = [
         ("relative_time_bucket", "wl", ""),            # dontRoundMyTimestamps
         ("profile_roles_count", "wl", ""),             # alwaysExpandRoles
         ("profile_roles_section", "wlm", ""),
-        ("rtc_panel_text", "w", ""),                   # callTimer
-        ("rtc_status_label", "w", ""),
-        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
+        ("rtc_panel_text", "wl", ""),                  # callTimer
+        ("rtc_status_label", "wl", ""),
+        ("voice_call_idle_check", "wl", ""),           # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
@@ -322,15 +322,16 @@ GROUPS = [
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
+        ("spotify_auto_pause", "l", ""),               # the function that pauses it (Windows: the task it starts)
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
-        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
-        ("sound_play", "w", ""),                       # notificationVolume
-        ("sound_send", "w", ""),
+        ("ringtone_secret_roll", "wl", ""),            # secretRingTone: an instruction, not a function
+        ("sound_play", "wl", ""),                      # notificationVolume
+        ("sound_send", "wl", ""),
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
@@ -346,7 +347,7 @@ GROUPS = [
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
-        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("idle_timer_poll", "wl", ""),                 # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
@@ -424,9 +425,20 @@ LINUX_RUST_ONLY = (
     "char_counter_props",
     "char_counter_render",
     "char_counter_number",
+    "slider_new",
+    "volume_to_slider_position",
+    "volume_slider_call_ret",
+    "idle_timer_poll",
+    "voice_call_idle_check",
+    "spotify_auto_pause",
+    "ringtone_secret_roll",
+    "sound_play",
+    "sound_send",
     "gif_tab_new",
     "gif_tab_view_store",
     "gif_tab_load_favorites",
+    "rtc_panel_text",
+    "rtc_status_label",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -451,6 +463,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "char_counter_count",
     "char_counter_flair",
     "char_counter_upsell",
+    "idle_timer_ms",
+    "window_view_stack",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

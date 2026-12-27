@@ -319,6 +319,7 @@ DESCRIPTIONS = {
     "dm_sort_key": "the DM list sort order",
     "dm_order_update": "the DM list order update",
     "dm_order_rebuild": "the DM list order rebuild",
+    "spotify_auto_pause": "the Spotify auto-pause",
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",

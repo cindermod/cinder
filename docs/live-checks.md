@@ -119,7 +119,7 @@ Windows, 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
 
 ## SecretRingToneEnabler
-Windows, 2.0.101989 or 2.0.102170. Needs the other account, to call you. Outside Discord's Halloween and winter
+Windows, 2.0.101989 or 2.0.102170, and Linux, 2.0.101989 to 2.0.102204. Needs the other account, to call you. Outside Discord's Halloween and winter
 ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
 1. Plugin off: the other account calls, the normal ring plays.
 2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
@@ -144,7 +144,7 @@ Windows, 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and
 The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
 
 ## NotificationVolume
-Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same system volume throughout.
+Windows, 2.0.101989 or 2.0.102170, and Linux, 2.0.101989 to 2.0.102204. Needs the other account, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the other account's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: the ring has a hook of its own.
@@ -156,11 +156,12 @@ Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same sys
 The log has `NotificationVolume: hook MH_OK` and `NotificationVolume: ring hook MH_OK` at startup.
 
 ## DisableCallIdle
-Windows.
+Windows, and Linux, 2.0.101989 to 2.0.102204.
 1. Plugin off: start a DM call, let the other account leave, and stay alone in it without touching
    anything. Note when Discord ends the call (about 3 minutes).
 2. Plugin on: do the same and wait longer than in step 1. The call stays connected. If it also stayed
    connected in step 1, the check says nothing.
+3. Plugin off again, without a restart: the next call ends as in step 1. (The one from step 2 stays: Discord asks only once.)
 
 ## Pictures in an open settings window
 Windows. Needs this as `Cinder/userplugins/pictures.js`, then a restart, and `CINDER_DIAG` off:
@@ -345,7 +346,7 @@ Any platform, with Spotify connected to the account (normal use, nothing extra i
 
 ## VolumeBooster
 
-Windows. Changes a synced setting (a user's volume): only on an account whose owner agreed,
+Windows and Linux. Changes a synced setting (a user's volume): only on an account whose owner agreed,
 and set it back after.
 1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
    call or DM call with them. The log shows `sent 250% as 200%, kept here`. If it shows
@@ -354,7 +355,8 @@ and set it back after.
    If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
 3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
    stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
-4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
+4. Plugin off, after a restart (Phoenix keeps each person's slider once it was opened): a volume over 200 can't be set
+   (the slider stops at 200%), nothing is logged.
 5. Set the volume back to what it was.
 
 ## FakeNitro (the question where links aren't shown)
@@ -439,6 +441,21 @@ Linux.
 4. Plugin off: nothing until 1800 letters, then the number left.
 5. Hold a key down in a long draft: typing is as quick as with the plugin off.
 
+## CustomIdle (Linux)
+Linux. Nothing playing, no call. The other account watches your status.
+1. Set 1 minute and restart. Touch neither mouse nor keyboard: after 1 to 2 minutes you are idle. Move the mouse: online.
+2. Set 0 and restart. After 12 minutes you are still online.
+3. Plugin off, without a restart: idle after 10 minutes, as without Cinder.
+The log has `CustomIdle: idle after 60000 ms (Phoenix: 600000)`.
+
+## SpotifyCrack (no auto-pause, Linux)
+Linux. Your account is connected to Spotify Premium and Spotify plays. Join an empty voice channel.
+1. Plugin off: share Spotify's own window, with its sound. After about 30 seconds Spotify pauses, and a bar at the top
+   says so. If it doesn't, the check says nothing.
+2. Close the bar. Plugin on, press play in Spotify, and wait a minute: it plays on and no bar comes. The log has
+   `SpotifyCrack: Spotify auto-pause skipped`.
+3. Plugin off again: Spotify pauses within 30 seconds.
+
 ## BetterGifPicker (Windows and Linux)
 2.0.101989 or newer. An account with a favourite GIF, and one with none.
 1. Plugin on: the GIF button opens the picker on Favorites, with the favourites in it. Back shows the category tiles.
@@ -447,3 +464,16 @@ Linux.
 4. The account with none: Favorites, empty, and Back works.
 5. Plugin off: the category tiles.
 The log has `GIF tab built (plugin on): view 0xff, opened on Favorites, favourites loaded`.
+
+## CallTimer (Linux)
+Linux. Start Discord with `CINDER_DIAG=1` (it logs how long frames take).
+1. Plugin on, join a voice channel: "Voice Connected  00:05" bottom left, a second more each second, also when nobody
+   talks and the mouse is still.
+2. The log must not say `redrawing its view does not redraw the voice panel`. If it does, note whether the panel is
+   the small one or in a popout: the time then only moves when Discord draws the panel.
+3. Read `diag: frames (one view for Cinder)`: about one a second. Note the average and the slowest, and that none
+   of `whole window for Cinder` come with them.
+4. Minimize Discord for a minute, bring it back: the time is right at once. Type a message meanwhile: no hitches.
+5. Turn the camera on: "Video Connected" with the time. Leave: the panel goes, and no more such frames.
+6. Join again: the time starts from 00:00 and counts.
+7. Set the format to human: "5m 3s". Plugin off: "Voice Connected" within a second, and on again: the time is back.

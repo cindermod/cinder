@@ -14,7 +14,16 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "profile_roles_count" => super::plugin_roles::count(s),
         "profile_roles_section" => super::plugin_roles::section(s),
         "char_counter_props" | "char_counter_render" | "char_counter_number" => super::plugin_char_counter::symbol(s, name),
+        "slider_new" | "volume_to_slider_position" | "volume_slider_call_ret" => super::plugin_volume::symbol(s, name),
+        "idle_timer_poll" => super::plugin_idle::poll(s),
+        "voice_call_idle_check" => super::plugin_call_idle::check(s),
+        "spotify_auto_pause" => super::plugin_spotify::pause(s),
+        "ringtone_secret_roll" => super::plugin_ringtone::roll(s),
+        "sound_play" => super::plugin_sounds::play(s),
+        "sound_send" => super::plugin_sounds::send(s),
         "gif_tab_new" | "gif_tab_view_store" | "gif_tab_load_favorites" => super::plugin_gif_tab::symbol(s, name),
+        "rtc_panel_text" => super::plugin_call_timer::text(s),
+        "rtc_status_label" => super::plugin_call_timer::label(s),
         _ => Err(Miss::Error(format!("plugins has no {name}"))),
     }
 }

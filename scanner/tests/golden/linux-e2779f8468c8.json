@@ -565,6 +565,42 @@
       "rva": 283440508,
       "head": "41574156534883ec304889fb4c8b3649"
     },
+    "slider_new": {
+      "rva": 352962256,
+      "head": "0f28d8f30fc2d8030f28e30f54e1f30f"
+    },
+    "volume_to_slider_position": {
+      "rva": 336311340,
+      "head": "0f28c80f57c00f2ec17364500f57c0f3"
+    },
+    "volume_slider_call_ret": {
+      "rva": 249313436,
+      "head": "c744241c0000803f0f104424080f2984"
+    },
+    "idle_timer_poll": {
+      "rva": 395998912,
+      "head": "554157415641554154534881ec180200"
+    },
+    "voice_call_idle_check": {
+      "rva": 395955159,
+      "head": "4883f8010f85fe0400004989d6488d15"
+    },
+    "spotify_auto_pause": {
+      "rva": 383263354,
+      "head": "554157415641554154534881ec980400"
+    },
+    "ringtone_secret_roll": {
+      "rva": 323625776,
+      "head": "734c48b900000000010000004821c848"
+    },
+    "sound_play": {
+      "rva": 323621761,
+      "head": "5541574156534881eca80000004889d3"
+    },
+    "sound_send": {
+      "rva": 323624829,
+      "head": "41574156534883ec704889fbff155137"
+    },
     "gif_tab_new": {
       "rva": 284776848,
       "head": "554157415641554154534881eca80e00"
@@ -576,6 +612,14 @@
     "gif_tab_load_favorites": {
       "rva": 284773698,
       "head": "554157415641554154534881ecb80a00"
+    },
+    "rtc_panel_text": {
+      "rva": 336327260,
+      "head": "55415741564154534883ec704989f648"
+    },
+    "rtc_status_label": {
+      "rva": 372408192,
+      "head": "4157415641554154534883ec204889fb"
     }
   },
   "fields": {
@@ -636,6 +680,8 @@
     "char_counter_max": 48,
     "char_counter_count": 56,
     "char_counter_flair": 64,
-    "char_counter_upsell": 40
+    "char_counter_upsell": 40,
+    "idle_timer_ms": 32,
+    "window_view_stack": 11832
   }
 }

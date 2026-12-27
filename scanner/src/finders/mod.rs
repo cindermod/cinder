@@ -17,12 +17,19 @@ pub mod navmenus;
 pub mod net;
 pub mod panics;
 pub mod pictures;
+pub mod plugin_call_idle;
+pub mod plugin_call_timer;
 pub mod plugin_char_counter;
 pub mod plugin_gif_pick;
 pub mod plugin_gif_tab;
 pub mod plugin_hover_bar;
+pub mod plugin_idle;
+pub mod plugin_ringtone;
 pub mod plugin_roles;
+pub mod plugin_sounds;
+pub mod plugin_spotify;
 pub mod plugin_timestamps;
+pub mod plugin_volume;
 pub mod plugins;
 pub mod rail;
 pub mod rest;
@@ -192,9 +199,20 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("char_counter_props", "plugins", plugins::symbol),
     ("char_counter_render", "plugins", plugins::symbol),
     ("char_counter_number", "plugins", plugins::symbol),
+    ("slider_new", "plugins", plugins::symbol),
+    ("volume_to_slider_position", "plugins", plugins::symbol),
+    ("volume_slider_call_ret", "plugins", plugins::symbol),
+    ("idle_timer_poll", "plugins", plugins::symbol),
+    ("voice_call_idle_check", "plugins", plugins::symbol),
+    ("spotify_auto_pause", "plugins", plugins::symbol),
+    ("ringtone_secret_roll", "plugins", plugins::symbol),
+    ("sound_play", "plugins", plugins::symbol),
+    ("sound_send", "plugins", plugins::symbol),
     ("gif_tab_new", "plugins", plugins::symbol),
     ("gif_tab_view_store", "plugins", plugins::symbol),
     ("gif_tab_load_favorites", "plugins", plugins::symbol),
+    ("rtc_panel_text", "plugins", plugins::symbol),
+    ("rtc_status_label", "plugins", plugins::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -226,6 +244,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (plugin_hover_bar::fields, Some("plugins")),   // hover_bar_extra_kinds, hover_bar_delete_only
     (plugin_char_counter::fields, Some("plugins")),   // char_counter_remaining, _max, _count, _flair, _upsell
+    (plugin_idle::fields, Some("plugins")),   // idle_timer_ms
+    (plugin_call_timer::fields, Some("plugins")),   // window_view_stack
 ];
 
 pub struct Found {
@@ -573,11 +593,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_148() {
+    fn symbols_are_unique_and_159() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 148);
+        assert_eq!(n.len(), 159);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 148);
+        assert_eq!(n.len(), 159);
     }
 }
