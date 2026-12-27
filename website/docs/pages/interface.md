@@ -333,7 +333,7 @@ Removes it. Use the same function you added.
 - `ServerListRenderPosition`: `Above` and `In`. Use `Above`, because an element at `In` isn’t shown yet.
 - `renderAll` {stub}: Vencord’s web patches call it.
 
-## `@api/Assets` {on: Windows only}
+## `@api/Assets` {on: Windows and Linux}
 
 ### `addAssetOverride(path, replacement)`
 

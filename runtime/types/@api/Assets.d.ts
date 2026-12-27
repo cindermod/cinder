@@ -1,5 +1,5 @@
 /**
- * Shows another picture where Discord shows one of its own. On Windows only: elsewhere nothing changes and you get `false`.
+ * Shows another picture where Discord shows one of its own. On Windows and Linux: on macOS nothing changes and you get `false`.
  * @param path the picture in Discord, for example "images/discord.svg"
  * @param replacement an address that starts with "data:", or `{ path }` of a file, or `{ data }` with its bytes
  */

@@ -58,7 +58,7 @@ GROUPS = [
         ("loading_tip_text", "w", ""),
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
-        ("asset_embedded_get", "w", ""),
+        ("asset_embedded_get", "wl", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -415,6 +415,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "asset_embedded_get",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

@@ -578,6 +578,19 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
 }
 #endif
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+// What Discord's first pictures show: its own icons. Before Discord's main() (session_hooks), or first thing on
+// Cinder's thread if that didn't come to it. Once.
+static void first_frame_hooks() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    cinder_hooks_begin("first frame");
+    asset_overrides_install();
+    cinder_hooks_apply();
+}
+#endif
+
 #ifndef _WIN32
 // Asked once, before anything else runs: with a second answer Cinder could run in a folder it holds no lock for.
 // (In a function: the constructor below runs before this file's own objects are made.)
@@ -629,6 +642,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     if (in && out == 2) vp_log("hooks: Discord's session is hooked before its main() runs, in %llu ms", (unsigned long long)(t1 - t0));
     else vp_log("hooks: Discord's session is NOT hooked as it should be (what it gets: %s, what it sends: %s; %llu ms): the lines above say why",
                 in ? "yes" : "no", out == 2 ? "yes" : "no", (unsigned long long)(t1 - t0));
+    step("the first picture", first_frame_hooks);
 }
 #endif
 
@@ -769,7 +783,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
         // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
         // below, and a READY that came before the hook would be lost to them until the next session.
-        if (hooks_allowed()) gateway_hooks(exe);
+        if (hooks_allowed()) { gateway_hooks(exe); first_frame_hooks(); }
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");

@@ -1,6 +1,6 @@
 // Asset overrides (core/asset_overrides.h). Phoenix embeds its assets in bundles: a sorted name
 // table and zstd-compressed files. Every load of one goes through the bundle lookup
-// get(out, bundle, path, path_len) -> out (patcher: sym_asset_embedded_get), which fills out with
+// get(out, bundle, path, path_len) -> out (patcher: sym_asset_embedded_get; Linux: scanner/src/finders/assets.rs), which fills out with
 // the file: an owned Vec<u8> {cap, ptr, len} (decompressed), or borrowed bytes (out[0] =
 // 0xffffffffffffffff, then ptr, len), or stores kNotFound (0xff..fe) in out[0] when the bundle
 // has no such path. The detour answers an overridden path with
