@@ -2609,9 +2609,10 @@ opened() {
 # part_note: after a run that stopped ($gp_part: get_phoenix): what the next one does with what was downloaded.
 part_note() {
    [ -n "${gp_part:-}" ] && [ -z "${win_sub:-}" ] && [ -s "$gp_part" ] || return 0
-   pn_has=$(size_of "$gp_part")
-   if [ "$pn_has" = "${pick_size:-}" ]; then echo "The next run doesn't download Discord's app again: it waits in $(tilde "$gp_part")."
-   else echo "The next run goes on from $(human "$pn_has"): that part waits in $(tilde "$gp_part")."; fi
+   pn_has=$(size_of "$gp_part") pn_dir=
+   if [ -n "$dir_arg" ] && ! same_folder "$dir_arg" "${phx_owned:-${prev_owned:-$owned_default}}"; then pn_dir=" with the same --dir"; fi
+   if [ "$pn_has" = "${pick_size:-}" ]; then echo "The next run$pn_dir doesn't download Discord's app again: it waits in $(tilde "$gp_part")."
+   else echo "The next run$pn_dir goes on from $(human "$pn_has"): that part waits in $(tilde "$gp_part")."; fi
 }
 
 # way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and

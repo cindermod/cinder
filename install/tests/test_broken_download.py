@@ -349,7 +349,8 @@ def test_a_package_next_to_a_folder_of_its_own_is_found_again(tmp_path, cert, se
     save = save.replace("mode=alongside unpause", "mode=alongside\nunpause")
     for then in (again + "action=uninstall; phoenix_leftovers; exit 0", save + ': >"$work/install.sh.new"; save_record; exit 0'):
         server.asked = []
-        assert run(tmp_path, cert, server, more=fails)[0] == 1
+        rc, out = run(tmp_path, cert, server, more=fails)
+        assert rc == 1 and "The next run with the same --dir doesn't download Discord's app again" in out, out
         assert opt(tmp_path) == [PART] and (tmp_path / "data" / "install.conf").read_text() == f"part_of={tmp_path}/opt/app\n"
         assert (tmp_path / "data" / ".cinder-folder").exists()
         rc, out = run(tmp_path, cert, server, more=then)
