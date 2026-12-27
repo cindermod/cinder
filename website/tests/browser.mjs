@@ -1,7 +1,7 @@
 // A small driver for Chrome or Edge without a window, for tests that need a real browser. It uses only what Node has.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,17 +18,50 @@ export const browserPath = PLACES.find((path) => path && existsSync(path));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function openBrowser(...more) {
-  const folder = mkdtempSync(join(tmpdir(), 'cinder-browser-'));
-  const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${folder}`, '--no-first-run', '--disable-gpu', '--disable-extensions'];
-  if (process.env.CI) args.push('--no-sandbox'); // the runner doesn't let it make its own process sandbox
-  const child = spawn(browserPath, [...args, ...more, 'about:blank'], { stdio: 'ignore' });
-  let port;
-  for (let i = 0; i < 150 && !port; i++) {
-    await sleep(100);
-    if (existsSync(join(folder, 'DevToolsActivePort'))) port = readFileSync(join(folder, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+function remove(folder) {
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch {
+    // Windows can still hold a file for a moment. The folder is in the temporary one.
   }
-  if (!port) throw Error('The browser did not start');
+}
+
+// Starts a browser with a new profile, and once more if it gives no port in time: the first start on a new computer can take
+// very long. One that failed is ended, because a test file waits for what it has started. `args` gets the profile's folder.
+export async function startBrowser(path, args, ms = 45000) {
+  const said = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const folder = mkdtempSync(join(tmpdir(), 'cinder-browser-'));
+    const errors = join(folder, 'errors.txt');
+    const file = openSync(errors, 'w');
+    const child = spawn(path, args(folder), { stdio: ['ignore', 'ignore', file] });
+    closeSync(file);
+    let broken;
+    child.once('error', (error) => (broken = error.message));
+    child.once('exit', (code, signal) => (broken ??= code || signal ? `it ended with ${signal ?? code}` : undefined));
+    const place = join(folder, 'DevToolsActivePort');
+    for (const end = Date.now() + ms; Date.now() < end && !broken; await sleep(100)) {
+      const port = existsSync(place) && readFileSync(place, 'utf8').split('\n')[0];
+      if (port) return { child, folder, port };
+    }
+    said.push(`${attempt}: ${broken ?? `no port after ${ms / 1000} s`}\n${readFileSync(errors, 'utf8').trim().slice(-1500)}`);
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const gone = once(child, 'exit');
+      child.kill('SIGKILL');
+      await Promise.race([gone, sleep(5000)]);
+    }
+    child.unref();
+    remove(folder);
+  }
+  throw Error(`The browser did not start\n${said.join('\n')}`);
+}
+
+export async function openBrowser(...more) {
+  const { child, folder, port } = await startBrowser(browserPath, (folder) => {
+    const args = ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${folder}`, '--no-first-run', '--disable-gpu', '--disable-extensions'];
+    if (process.env.CI) args.push('--no-sandbox'); // the runner doesn't let it make its own process sandbox
+    return [...args, ...more, 'about:blank'];
+  });
   const [tab] = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(({ type }) => type === 'page');
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
   await once(socket, 'open');
@@ -61,11 +94,7 @@ export async function openBrowser(...more) {
     call('Browser.close').catch(() => {});
     await Promise.race([gone, sleep(5000)]);
     if (child.exitCode === null) child.kill();
-    try {
-      rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    } catch {
-      // Windows can still hold a file for a moment. The folder is in the temporary one.
-    }
+    remove(folder);
   }
   // Whether things move is a setting of the computer. Here everything moves, on every computer, as for most readers.
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });

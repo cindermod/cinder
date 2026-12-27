@@ -43,11 +43,15 @@ What works on main:
   cannot patch Discord. Modes auto (the default), notify and off; `update-request.json` for "check
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
+  Before offering a newer Windows build, the watcher compares the installed runtime, install script,
+  launcher and libraries with the signed manifest. If only the ZIP timestamps, version stamps or
+  standalone installer changed, the page says Cinder is up to date and keeps the installed version.
+  Older manifests lack the optional list and content fingerprints, so they follow the usual update path.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
   on Windows and Linux.
 - Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
-- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
-  built by `tools/release.py`.
+- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`), and
+  `https://cinder.inimi.dev/dl/linux` for Linux, built by `tools/release.py`.
 - The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
   `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
   two renames.
@@ -65,6 +69,7 @@ keeps working:
 |---|---|
 | `version`, `build` | release version (`0.15.0`) and build (`0.15.0+abc1234`). The updater compares `version` as numbers (major.minor.patch) and never installs a lower or equal one. |
 | `released` | UTC time the release was made |
+| `urgent` (optional) | `--urgent` marks a release in the signed manifest. The Updater page labels it as urgent without changing the update mode or restarting Discord. |
 | `files[]` | `{name, os, arch, role, size, sha256, url}`; `url` relative to the manifest's own location, or absolute `https://` |
 | `discord` | compat, as today |
 | `notes` (new, optional) | a short plain-text changelog for this release (a few lines; shown in the update notice and page) |
@@ -75,14 +80,15 @@ keeps working:
 `<version>/<name>` (the `/dl` tree `install/make_manifest.py` writes):
 
 - `stable`: `https://cinder.inimi.dev/dl` (#126), the installers' default and the launcher's
-  `DEFAULT_BASE`.
+  `DEFAULT_BASE`. Linux has releases of its own at `https://cinder.inimi.dev/dl/linux` ([why](maintaining.md#two-addresses)):
+  `install.sh` takes that address there, and `linux_update.py` also uses it when `/dl` is saved, or nothing.
 - `beta` (later): another base URL with the same layout.
 - A mirror or a test server: any base URL with the same layout. `CINDER_BASE_URL` stays the
   installer's per-run override; `install.json` `base_url` / `channel` keep what the install chose,
   and `launcher.json` `update_base` overrides it for the launcher's own checks (testing). There is
   no environment variable for the launcher: shortcuts and Discord start it, where none would be set.
 - Without a saved base (installs by `CinderInstaller.exe`, which saves none, or an
-  install that saved the old placeholder `https://cinder.example/dl`) the launcher uses
+  install that saved the old placeholder `https://cinder.example/dl`) the Windows launcher uses
   `DEFAULT_BASE`. Only a build made with no default at all (`DEFAULT_BASE = None`) checks nothing.
   The installed version is `app\version.txt` (both installers write it), else the Apps & Features
   `DisplayVersion`; `CinderInstaller.exe`'s own copy in `app\` (its uninstaller) is kept across
@@ -132,7 +138,8 @@ needs its own signature, so releases don't use it.
    out, so an old release that is offered again still has a good one: only the version keeps it out. The
    launcher compares when it checks and once more before it installs. The installers refuse an older release
    too, with `-Update` and `-CheckUpdate` (they change nothing) as well as by hand (they stop). To go back,
-   uninstall Cinder, then install the older release; the settings stay.
+   uninstall Cinder, then install the older release; the settings stay. On Linux the manifest's `systems` must also name
+   `linux`: the same key signs the releases of every system, and Linux has its own address.
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
@@ -276,7 +283,12 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 1. **Stage** while Discord is running. The Windows watcher checks the downloads in
    `updates/.new-<version>/`, unpacks them and records every app file and `install.ps1`
-   in `staged.json`. It saves the receipt's SHA-256 in `update.json` and publishes the folder as
+   in `staged.json`. When the installed launcher, its libraries, file list and script match the
+   signed manifest, the watcher downloads only the runtime DLL. It copies the matching files
+   into a fresh stage and checks the complete result against the signed hashes and build stamp.
+   A changed launcher (including a rebuilt version resource), changed script or older manifest
+   still needs the full download. Both paths use the same swap and rollback.
+   It saves the receipt's SHA-256 in `update.json` and publishes the folder as
    `updates/<version>/`. The stage lock keeps cleanup away until publication finishes. If that is
    cut short, the next start first puts the folder the receipt names (or a complete one, when that
    one is gone) in its place, and only then deletes the others. While `update.json` is there but
@@ -718,10 +730,11 @@ background thread, or `pgrep` on the copy's path) and the same 90 second window.
 Vencord's Updater tab has: the current version and repository, "Check for updates", automatic
 update and notify toggles, the list of changes, "Update" and "Restart". Cinder's:
 
-- **Page** (Cinder settings, "Updater"): current version and channel, the state from
-  `update.json`, `notes` and a link to `notes_url`, "Check now", the mode (Automatic / Notify only /
-  Off), "Update and restart" when a release is staged or available, and `last` when it was a
-  rollback.
+- **Page** (**User Settings → Cinder Settings → Plugins → Updater**): the version of Cinder and Discord, the state from
+  `update.json` and `last`, how the last update went. The button fits the state: **Check for Updates**, **Update now** when
+  a release is available, **Restart** (beside **Check for Updates**) when it is ready to go in. Below are `notes` with a link to `notes_url` (**Full
+  changelog**) and the switch **Automatically update**: on is `auto`, off is `notify`. The page can't choose `off`. When
+  updates are off, it says so and the switch can't be used.
 - **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Update now" or "Restart now", and a toast after an update went in or was

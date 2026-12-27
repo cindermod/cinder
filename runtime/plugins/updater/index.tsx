@@ -113,7 +113,8 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
     const build = latest && (typeof st.latest_build === "string" && st.latest_build ? st.latest_build : latest);
-    const name = latest ? `Cinder ${latest}` : "A Cinder update";
+    const urgent = st.urgent === true && (st.state === "available" || st.state === "staged");
+    const name = latest ? `Cinder ${latest}${urgent ? " (urgent)" : ""}` : "A Cinder update";
     const notes = typeof st.notes === "string" && st.notes.trim() ? st.notes : undefined;
     const notesUrl = typeof st.notes_url === "string" && st.notes_url.startsWith("https://") ? st.notes_url : undefined;
     const last = st.last && typeof st.last === "object" && typeof st.last.version === "string" ? st.last : undefined;
@@ -149,7 +150,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
         case "rollback-pending":
             return { ...base, status: `${name} could not be installed.`, detail: error ?? "The launcher will try to restore your previous version of Cinder.", action: null, busy: false };
         case "staged":
-            if (off) return { ...base, status: `${name} is downloaded.`, detail: `${OFF} It is not installed.`, action: null, busy: false };
+            if (off) return { ...base, status: `${name} is downloaded.`, detail: linux ? `It is not installed. ${OFF}` : `${OFF} It is not installed.`, action: null, busy: false };
             return { ...base, status: `${name} is ready.`, action: "restart", busy: false,
                 detail: error ?? (info.mode === "auto" || st.wanted
                     ? (linux ? "It installs the next time Discord starts, or now with Restart." : "It installs when you close Discord, or now with Restart.")

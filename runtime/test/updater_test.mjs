@@ -78,6 +78,8 @@ check("not Windows", view(mk({}, { supported: false }))[1], null);
 }
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
 check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
+check("urgent releases respect disabled updates", view(mk({ state: "available", latest: "1.1.0", urgent: true }, { mode: "off" })), ["Cinder 1.1.0 (urgent) is available.", null, false]);
+check("urgent is a boolean", view(mk({ state: "staged", latest: "1.1.0", urgent: "false" })), ["Cinder 1.1.0 is ready.", "restart", false]);
 check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
 for (const result of ["rolled-back", "not-installed"])
     check(result + ": not up to date", view(mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last: { version: "0.5.0", result, why: "x" } })), ["Cinder 0.5.0 could not be installed.", "check", false]);
@@ -126,6 +128,8 @@ const detail = (i) => U.describe(i).detail;
 check("staged, notify without a request: Restart installs it", detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "notify" })), "Restart to install it now.");
 check("staged, notify and asked for: installs on close", detail(mk({ state: "staged", latest: "0.5.0", wanted: true }, { mode: "notify" })), "It installs when you close Discord, or now with Restart.");
 check("off: a staged release offers no Restart", view(mk({ state: "staged", latest: "0.5.0" }, { mode: "off" })), ["Cinder 0.5.0 is downloaded.", null, false]);
+check("off: ... and how to turn updates on, on Linux last", [{}, lx].map(l => detail(mk({ state: "staged", latest: "0.5.0" }, { mode: "off", ...l }))),
+    ["Updates are off in launcher.json (\"updates\": \"off\"). It is not installed.", "It is not installed. Updates are off. To turn them on, run ~/.local/bin/cinder --updates auto in a terminal."]);
 check("off: an available release offers no Update now", U.describe(mk({ state: "available", latest: "0.5.0" }, { mode: "off" })).action, null);
 check("off: a waiting request is not shown as checking", view(mk({ state: "idle" }, { mode: "off", requested: true }))[2], false);
 check("rollback pending: not up to date", view(mk({ state: "rollback-pending", latest: "0.5.0" })), ["Cinder 0.5.0 could not be installed.", null, false]);

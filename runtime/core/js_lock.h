@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include "core/js_budget.h"
 
@@ -150,7 +151,12 @@ auto js_inside(JsLock& lock, Fn&& fn) {
         bool back = false;
         ~Inside() { if (!back) lock.kill(); }
     } in{lock};
-    auto r = fn();
+    // Called through a pointer that the compiler can't see through: MSVC (/EHsc) takes it that a C function such as JS_Call
+    // throws nothing, and would leave out ~Inside, which is only there for when it does.
+    using F = std::remove_reference_t<Fn>;
+    using R = decltype(fn());
+    R (*volatile call)(F&) = [](F& f) -> R { return f(); };
+    auto r = call(fn);
     in.back = true;
     return r;
 }

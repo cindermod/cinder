@@ -25,7 +25,8 @@ export const tools = list.map(({ name, title, description, input }) => ({
 export const instructions =
   'Cinder is a client mod with plugins and themes for Phoenix, Discord’s native desktop app. This server gives read-only access to Cinder’s own docs. ' +
   'Writing a plugin or a theme? Call start_here first. Then use search_docs and read_doc to find out how something is done, and get_api for every ' +
-  'name you want to use: Cinder’s API is like Vencord’s but smaller, so don’t guess. list_plugins and get_plugin show what already exists.';
+  'name you want to use: Cinder’s API is like Vencord’s but smaller, so don’t guess. list_plugins and get_plugin show what already exists. ' +
+  'For what is new in each version and what is planned next, use read_doc with the name "changelog".';
 
 export class Problem extends Error {} // its text is for the reader
 
@@ -54,15 +55,30 @@ function cut(text, more) {
   return `${text.slice(0, text.lastIndexOf('\n', LIMIT - 400))}\n\n[Cut here: too long for one answer. ${more}]`;
 }
 
+const isOut = (version, now) => {
+  const [one, other] = [version, now].map((text) => text.split('.').map(Number));
+  const at = one.findIndex((part, i) => part !== other[i]);
+  return at < 0 || one[at] < other[at];
+};
+
 // Takes the data and gives the tools. `site` has the owner's settings: what they hid isn't here, and their own texts are.
 export function answers(data) {
-  const docs = data.docs.map((doc) => ({ ...doc, parts: sections(doc.text) }));
-  const places = docs.flatMap((doc) =>
-    doc.parts.map((part) => ({ doc, title: part.title, name: lower(part.title), body: lower(part.own), own: part.own })));
+  const whole = (doc) => ({ ...doc, parts: sections(doc.text) });
+  const docs = data.docs.map(whole);
+  const placesOf = (doc) => doc.parts.map((part) => ({ doc, title: part.title, name: lower(part.title), body: lower(part.own), own: part.own }));
+  const places = docs.flatMap(placesOf);
   const apiNames = [...new Set(data.api.flatMap(({ names }) => names))];
   const modules = [...new Set(data.api.map(({ from }) => from).filter((from) => /^(?:@|cinder\/)/.test(from)))];
 
-  const shownDocs = (site) => docs.filter(({ page }) => !page || !site.pages.has(page));
+  // The changelog begins with the plans: the owner's own list, none, or the one that was built. Not once their version is out.
+  function withPlans(doc, site) {
+    const plans = site.planned === undefined ? data.planned : site.planned;
+    if (doc.name !== 'changelog' || !plans || (data.systems.length && isOut(plans.version, data.cinder))) return doc;
+    const [title, ...rest] = doc.text.split('\n\n');
+    const text = `## Planned for Cinder ${plans.version}\n\nThis isn’t out yet. These are plans: they can change or move to a later version.\n\n${plans.items.map((item) => `- ${item}`).join('\n')}`;
+    return whole({ ...doc, text: [title, text, ...rest].join('\n\n') });
+  }
+  const shownDocs = (site) => docs.filter(({ page }) => !page || !site.pages.has(page)).map((doc) => withPlans(doc, site));
   const allDocs = (site) => shownDocs(site).map(({ name, title }) => `- ${name}: ${title}`).join('\n');
   const shownPlugins = (site) =>
     site.pages.has('library') ? [] : data.plugins.filter(({ name }) => !site.plugins.has(name)).map((one) => ({ ...one, description: site.notes[one.name] || one.description }));
@@ -76,8 +92,8 @@ export function answers(data) {
       const wanted = words(query);
       if (!wanted.length) throw new Problem('The query doesn’t contain any words.');
       const found = [];
-      for (const place of places) {
-        if (place.doc.page && site.pages.has(place.doc.page)) continue;
+      const fixed = places.filter(({ doc: { name, page } }) => name !== 'changelog' && !(page && site.pages.has(page)));
+      for (const place of [...fixed, ...shownDocs(site).filter(({ name }) => name === 'changelog').flatMap(placesOf)]) {
         let points = 0;
         let hits = 0;
         for (const word of wanted) {

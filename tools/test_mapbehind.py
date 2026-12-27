@@ -244,7 +244,7 @@ def test_a_draft_only_looks_at_what_users_get(tmp_path, capsys, monkeypatch, whe
 
 def run_main(monkeypatch, tmp_path, rows, *more, signed=lambda *a: None):
     """release.main with everything but the map check stood in for. Returns (exit code, whether a draft was made)."""
-    drafts, plan = [], {"assets": [{"name": n} for n in WIN], "version": "0.60.0"}
+    drafts, plan = [], {"assets": [{"name": n} for n in WIN], "version": "0.60.0", "tag": "v0.60.0", "base": "made-up", "linux": False}
     monkeypatch.setenv("GITHUB_TOKEN", "made_up")
     for name, stand_in in (("fetch_release_branch", lambda *a: "main"), ("build", lambda a: plan), ("print_plan", lambda *a: None),
                            ("override_problems", lambda a: []), ("use_signed_options", lambda a: None), ("add_signed", signed), ("local_problems", lambda *a: []), ("remote_problems", lambda *a: []),

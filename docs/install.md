@@ -5,8 +5,9 @@ PowerShell 7) install Cinder from a release on a web server. They show what they
 questions (or take the defaults), then run the install as a live step list.
 
 ```
-curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-irm https://cinder.inimi.dev/dl/install.ps1 | iex
+curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh     # Linux
+curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh           # macOS
+irm https://cinder.inimi.dev/dl/install.ps1 | iex                # Windows
 ```
 
 **The first release is for Windows only**, 64-bit (x64), so for now only the PowerShell command works.
@@ -16,9 +17,11 @@ use [the installer with a window](https://github.com/cindermod/cinder/releases/l
 **Linux and macOS come later.** Everything about them on this page is for then. Until then you can
 [build Cinder from source](development.md).
 
-`https://cinder.inimi.dev/dl` is the release host. The base URL is one variable: `CINDER_BASE_URL` at the
+The releases for Windows and macOS are at `https://cinder.inimi.dev/dl`, those for Linux at
+`https://cinder.inimi.dev/dl/linux`. The base URL is one variable: `CINDER_BASE_URL` at the
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
-`manifest.json`, the release files and the scripts themselves.
+`manifest.json`, the release files and the scripts themselves. `install.sh` is the same at both addresses and takes the
+one of the system it runs on.
 
 ## Which shortcut should I use?
 
@@ -43,8 +46,13 @@ On Windows, the PowerShell command and the installer window offer the same two m
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
 PTB and Canary always install alongside Stable.
 
-If Discord opens by itself with Windows, that is your regular Discord, without Cinder. With Replace, click its icon and Cinder
-asks to switch.
+In Replace mode, the installer uses Discord's existing Windows startup entry when it recognizes it. If startup is off,
+it stays off. Alongside leaves regular Discord startup alone and does not add Cinder at sign-in. Switching back or
+uninstalling restores the original command if it still points to this installation.
+
+If you used Replace in 1.0.1 and Cinder updated automatically, open the new Windows installer once,
+keep **Replace** selected and choose **Repair / Update** to include startup. An automatic update
+leaves the shortcuts and startup command you already had in place.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
 On Linux, the installer chooses a mode based on the Discord app it finds and names the app to
@@ -99,7 +107,7 @@ instead when Python is missing too, and on Ubuntu and Debian unless `python3-ven
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
-   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
+   `wget -qO- https://cinder.inimi.dev/dl/linux/install.sh | sh`. On Ubuntu and Debian you can use
    [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead. Both are **not released yet**.
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
@@ -245,7 +253,7 @@ On Windows, a copy of Discord that runs from Cinder's folder doesn't update itse
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
 Once your Discord is too old, it tries every hour.
-Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
+Cinder does this while Discord is open and until about two minutes after you close it. The updater has no separate Windows startup entry.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
 about to stop working, it asks you what to do.
@@ -953,13 +961,17 @@ python install/make_manifest.py --dist dist/ --out out/ [--compat install/compat
 an os-arch without files is listed under `missing`. The team
 publishes the releases.
 
-`manifest.json`: `{schema: 1, name: "cinder", version, build, released, files: [{name, os, arch, role,
+`manifest.json`: `{schema: 1, name: "cinder", version, build, released, systems: [windows|linux|macos], files: [{name, os, arch, role,
 size, sha256, url}], missing: [os-arch], discord: {<os-arch>: {pin, unlisted, builds: {<a.b.c>:
 {status: ok|partial, cinder: <min version>, gate: bool, url?, sha256?, size?, built?, release?}}}}}`. `discord` comes from
 `install/compat.json`: add a build there when it is tested (with `url`/`sha256`/`size` from Discord's
 API when it should be offered as the pin), set `unlisted` to `try` to let unknown builds run. A Linux build with a `url` also needs `built`, when Discord made it:
 `python3 patcher/linux_discord.py <binary>` prints it and the `release` id. tools/release.py makes no draft when the Linux pin
 stops connecting in less than 5 days.
+
+`systems` names the systems the release has files for (in `manifest.txt` one line `system<tab>linux` each). On Linux the installer
+and the updater take only a release that names `linux`, because one key signs the releases of every system. Releases up to 1.0.1
+don't have the field, and Windows and macOS don't ask for it. A mirror or a test server for Linux needs a list made by this version or newer.
 
 ## Tests (no system changes)
 

@@ -143,6 +143,7 @@ INSTEAD = {("win", "x64"): {
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built
+    "ui_child_switch": [("ui_switch_row",)],
     "ui_flex_col": [("#ui_style_box",)],                                                # native_page.cpp, div_flex_col
     "ui_site_account_panel": [("user_panels_child_call", "ui_child_any")],              # ui_inject.cpp, user_panels_install
     "char_counter_state": [("char_counter_props",)],                                    # characterCounter/native.cpp

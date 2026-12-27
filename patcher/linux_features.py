@@ -6,7 +6,7 @@ The runtime writes it to health.json at every start, once its hooks are in (runt
 import textwrap
 
 LATER = ". It starts by itself once this works"   # js/cinder.js absentLine: said once, below
-SAFE = "Discord was last started with plugins off. Start it normally, then this shows which plugins work."
+SAFE = "The last start with Cinder had plugins off. Start Discord normally, then this shows which plugins work."
 
 
 def _plugins(health):

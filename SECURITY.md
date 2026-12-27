@@ -17,7 +17,7 @@ these ways:
 Please include:
 
 - what the problem is and what an attacker could do with it;
-- the Cinder version (`version.txt` in Cinder's install folder), the
+- the Cinder version (`version.txt` in Cinder's install folder; on Linux, `cinder --version` prints it), the
   operating system and the Discord build and channel (stable, PTB or canary);
 - steps to reproduce, or a proof of concept;
 - whether the problem is already public anywhere.
@@ -42,7 +42,7 @@ In scope, for example:
 - **Patch maps and their signing:** a way to get the installer to apply a map that is not
   validly signed, or one made for another Discord build, or to patch files whose hashes do not
   match the map.
-- **The patcher and the runtime** (`vpcore`): memory-safety bugs reachable from data that comes
+- **The patcher and the runtime** (`cindercore`, `libcinder`): memory-safety bugs reachable from data that comes
   from Discord or from other users (messages, embeds, profiles, gateway events).
 - **The bundled plugins and the plugin API:** a bundled plugin, or a Cinder API, that leaks your
   token, your messages or other account data to anyone other than Discord, or that another user
@@ -209,7 +209,7 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 
 | Address | When | What the request shows | Turn it off |
 | --- | --- | --- | --- |
-| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
+| `https://cinder.inimi.dev/dl` (Linux: `https://cinder.inimi.dev/dl/linux`) | Every 6 hours for new versions (Windows, only while Discord is open, and Linux). When a new Discord build appears (on macOS only if Cinder was installed with `install.sh`). To download a release | The file's name | On Linux, `cinder --updates off` turns the look every 6 hours off. On Windows, `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` stops looking for and installing new versions, but [the list is still read](#updates-off-on-windows). The Updater plugin's switch only chooses between installing by itself and asking first |
 | `https://cinder.inimi.dev/maps` | A new Discord or Cinder version, and every 6 hours: on Windows while Discord is open, on Linux unless updates are off | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off`. On Linux `cinder --updates off` ends the regular look |
 | `https://discord.com/api/updates`, `https://*.dl2.discordapp.net` and `https://dl.discordapp.net` | The installer looks for or downloads Phoenix. Every 6 hours while Discord is open to see which version is the newest, sooner when that failed or the version here is too old (Windows). When the Discord that the installer downloaded has 3 days or less left, has ended or doesn't work with Cinder: which version is the newest, every 6 hours, sooner when that failed or yours has ended (Linux). To download a newer one: by itself from 5 days before yours stops working, or when you select **Update now** (Windows); by itself in its last week or, with `cinder --updates notify`, after a yes (Linux) | The version's name; for the newest one the channel and architecture | Have Discord install Phoenix. On Windows the look every 6 hours can't be turned off. On Linux `cinder --updates off` turns the look and the download off |
 | `https://github.com/cindermod/cinder/releases` | The Windows installer window opens and looks for a newer installer, or downloads it when you choose so | The file's name | Use `install.ps1` |
@@ -227,8 +227,8 @@ list also says which versions of Discord are known not to work with Cinder. If y
 
 Discord goes on talking to its own servers. Cinder changes this:
 
-- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
-  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+- **Crash reports:** Cinder switches Discord's crash reports (Sentry) off in the Discord it starts, on
+  Windows, macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
   crashes that may be Cinder's fault. There is no setting for it.
 - **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
   Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.

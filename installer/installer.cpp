@@ -113,7 +113,7 @@ constexpr wchar_t kNotesText[] = L"Each plugin then says if it contacts another 
 
 // What opens Cinder, as install.ps1 -Mode: only for stable, as PTB and Canary always have their own icon.
 constexpr int kChoiceId[2] = {201, 202};
-constexpr const wchar_t* kChoice[2] = {L"Replace (suggested): Your usual Discord icon opens Discord with Cinder.",
+constexpr const wchar_t* kChoice[2] = {L"Replace (suggested): Use Cinder for standard Discord shortcuts and Windows startup if enabled.",
                                        L"Alongside: Cinder gets its own icon, and Discord's shortcuts stay as they are."};
 
 struct State {
@@ -215,6 +215,13 @@ std::wstring widen(const std::string& s) {
     std::wstring w(n, 0);
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
+}
+
+std::string narrow(const std::wstring& w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
 }
 
 // ---- payload --------------------------------------------------------------------------------
@@ -848,9 +855,8 @@ std::wstring json_unescape(const std::string& text) {   // what is between the q
 }
 
 std::string json_quote(const std::wstring& w) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string u(n, 0), r = "\"";
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), u.data(), n, nullptr, nullptr);
+    const std::string u = narrow(w);
+    std::string r = "\"";
     for (char c : u) { if (c == '\\' || c == '"') r += '\\'; r += c; }   // (paths and commands: no control characters)
     return r + "\"";
 }
@@ -1581,7 +1587,7 @@ std::wstring install_app(bool desktop) {
     std::wstring err;
     if (!unpack(fresh, &err)) { clear(L"app.setup"); return L"!Install failed: " + err; }
     std::wstring version = payload_version();
-    std::string v8(version.begin(), version.end());
+    const std::string v8 = narrow(version);
     write_file(fresh + L"\\version.txt", (const uint8_t*)v8.data(), v8.size());
     const char unfinished[] = "The install of this Cinder is not finished yet.\r\n";
     if (!write_file(fresh + L"\\" + kUnfinished, (const uint8_t*)unfinished, sizeof unfinished - 1) ||
@@ -1771,6 +1777,7 @@ constexpr const wchar_t* kOurFiles[] = {
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"shortcut.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
     L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
+    L"update-request.json.<seconds>.<guid>.taking.<mkstemp>.tmp",
     L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new", L"update-request.json.new",
     L"discord-end.json.<mkstemp>.tmp", L"discord-request.json.tmp", L".log-<guid>",
     // one that could not be read, kept beside the new one
@@ -1785,7 +1792,11 @@ constexpr const wchar_t* kOurData[] = {
     L"user-plugins.json", L"user-plugins.json.tmp", L"user-plugins-running.json", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
     L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
     L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
-    L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
+    L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes",
+    L"plugin-types", L"plugin-builds", L"userplugins-removed"};
+// The folders among them. plugin-types: what Cinder writes for a plugin author's editor. plugin-builds: what it compiled.
+// userplugins-removed: plugins the user removed.
+constexpr const wchar_t* kDataFolders[] = {L"userplugins", L"themes", L"plugin-types", L"plugin-builds", L"userplugins-removed"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
 // What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8
@@ -1810,7 +1821,7 @@ bool matches(const wchar_t* pattern, const wchar_t* name) {
 
 // One of kOurData, and of its kind (a folder called settings.json, or a file called themes, is somebody else's).
 bool is_data(const Entry& e) {
-    return e.folder() == (same_name(e.name, L"userplugins") || same_name(e.name, L"themes")) &&
+    return e.folder() == std::any_of(std::begin(kDataFolders), std::end(kDataFolders), [&](const wchar_t* n) { return same_name(e.name, n); }) &&
            std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, e.name.c_str()); });
 }
 // The folders that an uninstall can leave besides those, the other channels' and what a stopped install leaves: install.ps1's $CinderLeft.

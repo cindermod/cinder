@@ -49,7 +49,7 @@ uint32_t g_future_size = 0;
 std::atomic<bool> g_drop_in{false};   // rest_future_drop hooked: it forgets a future's entry (passthru may lack it)
 const void* g_static_vtable = nullptr;
 
-struct Req { std::string method, path, route; bool blocked = false; };
+struct Req { std::string method, path, route; bool blocked = false; std::string upload_id; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;
 thread_local const Req* t_cur = nullptr;
@@ -164,6 +164,10 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         const char* why = read_req(self, &r);
         if (!why) {
             r.route = r.method + " " + route_of(r.path);
+            if (r.route == "POST /channels/:id/attachments") {
+                static std::atomic<uint64_t> next_upload{0};
+                r.upload_id = std::to_string(++next_upload);
+            }
             if (!g_pass) {
                 std::string bkey = "block:" + r.route;
                 r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.path, 0, std::string()) == "BLOCK";
@@ -201,7 +205,7 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = cinder_js_http(key, req->path, status, text);
+                std::string res = cinder_js_http(key, req->path, status, text, {}, req->upload_id);
                 if (!res.empty()) set_bytes(body, res);
             }
         }
@@ -235,7 +239,7 @@ void hook_encode(int64_t* out, void* json, void* opts) {
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return;
-    std::string res = cinder_js_http(key, req->path, 0, text);
+    std::string res = cinder_js_http(key, req->path, 0, text, {}, req->upload_id);
     if (!res.empty()) set_bytes(body, res);
 }
 

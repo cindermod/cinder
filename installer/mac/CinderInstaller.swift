@@ -451,7 +451,7 @@ func firstBuildOutcome(dock: Bool) -> String {
 
 /// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
 /// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
-let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes"]
+let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed"]
 // The names with something that changes are exactly as Cinder writes them, so that no name somebody gave a file matches:
 // .log.<6 letters or digits> (install.sh, mktemp), takeover.json.broken-<1 to 99> and datastore.json.bad-<unix time>.
 let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",

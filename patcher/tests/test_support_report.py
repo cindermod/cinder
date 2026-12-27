@@ -161,6 +161,11 @@ def test_parts_by_known_names_and_plugins_only_as_numbers(tmp_path):
         "Runtime parts not on this system yet: 2 (keys)", "Cinder's plugins here: 2 can do nothing, 1 work in part"]
 
 
+def test_no_numbers_of_plugins_after_a_start_with_them_off(tmp_path):
+    put(tmp_path, "health.json", {"safe": True, "plugins": [{"name": "Translate", "on": False, "off": NOTE}]})
+    assert report.render(tmp_path, "Linux", checks={}).splitlines()[-1] == "Cinder's plugins here: not known, the last start with Cinder had plugins off"
+
+
 @pytest.mark.parametrize("value", [None, [], NOTE, 1, {NOTE: NOTE}])
 def test_parts_of_a_wrong_shape(tmp_path, value):
     put(tmp_path, "health.json", {"features": value, "plugins": value})

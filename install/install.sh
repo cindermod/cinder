@@ -1,9 +1,12 @@
 #!/bin/sh
 # Cinder installer for Linux and macOS (plugins for Discord's native desktop app, "Phoenix").
 #
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --update
-#   curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --update
+#   curl -fsSL https://cinder.inimi.dev/dl/linux/install.sh | sh -s -- --uninstall
+#
+# On macOS the address is https://cinder.inimi.dev/dl/install.sh. It is the same script: each system's
+# releases come from its own address, whichever of the two the script came from.
 #
 # Options (sh install.sh --help lists them all):
 #   --update            install the newest Cinder release (and the tested Phoenix, if this script
@@ -39,7 +42,8 @@
 # The whole script is one function called on the last line, so a download cut short never runs.
 
 release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGR3fBcGomojMv7a2b5QLU2OqN/Wy/uyVFGzxLqHKjYN'
-CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
+CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl/linux
+[ "$(uname -s)" != Darwin ] || CINDER_DEFAULT_BASE=https://cinder.inimi.dev/dl
 CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # For testing only: CINDER_ALLOW_LOCAL=1 lets a real install take CINDER_BASE_URL as a local folder
 # (or file:///folder) with a release in it, e.g. from install/make_manifest.py. Every file is still
@@ -133,9 +137,10 @@ Cinder installer (Linux and macOS) for Discord plugins
 
   sh install.sh [options]      install Cinder
 
-Something else than an install:
-  --update             install the newest Cinder without questions, except
-                       whether to close an open Discord
+What else it can do:
+  --update             install the newest Cinder, and a newer Discord if Cinder
+                       downloaded yours. No questions, except whether to close
+                       an open Discord
   --repair             install Cinder again; with --mode it switches modes
   --check-update       check if Cinder supports your version of Discord, and
                        ask what to do if not
@@ -2014,6 +2019,15 @@ print("the signature is good")
 PY
 }
 
+# refuse WHY: stops because of what the release says. When the check before a start of Discord asked, `cinder --status`
+# shows that reason, and not the one about the connection (do_check_update).
+refuse() {
+   if [ -z "${dry_run:-}" ] && [ -n "${cu_note:-}" ] && [ -f "$cu_note" ]; then
+      printf '%s: could not use the Cinder release that is online: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$1" >"$cu_note"
+   fi
+   die "$1"
+}
+
 verify_manifest() {
    [ -n "$release_key" ] || die "This script has no release key, so it can't check a release"
    if can_ssh_verify; then vm_by=ssh
@@ -2025,12 +2039,12 @@ verify_manifest() {
    if [ "$vm_by" = python ]; then
       vlog "no ssh-keygen that can check signatures: python3 checks the release signature"
       vm_said=$(ssh_verify_py "$release_key" cinder-release-text "$man" "$man.sig" 2>>"$log") && [ "$vm_said" = "the signature is good" ] ||
-         die "Release signature verification failed"
+         refuse "Release signature verification failed"
       return 0
    fi
    printf 'cinder %s\n' "$release_key" >"$work/allowed" || die "Could not prepare release verification"
    /usr/bin/ssh-keygen -Y verify -f "$work/allowed" -I cinder -n cinder-release-text \
-      -s "$man.sig" <"$man" >>"$log" 2>&1 || die "Release signature verification failed"
+      -s "$man.sig" <"$man" >>"$log" 2>&1 || refuse "Release signature verification failed"
 }
 
 load_manifest() {
@@ -2039,7 +2053,12 @@ load_manifest() {
    fetch_small "${CINDER_BASE_URL%/}/manifest.txt" "$man" 4194304 2>>"$log" ||
       die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt$(net_why $?)"
    case "$CINDER_BASE_URL" in https://*) verify_manifest ;; esac
-   grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   grep -q "^cinder	1$" "$man" || refuse "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
+   # One key signs the releases of every system, and Linux has its own address: it takes only a release that says it is
+   # for Linux. (On a Mac /dl is the right address, and a release without files for it is "Not available yet".)
+   if [ "$os" = linux ] && ! grep -q "^system	linux$" "$man"; then
+      refuse "The release at ${CINDER_BASE_URL%/} is for another system. That is a mistake on the server. Nothing was changed; try again later"
+   fi
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
    case $release in
@@ -2047,7 +2066,7 @@ load_manifest() {
       *.*.*) ;;
       *) release= ;;
    esac
-   [ -n "$release" ] || die "Setup stopped because the release has no valid version number."
+   [ -n "$release" ] || refuse "Setup stopped because the release has no valid version number."
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -4129,18 +4148,33 @@ keep_same() {   # A B: the same file content, or links with the same text
 keep_once() {
    if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
    mkdir -p "$(dirname "$2")" || return 1
-   ko_n=0
+   ko_n=0 ko_part=
    while [ "$ko_n" -lt 1000 ]; do
       ko=$2; [ "$ko_n" = 0 ] || ko=$2.kept-$ko_n
       ko_n=$((ko_n + 1))
-      if there "$ko"; then keep_same "$1" "$ko" && return 0; continue; fi
-      # With its mode (this very file goes back), and under another name until it is whole: one that was
-      # cut short never looks like a backup.
-      rm -f "$2.part"
-      (umask 077; cp -pP "$1" "$2.part") && keep_same "$1" "$2.part" && mv "$2.part" "$ko" && return 0
-      rm -f "$2.part"
-      return 1
+      if there "$ko"; then
+         keep_same "$1" "$ko" || continue
+         [ -z "$ko_part" ] || rm -f "$ko_part"
+         return 0
+      fi
+      # Keep the mode and the link itself. Each installer writes its own copy, then
+      # publishes it only if the name is still free.
+      if [ -z "$ko_part" ]; then
+         ko_id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') && [ "${#ko_id}" = 8 ] || return 1
+         case $ko_id in *[!0-9a-f]*) return 1 ;; esac
+         ko_part=$2.$ko_id.part
+         there "$ko_part" && return 1
+         (umask 077; cp -pP "$1" "$ko_part") && keep_same "$1" "$ko_part" || { rm -f "$ko_part"; return 1; }
+      fi
+      if ln -T "$ko_part" "$ko" 2>/dev/null; then rm -f "$ko_part"; return 0; fi
+      if ! there "$ko"; then
+         # Filesystem without hard links. A skipped move can also return success.
+         mv -nT "$ko_part" "$ko" && ! there "$ko_part" && return 0
+         there "$ko" || break
+      fi
+      if keep_same "$1" "$ko"; then rm -f "$ko_part"; return 0; fi
    done
+   [ -z "$ko_part" ] || rm -f "$ko_part"
    return 1
 }
 
@@ -4661,7 +4695,7 @@ data_note() {
       return
    fi
    if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
-   for dn in settings.json datastore.json userplugins themes; do
+   for dn in settings.json datastore.json userplugins userplugins-removed themes; do
       if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
    done
    echo "Settings, plugins, themes and logs were deleted."
@@ -4820,7 +4854,15 @@ remove_installer_files() {
       if [ -f "$f" ] && [ ! -L "$f" ]; then act rm -f "$f" || { fail_step; return 1; }; fi
    done
    # (keep_once, cut short: never a backup)
-   if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
+   if own_backup; then
+      for f in "$state_dir"/backup/bin/discord.part "$state_dir"/backup/bin/discord.????????.part; do
+         if [ "$f" != "$state_dir/backup/bin/discord.part" ]; then
+            part_id=${f%.part}
+            case ${part_id##*.} in *[!0-9a-f]*) continue ;; esac
+         fi
+         if [ -f "$f" ] || [ -L "$f" ]; then act rm -f "$f" || { fail_step; return 1; }; fi
+      done
+   fi
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ] && own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
    # a second try, after the first one removed the app: only empty folders are left
    # (as at the end of linux.py's uninstall: with a file still there, the folder has to be known the next time)

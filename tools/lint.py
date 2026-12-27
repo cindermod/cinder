@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KNOWN = "tools/lint_known.json"
@@ -91,9 +92,37 @@ def tsc():
         if not found and said.strip():
             raise NotRun(f"tsc -p {project}: " + said.strip()[:400])
         out.update({(rel(m[1], folder), int(m[2]), m[3], m[4]): None for m in found})   # what both say counts once
+    # a user's folder in development mode (core/dev_files.h): copies of our plugins, and one with an import that isn't there
+    with tempfile.TemporaryDirectory() as d:
+        types, plugins = os.path.join(folder, "types"), os.path.join(d, "userplugins")
+        shutil.copytree(types, os.path.join(d, "plugin-types"), ignore=shutil.ignore_patterns("user"))
+        names = [n for n in sorted(os.listdir(os.path.join(folder, "plugins"))) if os.path.isfile(os.path.join(folder, "plugins", n, "index.tsx"))][:COPIED]
+        for n in names:
+            shutil.copytree(os.path.join(folder, "plugins", n), os.path.join(plugins, n))
+        os.mkdir(os.path.join(plugins, "typo"))
+        with open(os.path.join(plugins, "typo", "index.tsx"), "w", encoding="utf-8") as f:
+            f.write('import { x } from "@utils/nothingLikeThis";\nexport const y = x;\n')
+        shutil.copy(os.path.join(types, "user", "newPlugin.tsx"), plugins)
+        with open(os.path.join(types, "user", "tsconfig.json"), encoding="utf-8") as f:
+            own = f.read()
+        with open(os.path.join(plugins, "tsconfig.json"), "w", encoding="utf-8") as f:
+            f.write(own)
+        # as for_folder() there, but for all of the folders at once
+        deeper = own.replace('"../plugin-types/', '"../../plugin-types/').replace('"*.', '"../*/**/*.')
+        os.mkdir(os.path.join(plugins, "all"))
+        with open(os.path.join(plugins, "all", "tsconfig.json"), "w", encoding="utf-8") as f:
+            f.write(deeper)
+        for project in ("tsconfig.json", "all/tsconfig.json"):
+            said = start(node("typescript/bin/tsc", "-p", project, "--pretty", "false"), plugins, (0, 1, 2))
+            found = [m for m in map(TSC.match, said.splitlines()) if m]
+            wrong = [m for m in found if "nothingLikeThis" not in m[4]]
+            if (said.strip() and not found) or (project != "tsconfig.json" and len(found) == len(wrong)):
+                raise NotRun(f"tsc for a user's folder, {project}: " + said.strip()[:400])
+            out.update({("a user's copy of " + m[1], int(m[2]), m[3], m[4]): None for m in wrong})
     return list(out)
 
 
+COPIED = 40     # of our plugins, for the check of a user's folder
 TOOLS = {"ruff": ruff, "pyright": pyright, "eslint": eslint, "tsc": tsc}
 
 

@@ -42,7 +42,8 @@ def pc(tmp_path, monkeypatch):
             raise TimeoutError(path)
         yield
 
-    def ask(*said):
+    def ask(title, text, yes, no, obsolete):
+        said = (title, text, yes, no)
         p.asked.append(said)
         return p.answer
 
@@ -68,7 +69,7 @@ def pc(tmp_path, monkeypatch):
                         "message_box": lambda text, *a, **k: p.boxes.append(text), "show_window": lambda title, **k: p.shown.append(title) or 1,
                         "with_window": lambda fn, *a: fn()}.items():
         monkeypatch.setattr(cinder, name, value)
-    monkeypatch.setattr(updater, "process_paths", lambda: dict(p.procs))
+    monkeypatch.setattr(updater, "process_paths", lambda **kw: dict(p.procs))
     monkeypatch.setattr(updater, "process_born", lambda pid: 1)
     p.run = lambda *extra, link=(): cinder.main([*p.args, *extra, *(["--", *link] if link else [])])
     p.state = lambda: json.loads((tmp_path / "launcher-state.json").read_text())
@@ -220,6 +221,48 @@ def test_only_a_discord_that_runs_itself_finishes_an_install(pc, monkeypatch, en
     assert waited == ([] if state == "idle" else [cinder.HANDOVER_SECS if open_ else 0])
 
 
+def test_stale_question_continues_the_click_without_closing_anything(pc, monkeypatch):
+    def ask(title, text, yes, no, obsolete):
+        assert not obsolete()
+        pc.procs.clear()
+        assert obsolete()
+        return None
+
+    monkeypatch.setattr(cinder, "ask_window", ask)
+    assert pc.run(link=LINK) == 0
+    assert pc.launched == [(False, LINK)] and not pc.closed and not pc.ended
+
+
+def test_stale_question_stays_if_the_process_list_is_unavailable(pc, monkeypatch):
+    def unavailable(**kw):
+        raise OSError("process list unavailable")
+
+    def ask(title, text, yes, no, obsolete):
+        with monkeypatch.context() as m:
+            m.setattr(updater, "process_paths", unavailable)
+            assert not obsolete()
+        return False
+
+    monkeypatch.setattr(cinder, "ask_window", ask)
+    assert pc.run(link=LINK) == 0
+    assert pc.started and not pc.launched and not pc.closed and not pc.ended
+
+
+def test_stale_question_dismisses_itself(monkeypatch):
+    callbacks, closed = [], []
+    def tick(buttons, root):
+        callbacks.pop()()
+        assert not closed
+        callbacks.pop()()
+        assert closed == [True] and not callbacks
+
+    Tk.made, Tk.focus, Tk.does = [], [], staticmethod(tick)
+    monkeypatch.setattr(Tk, "after", lambda self, delay, fn: callbacks.append(fn), raising=False)
+    monkeypatch.setattr(Tk, "destroy", lambda self: closed.append(True), raising=False)
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=Tk, Label=Tk, Frame=Tk, Button=Tk))
+    assert cinder.ask_window("title", "text", "Yes", "No", iter([False, True]).__next__) is None
+
+
 def test_a_window_that_goes_wrong_is_no_yes(monkeypatch):
     def broken(b, root):
         b["Yes"].kw["command"]()
@@ -353,3 +396,79 @@ def test_only_the_process_that_was_meant_is_ended(child, monkeypatch):
     assert p.poll() is None
     assert cinder.end_process(p.pid, exe, born) and p.wait(timeout=30) == 0
     assert not cinder.end_process(p.pid, exe, born)
+
+
+def test_startup_skips_unrelated_programs(monkeypatch):
+    paths = {i: f"apps/program{i}.exe" for i in range(500)}
+    paths[501] = "Discord/app-1.0.9/Discord.exe"
+    monkeypatch.setattr(updater, "process_paths", lambda: paths)
+    monkeypatch.setattr(cinder, "regular_roots", lambda a: {"discord", "Discord"})
+    monkeypatch.setattr(cinder, "session_of", lambda pid: 1)
+    monkeypatch.setattr(cinder, "load_state", lambda: {})
+    looked = []
+    with monkeypatch.context() as m:
+        m.setattr(cinder.os.path, "realpath", lambda p: looked.append(p) or p)
+        found = cinder.regular_procs(None)
+    assert found == {501: paths[501]}
+    assert looked == [paths[501]]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_startup_state_only_written_after_cleanup(monkeypatch, gone):
+    saved = []
+    st = {"failed": {"old": {}} if gone else {}, "crashes": {}}
+    monkeypatch.setattr(cinder, "single_instance", lambda *args, **kw: contextlib.nullcontext())
+    monkeypatch.setattr(cinder, "_read_json", lambda path: (st, True))
+    monkeypatch.setattr(cinder, "save_state", lambda data, path: saved.append(data))
+    with monkeypatch.context() as m:
+        m.setattr(cinder.os.path, "isdir", lambda path: False)
+        cinder.update_state(cinder.tidy_state, "test.json")
+    assert st["failed"] == {}
+    assert len(saved) == int(gone)
+
+
+def test_cold_replace_uses_one_initial_process_list(pc, monkeypatch):
+    queries = []
+
+    def processes(**kw):
+        queries.append(kw)
+        return {i: f"apps/program{i}.exe" for i in range(500)}
+
+    monkeypatch.setattr(updater, "process_paths", processes)
+    assert pc.run() == 0
+    assert queries == [{"strict": True}]
+    assert pc.launched == [(False, [])] and not pc.asked
+
+
+@pytest.mark.parametrize("first", ["empty", "partial", "candidate"])
+def test_uncertain_or_busy_starts_look_again(pc, monkeypatch, first):
+    queries = []
+
+    def processes(**kw):
+        queries.append(kw)
+        if len(queries) == 1:
+            if first == "partial":
+                raise OSError("process list may be incomplete")
+            return {} if first == "empty" else {11: pc.cinder}
+        if first == "partial" and len(queries) == 2:
+            return {17: "apps/other.exe"}
+        return {11: pc.cinder}
+
+    monkeypatch.setattr(updater, "process_paths", processes)
+    assert pc.run() == 0
+    assert len(queries) >= 2 and pc.launched == [(True, [])] and not pc.asked
+
+
+def test_discord_can_appear_after_the_first_list(pc, monkeypatch):
+    pc.procs = {17: "apps/other.exe"}
+    observed = []
+
+    def launch(a):
+        pc.procs[18] = pc.cinder
+        observed.append((a.was_open, cinder.opened_meanwhile(a)))
+        a.started = None
+        return 0
+
+    monkeypatch.setattr(cinder, "launch", launch)
+    assert pc.run() == 0
+    assert observed == [(False, True)] and not pc.started and not pc.asked

@@ -922,7 +922,7 @@ def read_scan(out, errs):
 
 
 FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
-NO_MAP = "there is no signed patch map for it yet, so some features may be off"
+NO_MAP = "it found no signed patch map for it, so some features may be off"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
@@ -2735,7 +2735,7 @@ DATA_NAMES = ("settings.json", "settings.json.tmp", f"settings.json.damaged-{MIL
               "install.log", "install.log.1",
               *(f"{n}.tmp.{SIX}" for n in ("settings.json", "datastore.json", "notification-log.json", "health.json", "user-plugins.json")),
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
-DATA_FOLDERS = ("userplugins", "themes")
+DATA_FOLDERS = ("userplugins", "themes", "plugin-types", "plugin-builds", "userplugins-removed")
 
 
 def is_menu_entry(path):
@@ -3267,7 +3267,8 @@ def discord_version(ph, recorded=""):
     return linux_official.version(ph) or recorded if own is None else own
 
 
-INSTALL_COMMAND = "curl -fsSL https://cinder.inimi.dev/dl/install.sh | sh"
+RELEASES = "https://cinder.inimi.dev/dl/linux"      # as install.sh has it. (/dl is for Windows and macOS)
+INSTALL_COMMAND = f"curl -fsSL {RELEASES}/install.sh | sh"
 
 
 def how_to_install():
