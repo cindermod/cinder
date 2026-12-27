@@ -2132,20 +2132,16 @@ discord_until() {
 }
 
 # discord_refused: Linux: lines "VERSION WHY", the builds that the installed Cinder doesn't put in place of the Discord there
-# ($phx), as one that closed right after its start (patcher/linux_discord.py left_out). Nothing when it can't say.
+# ($phx) as long as that one works (patcher/linux_discord.py left_out). Nothing when it can't say.
 discord_refused() {
    [ "$os" = linux ] && [ -n "$phx" ] && grep -q '"refused"' "$state_dir/discord.json" 2>/dev/null || return 0
    python3 -I -c 'import sys
 sys.dont_write_bytecode = True
-root, phoenix, now = sys.argv[1:]
+root, phoenix, build, now = sys.argv[1:]
 sys.path.insert(0, root + "/app/patcher")
 import linux, linux_discord as d
-state, patcher = d.load(root), linux.patcher_hash()
-end = d.end_of(phoenix, {})
-for version in state.get("refused") or {}:
-    why = d.left_out(state, version, patcher, bool(end) and end <= int(now))
-    if why:
-        print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "$(now_secs)" 2>/dev/null || :
+for version, why in d.left_out(root, linux, phoenix, build, int(now)).items():
+    print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "${phx_version:-}" "$(now_secs)" 2>/dev/null || :
 }
 
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
@@ -3288,7 +3284,7 @@ renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] &
 # or it is a refused one that was put in by hand.
 discord_crashes() {
    [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] || return 1
-   [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ] || discord_refused | cut -d' ' -f1 | grep -qxF "$phx_version"
+   [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ] || discord_refused | grep -qxF "$phx_version it closed right after its start"
 }
 
 # newest_offer VERSION [no]: the line in $offers of the newest build of $cp_own that this release supports ("no": that is

@@ -1181,6 +1181,59 @@ def test_the_advice_to_update_stays_where_it_helps():
             assert ("get a new one: quit" in said_by(linux.status, h.root)) == (left < 0)
 
 
+def test_once_the_old_one_has_ended_the_one_that_crashed_is_better_than_none():
+    """It may crash only with Cinder: then the third start opens it without Cinder, and the old one can't connect any more."""
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        for _ in range(2):
+            linux.exited(h.root, "k", 139, 2)
+        assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED}
+        h.now += 3 * DAY
+        h.look()
+        assert h.here() == OLD and "--update" in h.said[-1][1] and LD.CRASHED in h.said[-1][1], h.said
+        with mock.patch.object(LD.time, "time", lambda: h.now):
+            assert "get a new one: quit" in said_by(linux.status, h.root)
+        assert LD.left_out(h.root, linux, h.binary, OLD, h.now) == {}
+        # as install.sh puts it in: it is no trial, and what is left are the starts without plugins and without Cinder
+        h.put("opt/cinder-phoenix/.cinder-phoenix", f"{NEW}\nstable\n")
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEW, NOW - DAY), 0o755)
+        assert [linux.exited(h.root, "n", 139, 2, safe=s) for s in (False, False, True)] == [0, linux.EXIT_SAFE, linux.EXIT_STOCK]
+        h.server.offer(NEWER, fresh(NEWER))
+        h.look()
+        assert h.state["crashed"] == NEW and h.start() == linux.EXIT_RELAUNCH and h.here() == NEWER
+
+
+def test_when_the_one_there_crashes_one_that_only_lacks_something_is_better():
+    with crashing() as h:
+        h.server.offer(NEWER, fresh(NEWER))
+        h.maps[NEWER] = lacking("settings_page_")
+        h.look()
+        assert "settings_page_" in h.state["error"] and LD.left_out(h.root, linux, h.binary, NEW, NOW) == {NEW: LD.CRASHED}
+        assert "get a new one: quit" in said_by(linux.status, h.root)
+        st = h.state
+        LD.refuse(st, NEWER, linux.patcher_hash(), LD.CRASHED)
+        LD.save(h.root, st)
+        h.look()
+        assert set(LD.left_out(h.root, linux, h.binary, NEW, NOW)) == {NEW, NEWER} and "--update" not in said_by(linux.status, h.root)
+
+
+def test_another_cinder_tries_the_one_that_crashed_again():
+    """Also one with the same patcher files: what crashed can be the runtime. The background tries it, with the way back."""
+    for cinder in ("1.0.0+abc", "1.0.1+def"):
+        with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)
+            for _ in range(2):
+                linux.exited(h.root, "k", 139, 2)
+            h.put("data/app/VERSION", cinder + "\n")
+            again = cinder != "1.0.0+abc"
+            assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED + (LD.BEFORE if again else "")}
+            h.look()
+            assert (h.start() == linux.EXIT_RELAUNCH) == again and h.here() == (NEW if again else OLD)
+            if again:                                               # it still crashes: the old one is back once more
+                assert [linux.exited(h.root, "another", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and h.here() == OLD
+                assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED}
+
+
 def test_a_refused_one_that_was_put_in_by_hand():
     """The next good one takes its place. When it runs after all, it stays."""
     for works in (False, True):

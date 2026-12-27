@@ -61,6 +61,7 @@ READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
 NO_NEWER = "there is no newer Discord yet"
 CLOCK = ", or this computer's clock is wrong"
 CRASHED = "it closed right after its start"
+BEFORE = " with another Cinder. It is tried again in the background, where the old one can come back"
 WONT_DO = "doesn't work with this Cinder"
 WAITS = "looks for another one and tells you when it is there"
 USER_AGENT = "curl/8.5.0"    # what install.sh's downloads of the same files say (Discord refuses Python's own)
@@ -150,6 +151,10 @@ def load(root):
     for k in ("ready", "trial", "asked", "refused", "skip", "whole"):
         if not isinstance(st.get(k), dict):
             st.pop(k, None)
+    build = LU.installed_build(root)
+    for r in (st.get("refused") or {}).values():   # (a crash can be the runtime's fault, which patcher_hash doesn't cover)
+        if isinstance(r, dict) and r.get("cinder", build) != build:
+            r["patcher"] = ""
     return st
 
 
@@ -404,21 +409,33 @@ def refused(st, version, patcher, ended):
     return str(r.get("why")) if isinstance(r, dict) and r.get("patcher") == patcher and not (ended and r.get("less")) else None
 
 
-def refuse(st, version, patcher, why, lacks=()):
-    """Remembers it for this Cinder. lacks: the functions it doesn't find in that build, when that is all there is against it."""
-    st.setdefault("refused", {})[version] = {"why": why, "patcher": patcher, **({"less": less(lacks)} if lacks else {})}
+def refuse(st, version, patcher, why, lacks=(), **crash):
+    """Remembers it for this Cinder. lacks: the functions it doesn't find in that build, when that is all there is against it.
+    crash: cinder=its release, for one that crashed: load ends that with another release."""
+    st.setdefault("refused", {})[version] = {"why": why, "patcher": patcher, **({"less": less(lacks)} if lacks else {}), **crash}
 
 
-def left_out(st, version, patcher, ended):
-    """Why install.sh (discord_refused) doesn't take that build by itself either, or None. Once the installed one has ended, any
-    that starts is better, also without Cinder, and the installer can get what this system lacks."""
-    why = refused(st, version, patcher, ended)
-    return why if not ended or why == CRASHED else None
+def left_out(root, lx, binary, version, now):
+    """{version: why}: the builds that install.sh (discord_refused) doesn't put in place of this Discord by itself. None once it
+    has ended: then any is better, as one that crashes only with Cinder opens without it. When this one crashes too, only others that do.
+    One that crashed with another Cinder is left to refresh(), which can put the old one back: the installer can't."""
+    st, patcher, end = load(root), lx.patcher_hash(), end_of(binary, {})
+    if end and end <= now:
+        return {}
+    broken, looks = crashed(st, version, patcher), LU.mode_now(LU.config(U.Paths(root))) != "off"
+    out = {}
+    for v, r in (st.get("refused") or {}).items():
+        why = refused(st, v, patcher, False)
+        if not why and looks and not broken and isinstance(r, dict) and r.get("why") == CRASHED:
+            why = CRASHED + BEFORE
+        if why and (not broken or why == CRASHED):
+            out[v] = why
+    return out
 
 
-def stuck(error, ended):
+def stuck(st, error, ended):
     """`cinder --update` can't get a new one now either: there is none, or it leaves that one out too (left_out)."""
-    return error.startswith(NO_NEWER) or WONT_DO in error and (not ended or CRASHED in error)
+    return error.startswith(NO_NEWER) or WONT_DO in error and not ended and (not st.get("crashed") or CRASHED in error)
 
 
 def crashed(st, version, patcher):
@@ -1048,7 +1065,7 @@ def _warn(root, lx, st, end, now, say, own, why=None):
         return
     st["warned_at"] = now
     title, body = _warning(end, now)
-    no_way = bool(why) and stuck(why, end <= now)
+    no_way = bool(why) and stuck(st, why, end <= now)
     how = "" if no_way else \
         f"To get a new one{' now' if why else ''}, quit Discord and run {LU.command(root, lx)} --update in a terminal." if own else \
         "Cinder didn't install it and doesn't replace it: get a newer one where you got this one."
@@ -1245,7 +1262,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
             if not marker(old) or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
                 # Nothing works that could go back in. (The start after CRASH_LIMIT crashes has plugins off: they may be at fault.)
                 if t["crashes"] > lx.CRASH_LIMIT and st.get("crashed") != t["version"]:
-                    refuse(st, t["version"], patcher, CRASHED)
+                    refuse(st, t["version"], patcher, CRASHED, cinder=LU.installed_build(root))
                     st["crashed"] = t["version"]
                     save(root, st)
                     _again_in(root, 0)
@@ -1261,7 +1278,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 os.rename(bad, folder)
                 raise
             _point_at(root, lx, folder)
-            refuse(st, t["version"], patcher, CRASHED)
+            refuse(st, t["version"], patcher, CRASHED, cinder=LU.installed_build(root))
             st.pop("trial")
             st.update(state="", error=f"Discord {t['version']} {WONT_DO} ({CRASHED})")
             save(root, st)
@@ -1298,7 +1315,7 @@ def describe(root, lx, binary, now=None):
         lines.append(str(st["error"])[:200])
     if soon and not (folder and st.get("state") == READY):
         lines.append("Cinder didn't install this Discord: get a newer one where you got it" if not folder else f"Cinder {WAITS}"
-                     if stuck(str(st.get("error") or ""), bool(end) and end <= now) and LU.mode_now(LU.config(U.Paths(root))) != "off" else
+                     if stuck(st, str(st.get("error") or ""), bool(end) and end <= now) and LU.mode_now(LU.config(U.Paths(root))) != "off" else
                      f"get a new one: quit Discord, then {LU.command(root, lx)} --update")
     return soon, lines
 

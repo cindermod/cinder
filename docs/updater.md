@@ -694,8 +694,11 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
   `discord.json`. An uninstall deletes it.
 - **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
-  Discord that is there and says why. Once that one has ended, only a build that crashed is left out. The installer's menu still lists a
-  refused one, for whoever wants it. When Discord offers nothing else, the warning and `cinder --status` don't name `cinder --update`.
+  Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
+  back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with
+  Cinder opens without it. When the one that is there crashes, only others that do are left out. The installer's menu always lists a
+  refused one, for whoever wants it. As long as `cinder --update` would leave it out, the warning and `cinder --status` don't name that
+  command.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
   `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. The
