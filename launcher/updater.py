@@ -976,14 +976,16 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         st["state"] = "idle"
     elif given_up(st, latest, discord_build):
         st.update(state="idle", error=f"Cinder {latest} did not work with Discord {discord_build or ''}. Cinder rolled back to the previous version and will wait for an update to either app.")
+    # No install or repair is needed when every payload already matches.
+    # A changed release still has to pass all compatibility checks below.
+    elif installed_matches(paths, m):
+        st["state"] = "idle"
     elif paths.arm and not is_for_arm(m):
         st.update(state="available", error=f"Cinder {latest} does not support Windows on ARM yet.")
     elif not supports(m, discord_build, paths.os_arch) and not runs_from_map(paths, m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
         st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
-    elif installed_matches(paths, m):
-        st["state"] = "idle"
     else:
         st["state"] = "staged" if _verified_stage(paths, st, discord_build) else "available"   # another build: staged again
     if st["state"] not in ("available", "staged"):
