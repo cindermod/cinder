@@ -2131,10 +2131,28 @@ discord_until() {
    if [ -z "$phx_owned" ] && discord_ends_soon; then printf " Cinder didn't install it: get a newer one where you got this one."; fi
 }
 
+# discord_refused: Linux: lines "VERSION WHY", the builds that the installed Cinder doesn't put in place of the Discord there
+# ($phx), as one that closed right after its start (patcher/linux_discord.py left_out). Nothing when it can't say.
+discord_refused() {
+   [ "$os" = linux ] && [ -n "$phx" ] && grep -q '"refused"' "$state_dir/discord.json" 2>/dev/null || return 0
+   python3 -I -c 'import sys
+sys.dont_write_bytecode = True
+root, phoenix, now = sys.argv[1:]
+sys.path.insert(0, root + "/app/patcher")
+import linux, linux_discord as d
+state, patcher = d.load(root), linux.patcher_hash()
+end = d.end_of(phoenix, {})
+for version in state.get("refused") or {}:
+    why = d.left_out(state, version, patcher, bool(end) and end <= int(now))
+    if why:
+        print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "$(now_secs)" 2>/dev/null || :
+}
+
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
 # ends within three days: then last, and not at all once it has ended. For
 # --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
-# answered for with a package of another one, which is never taken.
+# answered for with a package of another one, which is never taken. tested is "no" for a refused one (discord_refused): it is
+# only there for a choice in the menu.
 phoenix_offers() {
    offers=$work/offers po_wrong= po_net= po_late=$work/offers-late
    : >"$offers"
@@ -2175,10 +2193,15 @@ phoenix_offers() {
    while IFS= read -r line; do
       cut -d'|' -f2 "$offers" | grep -qx "$(printf '%s' "$line" | cut -d'|' -f2)" || printf '%s\n' "$line" >>"$offers"
    done <"$po_late"
+   discord_refused >"$work/refused"
+   while read -r v _; do
+      awk -F'|' -v OFS='|' -v v="$v" '$2 == v { sub(/ \([^()]*\)$/, "", $1); $1 = $1 " (didn\047t work with this Cinder)"; $6 = "no" } 1' \
+         "$offers" >"$offers.new" && mv "$offers.new" "$offers"
+   done <"$work/refused"
 }
 
-# stable_offer: the first line in $offers of a stable build, else $keep: never another channel unasked.
-stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
+# stable_offer: the first line in $offers of a stable build that isn't refused, else $keep: never another channel unasked.
+stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" && $6 != "no" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
 # phx_adopted: install.conf didn't name phx_owned before this run.
@@ -3092,7 +3115,7 @@ do_install() {
    fi
 
    # ---- questions first, then the work runs without stopping
-   want_phoenix='' dry_skip=''
+   want_phoenix='' dry_skip='' cp_stays=''
    # (one that was chosen just now is used as it is, unless it is about to end: the next update looks for a newer one)
    if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && { [ -z "$phx_adopted" ] || renews; } && maybe_newer; }; then
       choose_phoenix
@@ -3100,9 +3123,11 @@ do_install() {
    [ -z "$want_phoenix" ] || download_place
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
       section "Up to date"
-      say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"
+      if [ -n "$cp_stays" ]; then say "  Cinder $release_build is installed. $cp_stays$(discord_until)"
+      else say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"; fi
       return 0
    fi
+   [ -z "$cp_stays" ] || say "  $cp_stays$(discord_until)"
    if [ -z "$mode" ]; then
       if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode
       elif [ "$os" = linux ]; then auto_mode
@@ -3259,20 +3284,25 @@ maybe_newer() {
 }
 renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && { discord_ends_soon || discord_crashes; }; }
 
-# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran).
-discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] && [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ]; }
+# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran),
+# or it is a refused one that was put in by hand.
+discord_crashes() {
+   [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] || return 1
+   [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ] || discord_refused | cut -d' ' -f1 | grep -qxF "$phx_version"
+}
 
-# newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
-# newer than VERSION, else $keep.
+# newest_offer VERSION [no]: the line in $offers of the newest build of $cp_own that this release supports ("no": that is
+# refused) and that is newer than VERSION, else $keep.
 newest_offer() {
-   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v ok="${2:-1}" -v keep="$keep" '
       function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
          for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
          return 1 }
-      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      $6 == ok && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
       END { print (line ? line : keep) }' "$offers"
 }
 
+# cp_stays: why a newer Discord isn't taken and the one there stays, when it is a refused one.
 choose_phoenix() {
    dsection "Discord Phoenix"
    if [ "$DOWNLOAD_PHOENIX_ALLOWED" != 1 ]; then
@@ -3311,7 +3341,7 @@ choose_phoenix() {
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
       cp_line=$(stable_offer)   # with --channel ptb or canary, that channel's build
       if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
-         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
+         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own && $6 != "no" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
       fi
       # Never an older build than the installed one by itself: a repair keeps the app that is there, and so does an
       # install over Cinder's own app of that channel. Only a choice in the menu goes back.
@@ -3335,7 +3365,12 @@ choose_phoenix() {
       vlog "Phoenix build: $(sed -n "${pick}p" "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
-      if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
+      cp_line=$(newest_offer "${phx_version:-0}" no)
+      if [ "$cp_line" != "$keep" ]; then
+         cp_line=$(sed -n "${cp_line}p" "$offers" | cut -d'|' -f2)
+         cp_why="Discord $cp_line is out, but Cinder doesn't take it: $(awk -v v="$cp_line" '$1 == v { sub(/^[^ ]* /, ""); print; exit }' "$work/refused")"
+         cp_stays="$cp_why. Discord $phx_version stays."
+      elif grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
       elif case "$po_net " in *" $cp_own "*) ;; *) false ;; esac; then cp_why="Discord could not be asked for its $cp_name build (check your internet connection)"
       else cp_why="Discord named no $cp_name build for $osarch"; fi
       cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."
@@ -4710,7 +4745,7 @@ do_check_update() {
       channel=
       channel=$(own_channel)
       phoenix_offers
-      offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
+      offered=$(awk -F'|' '/^Latest/ && $6 != "no" { print $2; exit }' "$offers")
    fi
    net_by=
    [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }

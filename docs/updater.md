@@ -693,9 +693,13 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
   Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
   `discord.json`. An uninstall deletes it.
+- **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
+  Discord that is there and says why. Once that one has ended, only a build that crashed is left out. The installer's menu still lists a
+  refused one, for whoever wants it. When Discord offers nothing else, the warning and `cinder --status` don't name `cinder --update`.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
-  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that.
+  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. The
+  same goes for a build that crashed before and was put in again by hand.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
