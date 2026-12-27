@@ -1,6 +1,6 @@
 import StatusPin from './StatusPin';
 import release from './release.json';
-import { automaticPin, pinFor, pinIsOld, releaseNow } from './pin.mjs';
+import { automaticPin, pinFor, pinIsOld, releaseNow } from '../admin/pin.mjs';
 import { defaults, pinLimits, pinProblem, pinTones } from '../admin/settings.mjs';
 
 // True while the text can't be published.
@@ -70,7 +70,7 @@ export default function PinEditor({ draft, update }) {
       </label>
       {pinIsOld(draft, release) && (
         <div className="pin-old" role="note">
-          You wrote this text before Cinder {release.version} came out. The home page shows the automatic text until
+          You wrote this text before Cinder {releaseNow(release)} came out. The home page shows the automatic text until
           you keep yours. Is it still true?{' '}
           <button type="button" onClick={() => update('pinRelease', releaseNow(release))}>
             Keep it

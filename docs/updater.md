@@ -43,6 +43,10 @@ What works on main:
   cannot patch Discord. Modes auto (the default), notify and off; `update-request.json` for "check
   now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
   it leaves a newer release to the updater, with a request when the new Discord build needs it.
+  Before offering a newer Windows build, the watcher compares the installed runtime, install script,
+  launcher and libraries with the signed manifest. If only the ZIP timestamps, version stamps or
+  standalone installer changed, the page says Cinder is up to date and keeps the installed version.
+  Older manifests lack the optional list and content fingerprints, so they follow the usual update path.
 - The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
   on Windows and Linux.
 - Linux: Cinder's own updates with the way back, and a new Discord in place of the downloaded one: see [Linux](#linux).
@@ -65,6 +69,7 @@ keeps working:
 |---|---|
 | `version`, `build` | release version (`0.15.0`) and build (`0.15.0+abc1234`). The updater compares `version` as numbers (major.minor.patch) and never installs a lower or equal one. |
 | `released` | UTC time the release was made |
+| `urgent` (optional) | `--urgent` marks a release in the signed manifest. The Updater page labels it as urgent without changing the update mode or restarting Discord. |
 | `files[]` | `{name, os, arch, role, size, sha256, url}`; `url` relative to the manifest's own location, or absolute `https://` |
 | `discord` | compat, as today |
 | `notes` (new, optional) | a short plain-text changelog for this release (a few lines; shown in the update notice and page) |
@@ -278,7 +283,12 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 1. **Stage** while Discord is running. The Windows watcher checks the downloads in
    `updates/.new-<version>/`, unpacks them and records every app file and `install.ps1`
-   in `staged.json`. It saves the receipt's SHA-256 in `update.json` and publishes the folder as
+   in `staged.json`. When the installed launcher, its libraries, file list and script match the
+   signed manifest, the watcher downloads only the runtime DLL. It copies the matching files
+   into a fresh stage and checks the complete result against the signed hashes and build stamp.
+   A changed launcher (including a rebuilt version resource), changed script or older manifest
+   still needs the full download. Both paths use the same swap and rollback.
+   It saves the receipt's SHA-256 in `update.json` and publishes the folder as
    `updates/<version>/`. The stage lock keeps cleanup away until publication finishes. If that is
    cut short, the next start first puts the folder the receipt names (or a complete one, when that
    one is gone) in its place, and only then deletes the others. While `update.json` is there but

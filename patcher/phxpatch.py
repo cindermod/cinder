@@ -88,7 +88,8 @@ class ElfImage:
         self.str_sec = ro
         t = self.secs[".text"]
         self.text_rva = self.text_off = t.VirtualAddress
-        self.text = np.frombuffer(bytes(self.data[t.VirtualAddress:t.VirtualAddress + t.SizeOfRawData]), dtype=np.uint8)
+        self._text_bytes = bytes(memoryview(self.data)[t.VirtualAddress:t.VirtualAddress + t.SizeOfRawData])
+        self.text = np.frombuffer(self._text_bytes, dtype=np.uint8)
         self.size_of_image = top
         self._rip_index = None
         self._funcs = None
@@ -223,15 +224,19 @@ class Image:
 
     def __init__(self, path):
         self.path = path
-        self.data = bytearray(open(path, "rb").read())
-        self.pe = pefile.PE(data=bytes(self.data), fast_load=True)
+        with open(path, "rb") as f:
+            original = f.read()
+        self.data = bytearray(original)
+        self.pe = pefile.PE(data=original, fast_load=True)
         self.size_of_image = self.pe.OPTIONAL_HEADER.SizeOfImage
         self.base = self.pe.OPTIONAL_HEADER.ImageBase
         self.secs = {s.Name.rstrip(b"\0").decode(): s for s in self.pe.sections}
         t = self.secs[".text"]
         self.text_rva = t.VirtualAddress
         self.text_off = t.PointerToRawData
-        self.text = np.frombuffer(bytes(self.data[t.PointerToRawData:t.PointerToRawData + t.SizeOfRawData]), dtype=np.uint8)
+        # Both readers need the same immutable snapshot, separate from the editable data.
+        self._text_bytes = original[self.text_off:self.text_off + t.SizeOfRawData]
+        self.text = np.frombuffer(self._text_bytes, dtype=np.uint8)
         self._rip_index = None
         self._funcs = None
         self.cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -248,7 +253,7 @@ class Image:
         s = self.secs[".rdata"]
         blob = self.__dict__.get("_rdata_blob")
         if blob is None:   # copied once: finders look up hundreds of strings
-            blob = self._rdata_blob = bytes(self.data[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
+            blob = self._rdata_blob = bytes(memoryview(self.data)[s.PointerToRawData:s.PointerToRawData + s.SizeOfRawData])
         out, i, needle = [], -1, text.encode()
         while (i := blob.find(needle, i + 1)) >= 0:
             out.append(s.VirtualAddress + i)
@@ -7103,7 +7108,7 @@ def _asset_tables(img, name):
     sec = img.secs[".rdata"]
     blob = img.__dict__.get("_rdata_blob")
     if blob is None:
-        blob = img._rdata_blob = bytes(img.data[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
+        blob = img._rdata_blob = bytes(memoryview(img.data)[sec.PointerToRawData:sec.PointerToRawData + sec.SizeOfRawData])
     lo, size = sec.VirtualAddress, len(blob)
 
     def q(rva, k=0):

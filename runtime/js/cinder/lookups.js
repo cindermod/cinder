@@ -38,7 +38,7 @@ const load = () => loaded ??= Promise.race([sleep(READ), DataStore.get(KEY).then
 
 function checkPause() {
     const left = Math.max(pause.until, silentUntil) - N.now();
-    if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true });
+    if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true, transient: pause.until <= N.now() });
 }
 
 // "Missing Access" to a profile is about that one person: no server or friend in common. Any other refusal pauses, also
@@ -61,18 +61,27 @@ function learn(url, e) {
     else silent = 0;
 }
 
+// A profile can include mutual friends and servers. A switch may start before READY changes
+// the generation. Withhold the body then, including errors. A refusal must not become a retry.
+function confirmAccount(gen, error) {
+    if (gen !== C.accountGeneration()) throw no("another account signed in");
+    if (!C.accountCertain?.()) throw no("not sure who is signed in", error?.status >= 400 && error.status < 500 && error.status !== 408
+        ? { paused: true, transient: false } : {});
+}
+
 // signedIn: until when to wait for that, from when it was asked: who waits in line doesn't wait for it again.
 async function turn(gen, signedIn, url, send) {
     await load();
     checkPause();
-    while (!C.accountCertain?.()) {
+    const gap = lastAt + GAP - N.now();
+    if (gap > 0) await sleep(gap);
+    // Sign-in and the stored pause can both change during the gap. Check again at dispatch.
+    while (gen === C.accountGeneration() && !C.accountCertain?.()) {
         if (N.now() >= signedIn) throw no("not sure who is signed in");
         await sleep(250);
     }
     if (gen !== C.accountGeneration()) throw no("another account signed in");
-    const gap = lastAt + GAP - N.now();
-    if (gap > 0) await sleep(gap);
-    if (gen !== C.accountGeneration()) throw no("another account signed in");
+    checkPause();
     const same = () => gen === C.accountGeneration();
     let answer;
     try {
@@ -82,10 +91,10 @@ async function turn(gen, signedIn, url, send) {
     } catch (e) {
         // Signed out is only the old account. Any other refusal can be about this address, whoever is signed in now.
         if (same() || e?.status !== 401) learn(url, e);
-        if (same()) throw e;
+        confirmAccount(gen, e);
+        throw e;
     } finally { lastAt = N.now(); }
-    // A profile has the friends and servers in common with the account that asked.
-    if (!same()) throw no("another account signed in");
+    confirmAccount(gen);
     return answer;
 }
 
@@ -96,14 +105,19 @@ export function parsed(text) {
     try { return text ? JSON.parse(text) : undefined; } catch { return text; }
 }
 // Of its own for everybody who asked: what one plugin changes in it, the others don't get.
-const own = promise => promise.then(answer => ({ ...answer, body: parsed(answer.text), headers: { ...answer.headers } }),
-    e => { throw Object.assign(new Error(e.message), e, e.text !== undefined && { body: parsed(e.text) }); });
+const own = (promise, gen) => promise.then(answer => {
+    confirmAccount(gen);
+    return { ...answer, body: parsed(answer.text), headers: { ...answer.headers } };
+}, e => {
+    if (e.status) confirmAccount(gen, e);
+    throw Object.assign(new Error(e.message), e, e.text !== undefined && { body: parsed(e.text) });
+});
 
 // send() makes the request.
 export function lookup(url, send) {
     const gen = C.accountGeneration(), key = `${gen} ${url}`;
     const hit = answers.get(key);
-    if (hit && (hit.at === null || N.now() - hit.at < KEPT)) return own(hit.promise);
+    if (hit && (hit.at === null || N.now() - hit.at < KEPT)) return own(hit.promise, gen);
     if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true }));
     waiting++;
     const entry = { at: null };   // (null: still on its way)
@@ -118,5 +132,5 @@ export function lookup(url, send) {
     answers.delete(key);
     answers.set(key, entry);
     if (answers.size > MOST) for (const [k, old] of answers) if (old.at !== null) { answers.delete(k); break; }
-    return own(entry.promise);
+    return own(entry.promise, gen);
 }

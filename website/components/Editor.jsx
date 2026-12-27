@@ -2,15 +2,16 @@
 import homeButton from './homeButton.mjs';
 import { useEffect, useState } from 'react';
 import Announcement from './Announcement';
-import { pages, notices, publishedSettings, knowsPin, settingsFor } from '../admin/settings.mjs';
+import { pages, notices, publishedSettings, knowsPin, knowsPlanned, plannedIsWrong, settingsFor } from '../admin/settings.mjs';
 import VersionHistory from './VersionHistory';
 import { Authors, PluginCredits, creditProblems } from './AuthorEditor';
 import Statistics from './Statistics';
 import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
 import PinEditor, { pinProblems } from './PinEditor';
+import PlanEditor from './PlanEditor';
 
-const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'Authors', 'Statistics', 'History'];
+const sections = ['Patch maps', 'Builds', 'Announcements', 'Planned', 'Overview', 'Pages', 'Plugins', 'Authors', 'Statistics', 'History'];
 function AdminHistory({ draft }) {
   const [data] = useIndex();
   return <VersionHistory data={data} site={draft} admin />;
@@ -43,7 +44,7 @@ function Field({ label, value, onChange, limit = 100, placeholder = '', area = f
   );
 }
 
-export default function Editor({ plugins }) {
+export default function Editor({ plugins, planned }) {
   const [user, setUser] = useState(null),
     [draft, setDraft] = useState(null),
     [panel, select] = useState(sections[0]);
@@ -190,7 +191,8 @@ export default function Editor({ plugins }) {
     />
   );
   const badPin = pinProblems(draft);
-  const invalid = creditProblems(draft) || badPin;
+  const badPlans = plannedIsWrong(draft.planned);
+  const invalid = creditProblems(draft) || badPin || badPlans;
   const includes = (value) => value.toLowerCase().includes(query.trim().toLowerCase());
   return (
     <div className="rail inner admin">
@@ -265,11 +267,17 @@ export default function Editor({ plugins }) {
                   {!draft.announcementEnabled && (
                     <p>Paused. Your message will stay saved until you switch it on.</p>
                   )}
-                  <Announcement site={draft} preview />
+                  <Announcement draft={draft} />
                 </>
               )}
             </>
           )}
+          {panel === 'Planned' &&
+            (knowsPlanned(user.saved) ? (
+              <PlanEditor built={planned} {...{ draft, update }} />
+            ) : (
+              <p>The planned list can be changed here once the admin service on the server is updated.</p>
+            ))}
           {panel === 'Overview' && (
             <>
               {text('homeTitle', 'Homepage tagline')}
@@ -365,7 +373,7 @@ export default function Editor({ plugins }) {
           {panel === 'History' && (
             <>
               <p>
-                Restore any of the last 20 published versions. Each restore creates a new revision. It
+                Restore any of the last 50 published versions. Each restore creates a new revision. It
                 also brings back the author settings of that time, so a hidden name can show again.
               </p>
               {!user.history.length && <p>No previous publications yet.</p>}
@@ -383,7 +391,7 @@ export default function Editor({ plugins }) {
         </fieldset>
       </div>
       <div className={dirty || busy || status ? 'save-bar' : 'save-bar idle'}>
-        <span role="status">{status || (badPin ? 'Correct the marked pin text first.' : invalid ? 'Correct the marked names or links first.' : dirty ? 'Unpublished changes' : 'Up to date')}</span>
+        <span role="status">{status || (badPin ? 'Correct the marked pin text first.' : badPlans ? 'Correct the planned list first.' : invalid ? 'Correct the marked names or links first.' : dirty ? 'Unpublished changes' : 'Up to date')}</span>
         <button
           disabled={!dirty || busy}
           onClick={() => {

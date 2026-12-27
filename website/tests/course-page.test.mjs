@@ -122,6 +122,7 @@ const VIEW = `((element) => {
 })`;
 const view = (id) => `${VIEW}(document.getElementById('${id}').querySelector('.bench-live'))`;
 const EDITOR = "document.activeElement.matches('.cm-content, .code-box textarea')";
+const LOADED = "document.activeElement.matches('.cm-content')"; // not the text field that is there until the editor is
 
 async function pressOn(what, touch) {
   await browser.until(`!!${what} && !${what}.disabled`, 45000);
@@ -918,13 +919,59 @@ test('a known name is explained, a mistake is underlined, and undo stays in its 
   assert.equal(await browser.run(`${view(id)}.text`), ours, 'undo goes on where it was');
 });
 
+// The letter comes after the page has noted where the cursor is, and before React would draw the editor by itself.
+test('a letter typed while the editor takes the place of the text field stays in order', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  const id = 'some-send';
+  await open(id);
+  await browser.run(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionEnd');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'selectionEnd', { configurable: true, get() {
+      const at = get.call(this);
+      if (!window.swapped && document.activeElement === this) {
+        window.swapped = { text: this.value, at };
+        queueMicrotask(() => document.execCommand('insertText', false, 'm'));
+      }
+      return at;
+    } });
+  })()`);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(LOADED);
+  await letters('essage.');
+  const { text, at } = await browser.run('window.swapped');
+  assert.equal(await browser.run(`${view(id)}.text`), `${text.slice(0, at)}message.${text.slice(at)}`);
+});
+
+test('the line with the cursor is explained, also when it moved while the editor takes the place of the text field', { skip, timeout: 60000 }, async () => {
+  await use(390);
+  const id = 'some-send';
+  await open(id);
+  const chosen = `${inStep(id, LINES)}.findIndex((line) => line.classList.contains('chosen'))`;
+  assert.ok((await browser.run(chosen)) > 0);
+  // The page reads the place of the cursor outside of any event only when the editor comes.
+  await browser.run(`(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'selectionStart');
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'selectionStart', { configurable: true, get() {
+      if (!window.event && !window.moved && document.activeElement === this) {
+        window.moved = true;
+        this.setSelectionRange(0, 0);
+      }
+      return get.call(this);
+    } });
+  })()`);
+  await pressOn(button(id, 'Change this line'), true);
+  await browser.until(LOADED);
+  assert.equal(await browser.run('window.moved'), true);
+  await browser.until(`${chosen} === 0`, 4000);
+});
+
 test('the list on a phone', { skip, timeout: 60000 }, async () => {
   await use(390);
   await browser.run('localStorage.clear()');
   const id = 'some-send';
   await open(id);
   await pressOn(button(id, 'Change this line'), true);
-  await browser.until(EDITOR, 4000);
+  await browser.until(LOADED);
   await writeOwn(id);
   await letters('message.');
   await browser.until(`${inStep(id, LIST)}.length === 4`, 4000);

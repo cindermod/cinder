@@ -21,7 +21,8 @@
 // through info.progress, which is what a timeout sends). Listeners of plugins that protect
 // something (definePlugin({ protects })) run first; when one of them fails or runs out of time, the
 // message isn't sent (C.protectFailed: stopped, or refused as above).
-// Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
+// Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too; options.nonce
+// (read only) is the request's own, the same when a message is tried again, and missing at Enter.
 // "@silent " in front of a message: Discord takes it off and sends the silent flag instead. Listeners
 // never see it, at Enter or on the request: the text is without it and options.flags has 1 << 12.
 // One that a listener puts in front goes the same way (unsilence).
@@ -190,6 +191,7 @@ const onSend = (base, key = SEND_KEY) => (body, info) => {
             stickerIds: clone(body.sticker_ids),
             location: "chat_input",
             flags: body.flags ?? 0,
+            nonce: body.nonce,
         },
     };
     const channel = ChannelStore.getChannel(channelId);
@@ -274,7 +276,9 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // Text that starts with "/" may be a command of Discord or a bot, which only Phoenix knows: at Enter
 // only the protecting listeners are asked about it. The ordinary ones run on the message request, if
 // there is one, so a command never uses up what they do (a one-time switch, a translation).
-const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000, CHECKING_MS = 500;
+// A message with files is requested only when they are uploaded, which can take long: what was
+// decided at its Enter waits FILES_MS for it.
+const PREPARED_MS = 15000, FILES_MS = 60 * 60000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000, CHECKING_MS = 500;
 const prepared = [];   // { channelId, typed, plain, silent, state, steps, ran, carry, at }: for enterSend
 const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
@@ -522,9 +526,42 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// Enter precedes the upload reservation. Keep its decision attached to the
+// reservation even when the same caption is sent again before the upload ends.
+function rememberEnter(entry) {
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const old = prepared[i];
+        if (!old.uploadId && old.channelId === entry.channelId && old.plain.trim() === entry.plain.trim()) prepared.splice(i, 1);
+    }
+    prepared.push(entry);
+}
+
+const reservation = "POST /channels/:id/attachments";
+addHttpInterceptor("request", reservation, (body, { path, uploadId }) => {
+    if (!uploadId || !Array.isArray(body?.files) || !body.files.length) return;
+    const channel = path.split("/")[2];
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const e = prepared[i];
+        if (e.channelId !== channel) continue;
+        if (!e.uploadId && nowMs() - e.at <= PREPARED_MS) e.uploadId = uploadId;
+        break;
+    }
+});
+addHttpInterceptor("response", reservation, (body, { path, uploadId }) => {
+    if (!uploadId) return;
+    const channel = path.split("/")[2];
+    const i = prepared.findIndex(e => e.channelId === channel && e.uploadId === uploadId);
+    if (i < 0) return;
+    const names = Array.isArray(body?.attachments) ? body.attachments.map(a => a?.upload_filename).filter(Boolean) : [];
+    // A failed reservation can retry without a fresh Enter.
+    if (!names.length) delete prepared[i].uploadId;
+    else prepared[i].uploads = new Set(names);
+});
+
 function preSend(text, channelId) {
     entering = null;
-    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
+    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > FILES_MS) prepared.splice(i, 1);
+    if (prepared.length > 100) prepared.splice(0, prepared.length - 100);
     if (!sendListeners.size || typeof text !== "string") return "";
     const w = waiting.get(channelId);
     let again = false;
@@ -545,7 +582,7 @@ function preSend(text, channelId) {
             // through: this Enter sends it (however long after), unless a listener that ran was
             // switched off (or off and on) since: then a fresh run below, and its note says so
             if (!gone && stands(w.ran)) {
-                if (w.entry) prepared.push({ ...w.entry, at: nowMs() });
+                if (w.entry) rememberEnter({ ...w.entry, at: nowMs() });
                 return "";
             }
             again = true;
@@ -557,7 +594,7 @@ function preSend(text, channelId) {
     const out = step(run, 0, true);
     if (out === "WAIT") return "HOLD";   // a protecting listener is still at work: kept in the box meanwhile
     if (out === "CANCEL") return "CANCEL";
-    if (run.entry) prepared.push(run.entry);
+    if (run.entry) rememberEnter(run.entry);
     return "";
 }
 C.preSendAtEnter = preSend;
@@ -587,9 +624,18 @@ function enterSend(body, info) {
     const channelId = info.path.split("/")[2], t = body.content.trim();
     // The text as the listeners got it ("@silent " off, as Phoenix sends it), or as typed: then
     // Phoenix kept the prefix after all, and it goes back in front, without the flag (raw).
-    const ok = e => e.channelId === channelId && nowMs() - e.at <= PREPARED_MS;
-    let i = prepared.findIndex(e => ok(e) && e.plain.trim() === t), raw = false;
-    if (i === -1) { i = prepared.findIndex(e => ok(e) && e.silent && e.typed.trim() === t); raw = i !== -1; }
+    const keptFor = body.attachments?.length ? FILES_MS : PREPARED_MS;
+    const ok = e => e.channelId === channelId && nowMs() - e.at <= keptFor;
+    const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+    const matches = e => ok(e) && (e.plain.trim() === t || (e.silent && e.typed.trim() === t));
+    let i = prepared.findIndex(e => matches(e) && e.uploads && attachments.some(a => e.uploads.has(a?.uploaded_filename)));
+    if (i < 0) {
+        for (let j = prepared.length - 1; j >= 0; j--) {
+            const e = prepared[j];
+            if (matches(e) && (!attachments.length || !e.uploads)) { i = j; break; }
+        }
+    }
+    const raw = i >= 0 && prepared[i].plain.trim() !== t;
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed

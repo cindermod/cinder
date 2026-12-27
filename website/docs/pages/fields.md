@@ -62,7 +62,7 @@ What [definePluginSettings](/docs-settings#api-settings-definepluginsettings) gi
 
 A shorter way to write settings, using the same object without `definePluginSettings` around it. Vencord's older plugins use it. Use `settings` in a new plugin.
 
-### `version` {since: 1.0.2}
+### `version` {since: 1.1.0}
 
 Your plugin's version, such as `"1.2.0"`. It decides whether a user plugin takes the place of a built-in one with [the same name](/docs-files#replace-a-built-in-plugin).
 

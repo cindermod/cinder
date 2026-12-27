@@ -66,6 +66,48 @@ const again = got(UserUtils.getUser("12"));
 await pass(1000);
 check("asked again after 10 minutes", [await again, count()], ["alice", ["/users/12"]]);
 
+// ---- certainty changes during the gap or while the request is in flight
+const spaced = [got(get("14")), got(get("15", "/profile"))];
+await settle();
+check("the first request starts the gap", count(), ["/users/14"]);
+held = true;
+await pass(1000);
+check("sign-in became uncertain during the gap", count(), []);
+held = false;
+await pass(1000);
+check("resume only for the same confirmed account", [await Promise.all(spaced), count()], [[200, 200], ["/users/15/profile"]]);
+slow = 1500;
+const uncertain = got(get("16", "/profile"));
+await pass(500);
+held = true;
+await pass(2000);
+check("a reply while uncertain is discarded", [await uncertain, count()], [0, ["/users/16/profile"]]);
+held = false;
+slow = 0;
+const confirmed = got(get("16", "/profile"));
+await pass(1000);
+check("the discarded reply was not cached", [await confirmed, count()], [200, ["/users/16/profile"]]);
+
+const cached = got(get("16", "/profile"));
+held = true;
+check("do not hand out a cached profile while uncertain", [await cached, count()], [0, []]);
+held = false;
+check("the original account can still use its copy", [await got(get("16", "/profile")), count()], [200, []]);
+slow = 1500;
+answer = () => [403, { code: 50001, message: "Missing Access" }];
+const denied = get("17", "/profile").then(() => null, e => e);
+await pass(500);
+held = true;
+await pass(2000);
+const hidden = await denied;
+check("no error body or automatic retry when sign-in became uncertain", [hidden?.status, hidden?.body, hidden?.paused, count()], [0, undefined, true, ["/users/17/profile"]]);
+held = false;
+slow = 0;
+answer = () => [200, {}];
+const allowed = got(get("17", "/profile"));
+await pass(1000);
+check("an uncertain refusal was not cached", [await allowed, count()], [200, ["/users/17/profile"]]);
+
 // ---- not there
 answer = () => [404, { code: 10013, message: "Unknown User" }];
 const nobody = got(UserUtils.getUser("20"));
