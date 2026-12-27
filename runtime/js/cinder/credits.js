@@ -41,9 +41,11 @@ function creditUser(id) {
         });
     }
     const user = answers.get(id).user;
-    if (!user || !local?.username) return user ?? local;
+    if (!user || !local) return user ?? local;
     // Later gateway updates win, including a deliberate removal (null).
+    // A partial update can change the avatar without repeating the username.
     return { ...user, ...local,
+        username: local.username ?? user.username,
         avatar: local.avatar === undefined ? user.avatar : local.avatar,
         avatarDecorationData: local.avatar_decoration_data === undefined ? user.avatarDecorationData : local.avatarDecorationData,
         displayNameStyles: local.display_name_styles === undefined ? user.displayNameStyles : local.displayNameStyles,
