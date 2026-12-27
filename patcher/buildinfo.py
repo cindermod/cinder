@@ -545,8 +545,9 @@ def sha256_file(path):
     """The one copy (linux.py and install/make_manifest.py import it)."""
     with open(path, "rb") as f:
         # Startup checks the entire file. Reuse a buffer even on Python 3.9 and 3.10.
-        if hasattr(hashlib, "file_digest"):
-            return hashlib.file_digest(f, "sha256").hexdigest()
+        file_digest = getattr(hashlib, "file_digest", None)
+        if file_digest is not None:
+            return file_digest(f, "sha256").hexdigest()
         h = hashlib.sha256()
         buf = memoryview(bytearray(256 * 1024))
         while True:
