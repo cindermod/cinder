@@ -50,11 +50,15 @@ def plan(paths, urgent=False):
             extra.add(check)
         if level == "L1" and path != "maps/index.json":
             targets.add(path.removeprefix("maps/")[:-5])
-    if "L1" in by_level and not targets:
+    if "maps/index.json" in by_level.get("L1", []):
         extra.add("compare map indexes to identify affected builds")
     # Keep the more specific checks too, even for a release with a higher level.
     checks = list(dict.fromkeys(check for level in sorted(by_level) for check in CHECKS[level]))
-    return {"level": max(by_level, default=None), "urgent": urgent, "map_targets": sorted(targets),
+    # Rebuilding embeds a new version into Cinder.exe. For a metadata or installer
+    # change keep the existing client release and its signed files together.
+    client = "review new client build" if "L3" in by_level else (
+        "review runtime separately" if "L2" in by_level else "keep published client build")
+    return {"windows_client": client, "level": max(by_level, default=None), "urgent": urgent, "map_targets": sorted(targets),
             "checks": checks + sorted(extra), "changes": by_level}
 
 
