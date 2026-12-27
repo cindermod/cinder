@@ -383,11 +383,26 @@ list is about Linux only.
 - The server list's items no longer hold the code of `rail/pending.rs`.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
-  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, the channel, group and server menus.
+  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, and up to 2.0.102220 the
+  channel, group and server menus.
 - **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
   lead to another handle (tag 3), which the runtime follows before it writes a theme's colours.
+- **Menus, since 2.0.102221.** An item of a menu can have a second icon, and everything that holds one grew. Cinder makes items
+  of these sizes itself, so it reads the sizes and places from the build: the `menu_item_*`, `menu_record_*` and `menu_chain_*`
+  fields. A build with one of the layouts that the runtime knows has none of them.
+  - An item of the message, user, channel, group, role, profile and search menus is 0x270 bytes (0x220 before): label +0xf8,
+    id +0x110, icon +0x240, second icon +0x246, disabled +0x251, red +0x25c. Discord's own items carry the same icon in both
+    places, and so do Cinder's.
+  - The builder of the message menu gets the context itself, not a pointer to a pointer to it (`menu_ctx_direct`). Without that
+    Cinder would read a message's ids from the wrong place.
+  - An item of the server menu is 0x500 bytes (0x4b0 before): id +0x1e8, label +0x200, disabled +0x4ec. By
+    2.0.102237 the function that ends this menu ends other menus too. The server menu reaches it through a jump, which is
+    `menu_guild_finish`. Nothing that the builder calls gets there, so a list that arrives while it runs is the server menu's.
+  - An item of the emoji menu is 0x130 bytes (0xe8 before) and the place for its element is at +0xd8 (+0x38 before).
+  - The arguments of the builders of all other menus and what a click hands on are the same, and so are the functions for
+    a click on a message.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 
