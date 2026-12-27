@@ -68,4 +68,22 @@ for (let i = 0; i < 2; i++) {
     now += 61_000;
     check("at most one retry, pass " + (i + 1), [show(), calls], [undefined, 6]);
 }
+generation++;
+show();
+refuse({ status: 0, paused: true, transient: true });
+await settle();
+now += 59_999;
+check("a full local queue does not cause a burst", [show(), calls], [undefined, 7]);
+now++;
+check("one chance after the local queue fills", [show(), calls], [undefined, 8]);
+refuse({ status: 0, paused: true, transient: true });
+await settle();
+now += 120_000;
+check("no loop when the queue stays full", [show(), calls], [undefined, 8]);
+generation++;
+show();
+refuse({ status: 0, paused: true, transient: false });
+await settle();
+now += 3_601_000;
+check("a shared refusal is final even after the pause ends", [show(), calls], [undefined, 9]);
 done();
