@@ -2,6 +2,7 @@
 
 python3 release_day.py MANIFEST          writes the version, address, size and checksum, all four together
 python3 release_day.py --check MANIFEST  only compares them, and fails when one is different
+python3 release_day.py --check-linux MANIFEST  only compares Linux release metadata
 """
 import argparse
 import hashlib
@@ -52,6 +53,36 @@ def from_manifest(path):
     return values
 
 
+def check_linux(release, manifest):
+    """Linux ships separately. Compare the Linux metadata without editing either release."""
+    version = release.get('linuxVersion')
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', version):
+        raise ValueError('release.json needs a Linux version')
+    if not isinstance(release.get('systems'), list) or 'linux' not in release['systems']:
+        raise ValueError('release.json does not offer Linux')
+    if manifest.get('name') != 'cinder' or manifest.get('systems') != ['linux'] or manifest.get('version') != version:
+        raise ValueError(f'Expected the Linux manifest for Cinder {version}')
+    files = manifest.get('files')
+    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+        raise ValueError('Expected a list of Linux release files')
+    if any(item.get('os') not in ('any', 'linux') for item in files):
+        raise ValueError('Linux release includes files for another platform')
+    for os_name, arch, role, name in [('linux', 'x86_64', 'bundle', 'cinder-linux-x86_64.tar.gz'),
+                                      ('any', 'any', 'script', 'install.sh')]:
+        found = [item for item in files if item.get('name') == name]
+        if len(found) != 1:
+            raise ValueError(f'Expected one {name} in the Linux manifest')
+        item = found[0]
+        url = name if role == 'script' else f'{version}/{name}'
+        if (item.get('os'), item.get('arch'), item.get('role'), item.get('url')) != (os_name, arch, role, url):
+            raise ValueError(f'Wrong Linux release entry for {name}')
+        digest = item.get('sha256')
+        if (type(item.get('size')) is not int or item['size'] <= 0 or
+                not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+            raise ValueError(f'Missing size or checksum for {name}')
+    return version
+
+
 def differences(release, values):
     return [f'{key}: {release.get(key)!r}, the manifest has {values[key]!r}' for key in KEYS if release.get(key) != values[key]]
 
@@ -70,9 +101,19 @@ def updated(text, values):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('manifest', help='manifest.json of the release')
-    parser.add_argument('--check', action='store_true', help='only compare, change nothing')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--check', action='store_true', help='only compare, change nothing')
+    modes.add_argument('--check-linux', action='store_true', help='only compare the Linux release')
     options = parser.parse_args(arguments)
     try:
+        if options.check_linux:
+            release = json.loads(RELEASE.read_text(encoding='utf-8'))
+            manifest = json.loads(Path(options.manifest).read_text(encoding='utf-8'))
+            if not isinstance(release, dict) or not isinstance(manifest, dict):
+                raise ValueError('Expected release and manifest objects')
+            version = check_linux(release, manifest)
+            print(f'Linux release metadata matches Cinder {version}')
+            return
         values = from_manifest(options.manifest)
         text = RELEASE.read_bytes().decode('utf-8')
         different = differences(json.loads(text), values)
