@@ -118,6 +118,27 @@ click("5");
 enter("same words", "5"); now += 5 * 60000;
 check("a decision at Enter waits longer only for files: the same text later, without one, is asked anew", silent(post(body("same words"), "5")), false);
 
+const photo = token => ({ attachments: [{ id: "0", filename: "image.png", uploaded_filename: token }] });
+function reserve(ch, token) {
+    slot(["image.png"], ch);
+    C.http("res:POST /channels/:id/attachments", "/channels/" + ch + "/attachments", 200,
+        JSON.stringify({ attachments: [{ id: "0", upload_filename: token }] }));
+}
+click("31");
+reserve("31", "one/image.png"); reserve("31", "two/image.png");
+const first = body("", photo("two/image.png"));
+check("second file finishes first", silent(post(first, "31")), true);
+check("retry leaves the other slot intact", silent(post(first, "31")), true);
+check("first upload keeps its own decision", silent(post(body("", photo("one/image.png")), "31")), true);
+click("32"); reserve("32", "cancel/image.png"); click("32"); reserve("32", "next/image.png");
+check("cancelled upload does not silence another file", silent(post(body("", photo("next/image.png")), "32")), false);
+click("33"); slot(["image.png"], "33"); click("33"); slot(["image.png"], "33");
+check("new audible slot without response", silent(post(body("", files(["image.png"])), "33")), false);
+click("34"); enter("duplicate", "34"); now += 60000; enter("duplicate", "34");
+check("failed silent caption then audible", silent(post(body("duplicate", FILE), "34")), false);
+enter("duplicate", "34"); now += 60000; click("34"); enter("duplicate", "34");
+check("failed audible caption then silent", silent(post(body("duplicate", FILE), "34")), true);
+
 // NoReplyMention: decided on the request, where the reply is known, with files or not.
 C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "70", channel_id: "6", type: 0, flags: 0, content: "q", author: { id: "880000000000000001", username: "someone" } } }));
 const reply = extra => ({ message_reference: { channel_id: "6", message_id: "70" }, allowed_mentions: { parse: ["users"], replied_user: true }, ...extra });

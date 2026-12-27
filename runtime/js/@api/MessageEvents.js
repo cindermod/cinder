@@ -526,6 +526,16 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// Enter has no upload ID. A new send of the same words supersedes a
+// cancelled upload, including when a silent prefix has been added or removed.
+function rememberEnter(entry) {
+    for (let i = prepared.length - 1; i >= 0; i--) {
+        const old = prepared[i];
+        if (old.channelId === entry.channelId && old.plain.trim() === entry.plain.trim()) prepared.splice(i, 1);
+    }
+    prepared.push(entry);
+}
+
 function preSend(text, channelId) {
     entering = null;
     for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > FILES_MS) prepared.splice(i, 1);
@@ -550,7 +560,7 @@ function preSend(text, channelId) {
             // through: this Enter sends it (however long after), unless a listener that ran was
             // switched off (or off and on) since: then a fresh run below, and its note says so
             if (!gone && stands(w.ran)) {
-                if (w.entry) prepared.push({ ...w.entry, at: nowMs() });
+                if (w.entry) rememberEnter({ ...w.entry, at: nowMs() });
                 return "";
             }
             again = true;
@@ -562,7 +572,7 @@ function preSend(text, channelId) {
     const out = step(run, 0, true);
     if (out === "WAIT") return "HOLD";   // a protecting listener is still at work: kept in the box meanwhile
     if (out === "CANCEL") return "CANCEL";
-    if (run.entry) prepared.push(run.entry);
+    if (run.entry) rememberEnter(run.entry);
     return "";
 }
 C.preSendAtEnter = preSend;
