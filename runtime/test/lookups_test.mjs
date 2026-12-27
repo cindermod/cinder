@@ -124,6 +124,10 @@ await pass(2000);
 check("the first refusal stops those that wait", [await Promise.all(three), count()], [[403, "paused", "paused"], ["/users/30"]]);
 check("the log has the numbers and nobody's id", warned, ["Discord refused to look somebody up (HTTP 403, code 40001): nobody is looked up for 60 s"]);
 check("profiles wait as well", [await got(get("33", "/profile")), await got(get("33", "/profile?guild_id=5")), count()], ["paused", "paused", []]);
+const heldQueue = Array.from({ length: 100 }, (_, i) => got(get(String(2000 + i))));
+const heldOverflow = get("2100").then(() => null, error => [error.paused, error.transient]);
+check("a refusal takes precedence over local queue pressure", await heldOverflow, [true, false]);
+check("the held queue sends nothing", [(await Promise.all(heldQueue)).every(x => x === "paused"), count()], [true, []]);
 const other = got(RestAPI.get({ url: "/channels/5/messages" })), me = got(RestAPI.get({ url: "/users/@me" }));
 await settle();
 check("other requests don't", [await other, await me, count()], [403, 403, ["/channels/5/messages", "/users/@me"]]);
@@ -279,6 +283,8 @@ answer = url => [200, { id: url.split("/")[2], username: "alice" }];
 
 // ---- too many
 const lots = Array.from({ length: 105 }, (_, i) => got(get(String(1000 + i))));
+const overflow = get("1105").then(() => null, error => [error.paused, error.transient]);
+check("a full local queue is temporary", await overflow, [true, true]);
 await pass(120_000);
 const all = await Promise.all(lots);
 check("at most 100 wait", [all.filter(x => x === 200).length, all.filter(x => x === "paused").length], [100, 5]);
