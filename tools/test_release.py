@@ -100,7 +100,9 @@ def test_runtime_stamp_reads_the_real_packer_output(tmp_path):
     archive = tmp_path / "payload.bin"
     assert pack(app, archive) == 2
     raw = archive.read_bytes()
-    assert installer_runtime.packed_dll(raw) == dll
+    hashes = {}
+    assert installer_runtime.packed_dll(raw, hashes) == dll
+    assert hashes == {"Cinder.exe": sha(qjs_mark(QJS)), "cindercore.dll": sha(dll)}
     assert installer_runtime.runtime_stamp(raw, b"compressed")[32:] == dll.strip(b"\0")
     for broken in (raw[:-1], raw + b"x", raw.replace(b"cindercore.dll", b"cindercore.tmp"), raw[:-4] + raw[8:]):
         try:
@@ -849,6 +851,59 @@ def test_a_release_that_would_take_a_system_away(tmp_path):
     for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False), ("0.8.0", "0.8.0+abcd", False)):
         said = dry(build + version, "--version", version, "--build", build, "--older", online, *drop)
         assert (f"STOPS A DRAFT  Cinder 0.8.0 is online: an installed Cinder never takes {version}." in said) == stops, said
+
+
+def test_runtime_only_delivery():
+    from unittest.mock import patch
+
+    def files(runtime):
+        def asset(role, name, digest, **more):
+            return dict(os="windows", arch="x86_64", role=role, name=name, size=1, sha256=digest * 64, **more)
+        return [asset("app", "app.zip", runtime, content_sha256=make_manifest.app_content_id({"Cinder.exe": "b" * 64}), list_sha256="c" * 64),
+                asset("runtime", "runtime.dll", runtime), asset("script", "install.ps1", "d")]
+
+    previous = dict(version="1.1.0", build="1.1.0+1234567", files=files("a"))
+    plan = dict(head="abcdef1", version="1.1.1", manifest=dict(files=files("f")))
+    check = release.runtime_delivery_problems
+    with patch.object(release.update_levels, "changed", return_value=["runtime/core/js.cpp"]) as changed:
+        packed = {"Cinder.exe": "b" * 64, make_manifest.APP_LIST: "c" * 64, make_manifest.RUNTIME_DLL: "f" * 64}
+        with patch.object(release, "packed_windows_files", side_effect=lambda _plan: (packed.copy(), "d" * 64)):
+            assert not check(plan, previous)
+            changed.assert_called_once_with("1234567", "abcdef1")
+            for key in list(packed):
+                digest = packed[key]
+                packed[key] = "a" * 64
+                assert check(plan, previous)
+                packed[key] = digest
+        with patch.object(release, "packed_windows_files", return_value=(packed.copy(), "e" * 64)):
+            assert "scripts" in check(plan, previous)[0]
+        assert check(plan, None)
+        assert check(plan, dict(previous, build="1.1.0"))
+        assert check(plan, dict(previous, files=[]))
+        assert check(dict(plan, version="1.1.0"), previous)
+        assert check(dict(plan, manifest=dict(files=files("f"), min_updater="1.1.1")), previous)
+        assert check(plan, dict(previous, files=files("f")))
+        for index, field in ((0, "list_sha256"), (0, "content_sha256"), (2, "sha256")):
+            other = files("a")
+            other[index][field] = "e" * 64
+            assert check(plan, dict(previous, files=other))
+            del other[index][field]
+            assert check(plan, dict(previous, files=other))
+        changed.return_value.append("launcher/updater.py")
+        assert check(plan, previous)
+
+
+def test_runtime_only_cli_stops_without_a_previous_release(tmp_path):
+    from unittest.mock import patch
+    plan, _ = _plan(str(tmp_path))
+    with patch.multiple(release, build=lambda args: plan, use_signed_options=lambda args: None,
+                        add_signed=lambda *a: None, fetch_release_branch=lambda args: "main",
+                        local_problems=lambda *a: [], remote_problems=lambda *a: [],
+                        map_report=lambda *a: [], print_plan=lambda *a: None,
+                        make_draft=lambda *a: (_ for _ in ()).throw(AssertionError("draft attempted"))), \
+            patch.object(release.sign_release, "online_manifest", return_value=None), patch.dict(os.environ, GITHUB_TOKEN=TOKEN):
+        assert release.main(["--check-runtime-only", "--older", str(tmp_path)]) == 2
+        assert release.main(["--check-runtime-only", "--draft", "--signed", "x", "--tested", "y"]) == 1
 
 
 def test_a_draft_asks_what_is_online(tmp_path):
