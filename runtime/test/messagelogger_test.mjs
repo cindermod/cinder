@@ -4,11 +4,12 @@
 // Run: node runtime/test/messagelogger_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_HELPERS, ok } from "./harness.mjs";
 
-let clock = Date.now(), version = "1", log = {}, besideLog = {}, reads = 0;
+let clock = Date.now(), version = "1", log = {}, besideLog = {}, reads = 0, shown = new Set();
+const remembered = [];
 const realNow = Date.now;
 Date.now = () => clock;
 const slots = new Map();
-const helpers = { entries: channel => { reads++; return channel === "c1" ? log : channel === "t1" ? besideLog : {}; }, entriesVersion: () => version, historyIds: () => Object.keys(log) };
+const helpers = { entries: channel => { reads++; return channel === "c1" ? log : channel === "t1" ? besideLog : {}; }, entriesVersion: channel => (shown.add(channel), version), remember: (list, direct) => { remembered.push([list.map(m => m.id), direct]); }, historyIds: () => Object.keys(log) };
 let names = Object.keys(helpers);
 const boot = () => bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}", messageTopSlot: () => true,
     settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,
@@ -64,10 +65,20 @@ check("a thread beside it has its own", [drawn("11"), drawn("21")], [["before", 
 reads = 0;
 pass(10_000);
 check("neither is read again while nothing changes", reads, 0);
+shown.clear();
+pass(1100);
+check("the native side is told which channels are on screen: it keeps their messages longest", [...shown].sort(), ["c1", "t1"]);
 log = { 11: edited("newer") };
 version = "5";
 pass(1100);
 check("and a change is drawn beside the thread too", [drawn("11"), drawn("21")], [["newer"], ["in the thread"]]);
+
+// The history that Phoenix loads names no server: the native side is told whether it is a DM's or a group's, which it keeps longer.
+flux("CHANNEL_CREATE", { id: "d1", type: 1, recipient_ids: ["2"] });
+flux("CHANNEL_CREATE", { id: "d2", type: 3, recipient_ids: ["2", "3"] });
+for (const channel of ["c1", "t1", "d1", "d2", "unknown"]) C.http("res:GET /channels/:id/messages", `/channels/${channel}/messages`, "200", JSON.stringify([message("90", channel), message("91", channel)]));
+C.http("res:GET /channels/:id/messages", "/channels/d1/messages", "200", "[]");
+check("loaded history", remembered, [false, false, true, true, false].map(direct => [["90", "91"], direct]).concat([[[], false]]));
 
 // A host whose native side has no version: read every time, as nobody says when it changed.
 names = names.filter(n => n !== "entriesVersion");
