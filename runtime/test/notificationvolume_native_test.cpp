@@ -65,6 +65,10 @@ static uint64_t __fastcall play_orig(uint64_t a1, uint64_t a2, uint64_t a3, floa
     return 0x0123456789abcdefull;
 }
 
+static int g_sends = 0;
+static void* g_sent = nullptr;
+static uint64_t send_orig(void* cmd) { g_sends++; g_sent = cmd; return 0x5e9d5e9d5e9d5e9dull; }
+
 // MinHook: records hooks, fails the call numbered g_fail_at (1-based, all calls counted).
 struct Hook { void* detour; bool enabled; };
 static std::map<void*, Hook> g_hooks;
@@ -88,7 +92,8 @@ void* make_prehook_stub(void* cb, uintptr_t ctx, void** tramp) {
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
     if (fails()) return MH_ERROR_MEMORY_ALLOC;
     g_hooks[target] = {detour, false};
-    *orig = target == g_play_fn ? (void*)&play_orig : trampoline(target);
+    const bool plain = target == g_send_fn && g_stubs.empty();   // (Linux: called as a function)
+    *orig = target == g_play_fn ? (void*)&play_orig : plain ? (void*)&send_orig : trampoline(target);
     return MH_OK;
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID target) {
@@ -172,7 +177,7 @@ int main() {
     const std::vector<Stub> stubs = g_stubs;
 
     // Builds the player was not compared on: no hook, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -356,6 +361,26 @@ int main() {
         std::vector<uint64_t> c = with(ring, 0x18, 0.8f);
         c[0] = tag;
         CHECK(sent(c, tag == 2 ? 0x18 : -1, &got) && (tag != 2 || got == 0.4f));
+    }
+
+    // Linux: no stub is asked for, sound_send has a hook of its own that hands the command on once,
+    // the same one, and gives the answer back.
+    g_ring_tag = 0;
+    for (const char* build : {"linux-e2779f8468c8", "linux-000000000000"}) {
+        reset(build);
+        g_no_stub = 1;
+        cinder_install_native_patches(true);
+        CHECK(hooked() && g_stubs.empty() && logged("NotificationVolume: ring hook MH_OK"));
+        if (!hooked()) continue;
+        CHECK(forwards((play)g_hooks[g_play_fn].detour, 0.8f, &got) && got == 0.4f);
+        auto send = (uint64_t (*)(void*))g_hooks[g_send_fn].detour;
+        for (uint64_t tag = 0; tag <= 17; tag++) {
+            std::vector<uint64_t> c = with(with(ring, 0x18, 0.8f), 0x48, 0.8f), was = c;
+            c[0] = was[0] = 0x8000000000000000ull | tag;
+            if (tag == 0) was = with(was, 0x18, 0.4f);
+            g_sends = 0;
+            CHECK(send(c.data()) == 0x5e9d5e9d5e9d5e9dull && g_sends == 1 && g_sent == c.data() && c == was);
+        }
     }
 
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);

@@ -16,6 +16,8 @@
 //   pre-hook (core/prehook.h) changes that one float, for that tag only.
 // On 2.0.102180 (sound_play 0xa46503e, sound_send 0xa465c26) the tags are small numbers, the ring's is 2. The map's
 // field sound_ring_tag says so; without it the ring's is the one above. The volumes are at the same places.
+// Linux (2.0.101989 to 2.0.102204): the same two functions and places in the command, the volume in
+// xmm0; the ring's tag is 0x8000000000000000 there too.
 // The audio thread plays both through functions of its own (voice_sound_play 0x9b7d674 and
 // voice_sound_loop 0x9b7bafc). Those are not hooked: a sound would be scaled a second time there,
 // and other commands (soundboard sounds, previews in Discord's settings, the waiting music of a
@@ -110,13 +112,22 @@ void __cdecl on_send(uintptr_t, uintptr_t cmd, uintptr_t, uintptr_t, uintptr_t, 
     memcpy((void*)(cmd + kRingVolume), &v, 4);
 }
 
+// Linux: sound_send(cmd*) as a plain hook, there is no pre-hook stub. It takes the command alone and
+// no caller reads an answer (the finder checks the first, both were compared).
+using send_t = u64 (*)(uintptr_t cmd);
+u64 send_hook(uintptr_t cmd) {
+    on_send(0, cmd, 0, 0, 0, 0);
+    return ((send_t)g_send_tramp)(cmd);
+}
+
 // Without it (not in the map, or the hook fails) the ring keeps Phoenix's volume and the player's
 // hook still works.
 void start_ring() {
     uint8_t* send = cinder_symbol_opt("sound_send");
     if (!send) { vp_log("NotificationVolume: sound_send not found on this build, the ring keeps its volume"); return; }
     g_ring_tag = (u64)cinder_field_opt("sound_ring_tag", (int64_t)kRingTag);
-    void* stub = make_prehook_stub((void*)&on_send, 0, &g_send_tramp);
+    const bool linux_build = strncmp(cinder_build(), "linux-", 6) == 0;
+    void* stub = linux_build ? (void*)&send_hook : make_prehook_stub((void*)&on_send, 0, &g_send_tramp);
     if (!stub) { vp_log("NotificationVolume: no pre-hook stub, the ring keeps its volume"); return; }
     MH_STATUS st = MH_CreateHook(send, stub, &g_send_tramp);
     bool made = st == MH_OK;
@@ -127,7 +138,7 @@ void start_ring() {
 
 void start() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_plugin_build_compared()) { vp_log("NotificationVolume: off, the sound player was not compared on %s", *build ? build : "this build"); return; }
     uint8_t* play = cinder_symbol_opt("sound_play");
     if (!play) { vp_log("NotificationVolume: sound player not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(play, (void*)&play_hook, (void**)&g_play_orig);
