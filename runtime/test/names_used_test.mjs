@@ -12,7 +12,7 @@ const saved = {};
 const C = bootCinder({ now: () => clock, settingGet: (p, k) => saved[p + k], settingSet: (p, k, v) => { saved[p + k] = v; }, pluginEnabled: name => on.has(name), decorationsChanged: () => { }, namesUsed: (bits, canWait) => { told.push(bits); waits = canWait; },
     log() { if (cut) { cut = false; throw new Error("cut off"); } },
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }) }, { allowErrors: /Broken/ });
-const { PresenceStore } = await bundle("cinder/stores");
+const { PresenceStore, RelationshipStore } = await bundle("cinder/stores");
 globalThis.statusOf = id => PresenceStore.getStatus(id);
 const [Messages] = await bundle(["@api/MessageDecorations", { ts: `
     import definePlugin from "@utils/types";
@@ -79,6 +79,7 @@ check("the same answer: nothing", news(() => C.rowsChanged(["3"])), [[], ["91"]]
 const member = (id, nick) => C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ op: 0, t: "GUILD_MEMBER_UPDATE", d: { guild_id: "10", user: user(id), nick, roles: [] } }));
 check("a member's nickname or timeout: only that person's are asked", [news(() => member("3", "Al")), news(() => member("4", "Al"))], [[[], ["91"]], [[], []]]);
 check("a friend's nickname too", news(() => C.flux("RELATIONSHIP_UPDATE", JSON.stringify({ op: 0, t: "RELATIONSHIP_UPDATE", d: { id: "2", type: 1, nickname: "Al" } }))), [[], ["90"]]);
+check("and somebody who is no friend any more, whose nickname goes", [news(() => C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id: "2", type: 1 } }))), RelationshipStore.getNickname("2")], [[[], ["90"]], undefined]);
 check("a plugin says that something changed: all are asked, nothing is drawn for the same answers", news(() => C.decorationsOld()), [[], ["90", "91"]]);
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[1], [], [1]]);

@@ -981,7 +981,7 @@ const handlers = {
     SESSIONS_REPLACE(d) { putSessions(d); if (me) presenceStale(me.id); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE(d) { setRelationship(d); nameNews(d.id ?? d.user?.id); },
-    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
+    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); nicknames.delete(id); nameNews(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
         // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
