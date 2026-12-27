@@ -50,7 +50,10 @@ function movingAvatar(user, size, decoration) {
  */
 export function UserAvatar({ user, size = 40, decoration = true, fallback, preloadDecoration = false }) {
     const url = IconUtils.getUserAvatarURL(user, false, size * 2);
-    const there = pictureReady(url, size, size, size / 2);
+    // While preloading a partial credit, a missing field means the avatar is
+    // still unknown. Only null confirms a default avatar. Warm the decoration
+    // independently even while the basic user lookup is pending.
+    const there = (!preloadDecoration || user.avatar !== undefined) && pictureReady(url, size, size, size / 2);
     const out = Math.round(size / 10), full = size + 2 * out;
     const over = (there || preloadDecoration) && decoration ? decorationURL(user, full * 2) : null;
     const decorated = over && pictureReady(over, full, full, 0);

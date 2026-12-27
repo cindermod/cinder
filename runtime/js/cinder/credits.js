@@ -23,12 +23,17 @@ function creditUser(id) {
         const entry = { user: null, retryAt: Infinity };
         pending.set(id, entry);
         void fetchUser(id).then(user => {
-            if (pending === answers && generation === C.accountGeneration() && C.accountCertain() &&
-                user?.id === id && user.username && !user.username.startsWith("deleted_user_")) {
-                entry.user = user;
-                // Start fetching the pictures on the next frame, without waiting for the periodic pass.
-                C.uiSchedule(true, "CREDIT_READY");
+            if (pending !== answers || generation !== C.accountGeneration()) return;
+            if (user?.id !== id || !user.username || user.username.startsWith("deleted_user_")) return;
+            // The account can become uncertain between the shared lookup and this callback.
+            // Discard the result and allow one more attempt after sign-in, just as for an outage.
+            if (!C.accountCertain()) {
+                if (!previous) entry.retryAt = globalThis.__native.now() + 60_000;
+                return;
             }
+            entry.user = user;
+            // Start fetching the pictures on the next frame, without waiting for the periodic pass.
+            C.uiSchedule(true, "CREDIT_READY");
         }).catch(error => {
             const temporary = error?.paused ? error.transient : !error?.twoAccounts &&
                 (error?.status === 0 || error?.status === 408 || error?.status >= 500);

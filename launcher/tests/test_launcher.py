@@ -1028,6 +1028,18 @@ def test_crash_fallback_no_tries_cinder_again(tmp_path):
     assert e.state_now()["crashes"] == {}
 
 
+def test_only_clearing_an_existing_crash_count_writes_the_state(tmp_path):
+    path = str(tmp_path / "launcher-state.json")
+    with mock.patch.object(cinder, "STATE_PATH", path), mock.patch.object(cinder, "save_state", wraps=cinder.save_state) as save:
+        assert not cinder.clear_crash_count("current")
+        save.assert_not_called()
+        write(path, json.dumps({"crashes": {"other": {"count": 2}, "current": {"count": 1}}}))
+        assert cinder.clear_crash_count("current")
+        assert cinder.load_state()["crashes"] == {"other": {"count": 2}}
+        assert not cinder.clear_crash_count("current")
+        save.assert_called_once()
+
+
 def test_a_good_start_clears_the_crash_count(tmp_path):
     e = Env(tmp_path)
     _built(e)
