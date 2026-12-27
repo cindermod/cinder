@@ -53,10 +53,10 @@ export const FEATURE_SYMBOLS = {
     "loading.quotes": ["loading_tip_text"],
     "assets": ["asset_embedded_get"],
     "keys": ["gpui_input", "gpui_input_drop"],
+    "links.hook": ["link_open"],
 };
 // Features that a function of the Linux code answers, whatever the patcher finds: [the file, the function].
 export const LINUX_ANSWERS = {
-    "links.hook": ["platform/linux/os.cpp", "cinder_link_hook_on"],
     "image.paint": ["core/inline_icons.cpp", "inline_pictures_on"],
 };
 

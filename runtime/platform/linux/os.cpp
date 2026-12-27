@@ -182,9 +182,6 @@ bool os_have(const char* prog) {
 
 // os_decode_image: platform/linux/image.cpp.
 
-// ---------------------------------------------------------------- links (core/links.cpp on Windows; opening them: open.cpp)
-// js/cinder.js's feature "links.hook" (core/features.h): plugins that change or stop opened links, not ported.
-bool cinder_link_hook_on() { cinder_feature_none(); return false; }
 
 // ---------------------------------------------------------------- settings window (the crash log: crash_trace.cpp)
 void settings_ui_start() {}

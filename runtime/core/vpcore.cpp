@@ -684,9 +684,9 @@ static void record_features() {
         cinder_feature_try((std::string("menu.") + m).c_str(), [&] { return nav_menus_has(m); });
 #endif
 #ifdef __linux__
-    extern bool linux_keybinds_on(), cinder_link_hook_on();                    // platform/linux/input.cpp, os.cpp
+    extern bool linux_keybinds_on(), cinder_link_hook_on();                    // platform/linux/input.cpp, link_hook.cpp
     feature_is({"keys"}, linux_keybinds_on(), {"gpui_input", "gpui_input_drop"});
-    cinder_feature_try("links.hook", cinder_link_hook_on);
+    feature_is({"links.hook"}, cinder_link_hook_on(), {"link_open"});
 #endif
 }
 
@@ -850,7 +850,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
 #ifdef __linux__
     { extern void autostart_install(); autostart_install(); }   // and Discord's start at login
-    { extern void linux_input_install(); linux_input_install(); }   // plugin keybinds: links_install on Windows
+    // What links_install does on Windows: plugin keybinds and onOpenLink.
+    { extern void linux_input_install(); linux_input_install(); }
+    { extern void linux_links_install(); linux_links_install(); }
 #endif
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
