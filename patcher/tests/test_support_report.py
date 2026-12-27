@@ -78,7 +78,8 @@ def test_facts_are_only_fixed_words(tmp_path):
         text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=dict.fromkeys(report.LINUX_FACTS, value))
         extra = [line for line in text.splitlines() if line not in plain.splitlines()]
         assert extra == [f"{name}: unknown" for name in report.LINUX_FACTS], value
-    good = {"Starts with Cinder": "no (crashes)", "Crashes in a row": "3", "Symbols": "own scan, cached", "This Discord ends": "in 9 days",
+    good = {"Starts with Cinder": "no (crashes)", "Crashes in a row": "3",
+            "Last crash": "SIGSEGV in Discord, Cinder in the calls before it, main thread, the start before", "Symbols": "own scan, cached", "This Discord ends": "in 9 days",
             "Session": "wayland", "glibc": "2.42", "Distribution": "Pop!_OS", "Desktop": "KDE Plasma"}
     assert list(good) == list(report.LINUX_FACTS)
     text = report.render(tmp_path, "Linux", checks={"Scanner": True}, facts=good)
