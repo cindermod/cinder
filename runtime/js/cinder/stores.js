@@ -384,7 +384,7 @@ function putMessage(m) {
 }
 
 // ---- how much is kept ----------------------------------------------------------------------------
-// All of JS has 256 MB (core/js.cpp), and Discord stays open for days, so everything that comes with what other
+// All of JS has 512 MB (core/js_memory.h), and Discord stays open for days, so everything that comes with what other
 // people do has an end here. (Measured in QuickJS: about 0.9 KB for a user, 1.3 KB for a member, 1.5 KB for a
 // presence with an activity, 3.7 KB for a message; test/stores_memory_test.sh.)
 //
