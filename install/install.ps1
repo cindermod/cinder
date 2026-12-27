@@ -3831,7 +3831,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 # PC signs patch maps with (map-signing, tools/mapkey.py).
 # The folders that an uninstall can leave besides userplugins and themes: the other channels', and what a stopped install leaves.
 $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
-$CinderData = 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
+$CinderData = '.cinder-save-<guid>.tmp', 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
     'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
     'user-plugins.json', 'user-plugins.json.tmp', 'user-plugins-running.json', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',

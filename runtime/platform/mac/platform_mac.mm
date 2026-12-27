@@ -49,8 +49,8 @@ bool read_file(const fs::path& path, std::string& out) {
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
-    std::string tmp = path.string() + ".tmp.XXXXXX";
-    int fd = mkstemp(tmp.data());
+    std::string tmp = (path.parent_path() / ".cinder-save-XXXXXX.tmp").string();
+    int fd = mkstemps(tmp.data(), 4);
     if (fd < 0) return false;
     size_t at = 0;
     bool ok = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;

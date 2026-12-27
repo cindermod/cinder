@@ -1786,7 +1786,7 @@ constexpr const wchar_t* kOurFiles[] = {
 // else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
 // a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
 constexpr const wchar_t* kOurData[] = {
-    L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
+    L".cinder-save-<guid>.tmp", L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
     L"user-plugins.json", L"user-plugins.json.tmp", L"user-plugins-running.json", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",

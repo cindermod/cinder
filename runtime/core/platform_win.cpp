@@ -6,7 +6,6 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wincodec.h>
-#include <atomic>
 #include <cstdio>
 #include <thread>
 
@@ -79,16 +78,17 @@ bool read_file(const fs::path& path, std::string& out) {
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
     // A neighbouring .tmp can be a file in its own right. Only write a file we created.
-    static std::atomic<unsigned long> serial{0};
-    const auto prefix = path.wstring() + L".tmp." + std::to_wstring(GetCurrentProcessId()) + L".";
-    std::wstring tmp;
-    HANDLE h = INVALID_HANDLE_VALUE;
-    for (int attempt = 0; attempt < 32; ++attempt) {
-        tmp = prefix + std::to_wstring(serial.fetch_add(1, std::memory_order_relaxed));
-        h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h != INVALID_HANDLE_VALUE) break;
-        if (GetLastError() != ERROR_FILE_EXISTS) return false;
+    GUID id{};
+    if (FAILED(CoCreateGuid(&id))) return false;
+    std::wstring name = L".cinder-save-";
+    constexpr wchar_t hex[] = L"0123456789abcdef";
+    const auto* bytes = reinterpret_cast<const unsigned char*>(&id);
+    for (size_t i = 0; i < sizeof id; ++i) {
+        name += hex[bytes[i] >> 4];
+        name += hex[bytes[i] & 15];
     }
+    const auto tmp = path.parent_path() / (name + L".tmp");
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD w = 0;
     bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &w, nullptr) && w == data.size() && FlushFileBuffers(h);
