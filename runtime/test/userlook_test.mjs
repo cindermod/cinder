@@ -54,7 +54,8 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1000000000
 const wait = async promise => {
     let over = false;
     promise.then(() => over = true, () => over = true);
-    while (!over) { await new Promise(setImmediate); now += 50; C.tick(); }
+    for (let i = 0; i < 200 && !over; i++) { await new Promise(setImmediate); now += 50; C.tick(); }
+    if (!over) throw new Error("mock lookup never finished");
     return promise;
 };
 const fetchUserLook = (...a) => wait(look_(...a)), fetchUserProfile = (...a) => wait(profile_(...a));
@@ -204,10 +205,15 @@ loaded.clear(); questions();
 now += 601_000;
 const seen = who => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: `9${who.slice(-3)}`, channel_id: "700", author: people[who], content: "hi", mentions: [] } }));
 const credits = [STRANGER, GONE, FRIEND, DELETED].join(",");
+C.tick(); await settle();   // finish overdue periodic work before timing the reply
 wanted.clear();
 C.prepareCredits(credits);
-await settle(); renderAll();
+renderAll();
+await settle();
 check("only a name known so far", credit(), ["credit:2:name"]);
+now += 17; C.tick(); await settle();
+check("a reply starts the missing avatar before the next lookup",
+    [wanted.has(`${cdn}avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`), asked.filter(q => q.startsWith("GET /users/")).length], [true, 1]);
 const advanceLookups = async () => {
     for (let i = 0; i < 6; i++) { now += 550; C.tick(); await settle(); renderAll(); }
 };
