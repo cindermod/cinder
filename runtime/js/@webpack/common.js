@@ -43,7 +43,7 @@ export const FluxDispatcher = {
         if (action.type === "CREATE_PENDING_REPLY") {
             // Phoenix starts replies itself: run its own Reply command (only inside a message click
             // or a plugin keybind).
-            C.queueUiCommand?.({ cmd: "reply", id: action.message?.id, mention: action.shouldMention !== false });
+            C.queueUiCommand?.({ cmd: "reply", id: action.message?.id, mention: action.shouldMention !== false }, action.message?.channel_id);
             return Promise.resolve();
         }
         if (action.type === "DELETE_PENDING_REPLY") return Promise.resolve();   // Phoenix's reply bar is its own
@@ -209,7 +209,7 @@ export const useStatusFillColor = status => STATUS_COLORS[status] ?? STATUS_COLO
 // ignored. Deleting goes through Discord's API (Phoenix's REST client).
 export const MessageActions = {
     startEditMessage(channelId, messageId) {
-        if (!C.queueUiCommand?.({ cmd: "edit", id: messageId })) console.warn("MessageActions.startEditMessage: only available from a message click or keybind");
+        if (!C.queueUiCommand?.({ cmd: "edit", id: messageId }, channelId)) console.warn("MessageActions.startEditMessage: only available from a message click or keybind");
     },
     endEditMessage() { },
     // Opens the channel at that message through Phoenix's discord:// handler (__native.navigate).

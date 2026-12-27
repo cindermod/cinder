@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -42,6 +43,12 @@
 #include "core/log.h"
 #include "core/log_clean.h"
 #include "core/hook_batch.h"
+#ifdef __linux__
+#include "platform/linux/input.h"
+#include "platform/linux/ui_task.h"
+bool modal_can_run_ui();   // ui/modal.cpp
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);
+#endif
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {
@@ -323,13 +330,14 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 // any of Phoenix's listeners, but Reply and Edit need the window and App a listener gets. So they wait
 // here, a mouse move is posted to the window, and the first message row's mouse-move listener to see it
 // runs them (key_move). They are dropped if no listener runs within 2 s (no message rows on screen).
+// Linux: Cinder's own hand-off to the UI thread runs them, between two frames (key_cmds_ui).
 std::mutex g_key_mu;
 std::string g_key_cmds;
 ULONGLONG g_key_cmds_at = 0;
 KeySettle g_key_settle;   // under g_key_mu
 std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
-void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
-    if (phase != kPhaseBubble || g_failed) return;
+// Runs the commands waiting, if they are due (UI thread).
+void run_key_cmds(void* window, void* app) {
     std::string res;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
@@ -342,6 +350,20 @@ void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
         if (now - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
     }
     run_commands(res, 0, window, app, true);
+}
+#ifdef __linux__
+void key_cmds_ui() {
+    if (!modal_run_ui([](const void*, void* app, void* window) {
+            if (g_failed) return;
+            run_key_cmds(window, app);
+            ui_update_end(app);   // what they changed is drawn now: a window at rest has no other update to take it along
+        }))
+        vp_log("clicks: keybind commands dropped: no way to Phoenix's UI thread on this build");
+}
+#endif
+void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (phase != kPhaseBubble || g_failed) return;
+    run_key_cmds(window, app);
 }
 const void* const kKeyMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&key_move, (void*)&key_move, (void*)&key_move};
 
@@ -420,7 +442,7 @@ bool wanted() {
     if (now - last > 1000) {
         last = now;
         // QuickReply's Reply / Edit run from a message row's listener too (key_move).
-#ifndef __linux__   // no plugin keybinds there yet (click_actions_run_later)
+#ifndef __linux__   // there key_cmds_ui runs them
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
 #endif
         g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
@@ -667,18 +689,24 @@ bool click_actions_install() {
 // Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
 bool click_actions_on() {
 #ifdef __linux__
-    return false;   // click_actions_run_later
-#endif
+    return g_on && !g_failed && linux_keybinds_on() && modal_can_run_ui();
+#else
     return g_on && !g_failed && g_mouse_move_list;
+#endif
 }
 
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
-// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
-// "settle": N (a jump to the message was opened in the same keypress), they wait N ms, and so do the
-// commands of later presses until then (ui/key_settle.h), so the reply or edit starts in the view
-// the jump opened rather than racing it.
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor; on Linux
+// between two frames (key_cmds_ui). With "settle": N (a jump to the message was opened in the same
+// keypress), they wait N ms, and so do the commands of later presses until then (ui/key_settle.h),
+// so the reply or edit starts in the view the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
-    if (!g_on || g_failed || !g_mouse_move_list) {
+#ifdef __linux__
+    const bool way = true;   // key_cmds_ui says so itself when there is none
+#else
+    const bool way = g_mouse_move_list != 0;
+#endif
+    if (!g_on || g_failed || !way) {
         static std::atomic<bool> told{false};
         if (!told.exchange(true))
             vp_log("clicks: keybind commands dropped: %s", g_failed ? "message clicks hit a fault this session"
@@ -710,6 +738,9 @@ void click_actions_run_later(const std::string& res) {
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
         PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
     };
+#else
+    auto post = [] { key_cmds_ui(); };
+#endif
     if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
     if (!post_in) return post();
     try {
@@ -723,12 +754,8 @@ void click_actions_run_later(const std::string& res) {
     } catch (const std::exception& e) {
         // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
         static std::atomic<bool> told{false};
-        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", cinder_error_kind(e).c_str());
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), this keybind's commands may not run", cinder_error_kind(e).c_str());
     }
-#else
-    (void)post_in; (void)at;
-    vp_log("clicks: keybind commands are not run on this platform yet");
-#endif
 }
 
 // Drops keybind commands that haven't run yet (the channel changed or their plugin stopped while a

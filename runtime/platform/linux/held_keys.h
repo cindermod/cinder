@@ -60,14 +60,35 @@ private:
     std::atomic<const void*> keyboards_[4] = {};   // one for each seat
 };
 
-// The evdev codes of a Win32 virtual key (left and right for a modifier), 0: none known.
+// The evdev codes of a Win32 virtual key (left and right for a modifier), 0: none known. Only keys
+// that are in the same place on every layout: a letter's place depends on it, a digit is the key of
+// the number row whatever it types (as on Windows).
 struct EvdevKeys { uint32_t a = 0, b = 0; };
 constexpr EvdevKeys evdev_of_vk(int vk) {
+    if (vk >= '1' && vk <= '9') return {(uint32_t)(vk - '1') + 2, 0};        // KEY_1..KEY_9
+    if (vk >= 0x70 && vk <= 0x79) return {(uint32_t)(vk - 0x70) + 59, 0};    // VK_F1..F10
+    if (vk >= 0x7A && vk <= 0x7B) return {(uint32_t)(vk - 0x7A) + 87, 0};    // VK_F11, F12
+    if (vk >= 0x7C && vk <= 0x87) return {(uint32_t)(vk - 0x7C) + 183, 0};   // VK_F13..F24
     switch (vk) {
         case 0x08: return {14, 0};     // VK_BACK: KEY_BACKSPACE, where the layout can't be asked (layout_keys.h)
         case 0x10: return {42, 54};    // VK_SHIFT: KEY_LEFTSHIFT, KEY_RIGHTSHIFT
         case 0x11: return {29, 97};    // VK_CONTROL: KEY_LEFTCTRL, KEY_RIGHTCTRL
         case 0x12: return {56, 100};   // VK_MENU: KEY_LEFTALT, KEY_RIGHTALT
+        case '0': return {11, 0};      // KEY_0
+        case 0x09: return {15, 0};     // VK_TAB
+        case 0x0D: return {28, 96};    // VK_RETURN: KEY_ENTER, KEY_KPENTER
+        case 0x1B: return {1, 0};      // VK_ESCAPE
+        case 0x20: return {57, 0};     // VK_SPACE
+        case 0x21: return {104, 0};    // VK_PRIOR (Page Up)
+        case 0x22: return {109, 0};    // VK_NEXT (Page Down)
+        case 0x23: return {107, 0};    // VK_END
+        case 0x24: return {102, 0};    // VK_HOME
+        case 0x25: return {105, 0};    // VK_LEFT
+        case 0x26: return {103, 0};    // VK_UP
+        case 0x27: return {106, 0};    // VK_RIGHT
+        case 0x28: return {108, 0};    // VK_DOWN
+        case 0x2D: return {110, 0};    // VK_INSERT
+        case 0x2E: return {111, 0};    // VK_DELETE
         case 0x5B: return {125, 0};    // VK_LWIN: KEY_LEFTMETA
         case 0x5C: return {126, 0};    // VK_RWIN: KEY_RIGHTMETA
     }

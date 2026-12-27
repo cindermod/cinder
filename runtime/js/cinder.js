@@ -1350,8 +1350,8 @@
     // ---- keybinds --------------------------------------------------------------------------------
     // definePlugin({ keybinds: [{ key: "ArrowUp", ctrl: true }], onKeyDown(e) {...} }): Cinder's stand-in
     // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
-    // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
-    // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
+    // plugin names its combos up front; core/links.cpp (Windows) and platform/linux/input.cpp swallow
+    // them in Phoenix's window (Vencord's preventDefault) and onKeyDown gets a KeyboardEvent-like object.
     // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows key on Windows), and primary: the
     // platform's main shortcut key, Cmd on macOS and Ctrl elsewhere (cinder/keys primaryKey(e) for
     // the event). mods bits: 1 ctrl, 2 shift, 4 alt, 8 meta.
@@ -1408,7 +1408,7 @@
             if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
         },
     });
-    // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
+    // core/links.cpp or platform/linux/input.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
         vk = +vk; mods = +mods;
         const named = VK_NAMES[vk] ?? (vk >= 112 && vk <= 135 ? `F${vk - 111}` : String.fromCharCode(vk));
@@ -1445,9 +1445,12 @@
             uiQueue = null;
         }
         // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
-        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
+        if (!cmds.length) return "";
+        const channelId = globalThis.__cinder.selectedChannel?.() ?? null;
+        pendingKeyCmds = { channelId, owners };
+        // The channel says which chat pane they are for: a thread open beside its channel has one too (as messageClick's).
         // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
-        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
+        return JSON.stringify({ cmds, channel: cmds.channel ?? channelId ?? undefined, settle: uiNavigated ? UI_SETTLE_MS : undefined });
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -3280,9 +3283,11 @@
         },
         // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
         noteNavigate() { if (uiQueue) uiNavigated = true; },
-        queueUiCommand(c) {
+        // channel: the message's, for a keybind's commands.
+        queueUiCommand(c, channel) {
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);
+            uiQueue.channel ??= channel;
             return true;
         },
 

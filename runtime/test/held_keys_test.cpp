@@ -96,6 +96,11 @@ int main() {
     CHECK(evdev_of_vk(0x10).a == LEFT_SHIFT && evdev_of_vk(0x10).b == RIGHT_SHIFT);
     CHECK(evdev_of_vk(0x5B).a == 125 && evdev_of_vk(0x5C).a == 126);
     CHECK(evdev_of_vk(0x41).a == 0);   // no table for letters
+    CHECK(evdev_of_vk('1').a == 2 && evdev_of_vk('9').a == 10 && evdev_of_vk('0').a == 11);
+    CHECK(evdev_of_vk(0x70).a == 59 && evdev_of_vk(0x79).a == 68 && evdev_of_vk(0x7A).a == 87 && evdev_of_vk(0x7B).a == 88);
+    CHECK(evdev_of_vk(0x7C).a == 183 && evdev_of_vk(0x87).a == 194 && evdev_of_vk(0x88).a == 0);
+    CHECK(evdev_of_vk(0x26).a == 103 && evdev_of_vk(0x28).a == 108 && evdev_of_vk(0x25).a == 105 && evdev_of_vk(0x27).a == 106);
+    CHECK(evdev_of_vk(0x0D).a == 28 && evdev_of_vk(0x0D).b == 96 && evdev_of_vk(0x1B).a == 1 && evdev_of_vk(0x20).a == 57);
 
     // Which surface a seat's keyboard or pointer is on (seat_focus.h).
     SeatFocus f;

@@ -76,6 +76,10 @@ void* cinder_near_slot(void*) { return nullptr; }
 short cinder_key_state(int) { return 0; }   // no key is held
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
 void modal_capture(void*, void*) {}
+bool modal_can_run_ui() { return false; }
+bool modal_run_ui(std::function<void(const void*, void*, void*)>) { return false; }
+void ui_update_end(void*) {}
+bool linux_keybinds_on() { return false; }
 bool modal_redraw_pane() { return false; }
 bool modal_redraw_rail() { return false; }
 void modal_redraw_front() {}
@@ -103,6 +107,7 @@ bool tooltip_host(void* sret) { return false; }
 void tooltip_host_skipped() {}
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) { return {}; }
 ULONGLONG WINAPI GetTickCount64() { return 1; }
+void WINAPI Sleep(DWORD) {}   // a keybind's settle timer, not started here
 bool native_tree_build(const nlohmann::json&, void*, void (*)(uint8_t*, uint64_t)) { g_order.push_back("build"); return true; }
 bool native_div_append(void*, void*) { g_order.push_back("slot"); return true; }
 bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t*, void*), void* ctx) {

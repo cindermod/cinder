@@ -893,6 +893,7 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
     }
     return wake();
 }
+bool modal_can_run_ui() { return handoff_ok(); }
 
 #ifdef _WIN32
 // From a click, switch or select callback of Cinder's (UI thread, inside Phoenix's App update, so
