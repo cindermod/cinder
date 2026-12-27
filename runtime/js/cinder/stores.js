@@ -1057,8 +1057,9 @@ const handlers = {
         else if (typeof d.online_count === "number") onlineCounts.set(d.guild_id, d.online_count);
         for (const op of d.ops ?? []) for (const it of op.items ?? (op.item ? [op.item] : [])) {
             if (!it?.member?.user) continue;
-            putMember(d.guild_id, it.member);
-            if (it.member.presence) putPresence({ ...it.member.presence, user: it.member.user });
+            const { presence, ...member } = it.member;   // (kept in one place only: the member would have the one of this moment for good)
+            putMember(d.guild_id, member);
+            if (presence) putPresence({ ...presence, user: member.user });
         }
     },
     VOICE_STATE_UPDATE(d) {

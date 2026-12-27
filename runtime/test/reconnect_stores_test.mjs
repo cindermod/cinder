@@ -10,7 +10,7 @@ const C = bootCinder({
     now: () => clock, pluginEnabled: name => name === "RelationshipNotifier", appFocused: () => false,
     settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : undefined, notify: (title, body) => said.push(body),
 });
-const [S] = await bundle(["cinder/stores", "plugins/relationshipNotifier/index.ts"]);
+const [S, , { FluxDispatcher }] = await bundle(["cinder/stores", "plugins/relationshipNotifier/index.ts", "@webpack/common"]);
 const { ChannelStore, GuildAvailabilityStore, GuildMemberStore, GuildStore, MessageStore, PresenceStore, UserStore, VoiceStateStore } = S;
 C.sync();
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -125,6 +125,19 @@ await signIn(undefined, {}, [online("2")]);
 flux("READY", { user: ME, session_id: "s", users: [], guilds: [lantern(), library()], private_channels: [DM, GROUP], relationships: [] });
 flux("READY_SUPPLEMENTAL", { guilds: [] });
 check("a list that doesn't say who is online changes nobody", PresenceStore.getStatus("2"), "online");
+
+// ---- a member list names who is online with each member: the presence store has that, the member not a second time
+{
+    const listed = { user: OTHER, roles: ["17"], nick: "Cara", presence: { ...online("3", "dnd"), activities: [{ type: 0, name: "Moth Hunt" }] } };
+    const list = { guild_id: "10", ops: [{ op: "SYNC", items: [{ group: { id: "online" } }, { member: listed }] }] };
+    const seen = [];
+    FluxDispatcher.subscribe("GUILD_MEMBER_LIST_UPDATE", e => { seen.push(e.ops[0].items[1].member.presence.activities[0].name); });
+    flux("GUILD_MEMBER_LIST_UPDATE", list);
+    const member = GuildMemberStore.getMember("10", "3");
+    check("online, with what they do", [PresenceStore.getStatus("3"), PresenceStore.getActivities("3").map(a => a.name), PresenceStore.getClientStatus("3")], ["dnd", ["Moth Hunt"], { desktop: "dnd" }]);
+    check("the member is all there without it", [member.nick, member.roles, member.user === UserStore.getUser("3"), "presence" in member], ["Cara", ["17"], true, false]);
+    check("a plugin's handler gets the list as Discord sent it", seen, ["Moth Hunt"]);
+}
 
 // ---- people. The open server's and those Cinder may be asked about stay (stores_bounds_test.mjs has them all).
 await signIn();
