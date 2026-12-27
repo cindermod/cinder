@@ -34,7 +34,7 @@ const written = {
 export const pointsOf = (items) =>
   items.map(([first, ...rest]) => ({ start: first.text, text: rest.map((piece) => written[piece.kind](piece)).join('').trim() }));
 
-/** Whether a version like 1.0.2 is out. */
+/** Whether a version like 1.1.0 is out. */
 export function isOut(version, release) {
   if (!release.released) return false;
   const [one, other] = [version, release.version].map((text) => text.split('.').map((part) => parseInt(part, 10)));

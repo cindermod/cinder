@@ -530,13 +530,17 @@ X-Milestone: Themes work on Linux.
   the number you want. No commit that the merge brings in may have another one.
 - **Never a number that is out already.** While a release is prepared, every merge into `main` needs the same `Release-As`, a
   late fix too. Without it the number counts on from there, for example to 1.1.1 instead of 1.1.0, and the notes and the tag no
-  longer fit. The first merge after that release has to name a higher one, or none. Before you build, `git fetch --tags` and then
+  longer fit. Keep the same footer until both platform builds are ready, even if Linux ships first.
+  After both are out, use a higher number or omit the footer. Before you build, `git fetch --tags` and then
   `python tools/version.py --release` on `main` says whether the number is still free. `python tools/version.py --explain`
   shows where it comes from. `release.py` checks it once more, but by then everything is built.
-- **One count for both.** After 1.1.0 for Linux, the next Windows release gets a number above it. A lower one, such as 1.0.2, works with
-  `Release-As`, but `main` counts on from there: the next Linux release then needs a `Release-As` above its last one.
+- **One version for both platforms.** For a coordinated release, keep the same `Release-As: 1.1.0` on the release
+  commit and any follow-up fixes for the platform that has yet to ship. Check each number separately with `tools/version.py --release` and
+  `tools/version.py --release --linux`. The two tags are `v1.1.0` and `v1.1.0-linux`. Each platform has its own notes,
+  downloads and signed manifest. Update only the published platform on the website. Never reuse a tag or replace its files.
 - **`develop` has a number of its own.** It can be one that is out already, because it changes when `main` is merged back. A test
   build from there isn't that release. Don't hand one out with such a number: nobody could tell the two apart.
 - **Never lower than a test build:** a Cinder never updates itself to the same or a lower number. Test builds from `develop` can have a
   higher one than `main`, because every merge into `develop` counts there, but on `main` all of `develop` is one step. So before a release,
   compare `python tools/version.py` with the highest number that anybody got, and set a higher one when needed.
+  Testers already running a higher-numbered development build need to install 1.1.0 manually.
