@@ -229,9 +229,10 @@ GROUPS = [
         ("paint_glyph_plain", "w", ""),
     ]),
     ("Name colours: role colours in voice rows and names (ui/role_colors.cpp)", [
-        ("voice_user_row", "wm", ""),
-        ("voice_name_leaf", "wm", ""),
-        ("role_text_color", "wm", ""),
+        ("voice_name_key", "l", ""),                  # Linux: what a name in the list is drawn from
+        ("voice_user_row", "wlm", ""),
+        ("voice_name_leaf", "wlm", ""),
+        ("role_text_color", "wlm", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -415,6 +416,10 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "voice_name_key",
+    "voice_user_row",
+    "voice_name_leaf",
+    "role_text_color",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

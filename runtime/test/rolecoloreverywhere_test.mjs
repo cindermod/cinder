@@ -6,7 +6,7 @@ let now = 1_000_000, step = 0;
 // Cinder's clock and timers, by hand. Every look at the clock takes `step` ms, so slices end.
 const timers = new Map();
 let nextTimer = 1, redraws = 0;
-const opened = [];
+const opened = [], changed = [];
 const real = { Date: globalThis.Date.now };
 Date.now = () => now += step;
 function runTimers(limit = 1e6) {
@@ -21,6 +21,7 @@ function runTimers(limit = 1e6) {
 const stored = new Map();
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, requestRedraw: () => { redraws++; }, guildOpen: id => { opened.push(id); },
+    nameColorsChanged: (guild, user, unknown) => { changed.push(`${guild} ${user} ${unknown}`); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
 const [{ default: P }, { GuildMemberStore, GuildStore }] = await bundle(["plugins/roleColorEverywhere/index.ts", "@webpack/common"]);
@@ -49,6 +50,23 @@ GuildMemberStore.getMemberIds = gid => { copies++; return own(gid); };
 let roleLists = 0;
 const ownRoles = GuildStore.getRoles;
 GuildStore.getRoles = gid => { roleLists++; return ownRoles(gid); };
+
+const voice = (user, guild = "g1") => C.userColor("voice", guild, user);
+check("a voice channel's names: a coloured role, and the server's own", [voice(id(3)), voice(id(5)), voice(id(5), "g2")], [String(0xabcdef), String(0xabcdef), String(0x112233)]);
+check("somebody Cinder hasn't heard of yet: asked again, not kept as no colour", voice("77"), "?");
+gateway("GUILD_MEMBER_ADD", { guild_id: "g1", user: { id: "77", username: "late" }, roles: [] });
+check("then known, without a colour", voice("77"), "");
+// The core hears whose colour may have changed: Discord draws such a name again only when told (Linux).
+changed.length = 0;
+gateway("GUILD_MEMBER_UPDATE", { guild_id: "g1", user: { id: "77", username: "late" }, roles: ["r1"] });
+check("a member's role: that name", [...changed, voice("77")], ["g1 77 false", String(0xabcdef)]);
+changed.length = 0;
+gateway("GUILD_ROLE_UPDATE", { guild_id: "g1", role: roles[0] });
+gateway("GUILD_ROLE_DELETE", { guild_id: "g2", role_id: "none" });
+gateway("VOICE_STATE_UPDATE", { guild_id: "g1", user_id: "77", channel_id: "c9", session_id: "s" });
+gateway("VOICE_STATE_UPDATE", { guild_id: "g1", user_id: "77", channel_id: null, session_id: "s" });
+gateway("VOICE_STATE_UPDATE", { user_id: "77", channel_id: "dm", session_id: "s" });
+check("a server's roles, somebody who joined", changed, ["g1  false", "g2  false", "g1 77 true"]);
 
 C.setSelected("c1", "g1");
 check("the first paint is told: not known yet, and doesn't wait for it", [color("u49999"), header("Helpers")], [null, null]);

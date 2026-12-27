@@ -205,6 +205,7 @@ DESCRIPTIONS = {
     "paint_glyph": "the letter painter",
     "paint_glyph_plain": "the plain letter painter",
     # Name colours
+    "voice_name_key": "the voice channel user name",
     "voice_user_row": "the voice channel user row",
     "voice_name_leaf": "the voice channel user name",
     "role_text_color": "the role colour of names",

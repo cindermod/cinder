@@ -586,6 +586,8 @@ NotifyFn g_notify = nullptr;
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
+// - Everything, and nothing as it was (modal_redraw_views): with App::refresh_windows, as a forced
+//   frame draws a view of Phoenix's that nothing notified from what gpui kept of it.
 // A request also asks g_wake for a frame, as an idle Phoenix draws none.
 // Typing: Phoenix's text input notifies the field's entity on each key, but the views that draw
 // Cinder's fields never observe those entities (Phoenix's own views do), so typed text showed only
@@ -600,13 +602,14 @@ std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
+std::atomic<uint64_t> g_views_at{0};   // when App::refresh_windows is due, with a forced frame (GetTickCount64), 0: never
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
 // What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
-bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load(); }
+bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load() || g_views_at.load(); }
 void wake_ui() { ui_task_post(); }
 FrameWake& g_wake = *new FrameWake(&wake_ui, &waits_for_frame);
 
@@ -728,6 +731,10 @@ void run_waiting(uint64_t now) {
 void on_wake() {
     if (g_frame_diag) g_woken++;
     if (g_work.load(std::memory_order_relaxed) || g_poll_owed.load(std::memory_order_relaxed)) run_waiting(GetTickCount64());
+    if (const uint64_t at = g_views_at.load(std::memory_order_relaxed)) {
+        if (GetTickCount64() >= at) g_redraw.want_window();
+        else g_wake.look_at(at);
+    }
     if (g_redraw.waiting()) ask_frame();
 }
 
@@ -742,12 +749,19 @@ void frame_hook(void* self, void* opts) {
     void* shown = g_app.load(std::memory_order_relaxed);
     themes_look(shown ? shown : g_drew ? g_notify_app : nullptr);
     g_drew = true;
+    const uint64_t views_at = g_views_at.load(std::memory_order_relaxed);
+    const bool views = views_at && GetTickCount64() >= views_at;
+    if (views) g_redraw.want_window();
     if (RedrawFrame f = g_redraw.next(); f.any()) {
         if (f.window && g_force_off >= 0 && opts) {
             ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
             if (g_frame_diag) g_forced++;
         }
         void* app = g_app.load();
+        if (views && f.window) {
+            g_views_at = 0;
+            if (void* a = app ? app : g_notify_app; a && g_refresh) g_refresh(a);
+        }
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
@@ -914,7 +928,7 @@ bool modal_refresh_soon() {
 #endif
 
 #ifndef _WIN32
-// native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
+// native_page_request_redraw on Linux, the whole window: from any thread, as the five below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;
     g_redraw.want_window();
@@ -926,6 +940,16 @@ void modal_redraw_later() {
     if (!g_frame_hooked) return;
     g_redraw.want_window();
     g_wake.look_at(GetTickCount64() + 3000);
+}
+// Any thread: every view is built again, also those gpui would show as they were. For what a plugin changes in
+// Phoenix's own views (ui/role_colors.cpp). wait_ms: not before then, for an answer that may be there by then.
+void modal_redraw_views(uint32_t wait_ms) {
+    if (!g_frame_hooked) return;
+    const uint64_t now = GetTickCount64(), at = now + wait_ms, before = g_views_at.load(std::memory_order_relaxed);
+    if (before && before <= at) return;   // asked for already
+    g_views_at = at;
+    if (wait_ms) g_wake.look_at(at);
+    else modal_redraw_request();
 }
 // native_page_request_page_redraw: only the view Cinder draws in. With App::notify missing on a
 // build, or before a render gave Cinder the App, the whole window.

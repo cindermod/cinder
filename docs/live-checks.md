@@ -118,6 +118,13 @@ Windows, 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read
 5. Plugin on, a sticker you can't use: as with the plugin off.
 The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
 
+## RoleColorEverywhere (names in a voice channel's list, Linux)
+In a server with coloured roles, with two test accounts in a voice channel.
+1. Plugin on: the names under the channel have their role colours, also of somebody who joins later. A name without a coloured role stays grey.
+2. The other account speaks: its name is as with the plugin off for as long as it speaks, then coloured again.
+3. The setting for voice users off, then the plugin off: grey at once, without touching the window.
+The log has `colors: voice_name_key hook` and `colors: voice user name coloured`.
+
 ## SecretRingToneEnabler
 Windows, 2.0.101989 or 2.0.102170. Needs the other account, to call you. Outside Discord's Halloween and winter
 ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.

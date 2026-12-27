@@ -26,6 +26,7 @@ pub mod text;
 pub mod themes;
 pub mod toast;
 pub mod util;
+pub mod voice;
 
 use util::{Fields, Miss, Scan, R};
 
@@ -177,6 +178,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("voice_name_key", "voice", voice::symbol),
+    ("voice_user_row", "voice", voice::symbol),
+    ("voice_name_leaf", "voice", voice::symbol),
+    ("role_text_color", "voice", voice::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -553,11 +558,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_141() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 141);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 141);
     }
 }

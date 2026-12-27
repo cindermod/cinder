@@ -109,6 +109,8 @@ using json = nlohmann::json;
 void native_page_request_redraw();   // ui/native_page.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
+void role_colors_settings_changed();   // ui/role_colors.cpp (Linux)
+void role_colors_names_changed(uint64_t guild, uint64_t user, bool unknown);
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -1156,6 +1158,17 @@ JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
+// __native.nameColorsChanged(guildId, userId, unknown): a member's roles or a server's changed, or somebody joined a voice
+// channel (js/cinder.js noteNameColors). userId "": everybody of the server. unknown: only a name without an answer so far.
+JSValue n_name_colors_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    if (argc > 2) role_colors_names_changed(strtoull(arg_str(ctx, argv[0]).c_str(), nullptr, 10), strtoull(arg_str(ctx, argv[1]).c_str(), nullptr, 10), JS_ToBool(ctx, argv[2]) > 0);
+#else
+    (void)ctx, (void)argc, (void)argv;   // the list is drawn again there all the time
+#endif
+    return JS_UNDEFINED;
+}
+
 // Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
 // messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
 // opened under the lock, that is a Discord that stands still.
@@ -1322,7 +1335,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"nameColorsChanged", n_name_colors_changed, 3}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -2047,7 +2060,13 @@ void js_thread() {
             return;
         }
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; cinder_no_throw("js: a change of the settings", sync_plugins); }
+        if (gen != seen_gen) {
+            seen_gen = gen;
+            cinder_no_throw("js: a change of the settings", sync_plugins);
+#ifdef __linux__
+            cinder_no_throw("js: name colours after a change of the settings", role_colors_settings_changed);
+#endif
+        }
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
         g_mu.yield();
         std::string next;
@@ -2545,7 +2564,11 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(10, JsWork::paint);
-    std::string r = call_cinder("userColor", {kind, std::to_string(guild), std::to_string(user)});
+    bool threw = false;
+    std::string r = call_cinder("userColor", {kind, std::to_string(guild), std::to_string(user)}, &threw);
+#ifdef __linux__
+    if (threw) return false;   // cut off: no answer, not "no colour"
+#endif
     if (r == "?") return false;
     *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;

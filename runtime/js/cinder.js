@@ -2150,6 +2150,15 @@
         try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
         for (const _ of fluxSteps(type, d)) { }
     }
+    // On Linux Discord asks for the colour of a name in a voice channel's list only when it draws the list anew, which a
+    // changed role doesn't make it do, nor that Cinder knows by now who has joined (__native.nameColorsChanged).
+    function noteNameColors(type, d) {
+        const joined = type === "VOICE_STATE_UPDATE", server = type === "GUILD_ROLE_UPDATE" || type === "GUILD_ROLE_DELETE";
+        if (!joined && !server && type !== "GUILD_MEMBER_UPDATE") return;
+        const user = server ? "" : d?.user_id ?? d?.user?.id ?? d?.member?.user?.id;
+        if (!d?.guild_id || user === undefined || joined && !d.channel_id || !colorPlugins.some(p => p.started)) return;
+        try { N.nameColorsChanged?.(String(d.guild_id), String(user), joined); } catch (e) { report("nameColorsChanged", e); }
+    }
     // Its steps: the stores (READY in many steps: cinder/stores.js storeSteps), then each handler.
     // fed: the stores have had it already (feedEarly), with what they knew before.
     function* fluxSteps(type, d, fed) {
@@ -2172,6 +2181,7 @@
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
         globalThis.__cinder.uiSchedule?.(false, type, d);
+        noteNameColors(type, d);
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
         if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
     }

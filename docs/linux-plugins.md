@@ -84,7 +84,7 @@ can take more away.
 | QuickMention | Read, add to and replace the text in the message box |
 | RelationshipNotifier | The bar across the top, with a button |
 | ReviewDB | Pictures in what Cinder shows: avatars, icons and previews; the bar across the top, with a button |
-| RoleColorEverywhere | The colour of the author’s name on a message; the colour of names in a voice channel’s list |
+| RoleColorEverywhere | The colour of the author’s name on a message |
 | SendTimestamps | Read, add to and replace the text in the message box |
 | ServerInfo | Pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent |

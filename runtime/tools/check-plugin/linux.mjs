@@ -48,7 +48,7 @@ export const FEATURE_SYMBOLS = {
     "text.channelRow": ["channel_list_item"],
     "text.typing": ["smolstr_new"],
     "color.user": ["paint_line", "rich_text_glyph_runs"],
-    "color.voice": ["voice_user_row", "voice_name_leaf"],
+    "color.voice": ["voice_name_key"],
     "spoilers.reveal": ["spoiler_is_open"],
     "loading.quotes": ["loading_tip_text"],
     "assets": ["asset_embedded_get"],

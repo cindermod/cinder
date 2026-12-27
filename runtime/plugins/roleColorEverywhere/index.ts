@@ -175,7 +175,8 @@ export default definePlugin({
 
     // Cinder: names Phoenix draws in its theme colour.
     userColor(kind: string, { guildId, userId, name }: { guildId: string, userId: string, name?: string; }) {
-        if (kind === "voice" && settings.store.voiceUsers) return this.getColorInt(userId, guildId) || undefined;
+        // (null, asked again soon: Discord can draw somebody before Cinder has had the event that brings them)
+        if (kind === "voice" && settings.store.voiceUsers) return this.getMember(userId, guildId) ? this.getColorInt(userId, guildId) || undefined : null;
         // A phone says who is meant. Phoenix only knows the name, which several members can have.
         if (kind === "mention" && settings.store.chatMentions && userId) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return colorOf(kind, name);
