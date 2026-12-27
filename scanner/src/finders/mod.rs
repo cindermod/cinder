@@ -21,6 +21,7 @@ pub mod rail;
 pub mod rest;
 pub mod settings;
 pub mod sites;
+pub mod stickers;
 pub mod tasks;
 pub mod text;
 pub mod themes;
@@ -177,6 +178,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("composer_sticker_draft", "stickers", stickers::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -553,11 +555,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_138() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 138);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 138);
     }
 }

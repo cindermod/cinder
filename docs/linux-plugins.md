@@ -9,7 +9,7 @@ the same test keeps it true. It says what Cinder has the way in for, not that so
 [PROGRESS.md](../PROGRESS.md) for that. What the app says comes from the Discord that runs, so a new version of Discord
 can take more away.
 
-**63** have all they need, **27** work in part, **46** can't do anything yet.
+**64** have all they need, **27** work in part, **45** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -56,7 +56,6 @@ can take more away.
 | SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't make its change inside Discord there |
 | SpotifyShareCommands | Slash commands: run them when sent, and list them while typing |
-| StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |
 | TypingIndicator | The name of a channel in a server’s list |
 | UserMessagesPronouns | Text and icons after the time of a message |
 | VoiceChatDoubleClick | A click on a channel in a server’s channel list, which a plugin can take over |
@@ -96,4 +95,4 @@ can take more away.
 
 ## Have all they need
 
-AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.
+AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, StickerPaste, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, ViewRaw, VoiceDownload, WhoReacted, XSOverlay.

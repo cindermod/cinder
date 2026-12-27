@@ -228,9 +228,9 @@ Text or an icon after the time of a message. Return a string or an element. See 
 
 An element under a message, for example a translation. See [@api/MessageAccessories](/docs-messages#api-messageaccessories).
 
-### `stickerToDraft(channelId)` {on: Windows only}
+### `stickerToDraft(channelId)` {on: Windows and Linux}
 
-Return `true` to put a chosen sticker in the message box instead of sending it right away. Cinder waits 100 ms for the answer.
+Return `true` to put a chosen sticker in the message box instead of sending it right away. Your function has 100 ms. When it takes longer or JavaScript is stuck, the sticker goes in the message box too: there it can still be taken out.
 
 ## On screen {group: fields}
 

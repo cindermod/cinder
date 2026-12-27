@@ -532,6 +532,10 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "composer_sticker_draft": {
+      "rva": 281739246,
+      "head": "554157415641554154534883ec284c89"
     }
   },
   "fields": {

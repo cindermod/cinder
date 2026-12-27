@@ -108,7 +108,7 @@ several lines, one with a spoiler in an embed, and an image marked as spoiler.
 The log has `spoilers: hook MH_OK`.
 
 ## StickerPaste
-Windows, 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read, with a sticker you may use.
+Linux, or Windows with 2.0.101989 or 2.0.102170. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
 2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
    sends it; pick another and its X takes it away again.

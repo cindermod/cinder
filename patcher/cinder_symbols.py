@@ -249,7 +249,7 @@ GROUPS = [
         ("autocomplete_enter", "w", ""),
         ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
         ("picker_move", "w", ""),
-        ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
+        ("composer_sticker_draft", "wl", ""),           # ui/composer_sticker.cpp
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wlm", ""),
@@ -415,6 +415,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "composer_sticker_draft",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

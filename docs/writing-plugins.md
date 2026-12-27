@@ -882,8 +882,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
   Discord would send it at once. Return `true` to put it in the message box instead, or nothing to
-  keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
-  without one the sticker is sent, so don't rely on it to keep something from being sent.
+  keep Discord's choice. On Linux, and on Windows with 2.0.101989 or 2.0.102170; not on macOS yet.
+  Your function has 100 ms. When JavaScript can't answer (busy for two seconds, cut off, or stopped after
+  a fault), the sticker goes into the message box, where it can still be sent or taken out. While no
+  running plugin has this function, Discord isn't kept waiting and does what it always does.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box

@@ -2664,7 +2664,18 @@
     // core/js.cpp cinder_js_http), or "block" for a request it may block. Told again when it changes:
     // after a plugin starts, stops or fails to, and after each request (a listener added later).
     let guardedSent = null, guardedKeys = new Set();
+    // Whether a plugin that runs has a stickerToDraft (__native.stickersWanted): without one the core leaves a picked
+    // sticker to Phoenix at once, also while JavaScript is busy or stopped. Told when that changes.
+    let stickersSent = false;
+    function noteStickers() {
+        if (hostFull() || !realFn("stickersWanted")) return;
+        const any = plugins.some(p => can(p, "stickerToDraft"));
+        if (any === stickersSent) return;
+        stickersSent = any;
+        try { N.stickersWanted(any); } catch (e) { report("stickersWanted", e); }
+    }
     function noteGuarded() {
+        noteStickers();
         if (hostFull() || !realFn("httpGuarded")) return;
         const out = {};
         // (a protecting plugin's httpGuards can't be asked there: a message without files is refused

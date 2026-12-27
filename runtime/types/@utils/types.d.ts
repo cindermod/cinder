@@ -238,7 +238,7 @@ export interface PluginDef {
     onOpenLink?(url: string): string | false | null | undefined | void;
     /** Only in Cinder, on Windows. Runs when somebody clicks a channel. `event.preventDefault()` keeps it from opening. */
     onChannelClick?(channel: Channel, event: ChannelClickEvent): void;
-    /** Only in Cinder, on Windows. Give back `true` to put a picked sticker into the message box instead of sending it. */
+    /** Only in Cinder, on Windows and Linux. Give back `true` to put a picked sticker into the message box instead of sending it. */
     stickerToDraft?(channelId: string): boolean | null | undefined | void;
     /** Only in Cinder. Give back `true` to keep a message from being sent. The text stays in the message box. */
     refuseSend?(channelId: string, text: string): boolean | null | undefined | void;

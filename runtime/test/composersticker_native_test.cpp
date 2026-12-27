@@ -1,5 +1,5 @@
-// The picked sticker's hook (ui/composer_sticker.cpp) without Phoenix: the builds it is made on, that
-// it only turns the sticker picker's "send" into "the message box" when a plugin asks, and that
+// The picked sticker's hook (ui/composer_sticker.cpp) without Phoenix: that it stays off without its
+// function, that it only turns the sticker picker's "send" into "the message box" when a plugin asks, and that
 // every argument reaches Phoenix's check unchanged. Symbols, MinHook and JS are stubbed below.
 //   sh test/composersticker_native_test.sh   (from runtime/; Linux)
 #include <MinHook.h>
@@ -78,12 +78,7 @@ static uint64_t ask(uint64_t source, uint64_t answer, bool js) {
 }
 
 int main() {
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
-        g_build = other;
-        CHECK(!composer_sticker_install());
-        CHECK(g_hooks.empty());
-    }
-    g_build = "phoenix-2.0.101989";
+    g_build = "phoenix-2.0.102204";   // (Linux has no list of builds)
     g_symbol = false;
     CHECK(!composer_sticker_install() && g_hooks.empty());
     g_symbol = true;
@@ -93,7 +88,7 @@ int main() {
     g_enable_fails = true;
     CHECK(!composer_sticker_install() && g_hooks.empty());   // (made, then taken away again)
     g_enable_fails = false;
-    g_build = "phoenix-2.0.102170";   // compared as well
+    g_build = "";
     CHECK(composer_sticker_install());
     CHECK(g_hooks.size() == 1 && g_hooks.at(g_fn).second);
     g_hooks.clear();

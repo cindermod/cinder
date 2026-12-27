@@ -9,6 +9,10 @@
 // Its one caller answers "send" by itself where a sticker can't go in the box, and never asks.
 // The hook asks Phoenix first and only turns a picker's "send" into "the box"; Phoenix then does
 // what it does for a sticker picked with text there. Nothing is sent or saved.
+//
+// Linux (0x10ca996e on 2.0.101989) is the same check with the same sources. There scanner/src/finders/stickers.rs
+// compares the rule it asks whole and what the picker and the message box pass, on the Discord that runs, so no list of
+// builds is needed.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -41,8 +45,10 @@ u64 __fastcall decide_hook(u64 core, u64 channel, u64 source, u64 text, u64 len,
 }  // namespace
 
 bool composer_sticker_install() {
+#ifndef __linux__
     const char* build = cinder_build();
     if (!cinder_build_compared()) { vp_log("composer: picked stickers left alone, not compared on %s", *build ? build : "this build"); return false; }
+#endif
     uint8_t* fn = cinder_symbol_opt("composer_sticker_draft");
     if (!fn) { vp_log("composer: the check for picked stickers was not found on this build"); return false; }
     MH_STATUS st = MH_CreateHook(fn, (void*)&decide_hook, (void**)&g_orig);
