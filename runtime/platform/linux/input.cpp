@@ -27,6 +27,7 @@
 #include <utility>
 
 short cinder_key_state(int vk);   // platform/linux/keys.cpp
+int cinder_number_row_key(uint32_t cp, bool* shift);
 
 namespace {
 struct Handled { uint64_t propagate, prevented; };   // rax and rdx, as they are
@@ -59,7 +60,7 @@ bool taken(const uint8_t* ev) {
             KeyEvent k;
             if (!read_key_event(ev, g_key, &k)) return -1;
             held = k.held;
-            return (int)g_keys.press(k, GetTickCount64(), key_down, &vk, &mods);
+            return (int)g_keys.press(k, GetTickCount64(), key_down, cinder_number_row_key, &vk, &mods);
         } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
     }();
     if (got < 0) {
