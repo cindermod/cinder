@@ -104,11 +104,13 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/log_clean.h"
 #include "core/no_throw.h"
 #include "core/thread_name.h"
+#include "core/unsaved.h"
 #include "core/js_native.h"
 
 using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
+void native_page_request_page_redraw();   // ui/native_page.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 #endif
@@ -912,6 +914,7 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::filesystem::rename(path, path.parent_path() / name, ec);
     if (ec) {
         vp_log("js: datastore.json: cannot rename it to %s: %s", name.c_str(), ec.message().c_str());
+        unsaved::refuse_data();   // (@api/DataStore.js saves nothing now)
         return JS_FALSE;
     }
     vp_log("js: datastore.json could not be read, kept as %s", name.c_str());
@@ -2307,6 +2310,26 @@ void cinder_user_answer(uint64_t id, bool yes) {
     });
 }
 
+// What can't be saved is said on the screen, once: the page has the rest (ui/native_page.cpp saving_cards). On a thread of
+// its own, because the writers call this with their lock held.
+static void say_unsaved(unsaved::What what, bool failing) {
+    plat::start_thread(256 << 10, [what, failing] {
+        static std::mutex mu;
+        static unsaved::Said said[unsaved::kCount];
+        native_page_request_page_redraw();
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (!said[what].say(failing, plat::now_ms())) return;
+        }
+        const std::string who = what == unsaved::kData ? "Plugins can" : "Cinder can";
+        const std::string text = failing ? who + "'t save " + (what == unsaved::kData ? "their data" : "your settings") +
+                                           " right now. User Settings \xE2\x86\x92 Cinder Settings says more."
+                                         : who + " save " + (what == unsaved::kData ? "their data" : "your settings") + " again.";
+        if (toast_available()) toast_show(text, failing ? 2 : 1);
+        else cinder_notify("Cinder", text, nullptr);
+    });
+}
+
 // A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it
 // only when the user says so there. problem: why there is no text ("big", "unreadable"), which the page
 // then says; a text that is too large becomes "big" here. False when JS is off: nothing can show or import it.
@@ -2425,6 +2448,7 @@ static void js_message_menu(MessageMenu& m) {
 }
 
 void cinder_js_start() {
+    unsaved::listen(&say_unsaved);
     if (!g_ctx) {   // JS off (no runtime, no data folder, cinder.js failed): no thread runs jobs
         g_startup.end();
         js_queue_close(jsq());

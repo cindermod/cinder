@@ -81,6 +81,7 @@ extern char** environ;
 #include "core/notify.h"
 #include "core/picked_file.h"
 #include "core/platform.h"
+#include "core/unsaved.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
@@ -2469,15 +2470,36 @@ void safe_mode_card(DivBuf& root) {
     space(root, 8);
 }
 
+// What isn't kept at the moment, on the pages where people change something. The notices of core/settings.cpp say it
+// themselves when saving is paused; all: also the one about a damaged file, which is no hurry (the Cinder page).
+void saving_cards(DivBuf& root, const std::string& warning, bool all) {
+    const bool settings = cinder_settings_unsaved(), data = unsaved::failing(unsaved::kData);
+    if (!settings && !data && (warning.empty() || !all)) return;
+    const char* folder = pooled(path_text(std::filesystem::path(wpath(native_page_cinder_dir()))));
+    const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
+    if (!warning.empty() && (all || settings)) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    } else if (settings) {
+        info_card(root, "Your changes aren't saved", {"Cinder can't write settings.json. What you change works, but it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+    if (unsaved::data_refused()) {
+        info_card(root, "Plugin data isn't saved", {"Cinder couldn't read datastore.json, where plugins keep their data, and couldn't set it aside either. So it leaves the file as it is: plugins have none of their data this time, and what they keep now is gone when Discord closes.",
+                                                    pooled(std::string("Check that you may read and write the file in ") + folder + ", then restart Discord.")}, true);
+        space(root, 20);
+    } else if (data) {
+        info_card(root, "Plugin data isn't saved", {"Cinder can't write datastore.json, where plugins keep their data. What is new in it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
     const std::string warning = cinder_settings_warning();
-    if (!warning.empty()) {
-        info_card(root, "Settings recovery", {pooled(warning)}, true);
-        space(root, 20);
-    }
+    saving_cards(root, warning, true);
     safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
@@ -2743,6 +2765,7 @@ void build_plugins(DivBuf& root) {
         dev_pending = (size_t)-1;
     }
     user_questions(root);
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
@@ -2791,8 +2814,10 @@ void build_themes(DivBuf& root, bool own_page) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
-    if (own_page) safe_mode_card(root);
-    else {
+    if (own_page) {
+        saving_cards(root, cinder_settings_warning(), false);
+        safe_mode_card(root);
+    } else {
         DivBuf h;
         section(h, "Themes");
         add_div(root, h);
