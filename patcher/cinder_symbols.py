@@ -203,10 +203,10 @@ GROUPS = [
         ("spoiler_is_open", "w", ""),
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
-        ("msg_text_build", "wm", ""),
-        ("ui_node_new_node", "wm", ""),
-        ("ui_node_add_cached", "wm", ""),
-        ("ui_node_keyed_element", "wm", ""),
+        ("msg_text_build", "wlm", ""),
+        ("ui_node_new_node", "wlm", ""),
+        ("ui_node_add_cached", "wlm", ""),
+        ("ui_node_keyed_element", "wlm", ""),
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
@@ -415,6 +415,10 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "msg_text_build",
+    "ui_node_new_node",
+    "ui_node_add_cached",
+    "ui_node_keyed_element",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -432,6 +436,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "content_props_message_id",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

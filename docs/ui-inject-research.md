@@ -351,6 +351,26 @@ before. Not yet seen live on Windows.
 5. Turning `inlineEdits` off with an edited message on screen: the element stays (empty) until the next redraw
    of that message; check that an empty column adds no visible gap.
 
+**On Linux** (`scanner/src/finders/nodes.rs`; addresses of 2.0.101989) the same functions take System V arguments:
+
+| symbol | 2.0.101989 | arguments | anchor |
+|---|---|---|---|
+| `msg_text_build` | 0x11266451 | `rdi` &env, `rsi` parent -> `rax` | called twice, both times with the same env, by the one function with "compact-avatar", and nowhere else; reads the message id from the env's first word |
+| `ui_node_new_node` | 0x1010b1c0 | none -> `rax` | reaction bar: the call whose result goes into the placeholder's box |
+| `ui_node_keyed_element` | 0x11546649 | `rdi` out, `rsi` &key, `rdx` rc, `rcx` vtable, `r8` &placeholder | the small function the bar calls with (out, key, env, placeholder): its call after `lea rcx, [rip + vtable]`, a vtable whose env fits the Rc it makes |
+| `ui_node_add_cached` | 0x13eb01d7 | `rdi` node, `rsi` &element -> `rax` | the bar's call after that one |
+| `content_props_message_id` (field) | 0x1f8 | | what the bar formats into its key; `msg_text_build` has to read the same place |
+
+- The props are the env's **first** word there, not its second, and the arguments are the other way round. So
+  `message_top.cpp` has a hook of its own for Linux; everything behind it is shared.
+- One of the two calls is a branch that puts the text into a column of its own beside a bar. The element goes into
+  that column, above the text.
+- The placeholder has 0x100 bytes, the element 0x168; the finder reads both and leaves the node API out when they
+  don't fit the runtime's buffers.
+- JS keeps `{ top: true }` accessories under their messages until one element has been drawn, and nothing was added
+  for a message without a slot, so without an edited message in view they never moved. On Linux the first messages
+  get an empty element, which is enough to show that the place works.
+
 ## 12. Which channel is open (runtime/platform/linux/open_channel.cpp)
 
 The chat pane knows its channel, but a forum, a channel you can't see into and Friends have no chat pane. Phoenix keeps

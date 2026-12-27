@@ -750,7 +750,7 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
     return JS_TRUE;
 }
 // messageTopSlot(): elements above a message's text draw on this build (ui/message_top.cpp on
-// Windows, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
+// Windows and Linux, platform/mac/message_top_mac.cpp on macOS; set once one has been drawn).
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
@@ -2130,7 +2130,7 @@ bool asset_overrides_active() { return false; }
 
 // ---- public ------------------------------------------------------------------------------------------
 
-// From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
+// From ui/message_top.cpp (Windows, Linux): elements above messages now draw, or stopped (a fault).
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }

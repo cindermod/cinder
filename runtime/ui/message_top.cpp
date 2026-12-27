@@ -11,10 +11,13 @@
 // whose closure builds the slot's tree with native_tree_build when Phoenix lays it out. So the
 // slot's elements sit between the header and the text, at the text's inset.
 //
+// On Linux it is msg_text_build(&env, parent) -> parent (0x11266451 on 2.0.101989, scanner/src/finders/nodes.rs),
+// and the message's props are the env's first word, not its second.
+//
 // The child is added for messages whose slot is set, and for messages MessageLogger has edits of
 // (an edit is logged from the gateway before Phoenix redraws the message, but the slot is filled
-// by the JS thread a little later). The closure reads the slot each time it runs, and draws
-// nothing while it is empty.
+// by the JS thread a little later). On Linux also for every message until the first one is drawn. The
+// closure reads the slot each time it runs, and draws nothing while it is empty.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -40,7 +43,12 @@ void cinder_message_top_set(bool on);                                           
 namespace {
 
 using u64 = uint64_t;
-using TextBuildFn = u64(__fastcall*)(u64 parent, u64 env, u64 a3, u64 a4);
+using TextBuildFn = u64(__fastcall*)(u64 a1, u64 a2, u64 a3, u64 a4);
+#ifdef __linux__
+constexpr size_t kEnvProps = 0;   // where env has the MessageContentProps
+#else
+constexpr size_t kEnvProps = 8;
+#endif
 using NewNodeFn = u64(__fastcall*)();
 using AddCachedFn = u64(__fastcall*)(u64 node, void* element);
 // keyed_element(out, &key String, Rc<env> (the RcBox), closure vtable, &placeholder) -> out
@@ -125,7 +133,7 @@ u64 add_element(u64 parent, u64 id, u64 version) {
     rc->env.id = id;
     struct { u64 cap; char* ptr; u64 len; } skey{(u64)n, kbuf, (u64)n};
     alignas(16) uint8_t out[0x400] = {};
-    alignas(16) uint8_t placeholder[0x200] = {};   // 0xe0 bytes on 2.0.101321, 0xf8 on 2.0.101652
+    alignas(16) uint8_t placeholder[0x200] = {};   // 0xe0 bytes on 2.0.101321, 0xf8 on 2.0.101652, 0x100 on 2.0.101989 (Linux)
     SEH_TRY {
         *box = g_new_node();
         ((u64*)placeholder)[0] = 5;   // the variant holding a boxed node, as the reaction bar's
@@ -139,7 +147,7 @@ u64 add_element(u64 parent, u64 id, u64 version) {
 
 bool read_id(u64 env, u64* id) {
     SEH_TRY {
-        u64 props = *(const u64*)(env + 8);
+        u64 props = *(const u64*)(env + kEnvProps);
         if (props < 0x10000) return false;
         *id = *(const u64*)(props + g_props_id);
         return true;
@@ -155,7 +163,8 @@ bool snowflake_like(u64 id) {
     return ms > 0 && ms < now + 86400000ull;
 }
 
-// Whether this message gets the element: its slot is set, or MessageLogger has edits of it.
+// Whether this message gets the element: its slot is set, or MessageLogger has edits of it, or none has been
+// drawn yet.
 bool wants(u64 id, u64* version) {
     auto node = slot_for(id);
     if (node && node->is_object()) {
@@ -163,35 +172,44 @@ bool wants(u64 id, u64* version) {
         return true;
     }
     *version = 0;
+#ifdef __linux__   // (not tried on Windows, where only an edited message shows it)
+    // Until one has been drawn, JS keeps the accessories under their messages and sets no slot: an empty
+    // element shows that this works here.
+    if (!g_drawn.load(std::memory_order_relaxed)) return true;
+#endif
     return msglog_menu_state(std::to_string(id)).edited;
 }
 
-u64 __fastcall text_hook(u64 parent, u64 env, u64 a3, u64 a4) {
+// The node to give Phoenix's builder: `parent`, with the element added to it where this message gets one.
+u64 with_element(u64 parent, u64 env) {
     if (g_failed.load(std::memory_order_relaxed) || !parent || env < 0x10000 || !ui_inject_message_top_wanted() ||
         !native_page_ready())
-        return g_orig(parent, env, a3, a4);
+        return parent;
     u64 id = 0;
     if (!read_id(env, &id) || !snowflake_like(id)) {
         // a layout this build does not have: give up after a run of misses with no hit at all
         if (g_hits.load() == 0 && g_misses.fetch_add(1) == 63) fail("message ids are not where expected");
-        return g_orig(parent, env, a3, a4);
+        return parent;
     }
     g_hits.fetch_add(1, std::memory_order_relaxed);
     u64 version = 0;
-    if (!wants(id, &version)) return g_orig(parent, env, a3, a4);
+    if (!wants(id, &version)) return parent;
     u64 p = add_element(parent, id, version);
-    if (!p) {
-        fail("adding the element failed");
-        return g_orig(parent, env, a3, a4);   // the handle Phoenix passed (add_cached never returned)
-    }
-    return g_orig(p, env, a3, a4);
+    if (!p) fail("adding the element failed");
+    return p ? p : parent;   // (the handle Phoenix passed: add_cached never returned)
 }
+
+#ifdef __linux__
+u64 text_hook(u64 env, u64 parent, u64 a3, u64 a4) { return g_orig(env, with_element(parent, env), a3, a4); }
+#else
+u64 __fastcall text_hook(u64 parent, u64 env, u64 a3, u64 a4) { return g_orig(with_element(parent, env), env, a3, a4); }
+#endif
 
 }  // namespace
 
 bool message_top_install(uint8_t* exe) {
     if (!exe) return false;
-    // Every function comes from the symbol map (all four are Windows-only for now).
+    // Every function comes from the symbol map (scanner/src/finders/nodes.rs on Linux, phxpatch on Windows).
     struct Fn { const char* sym; void** out; };
     Fn fns[] = {
         {"msg_text_build", nullptr},

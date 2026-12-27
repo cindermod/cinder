@@ -524,6 +524,22 @@
     "rust_panic_cleanup": {
       "rva": 438625050,
       "head": "554889e5415653ff152147a4004889c3"
+    },
+    "msg_text_build": {
+      "rva": 284011287,
+      "head": "554157415641554154534881ec880000"
+    },
+    "ui_node_new_node": {
+      "rva": 271028648,
+      "head": "ff255223a20a4156535089cbf30f1144"
+    },
+    "ui_node_add_cached": {
+      "rva": 324792570,
+      "head": "4156534881ec980100004989fe48897c"
+    },
+    "ui_node_keyed_element": {
+      "rva": 286512688,
+      "head": "4157415641554154534881ec60010000"
     }
   },
   "fields": {
@@ -577,6 +593,7 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "content_props_message_id": 504
   }
 }

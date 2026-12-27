@@ -401,4 +401,8 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
 5. The alt edits a message with two pictures and takes one out: both stay. Linux: that one is grey. Windows:
    "1 attachment deleted" under the message, as for a file on both.
    Clear Message History takes the second one away.
-6. Dismiss a bot's "Only you can see this" answer: it goes.
+6. The alt edits a text twice: both old wordings stand above the text and under the name, dimmed, in the order they
+   were written, without scrolling or hovering. The same for a reply (under the line of the message it answers), for a
+   second message in a row without a name of its own, and in the compact layout. Messages without edits don't move.
+   The log has `message top: drawn above message` once.
+7. Dismiss a bot's "Only you can see this" answer: it goes.
