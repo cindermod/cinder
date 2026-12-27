@@ -212,7 +212,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | UpsideDownText | ✅ | Flips your messages upside down before they are sent | Not in Vencord: a third-party plugin (see THIRD_PARTY_NOTICES.md). Not checked live yet |
 | UserMessagesPronouns | ✅ | Adds pronouns to chat user messages | Pronouns after the header time; not checked live yet |
 | UserSettingsAPI | 🚫 | Patches Discord's UserSettings to expose their group and name. | Discord's web settings proto |
-| UserVoiceShow | ✅ | Shows an indicator when a user is in a Voice Channel | Ported |
+| UserVoiceShow | ✅ | Shows an indicator when a user is in a Voice Channel | Icons in the member list and DMs, and a line in the menu of a message; where they are on hover on Windows only. Not in profiles. Linux: checked against a pretend Discord, not live yet |
 | USRBG | ❌ | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
 | ValidReply | ✅ | Fixes "Message could not be loaded" upon hovering over the reply | Ported |
 | ValidUser | ✅ | Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it) | Ported |

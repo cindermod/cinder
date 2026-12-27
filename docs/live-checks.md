@@ -406,12 +406,14 @@ and `member row: ready` (`python3 tools/startcheck.py` reads them, "Plugin text 
    name still opens the profile. The member list and mentions keep Discord's names.
 7. IrcColors on (its steps above): every author's name in its colour, also with step 6's plugin on.
 8. ForceOwnerCrown on, in a server whose owner has a separately shown Administrator role: the crown is there at once.
-9. Settings > Appearance, compact messages: names and colours change there as well, the time stays plain.
+9. Settings > Accessibility > Chat Message Display, Compact: names and colours change there as well, the time stays plain.
 10. PlatformIndicators and UserVoiceShow on: somebody in a call has both icons in the lists. Where there is no room
    for all of them, Discord ends the row with "...".
 11. EditUsers on, a name saved in its window: the chat behind the window shows it at once.
 12. Somebody's nickname changes while ShowMeYourName is on: older messages show the new one too.
-13. Every plugin off again, with a member list open: messages, DMs and members are Discord's own at once.
+13. UserVoiceShow and ShowMeYourName on: scroll far up in a chat with the member list open, then somebody in that list
+   joins a call. Their icon comes as before the scrolling.
+14. Every plugin off again, with a member list open: messages, DMs and members are Discord's own at once.
 
 ## MessageLogger: overlay, bulk deletes, attachments
 Windows and Linux, 2.0.101989, with the alt in a server only the test accounts read.
