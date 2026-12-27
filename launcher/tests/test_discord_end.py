@@ -119,6 +119,18 @@ def test_the_date_in_the_program(tmp_path):
     assert discord_end.build_time(str(tmp_path / "gone.exe")) == 0
 
 
+def test_cached_start_defers_date_readers():
+    # The test runner already imports these modules. Check the launcher source
+    # instead of relying on the contents of sys.modules at this point.
+    import ast
+
+    for module in (cinder, discord_end):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        imports = {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
+        imports.update(node.module for node in tree.body if isinstance(node, ast.ImportFrom))
+        assert not {"calendar", "mmap"} & imports
+
+
 def test_windows_and_linux_read_the_same_date():
     import linux_discord
     assert (discord_end.RELEASE.pattern, discord_end.DEV.pattern) == (linux_discord.RELEASE.pattern, linux_discord.DEV.pattern)
