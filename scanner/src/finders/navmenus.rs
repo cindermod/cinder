@@ -67,7 +67,14 @@
 //!     menu_chain_alloc the allocator the functions calling it make their RcBox with
 //!     (`mov edi, size; mov esi, 8; call`): Phoenix's __rust_alloc(size, align), which returns null
 //!     when out of memory. Linux has no rc_alloc (align, size) that aborts instead.
+//!   - 2.0.102221 moved every part of these layouts: items of 0x270 bytes, records of 0x500, chain items of
+//!     0x130 with the element at +0xd8 and a menu value of 0xb8. Records are pushed with `lea rdi, [n + n*4];
+//!     shl rdi, 8` for the multiplication. The runtime tells the older layouts by their sizes; for any other
+//!     the fields menu_item_*, menu_record_* and menu_chain_* say where everything is (layout.rs, `record`,
+//!     `chain`), each checked against what the constructors write there.
 //! Every step must give exactly one answer, or the finder misses.
+use super::layout::{self, ItemLayout};
+use super::menus;
 use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
 use crate::miss;
@@ -93,6 +100,10 @@ pub struct Emoji {
     set_click: u64,
     push: u64,
     alloc: u64,
+    /// The bytes of an item and of the menu value, and where the item's element is.
+    item: u64,
+    menu: u64,
+    slot: u64,
 }
 
 #[derive(Clone)]
@@ -108,6 +119,7 @@ pub struct Guild {
     finish: u64,
     item_new: u64,
     click: u64,
+    size: u64,
 }
 
 #[derive(Clone)]
@@ -117,6 +129,7 @@ pub struct Chan {
     items_grow: u64,
     finish: u64,
     item_new_inner: u64,
+    size: u64,
 }
 
 #[derive(Clone)]
@@ -169,6 +182,128 @@ pub fn fields(s: &Scan) -> R<Fields> {
     Ok(vec![("menu_user_by_kind".to_string(), 1)])
 }
 
+/// The sizes whose layouts the runtime knows (nav_menus.cpp kSizesA, kSizesB and learn_chain). The Linux builds
+/// up to 2.0.102220 have the last of each.
+const ITEMS: [u64; 3] = [0x210, 0x218, 0x220];
+const RECORDS: [u64; 3] = [0x488, 0x498, 0x4b0];
+const CHAINS: [(u64, u64, u64); 2] = [(0xe0, 0x30, 0xb0), (0xe8, 0x38, 0xb0)];   // item, slot, menu
+
+/// Where the parts of a user/channel item are: menu_item_*, on a build whose items the runtime doesn't know.
+pub fn item_fields(s: &Scan) -> R<Fields> {
+    let m = find(s)?;
+    let Ok(chan) = &m.chan else { return Ok(vec![]) };   // said by the symbols
+    if ITEMS.contains(&chan.size) { return Ok(vec![]); }
+    let l = item_layout(s)?;
+    let mut out = vec![("menu_item_label".to_string(), l.label), ("menu_item_id".to_string(), l.id), ("menu_item_icon".to_string(), l.icon)];
+    out.extend(l.icon_2.map(|k| ("menu_item_icon_2".to_string(), k)));
+    out.extend([("menu_item_disabled".to_string(), l.disabled), ("menu_item_danger".to_string(), l.danger)]);
+    Ok(out)
+}
+
+/// The same for any build, known or not: what tests compare the runtime's own numbers with.
+pub fn item_layout(s: &Scan) -> R<ItemLayout> {
+    let chan = find(s)?.chan.clone()?;
+    // The constructor's first call fills the template (which it then moves to item + 0x20).
+    let Some(template) = body(s, chan.item_new_inner)?.iter().find_map(call_target) else {
+        miss!("menu_item_new_inner {:#x} calls nothing", chan.item_new_inner)
+    };
+    menus::item_layout(s, chan.size, template)
+}
+
+/// Where the parts of a server menu record are: menu_record_*, on a build whose records the runtime doesn't know.
+pub fn record_fields(s: &Scan) -> R<Fields> {
+    let m = find(s)?;
+    let Ok(guild) = &m.guild else { return Ok(vec![]) };
+    if RECORDS.contains(&guild.size) { return Ok(vec![]); }
+    let (label, id, disabled) = record(s)?;
+    Ok(vec![("menu_record_label".to_string(), label), ("menu_record_id".to_string(), id), ("menu_record_disabled".to_string(), disabled)])
+}
+
+/// (label, id, disabled flag) of a server menu record, on any build. The flag is what "Mark As Read" stores when
+/// there is nothing to read: `xor al, 1; mov byte ptr [record + D], al`. A new record has 0 there.
+pub fn record(s: &Scan) -> R<(i64, i64, i64)> {
+    let g = find(s)?.guild.clone()?;
+    let ctor = body(s, g.item_new)?;
+    let Some((label, id)) = record_parts(&ctor, g.size) else { miss!("menu_guild_item_new {:#x}: no label and id", g.item_new) };
+    let ins = body(s, g.build)?;
+    let disabled = one(flipped(&ins).into_iter().filter(|&d| d < g.size as i64), "the server menu record's disabled flag")?;
+    let kept = ctor.iter().take(8).find_map(|x| rmatch(r"(r\w+), rdi$", &x.op_str).filter(|_| x.mnemonic == "mov").map(|m| m[1].to_string()));
+    if !kept.is_some_and(|o| layout::writes(&layout::stores(&ctor, &o), disabled, &[0])) {
+        miss!("menu_guild_item_new {:#x} does not make a record that is not disabled ({disabled:#x})", g.item_new);
+    }
+    Ok((label, id, disabled))
+}
+
+/// Where a function stores a flipped flag in a record on its stack: `xor al, 1`, then `mov byte ptr [rsi + D], al`.
+fn flipped(ins: &[Ins]) -> BTreeSet<i64> {
+    ins.iter().enumerate().filter(|(_, x)| x.mnemonic == "xor" && x.op_str == "al, 1").filter_map(|(k, _)| {
+        let x = ins[k + 1..(k + 4).min(ins.len())].iter().find(|x| x.op_str.ends_with(", al"))?;
+        rmatch(r"byte ptr \[rsi \+ (0x[0-9a-f]+)\], al$", &x.op_str).filter(|_| x.mnemonic == "mov").and_then(|m| parse_int(&m[1]))
+    }).collect()
+}
+
+/// The layout of the emoji menu's items: menu_chain_*, on a build where the runtime doesn't know it.
+pub fn chain_fields(s: &Scan) -> R<Fields> {
+    let m = find(s)?;
+    let Ok(e) = &m.emoji else { return Ok(vec![]) };
+    if CHAINS.contains(&(e.item, e.slot, e.menu)) { return Ok(vec![]); }
+    // The element is 2.0.102220's: 0x38 bytes that set_click hands on, its click at +0x100 (the runtime reads
+    // it and the label back in each item it makes).
+    let set = body(s, e.set_click)?;
+    let has = |pat: &str| set.iter().any(|x| x.mnemonic == "mov" && rmatch(pat, &x.op_str).is_some());
+    if !(has(r"qword ptr \[r\w+ \+ 0x100\], r\w+$") && has(r"qword ptr \[r\w+ \+ 0x108\], r\w+$") && slot_size(&set) == Some(0x38)) {
+        miss!("menu_chain_set_click {:#x} does not set the click of an element as the runtime knows it", e.set_click);
+    }
+    let icon = one(chain_icon_2(&body(s, e.build)?, e.icon), "the emoji menu item's second icon")?;
+    if !layout::writes(&layout::stores(&body(s, e.item_new)?, "rbx"), icon, &[0xff, 0xff, 0xff, 0xff, 0, 0]) {
+        miss!("menu_chain_item_new {:#x} does not make an item without a second icon ({icon:#x})", e.item_new);
+    }
+    Ok(vec![("menu_chain_item".to_string(), e.item as i64), ("menu_chain_slot".to_string(), e.slot as i64),
+            ("menu_chain_menu".to_string(), e.menu as i64), ("menu_chain_icon_2".to_string(), icon)])
+}
+
+/// How many bytes set_click(out, slot, rc, vtable) hands on: it keeps `out` and `slot` first thing and copies the
+/// one to the other, the last word on its own.
+fn slot_size(ins: &[Ins]) -> Option<i64> {
+    let kept = |arg: &str| ins.iter().take(12).find_map(|x| {
+        rmatch(&format!(r"(r\w+), {arg}$"), &x.op_str).filter(|_| x.mnemonic == "mov").map(|m| m[1].to_string())
+    });
+    let (out, slot) = (kept("rdi")?, kept("rsi")?);
+    let last = |pat: String| ins.iter().take_while(|x| x.mnemonic != "ret").filter_map(|x| rmatch(&pat, &x.op_str).and_then(|m| parse_int(&m[1]))).max();
+    let read = last(format!(r"r\w+, qword ptr \[{slot} \+ (0x[0-9a-f]+)\]$"))?;
+    let written = last(format!(r"(?:qword|xmmword) ptr \[{out} \+ (0x[0-9a-f]+)\], \w+$"))?;
+    (read == written).then_some(read + 8)
+}
+
+/// Where the emoji menu's builder writes an item's second icon, {icon, none, 0} in six bytes: after each call of
+/// menu_chain_icon(out, item, &icon) with the icon it gave there (`mov word ptr [rdx + 8], icon`), before the next
+/// call, `0xffff0000 + icon` to the item on its stack (`lea R, [rsp + B]; ...; mov dword ptr [R + K], value`).
+fn chain_icon_2(ins: &[Ins], set_icon: u64) -> BTreeSet<i64> {
+    let mut out = BTreeSet::new();
+    for (k, _) in ins.iter().enumerate().filter(|(_, x)| call_target(x) == Some(set_icon)) {
+        let given = ins[k.saturating_sub(10)..k].iter().rev().filter(|x| x.mnemonic == "mov")
+            .find_map(|x| rmatch(r"word ptr \[rdx \+ 8\], (0x[0-9a-f]+)$", &x.op_str)).and_then(|m| parse_int(&m[1]));
+        let (Some(item), Some(icon)) = (reg_slot(ins, k, "rsi"), given) else { continue };
+        let both = format!("{:#x}", 0xffff0000u32 as i64 + icon);
+        let mut slots: BTreeMap<String, i64> = BTreeMap::new();   // what the registers point at on the stack
+        let mut eax = false;
+        for x in ins[k + 1..].iter().take_while(|x| x.mnemonic != "call") {
+            if let Some(m) = rmatch(r"dword ptr \[(r\w+) \+ (0x[0-9a-f]+)\], (\w+)$", &x.op_str).filter(|_| x.mnemonic == "mov") {
+                if m[3] == both || (eax && &m[3] == "eax") {
+                    if let Some(b) = slots.get(&m[1]) { out.insert(b + parse_int(&m[2]).unwrap() - item); }
+                }
+                continue;
+            }
+            let Some((dst, src)) = x.op_str.split_once(", ").filter(|_| x.mnemonic == "lea" || x.mnemonic.starts_with("mov")) else { continue };
+            if matches!(dst, "eax" | "rax") { eax = x.mnemonic == "mov" && src == both; }
+            slots.remove(dst);
+            let to = rmatch(r"\[rsp \+ (0x[0-9a-f]+)\]$", src).filter(|_| x.mnemonic == "lea").and_then(|m| parse_int(&m[1]));
+            if let Some(at) = to { slots.insert(dst.to_string(), at); }
+        }
+    }
+    out
+}
+
 fn find(s: &Scan) -> R<Arc<NavMenus>> { s.memo("_lx_nav_menus", || search(s)) }
 
 fn body(s: &Scan, f: u64) -> R<Arc<Vec<Ins>>> {
@@ -204,17 +339,21 @@ fn grow_size(s: &Scan, g: u64) -> Option<u64> {
 }
 
 /// The inline pushes in f: (grow_one, element size, the rsp slot of the Vec) for each `lea rdi,
-/// [rsp + V]; call grow_one` followed (before another call) by `imul rdi, r, size` of its size.
+/// [rsp + V]; call grow_one` followed (before another call) by `imul rdi, r, size` of its size, or
+/// by `lea rdi, [r + r*4]; shl rdi, 8` for 0x500.
 fn pushes(s: &Scan, f: u64) -> R<Vec<(u64, u64, Option<i64>)>> {
     let ins = body(s, f)?;
     let mut out = Vec::new();
     for (i, x) in ins.iter().enumerate() {
         let Some(g) = call_target(x) else { continue };
-        for y in ins[i + 1..(i + 6).min(ins.len())].iter() {
+        for (j, y) in ins[i + 1..(i + 6).min(ins.len())].iter().enumerate() {
             if y.mnemonic == "call" { break; }
-            let Some(m) = rmatch(r"rdi, r\w+, (0x[0-9a-f]+)$", &y.op_str) else { continue };
-            if y.mnemonic != "imul" { continue; }
-            let size = parse_int(&m[1]).unwrap() as u64;
+            let size = match (y.mnemonic.as_str(), y.op_str.as_str()) {
+                ("imul", op) => rmatch(r"rdi, r\w+, (0x[0-9a-f]+)$", op).map(|m| parse_int(&m[1]).unwrap() as u64),
+                ("lea", op) => ins.get(i + 1 + j + 1).filter(|z| z.mnemonic == "shl").and_then(|z| scaled(op, &z.op_str)),
+                _ => None,
+            };
+            let Some(size) = size else { continue };
             if (0x100..=0x800).contains(&size) && grow_size(s, g) == Some(size) {
                 let v = (i > 0).then(|| rmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", &ins[i - 1].op_str)
                     .filter(|_| ins[i - 1].mnemonic == "lea").map(|m| parse_int(&m[1]).unwrap())).flatten();
@@ -224,6 +363,13 @@ fn pushes(s: &Scan, f: u64) -> R<Vec<(u64, u64, Option<i64>)>> {
         }
     }
     Ok(out)
+}
+
+/// What `lea rdi, [r + r*4]; shl rdi, 8` multiplies r with.
+fn scaled(lea: &str, shl: &str) -> Option<u64> {
+    let m = rmatch(r"rdi, \[(r\w+) \+ (r\w+)\*([248])\]$", lea).filter(|m| m[1] == m[2])?;
+    let by = parse_int(rmatch(r"rdi, (0x[0-9a-f]+|[0-9])$", shl)?.get(1)?.as_str())?;
+    (by < 16).then(|| (parse_int(&m[3]).unwrap() as u64 + 1) << by)
 }
 
 /// f, or where a `jmp` thunk at f goes.
@@ -313,12 +459,16 @@ fn emoji_menu(s: &Scan) -> R<Emoji> {
         let a = (i.saturating_sub(7)..i).rev().find(|&k| ins[k].mnemonic == "call");
         let b = (i + 1..(i + 10).min(ins.len())).find(|&k| ins[k].mnemonic == "call");
         let (Some(a), Some(b)) = (a, b) else { continue };
-        let rest: Vec<usize> = (b + 1..(b + 40).min(ins.len())).filter(|&k| ins[k].mnemonic == "call").take(2).collect();
+        let rest: Vec<usize> = (b + 1..(b + 80).min(ins.len())).filter(|&k| ins[k].mnemonic == "call").take(2).collect();
         if rest.len() != 2 { continue; }
         let t: Vec<Option<u64>> = [a, b, rest[0], rest[1]].iter().map(|&k| call_target(&ins[k])).collect();
         if t.iter().any(|x| x.is_none()) { continue; }
         let item = reg_slot(&ins, a, "rdi");
-        if item.is_none() || reg_slot(&ins, b, "rsi") != item || reg_slot(&ins, rest[1], "rdx") != item { continue; }
+        if item.is_none() || reg_slot(&ins, b, "rsi") != item { continue; }
+        // The wrapper sets the click: the item goes in and comes out in another place, one of which may be the item's own.
+        let (into, from) = (reg_slot(&ins, rest[0], "rdi"), reg_slot(&ins, rest[0], "rsi"));
+        let pushed = reg_slot(&ins, rest[1], "rdx");
+        if pushed != item && !(pushed.is_some() && pushed == into && from == item) { continue; }
         seqs.push((t[0].unwrap(), t[1].unwrap(), t[2].unwrap(), t[3].unwrap()));
     }
     // One item (Copy Emoji ID) comes from another constructor; the icon and push functions are shared.
@@ -337,16 +487,16 @@ fn emoji_menu(s: &Scan) -> R<Emoji> {
     let ops: Vec<(&str, &str)> = head.iter().map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
     let slot = (ops.len() > 4 && ops[2].0 == "add").then(|| ops[2].1.strip_prefix("rdi, ").and_then(parse_int)).flatten();
     if b != item_new || ops.len() < 4 || ops[..2] != [("push", "rbx"), ("mov", "rbx, rdi")] || ops[3].0 != "call"
-        || !matches!(slot, Some(0x30 | 0x38)) || !ops.contains(&("mov", "byte ptr [rbx + 0x18], 2")) {
+        || !slot.is_some_and(|k| (0x30..=0x200).contains(&k) && k % 8 == 0) || !ops.contains(&("mov", "byte ptr [rbx + 0x18], 2")) {
         miss!("menu_chain_item_new {item_new:#x} is not an item constructor");
     }
-    // push: copies the item (slot + 0xb0 bytes) onto the menu's list and moves the 0xb0-byte menu out
-    let size = slot.unwrap() as u64 + 0xb0;
+    // push: copies the item onto the menu's list and moves the menu out
     let Some((b, e)) = s.lx_fn(push) else { miss!("menu_chain_push {push:#x}: no function") };
-    let ops = s.disasm(b, e)?;
-    if b != push || e - b > 0x140 || !ops.iter().any(|x| x.mnemonic == "imul" && x.op_str.ends_with(&format!(", {size:#x}")))
-        || !ops.iter().any(|x| x.mnemonic == "mov" && x.op_str == "edx, 0xb0") {
-        miss!("menu_chain_push {push:#x} does not push {size:#x}-byte items");
+    let slot = slot.unwrap() as u64;
+    let sizes = (b == push && e - b <= 0x140).then(|| chain_sizes(&s.disasm(b, e).unwrap_or_default())).flatten();
+    let Some((item, menu)) = sizes.filter(|z| slot + 0x38 <= z.0) else { miss!("menu_chain_push {push:#x} is not a push onto the emoji menu's list") };
+    if matches!(slot, 0x30 | 0x38) && (item, menu) != (slot + 0xb0, 0xb0) {
+        miss!("menu_chain_push {push:#x} does not push {:#x}-byte items", slot + 0xb0);
     }
     match s.lx_fn(icon) {
         Some((b, e)) if b == icon && e - b <= 0x200 => {}
@@ -371,7 +521,17 @@ fn emoji_menu(s: &Scan) -> R<Emoji> {
     let alloc = one(allocs, "menu_chain_alloc (the allocator the emoji menu's click setters make their RcBox with)")?;
     let n = s.lx_ncallers(alloc);
     if n < 10000 { miss!("menu_chain_alloc {alloc:#x}: {n} callers, not the global allocator"); }
-    Ok(Emoji { build, item_new, icon, set_click, push, alloc })
+    Ok(Emoji { build, item_new, icon, set_click, push, alloc, item, menu, slot })
+}
+
+/// The bytes push(out, menu, item) copies: an item's, by which it also multiplies the list's length, and the menu's.
+fn chain_sizes(ins: &[Ins]) -> Option<(u64, u64)> {
+    let mut by = ins.iter().filter(|x| x.mnemonic == "imul").filter_map(|x| x.op_str.rsplit_once(", ").and_then(|v| parse_int(v.1)));
+    let item = by.next().filter(|_| by.next().is_none())?;
+    let copied: BTreeSet<i64> = ins.iter().filter(|x| x.mnemonic == "mov").filter_map(|x| x.op_str.strip_prefix("edx, ").and_then(parse_int)).collect();
+    let mut rest = copied.iter().filter(|&&n| n != item);
+    let menu = *rest.next()?;
+    (copied.contains(&item) && rest.next().is_none()).then_some((item as u64, menu as u64))
 }
 
 /// set_click candidates in w (and, `depth` levels down, in what w calls): call targets given a
@@ -478,10 +638,9 @@ fn guild_menu(s: &Scan) -> R<Guild> {
     let (items_grow, size) = one(p.iter().map(|&(g, n, _)| (g, n)), "menu_guild_items_grow (the grow_one the server menu pushes with)")?;
     let vecs: BTreeSet<i64> = p.iter().filter_map(|x| x.2).collect();
     if vecs.len() != 1 { miss!("menu_guild_build {build:#x}: pushes to {} lists, not 1", vecs.len()); }
-    // The finisher it hands that list to; every caller of it is in guild_menu.rs.
+    // The finisher it hands that list to.
     let finish = one(vec_moves(s, build, &vecs)?, "menu_guild_finish (what the server menu hands its record list to)")?;
-    let outside: Vec<u64> = s.call_sites(finish).into_iter().filter_map(|c| s.lx_fn(c)).map(|x| x.0).filter(|f| !here.contains(f)).collect();
-    if !outside.is_empty() { miss!("menu_guild_finish {finish:#x}: called outside guild_menu.rs ({outside:x?})"); }
+    let finish = guild_finish(s, build, finish, &here)?;
     // The record constructor.
     let mut ctors = BTreeSet::new();
     for t in callees(s, build)? {
@@ -495,25 +654,51 @@ fn guild_menu(s: &Scan) -> R<Guild> {
     let head = body(s, click)?;
     let early = |op: &str| head.iter().take(24).any(|x| x.mnemonic == "mov" && x.op_str.ends_with(op));
     if !(early(", r8") && early(", r9")) { miss!("menu_guild_click {click:#x} does not take the id from r8 and r9"); }
-    Ok(Guild { build, items_grow, finish, item_new, click })
+    Ok(Guild { build, items_grow, finish, item_new, click, size })
 }
 
-/// Whether t is the server menu's record constructor for `size`-byte records, (out, id, len,
-/// &label) -> out: keeps rdi and rcx in registers O and L first thing, then `movups xmm0, [L]`;
-/// `movups [O + 0x1b8], xmm0` (the label), `movups [O + 0x1a0], xmm0` (the id), `mov qword ptr
-/// [O], -1`, and returns O; no larger than a record's worth of stores.
+/// The finisher to take. Up to 2.0.102221 guild_menu.rs alone calls it. By 2.0.102237 other menus of records share
+/// it, and the server menu gets there through a `jmp`: then the function the builder calls itself, once. The
+/// runtime adds its items at the first call while the builder runs, so nothing the builder calls may lead to it.
+fn guild_finish(s: &Scan, build: u64, finish: u64, here: &BTreeSet<u64>) -> R<u64> {
+    let outside: Vec<u64> = s.call_sites(finish).into_iter().filter_map(|c| s.lx_fn(c)).map(|x| x.0).filter(|f| !here.contains(f)).collect();
+    if outside.is_empty() { return Ok(finish); }
+    let ins = body(s, build)?;
+    let calls: Vec<u64> = ins.iter().filter_map(call_target).filter(|&t| thunk_target(s, t) == finish).collect();
+    let [direct] = calls[..] else { miss!("menu_guild_finish {finish:#x}: called outside guild_menu.rs ({outside:x?}) and {} times by the builder", calls.len()) };
+    let called = callees(s, build)?;
+    let mut level = BTreeSet::from([direct]);
+    for _ in 0..4 {
+        level = level.iter().flat_map(|&f| [0xE8, 0xE9].map(|op| s.rel32_sites(op, f)).concat()).filter_map(|c| s.lx_fn(c)).map(|x| x.0).filter(|&f| f != build).collect();
+        if let Some(f) = level.iter().find(|f| called.contains(f)) { miss!("menu_guild_finish {direct:#x}: the builder also gets there through {f:#x}"); }
+    }
+    Ok(direct)
+}
+
+/// Whether t is the server menu's record constructor for `size`-byte records, (out, id, len, &label) -> out; no
+/// larger than a record's worth of stores.
 fn record_ctor(s: &Scan, t: u64, size: u64) -> bool {
     let Some((b, e)) = s.lx_fn(t) else { return false };
     if b != t || e - b > 0x200 || size < 0x1d0 { return false; }
-    let Ok(ins) = s.disasm(b, e) else { return false };
+    s.disasm(b, e).is_ok_and(|ins| record_parts(&ins, size).is_some())
+}
+
+/// Where a record constructor puts (label, id): it keeps rdi and rcx in registers O and L first thing, then `movups
+/// xmm0, [L]; movups [O + label], xmm0`, `movups [O + id], xmm0`, -1 in the eight bytes at O, and returns O. The label is
+/// at +0x1b8 behind the id at +0x1a0; in a record of another size than the runtime knows, wherever the two are.
+fn record_parts(ins: &[Ins], size: u64) -> Option<(i64, i64)> {
     let saved = |src: &str| ins.iter().take(8).find_map(|x| (x.mnemonic == "mov")
         .then(|| rmatch(&format!(r"^(r\w+), {src}$"), &x.op_str).map(|m| m[1].to_string())).flatten());
-    let (Some(o), Some(l)) = (saved("rdi"), saved("rcx")) else { return false };
+    let (o, l) = (saved("rdi")?, saved("rcx")?);
     let has = |mn: &str, op: String| ins.iter().any(|x| x.mnemonic == mn && x.op_str == op);
-    let label = ins.windows(2).any(|w| w[0].mnemonic == "movups" && w[0].op_str == format!("xmm0, xmmword ptr [{l}]")
-        && w[1].mnemonic == "movups" && w[1].op_str == format!("xmmword ptr [{o} + 0x1b8], xmm0"));
-    label && has("movups", format!("xmmword ptr [{o} + 0x1a0], xmm0"))
-        && has("mov", format!("qword ptr [{o}], 0xffffffffffffffff")) && has("mov", format!("rax, {o}"))
+    let labels: BTreeSet<i64> = ins.windows(2).filter(|w| w[0].mnemonic == "movups" && w[0].op_str == format!("xmm0, xmmword ptr [{l}]")
+        && w[1].mnemonic == "movups")
+        .filter_map(|w| rmatch(&format!(r"xmmword ptr \[{o} \+ (0x[0-9a-f]+)\], xmm0$"), &w[1].op_str).and_then(|m| parse_int(&m[1]))).collect();
+    let label = *labels.first().filter(|_| labels.len() == 1)?;
+    if RECORDS.contains(&size) && label != 0x1b8 { return None; }
+    (label + 0x18 <= size as i64 && has("movups", format!("xmmword ptr [{o} + {:#x}], xmm0", label - 0x18))
+        && layout::writes(&layout::stores(ins, &o), 0, &[0xff; 8]) && has("mov", format!("rax, {o}")))
+        .then_some((label, label - 0x18))
 }
 
 fn profile_actions(s: &Scan, chan: &R<Chan>) -> R<u64> {
@@ -556,7 +741,7 @@ fn chan_menus(s: &Scan) -> R<Chan> {
     if ctors.values().any(|c| c != code) {
         miss!("menu_item_new_inner: the channel menu's u64 item constructors differ: {:x?}", ctors.keys().collect::<Vec<_>>());
     }
-    Ok(Chan { channel_build: chan, gdm_build: gdm, items_grow: grow, finish, item_new_inner: first })
+    Ok(Chan { channel_build: chan, gdm_build: gdm, items_grow: grow, finish, item_new_inner: first, size })
 }
 
 /// D of the `lea <reg>, [rsp + D]` that sets reg for ins[k], searched back to the previous call.
@@ -677,5 +862,69 @@ mod tests {
         // 2.0.102218's page with a menu of its own: the list goes back to its caller as it is.
         assert!(handed_on(&code("lea rdi, [rsp + 0x10]\ncall 0x800\nmovups xmm0, xmmword ptr [rsp + 0x10]\nmovups xmmword ptr [rbx], xmm0\nret"), &to).is_empty());
         assert!(handed_on(&code(&build.replace("lea rsi, [rsp + 0x20]", "mov rsi, r14")), &to).is_empty());
+    }
+
+    #[test]
+    fn a_push_multiplies_by_imul_or_by_lea_and_shl() {
+        assert_eq!(scaled("rdi, [r14 + r14*4]", "rdi, 8"), Some(0x500));
+        assert_eq!(scaled("rdi, [rax + rax*2]", "rdi, 0xa"), Some(0xc00));
+        assert_eq!(scaled("rdi, [r14 + r13*4]", "rdi, 8"), None);
+        assert_eq!(scaled("rsi, [r14 + r14*4]", "rdi, 8"), None);
+        assert_eq!(scaled("rdi, [r14 + r14*4]", "rsi, 8"), None);
+    }
+
+    const RECORD: &str = "push r15\npush rbx\nmov r15, rcx\nmov rbx, rdi\nlea rdi, [rsp + 8]\ncall 0x100\nmovups xmm0, xmmword ptr [r15]\n\
+        movups xmmword ptr [rbx + 0x200], xmm0\nmov rax, qword ptr [r15 + 0x10]\nmov qword ptr [rbx + 0x210], rax\n\
+        movups xmm0, xmmword ptr [rsp + 8]\nmovups xmmword ptr [rbx + 0x1e8], xmm0\nmov rsi, 0xffffffffffffffff\nmov qword ptr [rbx], rsi\n\
+        mov byte ptr [rbx + 0x4ec], 0\nmov rax, rbx\nret";
+
+    #[test]
+    fn a_records_label_and_id_come_from_its_constructor() {
+        assert_eq!(record_parts(&code(RECORD), 0x500), Some((0x200, 0x1e8)));
+        // A size the runtime knows has them where the runtime looks.
+        assert_eq!(record_parts(&code(RECORD), 0x4b0), None);
+        let old = RECORD.replace("0x200", "0x1b8").replace("0x1e8", "0x1a0");
+        assert_eq!(record_parts(&code(&old), 0x4b0), Some((0x1b8, 0x1a0)));
+        assert_eq!(record_parts(&code(&old.replace("[rbx], rsi", "[rbx], 0xffffffffffffffff")), 0x4b0), Some((0x1b8, 0x1a0)));
+        assert_eq!(record_parts(&code(&RECORD.replace("[rbx], rsi", "[rbx], rax")), 0x500), None);
+        assert_eq!(record_parts(&code(&RECORD.replace("0x1e8", "0x1d8")), 0x500), None);
+        assert_eq!(record_parts(&code(&RECORD.replace("mov r15, rcx", "mov r15, rdx")), 0x500), None);
+    }
+
+    #[test]
+    fn mark_as_read_stores_the_flipped_flag() {
+        let read = "call 0x100\nxor al, 1\nlea rsi, [rsp + 0x40]\nmov byte ptr [rsi + 0x4ec], al\nxor al, 1\nmov byte ptr [rsp + 9], al";
+        assert_eq!(flipped(&code(read)), BTreeSet::from([0x4ec]));
+        assert!(flipped(&code(&read.replace("xor al, 1\nlea", "xor cl, 1\nlea"))).is_empty());
+    }
+
+    #[test]
+    fn the_emoji_menus_push_says_both_sizes() {
+        let push = "mov edx, 0x130\nmov rsi, r15\ncall 0x100\nimul rdi, r12, 0x130\nmov edx, 0x130\ncall 0x100\nmov edx, 0xb8\nmov rdi, r14\ncall 0x100\nret";
+        assert_eq!(chain_sizes(&code(push)), Some((0x130, 0xb8)));
+        assert_eq!(chain_sizes(&code(&push.replace("mov edx, 0xb8\n", ""))), None);
+        assert_eq!(chain_sizes(&code(&push.replace("r12, 0x130", "r12, 0x138"))), None);
+        assert_eq!(chain_sizes(&code(&push.replace("ret", "mov edx, 0x10\nret"))), None);
+    }
+
+    #[test]
+    fn set_click_hands_on_the_whole_slot() {
+        let set = "mov r12, rdx\nmov rbx, rsi\nmov r14, rdi\nmov r13, qword ptr [rbx + 8]\nmov qword ptr [r13 + 0x100], r12\n\
+            mov rax, qword ptr [rbx + 0x30]\nmov qword ptr [r14 + 0x30], rax\nmovups xmm0, xmmword ptr [rbx]\nmovups xmmword ptr [r14], xmm0\nret";
+        assert_eq!(slot_size(&code(set)), Some(0x38));
+        assert_eq!(slot_size(&code(&set.replace("[r14 + 0x30]", "[r14 + 0x28]"))), None);
+    }
+
+    #[test]
+    fn the_second_icon_is_the_one_the_item_just_got() {
+        let build = "mov word ptr [rdx + 8], 0x162\nmov qword ptr [rdx], 5\nlea rdi, [rsp + 0x310]\nlea rsi, [rsp + 0x110]\ncall 0x900\n\
+            lea rax, [rsp + 0x378]\nlea rdx, [rsp + 0x178]\nmov rcx, qword ptr [rax + 0xa0]\nmov eax, 0xffff0162\nmov dword ptr [rdx + 0xc0], eax\n\
+            mov word ptr [rdx + 0xc4], 0\ncall 0x100";
+        assert_eq!(chain_icon_2(&code(build), 0x900), BTreeSet::from([0x128]));
+        assert!(chain_icon_2(&code(build), 0x800).is_empty());
+        assert!(chain_icon_2(&code(&build.replace("eax, 0xffff0162", "eax, 0xffff0163")), 0x900).is_empty());
+        assert!(chain_icon_2(&code(&build.replace("mov eax,", "call 0x100\nmov eax,")), 0x900).is_empty());
+        let whole = build.replace("mov eax, 0xffff0162\nmov dword ptr [rdx + 0xc0], eax", "mov dword ptr [rdx + 0xc0], 0xffff0162");
+        assert_eq!(chain_icon_2(&code(&whole), 0x900), BTreeSet::from([0x128]));
     }
 }

@@ -6,7 +6,10 @@
 //!
 //!     CINDER_GOLDEN_BINS="<phoenix binary> <phoenix binary>..." cargo test --release --test rust_only -- --include-ignored
 //!
-//! The binaries are not in the repo: a plain `cargo test` lists the test as ignored.
+//! The other test reads the menu layouts of the same builds with the finders that builds from 2.0.102221 on
+//! need them from (menu_item_* and menu_record_*), and compares them with the runtime's own numbers.
+//!
+//! The binaries are not in the repo: a plain `cargo test` lists the tests as ignored.
 use cinder_scan::image::Elf;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -56,4 +59,23 @@ fn rust_only_symbols_match_the_reference_maps() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The runtime knows the layouts up to 2.0.102220 by their sizes (runtime/core/menu_layout.h and
+/// menu_item_style.h), so no field says them; what the finders read there must be the same.
+#[test]
+#[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
+fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
+    use cinder_scan::finders::{layout::ItemLayout, navmenus, util::Scan};
+    let bins = std::env::var("CINDER_GOLDEN_BINS").unwrap_or_default();
+    assert!(!bins.trim().is_empty(), "CINDER_GOLDEN_BINS is not set: no Phoenix binary to read menus from");
+    for bin in bins.split_whitespace() {
+        let img = Elf::open(bin, cinder_scan::finders::scan_threads(None).unwrap()).unwrap();
+        let s = Scan::new(&img);
+        // Items of 0x220 bytes and records of 0x4b0, which all of them have.
+        let item = navmenus::item_layout(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
+        assert_eq!(item, ItemLayout { label: 0xb0, id: 0xc8, icon: 0x1f8, icon_2: None, disabled: 0x203, danger: 0x20e }, "{bin}");
+        assert_eq!(navmenus::record(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}")), (0x1b8, 0x1a0, 0x49e), "{bin}");
+        assert!(navmenus::item_fields(&s).unwrap().is_empty() && navmenus::record_fields(&s).unwrap().is_empty(), "{bin}");
+    }
 }

@@ -7,6 +7,7 @@ pub mod clicks;
 pub mod clipboard;
 pub mod footer;
 pub mod gateway;
+pub mod layout;
 pub mod links;
 pub mod menus;
 pub mod misc;
@@ -196,8 +197,12 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
     // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
-    (menus::fields, Some("menus")),           // menu_ctx_message
+    (menus::fields, Some("menus")),           // menu_ctx_message, menu_ctx_direct
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
+    // Only where the layout is none the runtime knows by its size (2.0.102221):
+    (navmenus::item_fields, Some("navmenus")),     // menu_item_label, _id, _icon, _icon_2, _disabled, _danger
+    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled
+    (navmenus::chain_fields, Some("navmenus")),    // menu_chain_item, _slot, _menu, _icon_2
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context

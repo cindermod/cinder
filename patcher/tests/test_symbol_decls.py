@@ -115,7 +115,10 @@ def test_rust_linux_registry():
 def test_rust_only_fields_are_found_and_read():
     """Each Rust-only field is written by a cinder-scan finder and read by the runtime."""
     rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
-    runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
+    sources = dict(runtime_sources())
+    runtime = {f for text in sources.values() for f in FIELD.findall(text)}
+    # core/menu_layout.h is given the function that reads a field, so its test can give it another
+    runtime |= set(re.findall(r'\b(?:at|field)\("([a-z0-9_]+)"', sources[os.path.join("core", "menu_layout.h")]))
     for f in C.LINUX_RUST_ONLY_FIELDS:
         assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
         assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"

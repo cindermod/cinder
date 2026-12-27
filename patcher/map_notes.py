@@ -73,6 +73,23 @@ FIELDS = {
     "settings_jump_width": "settings body dispatcher: bytes per jump-table entry, 1 or 2 (a size, not an offset)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
                          "collector builds it (a flag)",
+    "menu_ctx_direct": "message context menu: 1 if the item builder's second argument is the menu's context and "
+                       "not a pointer to it (a flag)",
+    "menu_item_label": "context menu item: offset of the label (SmolStr); menu_item_* are only there for items of a "
+                       "size the runtime doesn't know",
+    "menu_item_id": "context menu item: offset of the id (SmolStr)",
+    "menu_item_icon": "context menu item: offset of the icon (0xffff: none)",
+    "menu_item_icon_2": "context menu item: offset of the second icon, which stock items have too",
+    "menu_item_disabled": "context menu item: offset of the disabled flag",
+    "menu_item_danger": "context menu item: offset of the variant byte (2: red)",
+    "menu_record_label": "server menu record: offset of the label (SmolStr); menu_record_* are only there for records "
+                         "of a size the runtime doesn't know",
+    "menu_record_id": "server menu record: offset of the id (SmolStr)",
+    "menu_record_disabled": "server menu record: offset of the disabled flag",
+    "menu_chain_item": "emoji menu: size of an item; menu_chain_* are only there for a layout the runtime doesn't know",
+    "menu_chain_slot": "emoji menu item: offset of its element",
+    "menu_chain_menu": "emoji menu: size of the menu value",
+    "menu_chain_icon_2": "emoji menu item: offset of the second icon, {icon, none, 0}",
     "ui_switch_size": "Switch widget: size of a Switch",
     "ui_switch_inner": "Switch widget (Switch::new's out): offset of the inner part it moves in",
     "ui_switch_slot": "Switch widget: offset of the on_change Rc slot",

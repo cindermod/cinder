@@ -169,6 +169,7 @@ NICE = {
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
     "settings_page_has_view": "Cinder's settings on Linux, but only where the staff pages are views of their own: other builds don't have it",
+    "#menu_ctx_direct": "plugins' entries in the message menu on Linux, but only where the menu hands its context on as it is: other builds don't have it",
     "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
