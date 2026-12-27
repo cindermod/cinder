@@ -22,3 +22,10 @@ inline bool cinder_build_compared() {
 #endif
     return false;
 }
+
+// The same question for SecretRingToneEnabler, DisableCallIdle and NotificationVolume, which run on Linux too. Its map
+// comes from a scan of the very program that runs, and the finders of these three (scanner/src/finders/plugin_ringtone.rs,
+// plugin_call_idle.rs, plugin_sounds.rs) compare all that the plugins rely on in it: the changed code instruction by
+// instruction with what gives it its meaning, the arguments, the places in the command. Anything else there and the map
+// lacks the function, so no list of builds is needed.
+inline bool cinder_plugin_build_compared() { return strncmp(cinder_build(), "linux-", 6) == 0 || cinder_build_compared(); }

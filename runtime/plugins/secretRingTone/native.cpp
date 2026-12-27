@@ -148,7 +148,7 @@ void start() {
         g_roll = nullptr;   // set again below only when this build's roll is found and right
     }
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_plugin_build_compared()) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
     uint8_t* roll = cinder_symbol_opt("ringtone_secret_roll");
     if (!roll) { vp_log("SecretRingToneEnabler: the ring's roll was not found on this build"); return; }
     const Roll* is = nullptr;

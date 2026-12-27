@@ -215,16 +215,18 @@ static void all() {
     g_enabled = true;
 
     // Builds it was not compared on, or no symbol: nothing read or written.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102057", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102057", "linux", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         cinder_install_native_patches(false);
         CHECK(phoenix() && g_protects == 0 && logged("off, the ring's roll was not compared on"));
         CHECK(ring(true, true) == false && phoenix());
     }
-    reset("phoenix-2.0.102170");   // compared as well
-    cinder_install_native_patches(true);
-    CHECK(secret() || snow());
+    for (const char* same : {"phoenix-2.0.102170", "linux-e2779f8468c8", "linux-000000000000"}) {   // compared as well; on Linux by the scan
+        reset(same);
+        cinder_install_native_patches(true);
+        CHECK(secret() || snow());
+    }
     reset("phoenix-2.0.101989", false);
     cinder_install_native_patches(true);
     CHECK(logged("was not found on this build") && ring(true, true) == false && phoenix());
