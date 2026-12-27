@@ -116,9 +116,10 @@ def test_per_build_checks_distinguish_withdrawn_and_changed_maps():
     assert all("live start on this build" in rows[target]["checks"] for target in (b, d))
     assert "verify signature" not in rows[c]["checks"]
     for comparison in (None, (old, new)):
-        row = levels.plan(["maps/" + a + ".json"], indexes=comparison)["map_checks"]
-        assert row[0]["action"] == "unconfirmed"
-        assert "confirm target against both indexes" in row[0]["checks"]
+        rows = levels.plan(["maps/" + a + ".json"], indexes=comparison)["map_checks"]
+        row = next(item for item in rows if item["target"] == a)
+        assert row["action"] == "unconfirmed"
+        assert "confirm target against both indexes" in row["checks"]
 
 
 def test_withdrawal_alone_checks_fallback_without_requesting_a_missing_file():
