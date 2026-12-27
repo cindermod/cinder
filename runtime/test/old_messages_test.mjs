@@ -85,4 +85,16 @@ await wait(31_000);
 draw(601, 601);
 await wait(500);
 check("... and back there it is loaded", [asked.length, draw(601, 601)], [2, []]);
+
+// A mention from another channel, drawn over the open one: not there now, but once its channel is open.
+asked.length = 0;
+const mention = message(700, "12"), drawn = () => C.messageDecoration(JSON.stringify({ id: idOf(700), channel_id: "12" }));
+answer = url => ({ body: url.includes("/12/") ? [mention] : around(url).body.filter(m => m.id !== mention.id) });
+await wait(31_000);
+for (let i = 0; i < 180; i++) { drawn(); await wait(500); }
+check("a message of another channel: asked for once in this one", asked.length, 1);
+C.paneChannel("12");
+drawn();
+await wait(500);
+check("... and found when that one is open", [asked.length, drawn()], [2, "by carol"]);
 done();

@@ -1779,12 +1779,15 @@ addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c
 // does, then ask Phoenix to draw again. At most one request per channel every 30 seconds, and never again
 // for one that Discord doesn't have any more (a deleted message that a plugin keeps on screen).
 const fetchedAt = new Map();   // channelId -> time of the last history request
-const notThere = new Set();    // message ids that were asked for in vain, the last 1000
-const giveUp = id => { if (notThere.size >= 1000) notThere.delete(notThere.keys().next().value); notThere.add(id); };
+// Messages that were asked for in vain, the last 1000, with the channel they were asked for in: one drawn in a list of
+// mentions or pins can be from another channel than the open one, and is there once that is open.
+const notThere = new Set();
+const inVain = (ch, id) => `${ch} ${id}`;
+const giveUp = (ch, id) => { if (notThere.size >= 1000) notThere.delete(notThere.keys().next().value); notThere.add(inVain(ch, id)); };
 let wanted = null;
 C.wantMessage = id => {
     const ch = shownChannelId();
-    if (!ch || !accountCertain() || !/^\d+$/.test(String(id)) || notThere.has(String(id))) return;
+    if (!ch || !accountCertain() || !/^\d+$/.test(String(id)) || notThere.has(inVain(ch, id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     // Keep one timer. Switching channels while it waits must not lose the new channel's first lookup.
     if (wanted) {
@@ -1805,7 +1808,7 @@ C.wantMessage = id => {
                 if (gen !== accountGen || !sameLogin()) return;
                 if (Array.isArray(r?.body)) putPage(r.body);
                 // (when you have left the channel meanwhile, only its newest are kept)
-                if (shownChannelId() === ch && !messages.get(ch)?.has(String(id))) giveUp(String(id));
+                if (shownChannelId() === ch && !messages.get(ch)?.has(String(id))) giveUp(ch, id);
                 N.requestRedraw?.();
             }, e => {   // (Discord doesn't give this channel's history out: not every 30 seconds)
                 if (e?.status >= 400 && e.status < 500 && e.status !== 429 && gen === accountGen) fetchedAt.set(ch, Date.now() + 10 * 60_000);
