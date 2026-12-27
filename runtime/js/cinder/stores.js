@@ -1044,10 +1044,15 @@ const handlers = {
         }
     },
     MESSAGE_ACK(d) { if (d?.channel_id && d.message_id) readStates.set(d.channel_id, d.message_id); },
-    MESSAGE_UPDATE(d) { if (messages.get(d.channel_id)?.has(d.id)) putMessage(d); },
-    MESSAGE_DELETE(d) { const m = messages.get(d.channel_id)?.get(d.id); if (m) m.deleted = true; },
+    MESSAGE_UPDATE(d) {
+        if (messages.get(d.channel_id)?.has(d.id)) putMessage(d);
+        if (d.content !== undefined) searchChanged(d.id);
+        const result = searchResults.get(d.id);
+        if (result && result.channel_id === d.channel_id) searchResults.set(d.id, { ...result, ...d });
+    },
+    MESSAGE_DELETE(d) { markDeleted(d.channel_id, d.id); },
     MESSAGE_DELETE_BULK(d) {
-        for (const id of Array.isArray(d?.ids) ? d.ids : []) { const m = messages.get(d.channel_id)?.get(id); if (m) m.deleted = true; }
+        for (const id of Array.isArray(d?.ids) ? d.ids : []) markDeleted(d.channel_id, id);
     },
     MESSAGE_REACTION_ADD(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, 1); },
     MESSAGE_REACTION_REMOVE(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, -1); },
@@ -1717,19 +1722,58 @@ export const UserAffinitiesStore = {
     },
 };
 
+function markDeleted(channel, id) {
+    const m = messages.get(channel)?.get(id);
+    if (m) m.deleted = true;
+    searchChanged(id);
+    searchResults.delete(id);
+}
+
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
-for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"])
-    addHttpInterceptor("response", route, (body, { status }) => {
+// A response has no request ID. Group overlapping searches by channel or
+// server, without retaining query text. When logins overlap, trust neither
+// response. An abandoned request expires after two minutes.
+const searches = new Map(), searchLifetime = 120000;
+let searchOverflowUntil = -Infinity;
+function searchChanged(id) {
+    for (const batch of searches.values()) {
+        if (!batch.login) continue;
+        if (batch.changed.size >= 500) batch.login = null;
+        else batch.changed.add(id);
+    }
+}
+for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"]) {
+    addHttpInterceptor("request", route, (_, { path }) => {
+        const key = path.split("?", 1)[0], now = N.now();
+        for (const [k, old] of searches) if (now >= old.until) searches.delete(k);
+        const batch = searches.get(key);
+        if (batch) {
+            batch.pending++;
+            batch.until = now + searchLifetime;
+            if (!accountCertain() || batch.login !== login) batch.login = null;
+        } else if (searches.size >= 32 || now < searchOverflowUntil) {
+            // A reply we cannot attribute must not be used by a later login.
+            searchOverflowUntil = now + searchLifetime;
+        } else if (key.length <= 100) {
+            searches.set(key, { login: accountCertain() ? login : null, pending: 1, until: now + searchLifetime, changed: new Set() });
+        }
+    });
+    addHttpInterceptor("response", route, (body, { path, status }) => {
+        const key = path.split("?", 1)[0], batch = searches.get(key);
+        if (!batch) return;
+        if (--batch.pending === 0) searches.delete(key);
+        if (!accountCertain() || batch.login !== login || N.now() >= batch.until) return;
         if (status !== 200 || !Array.isArray(body?.messages)) return;
         for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
-            if (!m?.id) continue;
+            if (!m?.id || batch.changed.has(m.id)) continue;
             searchResults.delete(m.id);
             searchResults.set(m.id, m);
             if (searchResults.size > 500) searchResults.delete(searchResults.keys().next().value);
         }
     });
+}
 
 // The channel open in Phoenix. Phoenix does not tell Cinder, so it is taken from what Phoenix itself
 // sends: guild subscriptions (op 14 / op 37, sent when a guild channel is viewed) and, for any
@@ -1789,7 +1833,7 @@ C.wantMessage = id => {
 // (a request, a lookup) can check it when it completes and drop what is no longer for the account
 // in. A READY of the same account (a reconnect) changes nothing here.
 // Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
-// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// (message history) still goes into the stores, as the HTTP hook can't tell which request an
 // answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
 let accountId = null;
 let accountGen = 0;
