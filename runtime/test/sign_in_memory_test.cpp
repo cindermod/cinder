@@ -4,6 +4,7 @@
 // (core/flux_slices.h). While they read it, Discord asks for the rewrite once more, as it can on Linux when another event came
 // between its two looks at a READY, or everywhere when it signs in twice in a row. The account is made up in
 // test/sign_in_memory_test.js. Built and run by test/sign_in_memory_test.sh.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -19,6 +20,9 @@ constexpr int kTimes = 2;
 #else
 constexpr int kTimes = 10;
 #endif
+// What test/sign_in_memory_test.js makes, counted here on its own: with less, there would be nothing to press on the memory.
+constexpr uint32_t kLists = 22, kMessages = 3000;   // member lists of 100 people each, and messages, between two sign-ins
+constexpr int kServers = 99, kChannels = 9900 + 420;   // (the servers' and the private ones)
 static int g_bad = 0;
 static void check(const std::string& what, bool pass) { printf("%s %s\n", pass ? "ok  " : "FAIL", what.c_str()); g_bad += !pass; }
 static std::string file(const char* name) {
@@ -53,7 +57,13 @@ static std::string text_of(JSContext* ctx, JSValue v) {   // (frees v)
     JS_FreeValue(ctx, v);
     return out;
 }
-static void jobs(JSContext* ctx) { JSContext* c; while (JS_ExecutePendingJob(JS_GetRuntime(ctx), &c) > 0) { } }
+static void jobs(JSContext* ctx) {   // (what the test starts has far fewer: more is a job that starts itself again)
+    JSContext* c = ctx;
+    int left = 100000, r = 0;
+    while (left-- > 0 && (r = JS_ExecutePendingJob(JS_GetRuntime(ctx), &c)) > 0) { }
+    if (r < 0) text_of(c, JS_EXCEPTION);
+    if (r > 0) check("JavaScript's waiting jobs come to an end", false);
+}
 static std::string eval(JSContext* ctx, const std::string& src, int how = JS_EVAL_TYPE_GLOBAL) {
     JSValue v = JS_Eval(ctx, src.c_str(), src.size(), "test.js", how);
     jobs(ctx);
@@ -77,6 +87,7 @@ static JSValue failed(JSContext* ctx, JSValueConst, int, JSValueConst* a) {   //
     JS_FreeCString(ctx, t);
     return JS_UNDEFINED;
 }
+static double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); }
 static size_t in_use(JSRuntime* rt) { JSMemoryUsage u; JS_ComputeMemoryUsage(rt, &u); return u.malloc_size >> 20; }
 
 int main() {
@@ -113,28 +124,42 @@ int main() {
         const size_t before = in_use(rt);
         const auto t0 = std::chrono::steady_clock::now();
         const std::string shown = call("intercept", {"READY", frame});
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double ms = ms_since(t0);
         const bool changed = shown.size() > frame.size() * 9 / 10 && frame.find("\"1024\"") != frame.npos && shown.find("\"1024\"") == shown.npos;
         // (the most there is at once: the old stores, the READY they are about to read, and its rewrite)
         bool begun = false;
+        double ms_again = 0;
         std::string again;
         flux_in_slices("READY", changed ? shown : frame, [&](const char* fn, std::initializer_list<std::string> args) {
-            if (!begun && !strcmp(fn, "fluxStep")) { begun = true; again = call("intercept", {"READY", frame}); }
+            if (!begun && !strcmp(fn, "fluxStep")) {
+                begun = true;
+                const auto t1 = std::chrono::steady_clock::now();
+                again = call("intercept", {"READY", frame});
+                ms_again = ms_since(t1);
+            }
             return call(fn, args);
         }, [] {});
         char line[160];
         snprintf(line, sizeof line, "sign-in %d: READY (%.1f MB) has the plugin's change, with %zu MB in use before (%.0f ms)", k + 1, (double)frame.size() / 1e6, before, ms);
         check(line, changed);
-        check("  and so does the same one asked for again while the stores read it", changed && again == shown);
+        snprintf(line, sizeof line, "  and so does the same one asked for again while the stores read it (%.0f ms)", ms_again);
+        check(line, changed && again == shown);
+        check("  it is a big one", frame.size() > 13'000'000 && frame.size() < 15'000'000);
         const std::string code = "meanwhile(" + std::to_string(k) + ")";
         JSValue list = JS_Eval(maker, code.c_str(), code.size(), "test.js", JS_EVAL_TYPE_GLOBAL);
-        for (uint32_t i = 0;; i += 2) {
-            JSValue type = JS_GetPropertyUint32(maker, list, i);
-            if (JS_IsUndefined(type)) break;
-            const std::string name = text_of(maker, type);
-            call("flux", {name, text_of(maker, JS_GetPropertyUint32(maker, list, i + 1))});
+        int64_t length = -1;
+        if (JS_IsException(list)) text_of(maker, list);
+        else JS_GetLength(maker, list, &length);
+        check("  and then " + std::to_string(kLists + kMessages) + " events come", length == 2 * (kLists + kMessages));
+        uint32_t lists = 0, messages = 0;
+        for (uint32_t i = 0; length > 0 && i < kLists + kMessages; i++) {
+            const std::string name = text_of(maker, JS_GetPropertyUint32(maker, list, 2 * i));
+            lists += name == "GUILD_MEMBER_LIST_UPDATE";
+            messages += name == "MESSAGE_CREATE";
+            call("flux", {name, text_of(maker, JS_GetPropertyUint32(maker, list, 2 * i + 1))});
         }
-        JS_FreeValue(maker, list);
+        check("  of the two kinds", lists == kLists && messages == kMessages);
+        if (length >= 0) JS_FreeValue(maker, list);
         for (int minute = 0; minute < 20; minute++) {   // (those not heard of for long are forgotten, 500 a time)
             eval(g_ctx, "clock += 60000; 0");
             call("tick", {});
@@ -142,7 +167,15 @@ int main() {
             said += left != 0;
         }
     }
-    printf("     %s\n", call("storeSizes", {}).c_str());
+    const std::string sizes = call("storeSizes", {});
+    printf("     %s\n", sizes.c_str());
+    int users = 0, members = 0, presences = 0, messages = 0, in = 0, servers = 0, channels = 0;
+    const int read = sscanf(sizes.c_str(), "%d users, %d members, %d presences, %d messages in %d channels, %d servers, %d channels",
+                            &users, &members, &presences, &messages, &in, &servers, &channels);
+    check("the stores have the account", read == 7 && servers == kServers && channels == kChannels);
+    const int people = kTimes * int(kLists) * 100;   // new ones, one member each at least
+    check("... and are as full as they get: people, members, messages", users >= std::min(people, 20000) && members >= people && presences >= std::min(people, 20000) / 2
+          && messages >= std::min(kTimes * int(kMessages), 9500));   // (10,000 at most, the oldest go a few at a time)
     check("the log doesn't say that the plugins are near the limit", said == 0);
     fflush(stdout);
     _Exit(g_bad != 0);   // (nothing is freed: the process ends)

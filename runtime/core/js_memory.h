@@ -1,7 +1,7 @@
 // The memory of all JavaScript (core/js.cpp gives it 512 MB; an allocation above that fails, and with it whatever plugin
 // code runs just then). On a big account the stores keep 175 to 270 MB after a day. At each sign-in the rewrite of a READY of
 // 12 MB needs 119 MB more for half a second, and about 45 MB on top when the stores still read the one before
-// (test/sign_in_memory_test.cpp). Looked at once a minute on the JS thread:
+// (measured; test/sign_in_memory_test.cpp has one of 14 MB). Looked at once a minute on the JS thread:
 //  - QuickJS collects cycles when the memory in use is half as much again as after the last collection. With more than
 //    341 MB in use that point lies above the limit, so it would never collect again, and garbage alone would use up the
 //    rest. The point is put back to 384 MB each time: one collection a minute at most, and only that near the limit.
