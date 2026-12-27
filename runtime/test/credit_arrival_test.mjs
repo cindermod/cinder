@@ -4,7 +4,7 @@ import { bundle, check, done } from "./harness.mjs";
 
 const id = "100000000000000001";
 let now = 0, generation = 0, certain = true, calls = 0, scheduled = 0;
-let provider, answer, refuse;
+let provider, answer, refuse, lost, changed;
 globalThis.__native = { now: () => now };
 const C = globalThis.__cinder = {
     unowned: fn => fn,
@@ -15,6 +15,8 @@ const C = globalThis.__cinder = {
 };
 globalThis.creditStubs = {
     addSlotProvider: fn => { provider = fn; },
+    onLoginLost: fn => { lost = fn; return () => { lost = undefined; }; },
+    onAccountsChange: fn => { changed = fn; return () => { changed = undefined; }; },
     fetchUser: () => {
         calls++;
         return new Promise((resolve, reject) => { answer = resolve; refuse = reject; });
@@ -23,9 +25,9 @@ globalThis.creditStubs = {
 await bundle("cinder/credits", { plugins: [{
     name: "credit-stubs",
     setup(build) {
-        build.onResolve({ filter: /^(cinder\/(stores|userLook|ui)|@components\/UserLook)$/ }, () => ({ path: "mock", namespace: "credit" }));
+        build.onResolve({ filter: /^(cinder\/(accounts|stores|userLook|ui)|@components\/UserLook)$/ }, () => ({ path: "mock", namespace: "credit" }));
         build.onLoad({ filter: /.*/, namespace: "credit" }, () => ({ contents: `
-            export const { addSlotProvider, fetchUser } = globalThis.creditStubs;
+            export const { addSlotProvider, fetchUser, onLoginLost, onAccountsChange } = globalThis.creditStubs;
             export const UserStore = { getUser: () => globalThis.creditStubs.local };
             export const UserAvatar = null, StyledName = null;
             export function removeSlotProvider() {}
@@ -145,11 +147,30 @@ check("same-account resume cannot restore a removed avatar", [show(), card()?.av
 generation++;
 certain = false;
 globalThis.creditStubs.local = { id, username: "unconfirmed", avatar: "old" };
-show();
+check("a populated store is not a confirmed login", [show(), card(), calls], [undefined, undefined, 12]);
 globalThis.creditStubs.local = undefined;
 certain = true;
 check("first sighting while uncertain cannot suppress the first lookup", [show(), calls], [undefined, 13]);
 answer({ id, username: "confirmed", avatar: "new" });
 await settle();
 check("the first confirmed answer supplies both fields", [show(), card()?.avatar], ["confirmed", "new"]);
+const before = scheduled;
+globalThis.creditStubs.local = { id, username: "confirmed", avatar: "new" };
+certain = false;
+lost?.();
+check("sign-out schedules clearing the previous cards", [scheduled - before, provider().size, calls], [1, 0, 13]);
+changed?.();
+check("account changes redraw even without a new READY", [scheduled - before, provider().size], [2, 0]);
+globalThis.creditStubs.local = undefined;
+certain = true;
+changed?.();
+check("the same login can recover without a new request", [scheduled - before, show(), calls], [3, "confirmed", 13]);
+certain = false;
+globalThis.creditStubs.local = { id, username: "different" };
+check("a conflicting name remains hidden", show(), undefined);
+globalThis.creditStubs.local = undefined;
+certain = true;
+check("a conflicting name cannot revive the old one", [show(), calls], [undefined, 13]);
+C.prepareCredits("");
+check("no credit listeners left when the list is removed", [!!lost, !!changed], [false, false]);
 done();
