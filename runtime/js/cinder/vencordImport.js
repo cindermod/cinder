@@ -90,10 +90,10 @@ export function planImport(text) {
 // Cinder's own part works on the disk on a thread of its own and answers here ("": it failed).
 let asked = 0;
 const waiting = new Map();
-const ask = what => new Promise(done => {
+export const ask = (what, ...args) => new Promise(done => {
     const id = String(++asked);
     waiting.set(id, done);
-    if (!N[what]?.(id)) { waiting.delete(id); done(""); }
+    if (!N[what]?.(id, ...args)) { waiting.delete(id); done(""); }
 });
 C.settingsDone = (id, answer) => { waiting.get(id)?.(answer); waiting.delete(id); };
 
@@ -119,7 +119,8 @@ export async function applyImport(plan, withOff, still = () => true) {
 }
 
 // ---- the page ------------------------------------------------------------------------------------
-let shown = null;   // { text, plan, withOff, result, stale, problem, busy }
+let shown = null;   // { text, plan, withOff, result, stale, problem, busy, app, spent, left }
+let aside = null;   // what Cinder's page had to show when the welcome's preview (app) took its place
 
 const SECRET = /key|token|bearer|secret|pass|pwd|auth|session|cookie|webhook|cred|login|private/i;
 const ADDRESS = /^\s*([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is;
@@ -165,14 +166,21 @@ function LeftOut({ plan }) {
         plan.other.length ? line(`Other parts of the file: ${plan.other.join(", ")}`, MUTED) : null);
 }
 
-function ImportPage() {
-    const { plan, withOff, result, stale, problem, busy } = shown;
+// There is a list, and the person hasn't said yes to it yet.
+const undecided = at => !!at.plan && !at.problem && !at.result?.backup;
+const changes = ({ plan, withOff }) => plan.on.length + plan.options.length + (withOff ? plan.off.length : 0);
+const choice = size => shown.busy ? [line("Importing...")] : [
+    changes(shown) ? h(Button, { size, onClick: confirm }, "Import these settings") : null,
+    h(Button, { size, variant: "secondary", onClick: hide }, "Cancel")];
+
+function ImportPage({ footer }) {
+    const { plan, withOff, result, stale, problem, app } = shown;
     const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.backup ? "Close" : "Cancel");
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (problem) return box(line(problem), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (!plan) return box(line("That file is not a Cinder or Vencord settings backup. Nothing was changed."), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (result?.ok) return box(
-        group("Vencord settings imported", line("Restart Discord so that every plugin uses them."),
+        group(`${app ?? "Vencord"} settings imported`, line("Restart Discord so that every plugin uses them."),
             line(`Your settings from before are in ${result.backup}. To go back, choose that file with Import Settings.`)),
         h(LeftOut, { plan }), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (result?.backup) return box(
@@ -182,22 +190,23 @@ function ImportPage() {
 
     const options = new Map();
     for (const o of plan.options) options.set(o.plugin, [...options.get(o.plugin) ?? [], optionWords(o)]);
-    const changes = plan.on.length + plan.options.length + (withOff ? plan.off.length : 0);
+    // (Cinder's page says it with each plugin; the welcome is the first that somebody sees)
+    const idle = app ? plan.on.filter(name => !C.host.usable(C.plugins.find(p => p.name === name))) : [];
     return box(
         group("What this file would change",
             line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED)),
         stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
-        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", "))) : null,
+        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", ")),
+            idle.length ? line(`${idle.length === 1 ? "This one does" : "These do"} nothing here yet: ${idle.join(", ")}`, MUTED) : null) : null,
         plan.off.length ? h(FormSwitch, {
             title: `Also switch off (${plan.off.length})`, description: `On in Cinder, off in Vencord: ${plan.off.join(", ")}`,
             value: withOff, hideBorder: true, onChange: v => { shown.withOff = v; renderAll(); },
         }) : null,
         options.size ? group(`Options (${plan.options.length})`, ...[...options].map(([plugin, list]) => line(`${plugin}: ${list.join("; ")}`))) : null,
-        changes ? null : line("Your settings are like that already."),
+        changes(shown) ? null : line("Your settings are like that already."),
         h(LeftOut, { plan }),
         result ? line("Your settings of now could not be saved to a file, so nothing was imported. Check Cinder's folder.", { color: "var(--status-danger)" }) : null,
-        h("div", { style: { display: "flex", flexDirection: "row", gap: 8 } },
-            busy ? line("Importing...") : changes ? h(Button, { size: "small", onClick: confirm }, "Import these settings") : null, busy ? null : close));
+        footer ? null : h("div", { style: { display: "flex", flexDirection: "row", gap: 8 } }, ...choice("small")));
 }
 
 async function confirm() {
@@ -216,13 +225,42 @@ async function confirm() {
         const result = await applyImport(at.plan, at.withOff, still);
         at.busy = false;
         if (!result.stale) at.result = result;
+        if (result.ok) at.spent?.();
+        if (at.left) {   // the welcome was closed meanwhile: a yes is still a yes, and what came of it is said another way
+            if (at === shown) hide();
+            N.toast?.(result.ok ? `${at.app} settings imported. Restart Discord to use them all.` : result.backup ? "Could not save imported settings." : `The settings of ${at.app} were not imported.`, result.ok ? 1 : 2);
+        }
     }
     renderAll();
 }
 const page = C.unowned(() => h(ImportPage));
 function hide() {
-    shown = null;
-    removeSlotRenderer(SLOT, page);
+    shown = shown?.app ? aside : null;
+    aside = null;
+    if (!shown) removeSlotRenderer(SLOT, page);
+    renderAll();
+}
+// For the first welcome (js/cinder/welcome.js), after the person asked to see it: what the settings file of this one
+// ("Vesktop") would change, in the welcome's own window instead of on Cinder's page. wanted: asked once the file is read,
+// whether that window is still open. spent: called when there is nothing to look at again: it was imported, or has nothing for Cinder.
+export async function previewOther(app, wanted, spent) {
+    const text = await ask("otherSettingsRead", app);
+    if (!wanted()) return;
+    const plan = planImport(text);
+    if (shown && !shown.app) aside = shown;
+    shown = { text, plan, withOff: false, result: null, stale: false, app, spent,
+        problem: !text ? `The settings of ${app} could not be read. Nothing was changed.` : plan ? null : `Cinder can't use the settings file of ${app}. Nothing was changed.` };
+    if (!plan || !changes({ plan, withOff: true })) spent();
+    renderAll();
+}
+// That preview, or null while there is none. buttons: yes and no, for the window's footer, where a long list can't push them
+// out of sight; null when there is nothing to decide.
+export const previewedOther = () => shown?.app ? { page: h(ImportPage, { footer: true }), buttons: undecided(shown) ? choice().reverse() : null } : null;
+// The welcome is closed. An import that was said yes to goes on, and what Cinder's page has to show stays.
+export function leavePreview() {
+    if (!shown?.app) return;
+    if (shown.busy) shown.left = true;
+    else hide();
 }
 
 const PROBLEMS = {

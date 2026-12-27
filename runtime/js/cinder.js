@@ -128,6 +128,7 @@
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
         ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
+        ["welcome", "otherSettings otherSettingsRead settingsOpen", "What the first welcome offers on Linux: the settings of Vencord, Vesktop or Equibop, and a way to the Plugins page"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],

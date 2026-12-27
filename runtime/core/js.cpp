@@ -63,7 +63,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/phoenix_version.h"
 #include "core/platform.h"
 #include "core/symbols.h"
+#include "core/settings_entry.h"
 #ifdef __linux__
+#include "core/other_client.h"
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
@@ -919,9 +921,9 @@ JSValue n_data_keep_bad(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 // Work for the disk that JavaScript waits for: work runs on a thread of its own, without the JS lock (menus, clicks and
 // the gateway wait for that one), and then __cinder.settingsDone(id, its answer) on the JS thread. "": it failed.
-JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::string (*work)()) {
+JSValue settings_job(JSContext* ctx, int argc, JSValueConst* argv, std::function<std::string()> work) {
     if (argc < 1) return JS_FALSE;
-    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work] {
+    plat::start_thread(512 << 10, [id = arg_str(ctx, argv[0]), work = std::move(work)] {
         std::string answer;
         cinder_no_throw("settings: a copy", [&] { answer = work(); });
         post([id, answer] { call_cinder("settingsDone", {id, answer}); });
@@ -959,6 +961,54 @@ JSValue n_settings_backup(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // settingsFlush(id): writes the changes made so far into settings.json now. The answer: "1".
 JSValue n_settings_flush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return settings_job(ctx, argc, argv, [] { return std::string(cinder_settings_flush() ? "1" : ""); });
+}
+#ifdef __linux__
+static std::vector<other_client::Found> other_clients() {
+    const char *home = getenv("HOME"), *config = getenv("XDG_CONFIG_HOME");
+    return other_client::find(home ? home : "", config ? config : "", kVencordFileMax);
+}
+#endif
+// otherSettings(id): which of Vencord, Vesktop and Equibop have a settings file here, the one changed last first, one name
+// on each line. None of the files is opened. Only Linux looks: elsewhere this is false, and nothing answers.
+JSValue n_other_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    return settings_job(ctx, argc, argv, [] {
+        std::string names;
+        for (const auto& f : other_clients())
+            if (("\n" + names).find("\n" + f.app + "\n") == std::string::npos) names += f.app + "\n";
+        return names;
+    });
+#else
+    return JS_FALSE;
+#endif
+}
+// otherSettingsRead(id, app): the text of that one's settings file. After a click only.
+JSValue n_other_settings_read(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    if (argc < 2) return JS_FALSE;
+    return settings_job(ctx, argc, argv, [app = arg_str(ctx, argv[1])] {
+        std::string text;
+        for (const auto& f : other_clients()) if (f.app == app) {
+            if (!other_client::read(f.path, kVencordFileMax, text)) vp_log("import: the settings of %s could not be read", f.app.c_str());
+            break;
+        }
+        return text;
+    });
+#else
+    return JS_FALSE;
+#endif
+}
+// settingsOpen(id, page): Discord's User Settings on one of Cinder's pages ("0" Cinder, "1" Plugins, "2" Themes). The
+// answer: "1" once that page is on the screen. Linux only, like the two above.
+JSValue n_settings_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+#ifdef __linux__
+    if (argc < 2) return JS_FALSE;
+    const std::string page = arg_str(ctx, argv[1]);
+    if (page.size() != 1 || page[0] < '0' || page[0] > '2') return JS_FALSE;
+    return settings_job(ctx, argc, argv, [page = page[0] - '0'] { return std::string(settings_entry_open(page) ? "1" : ""); });
+#else
+    return JS_FALSE;
+#endif
 }
 // Not written here: this runs under the JS lock, which menus, clicks and the gateway wait for. When the file can't be
 // written, core/file_writer.cpp says so and goes on trying.
@@ -1331,6 +1381,9 @@ void install_native() {
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
+        {"settingsOpen", n_settings_open, 2},
+        {"otherSettings", n_other_settings, 1},
+        {"otherSettingsRead", n_other_settings_read, 2},
         {"settingsGen", n_settings_gen, 0},
         {"userPluginCut", n_user_plugin_cut, 2},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
