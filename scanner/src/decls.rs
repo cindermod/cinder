@@ -106,6 +106,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("toast_show", 8, false),
     ("ui_site_rail_item", 9, false),
     ("ui_site_typing", 9, false),
+    ("typing_segments", 9, false),
     ("ui_site_chatbar_gift", 9, false),
     ("ui_site_chatbar_gif", 9, false),
     ("ui_site_chatbar_sticker", 9, false),

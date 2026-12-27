@@ -46,7 +46,7 @@ export const FEATURE_SYMBOLS = {
     "text.memberRow": ["member_row_a"],
     "text.dmRow": ["dm_row_render"],
     "text.channelRow": ["channel_list_item"],
-    "text.typing": ["smolstr_new"],
+    "text.typing": ["typing_segments"],   // (Windows: smolstr_new)
     "color.user": ["paint_line", "rich_text_glyph_runs"],
     "color.voice": ["voice_user_row", "voice_name_leaf"],
     "spoilers.reveal": ["spoiler_is_open"],

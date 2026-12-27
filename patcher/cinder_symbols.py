@@ -166,6 +166,7 @@ GROUPS = [
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
+        ("typing_segments", "l", ""),                  # its text in plain and bold parts (plugins/typingTweaks/native.cpp)
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -415,6 +416,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "typing_segments",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

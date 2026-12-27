@@ -128,6 +128,12 @@ ringtone events (those rings win). Restart before each step: Phoenix keeps its p
 4. Plugin off again: the normal ring.
 The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
 
+## TypingTweaks (Linux)
+1. In a channel with coloured roles, one, two and three people type: each name has its colour until it goes.
+2. Four or more people type: "A, B, and 2 others are typing...", with the first two names in their colours.
+3. Plugin off while people type: from the next change on the bar is Discord's own.
+The log has `TypingTweaks: the typing bar's text on`.
+
 ## VoiceChatDoubleClick
 **Not fully tested.** Passed in the Windows Sandbox (#284). Nobody tried Narrator (step 6) yet.
 

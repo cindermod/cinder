@@ -11,7 +11,7 @@
  * userColor hook gives those runs the member's role colour (kind "typing", matched by the name
  * Phoenix shows among the users typing in the open channel). With more than three people typing,
  * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
- * (native.cpp swaps the text; on Windows its names take their role colours too). showAvatars puts each typing
+ * (native.cpp swaps the text; on Windows and Linux its names take their role colours too). showAvatars puts each typing
  * user's avatar before their name, inside Phoenix's own text (typingDecorate, and the text for more
  * than three people; drawn by Cinder's inline images).
  */
@@ -51,6 +51,8 @@ function displayName(userId: string, guildId: string | undefined) {
 // FIGURE SPACE, slot, 12 tag and 4 generation selectors (each followed by ZWNJ), EM SPACE.
 const AVATAR_MARKER = /^\u2007(?:[\u{E0100}-\u{E01EF}]\u200c){17}\u2003/u;
 
+// The last colour of each name in the bar. Phoenix can show a name some seconds longer than TypingStore has it.
+const lastColors = new Map<string, string | undefined>();
 function typingColor(name: string, id?: string) {
     name = name.replace(AVATAR_MARKER, "");
     const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
@@ -59,7 +61,13 @@ function typingColor(name: string, id?: string) {
     const colors = new Set(Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
         .filter(userId => id ? userId === id : displayName(userId, guildId) === name)
         .map(userId => memberColor(userId, guildId)));
-    return colors.size === 1 ? [...colors][0] : undefined;   // two people of one name, two colours: none
+    const key = `${channel.id} ${id ?? name}`;
+    if (!colors.size) return lastColors.get(key);
+    const color = colors.size === 1 ? [...colors][0] : undefined;   // two people of one name, two colours: none
+    lastColors.delete(key);   // the newest last
+    lastColors.set(key, color);
+    if (lastColors.size > 50) lastColors.delete(lastColors.keys().next().value!);
+    return color;
 }
 
 function memberColor(userId: string, guildId: string): string | undefined {
@@ -135,7 +143,7 @@ export default definePlugin({
         return "";
     },
 
-    stop() { several.clear(); },
+    stop() { several.clear(); lastColors.clear(); },
 
     // userId: only on phones. Phoenix's text has just the name.
     userColor(kind: string, { userId, name }: { userId?: string; name?: string; }) {

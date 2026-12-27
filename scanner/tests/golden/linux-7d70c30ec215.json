@@ -532,6 +532,10 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "typing_segments": {
+      "rva": 282201426,
+      "head": "4157415641554154534881eca0000000"
     }
   },
   "fields": {

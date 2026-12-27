@@ -90,7 +90,7 @@ can take more away.
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent |
 | ShowHiddenThings | Text and icons after the time of a message |
 | SilentTyping | Slash commands: run them when sent, and list them while typing |
-| TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
+| TypingTweaks | The colour of the author’s name on a message; pictures in what Cinder shows: avatars, icons and previews |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
 | VolumeBooster | What it changes inside Discord |
 

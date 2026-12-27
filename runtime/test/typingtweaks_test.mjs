@@ -4,11 +4,11 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-let images = false, realMarks = false;
+let images = false, realMarks = false, clock = 1000;
 // The shape of a real mark (core/inline_icons.cpp, in_text; its length is checked in typing_runs_test.cpp).
 const realMark = id => "\u2007" + (String.fromCodePoint(0xE0100 + +id.slice(-2)) + "\u200c").repeat(17) + "\u2003";
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true, 
+    now: () => clock, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     imageMarker: (src, w, h, r, inText) => {
         const id = images && inText && src.match(/avatars\/(\w+)/)?.[1];
@@ -98,6 +98,13 @@ C.setSelected("c1", "g1");
 const avatar = "\u2007" + "\u{E0100}\u200c".repeat(17) + "\u2003";
 check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");
 check("incomplete avatar left alone", Plugin.userColor("typing", { name: avatar.slice(0, -1) + "u2" }), undefined);
+clock += 9500;   // Phoenix shows a name some seconds longer than TypingStore has it
+check("no longer typing for TypingStore: the colour stays", [Plugin.userColor("typing", { name: "u2" }), Plugin.userColor("typing", { name: "u3" })], ["#abcdef", undefined]);
+C.setSelected("c6", "g2");
+check("not in another channel", Plugin.userColor("typing", { name: "u2" }), undefined);
+C.setSelected("c1", "g1");
+Plugin.stop();
+check("nor after the plugin stopped", Plugin.userColor("typing", { name: "u2" }), undefined);
 // It colours names, but no role headers, so Cinder asks about none (rolecolors_test.mjs has the rest).
 check("no role headers", C.userColorTexts(), '{"headers":[]}');
 done();
