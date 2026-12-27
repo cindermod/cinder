@@ -7,6 +7,9 @@
 // chat list's own checks, so a row is laid out and drawn again when the answer changed. The hook
 // also answers yes for the messages a plugin opened. Phoenix's set is not touched.
 //
+// Linux (0x13eb21d2 on 2.0.101989) has the same five askers. There scanner/src/finders/spoilers.rs compares the whole
+// lookup, each asker's key and who asks, on the Discord that runs, so no list of builds is needed.
+//
 // It runs many times while Phoenix draws, so it takes no lock and never asks JS: the ids are in a
 // table of atomics. While the list is replaced a lookup may still see the old one or miss an id;
 // the redraw that follows asks again.
@@ -55,10 +58,17 @@ uint8_t __fastcall is_open_hook(const void* set, const Key* key) {
 
 // Whether it still is that lookup: its start, and the compare of an entry with the key (u64, then u16).
 bool looks_up_spoilers(const uint8_t* fn) {
+#ifdef __linux__
+    static const uint8_t start[] = {0x48, 0x83, 0x7f, 0x18, 0x00, 0x0f, 0x84, 0xa6, 0x00, 0x00, 0x00, 0x41, 0x56, 0x53, 0x50, 0x48, 0x89, 0xf3};
+    static const uint8_t compare[] = {0x49, 0x3b, 0x7b, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x45, 0x3b, 0x43, 0xf8, 0x74, 0x2c};
+    constexpr size_t kCompare = 0x7c;
+#else
     static const uint8_t start[] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00};
     static const uint8_t compare[] = {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25};
+    constexpr size_t kCompare = 0x7a;
+#endif
     SEH_TRY {
-        return memcmp(fn, start, sizeof start) == 0 && memcmp(fn + 0x7a, compare, sizeof compare) == 0;
+        return memcmp(fn, start, sizeof start) == 0 && memcmp(fn + kCompare, compare, sizeof compare) == 0;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -86,8 +96,10 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids) {
 }
 
 bool spoilers_install() {
+#ifndef __linux__
     const char* build = cinder_build();
     if (!cinder_build_compared()) { vp_log("spoilers: off, not compared on %s", *build ? build : "this build"); return false; }
+#endif
     uint8_t* fn = cinder_symbol_opt("spoiler_is_open");
     if (!fn) { vp_log("spoilers: lookup not found on this build"); return false; }
     if (!looks_up_spoilers(fn)) { vp_log("spoilers: off, the lookup is not the known one"); return false; }

@@ -778,7 +778,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
 - `__native.revealSpoilers(ids)` (Cinder only): the messages whose text spoilers are shown open, a
   JSON list of message ids that replaces the one before; the last 1000 count, `"[]"` closes them
-  again (not the ones you opened yourself). False where it can't: Windows with 2.0.101989 only for now.
+  again (not the ones you opened yourself). True on Linux, and on Windows with 2.0.101989 or
+  2.0.102170; false where it can't.
 - `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`
   (Cinder only; Vencord plugins add a `keydown` listener to `document` instead): the combos the
   plugin wants. While it runs, Cinder catches them in Phoenix's window and Phoenix never sees them

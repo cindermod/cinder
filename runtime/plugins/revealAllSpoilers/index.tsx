@@ -20,7 +20,7 @@
  * Cinder port of Vencord's RevealAllSpoilers (Devs.whqwert).
  *
  * There is no spoiler element to click for us, so Cinder tells Phoenix that a message's spoilers are
- * open (ui/spoilers.cpp, Windows only for now) until you open another channel, as leaving the
+ * open (ui/spoilers.cpp, Windows and Linux) until you open another channel, as leaving the
  * channel closes them on web Discord. Ctrl+click works anywhere on a message with a spoiler, and
  * the message menu has it too. Spoilers in the text only: not images and files marked as one.
  */
@@ -58,7 +58,7 @@ const forget = () => { if (revealed.size) apply(new Set()); };
 
 export default definePlugin({
     name: "RevealAllSpoilers",
-    description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989 or 2.0.102170.",
+    description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989 or 2.0.102170, and on Linux.",
     authors: [Devs.whqwert],
     privacy: [],
     security: [],

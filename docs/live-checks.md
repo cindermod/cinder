@@ -93,7 +93,7 @@ The log has `header: author name of <id> coloured`.
 Passed in a Windows Sandbox test build (0.67.13, `5f30fca5`): steps 1, 2 and 4, 5 with nothing left open, and
 the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is_open`, else it stays off.
 
-Windows, 2.0.101989 or 2.0.102170. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
+Linux, or Windows with 2.0.101989 or 2.0.102170. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
 1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
 2. Ctrl+Shift+click: the text spoilers of the channel's last 100 to 500 messages open (as many as Cinder keeps),

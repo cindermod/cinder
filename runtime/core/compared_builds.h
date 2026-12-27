@@ -3,6 +3,7 @@
 // nobody looked at, and these parts have little of their own to notice it, so elsewhere they stay off:
 //   ui/spoilers.cpp, ui/channel_click.cpp, ui/composer_sticker.cpp, the author's colour in ui/message_header.cpp, and the
 //   plugins SecretRingToneEnabler, DisableCallIdle, NoPendingCount, NotificationVolume and OverrideForumDefaults.
+// Not on Linux: the finders there compare all of this on the Discord that runs.
 // A build comes in here only when all of them are the same on it: each function whole, what it calls and reads (by
 // content), every caller, and what gives its answer the meaning. If only some are the same, those need a list of their own.
 #include <cstring>

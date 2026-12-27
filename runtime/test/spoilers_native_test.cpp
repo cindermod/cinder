@@ -18,7 +18,7 @@ static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); } } while (0)
 
 static std::string g_build;
-static uint8_t g_fn[0xb7];
+static uint8_t g_fn[0xc1];
 static bool g_found = true;
 static MH_STATUS g_enable = MH_OK;
 static int g_removed = 0;
@@ -47,21 +47,20 @@ static bool open(uint64_t id, uint16_t index = 0) {
 }
 
 int main() {
-    for (const char* b : {"", "phoenix-2.0.101652", "phoenix-2.0.1019890", "phoenix-2.0.10217"}) { g_build = b; CHECK(!spoilers_install()); }
-    g_build = "phoenix-2.0.101989";
+    g_build = "phoenix-2.0.102204";   // (Linux has no list of builds)
     g_found = false;
     CHECK(!spoilers_install() && !g_hook && !spoilers_reveal({5}));
     g_found = true;
-    const uint8_t start[] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x79, 0x18, 0x00, 0x0f, 0x84, 0x9b, 0x00, 0x00, 0x00};
-    const uint8_t compare[] = {0x4c, 0x3b, 0x4f, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x44, 0x3b, 0x57, 0xf8, 0x74, 0x25};
+    const uint8_t start[] = {0x48, 0x83, 0x7f, 0x18, 0x00, 0x0f, 0x84, 0xa6, 0x00, 0x00, 0x00, 0x41, 0x56, 0x53, 0x50, 0x48, 0x89, 0xf3};
+    const uint8_t compare[] = {0x49, 0x3b, 0x7b, 0xf0, 0x75, 0x09, 0xb1, 0x01, 0x66, 0x45, 0x3b, 0x43, 0xf8, 0x74, 0x2c};
     CHECK(!spoilers_install() && !g_hook);                       // other code there
     memcpy(g_fn, start, sizeof start);
     CHECK(!spoilers_install() && !g_hook);
-    memcpy(g_fn + 0x7a, compare, sizeof compare);
+    memcpy(g_fn + 0x7c, compare, sizeof compare);
     g_enable = MH_ERROR_MEMORY_ALLOC;
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
+    for (const char* b : {"phoenix-2.0.101989", "", "phoenix-2.0.102204"}) { g_build = b; CHECK(spoilers_install()); }
 
     CHECK(!open(5) && !open(7, 0) && open(7, 1) && !open(0));
     CHECK(spoilers_reveal({5, 0, 5}));

@@ -200,7 +200,7 @@ GROUPS = [
         ("chat_pane_type_id", "wl", ""),
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
-        ("spoiler_is_open", "w", ""),
+        ("spoiler_is_open", "wl", ""),
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
@@ -415,6 +415,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "spoiler_is_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
