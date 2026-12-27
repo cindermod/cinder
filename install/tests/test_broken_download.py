@@ -283,6 +283,39 @@ def test_a_package_made_long_ago_is_not_an_old_part(tmp_path, cert, server):
     assert rc == 1 and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).stat().st_mtime > time.time() - 3600, out
 
 
+@pytest.mark.parametrize("stop", ["", 'sha256() { kill -TERM $$; sleep 5; }\n'])
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_package_made_long_ago_stays_when_its_check_is_stopped(tmp_path, cert, server, program, stop):
+    """Also the part of it that waited for 13 days is new again once a run has looked at it."""
+    server.date = "Mon, 01 Jan 2024 00:00:00 GMT"
+    if not stop:
+        (tmp_path / "opt").mkdir()
+        (tmp_path / "opt" / PART).write_bytes(FILE)
+        os.utime(tmp_path / "opt" / PART, (time.time() - 13 * 86400,) * 2)
+    rc, out = run(tmp_path, cert, server, program=program, more='printf "remote-time\\n" >>"$HOME/.curlrc"\n' + (stop or "install_phoenix() { return 1; }"))
+    assert rc and opt(tmp_path) == [PART] and (tmp_path / "opt" / PART).stat().st_mtime > time.time() - 3600, (rc, out)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="/proc")
+@pytest.mark.parametrize("shell", [("sh",), ("bash",), ("busybox", "sh")], ids=" ".join)
+def test_two_runs_at_once(tmp_path, cert, server, shell):
+    """The second one leaves the file to the first, which goes on with it."""
+    server.plan, server.hang = [1_000_000], True
+    first = start(tmp_path, cert, server, more="FETCH_STALL=6")
+    part, end = tmp_path / "opt" / PART, time.monotonic() + 30
+    while not (part.exists() and part.stat().st_size):
+        assert time.monotonic() < end and first.poll() is None
+        time.sleep(0.05)
+    asked = len(server.asked)
+    second = tmp_path / "second"
+    second.mkdir()
+    rc, out = run(second, cert, server, shell=shell, more='dir_arg="$HOME/../opt/app"')
+    assert rc == 1 and f"{PART} open. That is probably another run of this installer" in out and "next run" not in out, out
+    assert part.exists() and len(server.asked) == asked, (server.asked, out)
+    out = first.communicate(timeout=60)[0].decode()
+    assert first.returncode == 0 and (tmp_path / "got").read_bytes() == FILE and opt(tmp_path) == [], out
+
+
 def test_a_full_disk_keeps_what_there_is(tmp_path, cert, server):
     """Its files can be 2 MB at most here."""
     if subprocess.run(["sh", "-c", "trap '' XFSZ; ulimit -f 4096"], capture_output=True).returncode:
@@ -322,6 +355,21 @@ def test_a_package_next_to_a_folder_of_its_own_is_found_again(tmp_path, cert, se
         rc, out = run(tmp_path, cert, server, more=then)
         assert rc == 0 and opt(tmp_path) == [], out
     assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()
+    # one folder is on record: what waits next to another one goes when that changes, and so does what waits in the usual place
+    assert run(tmp_path, cert, server, more=fails)[0] == 1
+    usual_part = tmp_path / "usual" / ".app.cinder-part-0123456789ab"
+    usual_part.parent.mkdir()
+    usual_part.write_text("x")
+    elsewhere = again + 'dir_arg="$HOME/else where/app"\n'
+    assert run(tmp_path, cert, server, more=elsewhere + "install_phoenix() { return 1; }")[0] == 1
+    assert opt(tmp_path) == [] and os.listdir(tmp_path / "else where") == [PART] and usual_part.exists()
+    rc, out = run(tmp_path, cert, server, more=elsewhere)
+    assert rc == 0 and os.listdir(tmp_path / "else where") == [] and not usual_part.exists(), out
+    assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()
+    # an uninstall of an app in a folder of its own finds the one in the usual place too
+    usual_part.write_text("x")
+    rc, out = run(tmp_path, cert, server, more=again + "prev_owned=$HOME/opt/app action=uninstall; phoenix_leftovers; exit 0")
+    assert rc == 0 and not usual_part.exists(), out
     # nor does the record stay once the app is in
     good(tmp_path, run(tmp_path, cert, server, more=usual))
     assert "part_of" not in (tmp_path / "data" / "install.conf").read_text()

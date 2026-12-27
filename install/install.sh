@@ -1734,10 +1734,11 @@ fetch_on() {
    net_on=1 fo_try=1 fo_wait=$FETCH_WAIT fo_whole='' fo_most=$(size_of "$2")
    while :; do
       fo_had=$(size_of "$2") net_code=''
-      if [ -z "$fo_whole" ] && [ "$fo_had" != 0 ] && { [ "${3:-0}" = 0 ] || [ "$fo_had" = "$3" ]; } && [ "$(sha256 "$2")" = "$4" ]; then return 0; fi
+      if [ -z "$fo_whole" ] && [ "$fo_had" != 0 ] && { [ "${3:-0}" = 0 ] || [ "$fo_had" = "$3" ]; } && [ "$(sha256 "$2")" = "$4" ]; then touch "$2"; return 0; fi
       if [ -n "$fo_whole" ] || { [ "${3:-0}" != 0 ] && [ "$fo_had" -ge "$3" ]; }; then rm -f "$2"; fo_had=0; fi
       fetch "$1" "$2"
       fo_rc=$? fo_has=$(size_of "$2")
+      [ "$fo_has" = 0 ] || touch "$2"   # (wget gives it the server's date, and phoenix_leftovers goes by it)
       if [ "$fo_rc" = 0 ] || { [ "$fo_has" != 0 ] && [ "$fo_has" = "${3:-}" ]; }; then
          if [ "$fo_had" = 0 ] || [ "$(sha256 "$2")" = "$4" ]; then return 0; fi
          vlog "the parts of it are not one file: all of it again"
@@ -2600,6 +2601,11 @@ parts_size() {
    for ps_f in "$(phoenix_part "$1")"*; do [ -L "$ps_f" ] || ps_n=$((ps_n + $(size_of "$ps_f"))); done
    echo "$ps_n"
 }
+# opened FILE (Linux): does a program have it open?
+opened() {
+   for iu_f in /proc/[0-9]*/fd/*; do if [ "$iu_f" -ef "$1" ] 2>/dev/null; then return 0; fi; done
+   return 1
+}
 # part_note: after a run that stopped ($gp_part: get_phoenix): what the next one does with what was downloaded.
 part_note() {
    [ -n "${gp_part:-}" ] && [ -z "${win_sub:-}" ] && [ -s "$gp_part" ] || return 0
@@ -2638,7 +2644,7 @@ phoenix_leftovers() {
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
-   for pl_p in "$pl_t" ${prev_part:+"$prev_part"}; do
+   for pl_p in "$pl_t" "$owned_default" ${prev_part:+"$prev_part"}; do
       [ "${action:-}" != uninstall ] || remove_parts "$pl_p"
       for pl_f in "$(phoenix_part "$pl_p")"*; do
          [ -z "$(find "$pl_f" -prune -type f -mtime +13 2>/dev/null)" ] || rm -f "$pl_f"
@@ -2662,14 +2668,17 @@ own_phoenix_record() {
 }
 
 # part_record DIR: install.conf names the --dir that a package is downloaded next to, as an uninstall or a later install without
-# that option would not find a part of it. (The usual folder and the recorded one are looked at anyway.)
+# that option would not find a part of it. (The usual folder and the app's own are looked at anyway.) It names one: what waits
+# next to another --dir goes.
 part_record() {
+   if [ -n "$prev_part" ] && ! same_folder "$1" "$prev_part"; then remove_parts "$prev_part"; fi
    if same_folder "$1" "$owned_default" || same_folder "$1" "${prev_owned:-$owned_default}"; then return 0; fi
    conf_set part_of "$1" && prev_part=$1 && { cinders_proof "$state_dir" || : >"$state_dir/.cinder-folder"; }
 }
 # parts_done: nobody needs a package any more, nor that record.
 parts_done() {
    remove_parts "$(phoenix_home)"
+   remove_parts "$owned_default"
    conf_get part_of prev_part
    [ -z "$prev_part" ] || { remove_parts "$prev_part"; conf_set part_of ""; prev_part=; }
 }
@@ -2734,14 +2743,18 @@ get_phoenix() {
    gp_pkg=$work/phoenix.distro gp_on='' gp_part=''
    [ "$os" != linux ] || gp_on=on
    if [ "$os" = linux ] && [ -z "$dry_run" ]; then
-      gp_part=$(phoenix_part "$(phoenix_home)" "$pick_sha") gp_pkg=$gp_part
+      gp_pkg=$(phoenix_part "$(phoenix_home)" "$pick_sha")
+      # (two runs that write to one file only spoil it. A download can also outlive a run that was killed)
+      if [ -f "$gp_pkg" ] && opened "$gp_pkg"; then
+         die "Another program has $(tilde "$gp_pkg") open. That is probably another run of this installer, which downloads Discord's app. Wait until it is done, then run this again."
+      fi
+      gp_part=$gp_pkg
       mkdir -p "$(dirname "$gp_pkg")" || die "could not create $(dirname "$gp_pkg")"
       remove_parts "$(phoenix_home)" "$gp_part"
       if [ -f "$gp_part" ] && [ ! -L "$gp_part" ]; then vlog "going on with $gp_part: $(size_of "$gp_part") bytes"; else rm -f "$gp_part"; fi
       part_record "$(phoenix_home)" || vlog "could not write down that Discord's package goes next to $(phoenix_home)"
    fi
    download "$1" "$pick_url" "$gp_pkg" "$pick_size" "$pick_sha" "$gp_on"
-   [ -z "$gp_part" ] || touch "$gp_part"   # (wget gives it the server's date, and phoenix_leftovers goes by it)
    quit_discord "${s_quit:-}"
    run_step "$2" install_phoenix "$gp_pkg"
    [ -z "$gp_part" ] || parts_done
