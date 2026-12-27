@@ -346,21 +346,31 @@ function putPresence(p) {
     if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
 }
 
-// A channel's messages, oldest first as Discord's: a REST page (newest first) and gateway messages arrive mixed. Kept
-// until one comes or goes, as the open channel's are asked for once a second. (A changed message stays the same object.)
+// A channel's messages, oldest first as Discord's: a REST page (newest first) and gateway messages arrive mixed. Sorted
+// once and kept that way, as the open channel's are asked for once a second. (A changed message stays the same object.)
 const inOrder = new WeakMap();   // the channel's Map -> its messages
-function orderedMessages(channelId) {
-    const list = messages.get(channelId);
-    if (!list) return [];
+function ordered(list) {
     let all = inOrder.get(list);
     if (!all) inOrder.set(list, all = [...list.values()].sort((a, b) => idOrder(a.id, b.id)));
-    return all.slice();   // the caller's own, to do with what it wants
+    return all;
+}
+function orderedMessages(channelId) {
+    const list = messages.get(channelId);
+    return list ? ordered(list).slice() : [];   // the caller's own, to do with what it wants
+}
+// Where in them a message is, or would be.
+function placeOf(all, id) {
+    let from = 0, to = all.length;
+    while (from < to) {
+        const mid = (from + to) >> 1;
+        if (idOrder(all[mid].id, id) < 0) from = mid + 1; else to = mid;
+    }
+    return from;
 }
 
 function putMessage(m) {
     if (!m?.id || !m.channel_id) return undefined;
     const list = messages.get(m.channel_id) ?? new Map();
-    const before = list.size;
     messages.delete(m.channel_id); messages.set(m.channel_id, list);
     const prev = list.get(m.id);
     const msg = Object.assign(prev ?? {}, m);
@@ -371,16 +381,30 @@ function putMessage(m) {
     msg.mentions = (m.mentions ?? msg.mentions ?? []).map(u => typeof u === "string" ? u : (putUser(u), u.id));
     if (m.member && m.guild_id && m.author) putMember(m.guild_id, { ...m.member, user: m.author });
     list.delete(m.id); list.set(m.id, msg);
-    if (list.size > (isOpen(m.channel_id) ? MAX_OPEN_CHANNEL : MAX_PER_CHANNEL)) {
-        // Not insertion order: a REST page arrives newest first, so drop the oldest by id.
-        let oldest;
-        for (const k of list.keys()) if (oldest === undefined || idOrder(k, oldest) < 0) oldest = k;
-        list.delete(oldest);
+    if (!prev) {
+        messageCount++;
+        const all = inOrder.get(list);
+        all?.splice(placeOf(all, m.id), 0, msg);
     }
-    if (!prev || list.size !== before) inOrder.delete(list);   // one came or went
-    messageCount += list.size - before;
+    if (list.size > (isOpen(m.channel_id) ? MAX_OPEN_CHANNEL : MAX_PER_CHANNEL)) dropFarthest(list);
     dropOldChannels();
     return msg;
+}
+// One goes: never of the newest 100. Of those before them the oldest, or the one next to the newest when that is
+// farther from where you are reading.
+function dropFarthest(list) {
+    const all = ordered(list), last = all.length - MAX_PER_CHANNEL - 1;
+    const at = readAt.has(list) ? placeOf(all, readAt.get(list)) : all.length;
+    list.delete(all.splice(last - at > at ? last : 0, 1)[0].id);
+    messageCount--;
+}
+// Where a channel is being read: a message that was drawn, or the middle of the page of history that was loaded last.
+const readAt = new WeakMap();   // the channel's Map -> a message id
+function putPage(page) {
+    const middle = page[page.length >> 1], here = () => { const list = messages.get(middle?.channel_id); if (list) readAt.set(list, String(middle.id)); };
+    here();   // before they are put in, or the first ones could go for the next
+    for (const m of page) putMessage(m);
+    here();   // (the channel had none before)
 }
 
 // ---- how much is kept ----------------------------------------------------------------------------
@@ -389,8 +413,9 @@ function putMessage(m) {
 // presence with an activity, 3.7 KB for a message; test/stores_memory_test.sh.)
 //
 // Messages: the newest 100 of a channel, 10,000 in all and 300 channels, those used longest ago go first. The
-// open channel (and the thread beside it) never goes, and has 500: scrolled up, what is on screen is older than the newest 100. A message
-// that is on screen and isn't here is loaded again (C.wantMessage).
+// open channel (and the thread beside it) never goes, and has 500: scrolled up, what is on screen is older than the newest 100. So
+// those are the newest 100 and the 400 around where it is read (dropFarthest). A message that is on screen and isn't here
+// is loaded again (C.wantMessage).
 const MAX_PER_CHANNEL = 100, MAX_OPEN_CHANNEL = 500, MAX_CHANNELS = 300, MAX_MESSAGES = 10_000;
 let messageCount = 0;
 const isOpen = channelId => channelsOnScreen().some(id => String(id) === String(channelId));
@@ -409,10 +434,10 @@ function dropOldChannels() {
 function openedChannel(before) {
     const old = messages.get(before);
     if (old?.size > MAX_PER_CHANNEL && !isOpen(before)) {
-        const ids = [...old.keys()].sort(idOrder);
-        for (const id of ids.slice(0, -MAX_PER_CHANNEL)) old.delete(id);
-        inOrder.delete(old);
-        messageCount -= ids.length - MAX_PER_CHANNEL;
+        const all = ordered(old), gone = all.splice(0, all.length - MAX_PER_CHANNEL);
+        for (const m of gone) old.delete(m.id);
+        readAt.delete(old);
+        messageCount -= gone.length;
     }
     for (const id of channelsOnScreen()) {
         const now = messages.get(id);
@@ -1116,7 +1141,7 @@ export function channelsOnScreen() {
     for (const id of [shownChannelId(), selectedChannelId, besideChannelId]) if (id !== undefined && !ids.includes(id)) ids.push(id);
     return ids;
 }
-C.storeMessages = list => { for (const m of list ?? []) putMessage(m); C.uiSchedule?.(); };
+C.storeMessages = list => { putPage(list ?? []); C.uiSchedule?.(); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
 C.guildOwnerId = id => guilds.get(id)?.owner_id ?? "";
@@ -1581,7 +1606,7 @@ C.emojiById = id => emojis.get(id)?.item;
 
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
-    for (const list of messages.values()) { const m = list.get(id); if (m) return m; }
+    for (const list of messages.values()) { const m = list.get(id); if (m) { readAt.set(list, m.id); return m; } }
     return searchResults.get(id);
 };
 
@@ -1613,7 +1638,7 @@ watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
-    if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
+    if (status === 200 && Array.isArray(body)) putPage(body);
 });
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
 // GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
@@ -1712,12 +1737,15 @@ addHttpInterceptor("block", "POST /channels/:id/typing", ({ path }) => { const c
 
 // Messages on screen that Cinder has not seen (Phoenix drew them from its own cache): load the
 // open channel's history around them once, through Phoenix's own client as opening a channel
-// does, then ask Phoenix to draw again. At most one request per channel every 30 seconds.
+// does, then ask Phoenix to draw again. At most one request per channel every 30 seconds, and never again
+// for one that Discord doesn't have any more (a deleted message that a plugin keeps on screen).
 const fetchedAt = new Map();   // channelId -> time of the last history request
+const notThere = new Set();    // message ids that were asked for in vain, the last 1000
+const giveUp = id => { if (notThere.size >= 1000) notThere.delete(notThere.keys().next().value); notThere.add(id); };
 let wanted = null;
 C.wantMessage = id => {
     const ch = shownChannelId();
-    if (!ch || !accountCertain() || !/^\d+$/.test(String(id))) return;
+    if (!ch || !accountCertain() || !/^\d+$/.test(String(id)) || notThere.has(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     // Keep one timer. Switching channels while it waits must not lose the new channel's first lookup.
     if (wanted) {
@@ -1736,9 +1764,13 @@ C.wantMessage = id => {
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
             .then(r => {
                 if (gen !== accountGen || !sameLogin()) return;
-                if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
+                if (Array.isArray(r?.body)) putPage(r.body);
+                // (when you have left the channel meanwhile, only its newest are kept)
+                if (shownChannelId() === ch && !messages.get(ch)?.has(String(id))) giveUp(String(id));
                 N.requestRedraw?.();
-            }, () => { });
+            }, e => {   // (Discord doesn't give this channel's history out: not every 30 seconds)
+                if (e?.status >= 400 && e.status < 500 && e.status !== 429 && gen === accountGen) fetchedAt.set(ch, Date.now() + 10 * 60_000);
+            });
     }, 300);
 };
 
@@ -1763,7 +1795,7 @@ function switchAccount(id) {
     accountId = id;
     accountGen++;
     for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
-        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, openedGuilds]) m.clear();
+        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, notThere, openedGuilds]) m.clear();
     messageCount = 0;
     readStatesPartial = true;
     mySessionId = null;
