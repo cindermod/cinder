@@ -75,7 +75,7 @@ class MachOImage:
         self.secs = {k: (a - self.base, sz, fo) for k, (a, sz, fo) in self.secs.items()}
         t_rva, t_size, t_off = self.secs["__TEXT,__text"]
         self.text_rva, self.text_off = t_rva, t_off
-        self.text = np.frombuffer(bytes(self.data[t_off:t_off + t_size - t_size % 4]), dtype="<u4")
+        self.text = np.frombuffer(bytes(memoryview(self.data)[t_off:t_off + t_size - t_size % 4]), dtype="<u4")
         self._refs = None
         self._funcs = None
         self._calls = None
@@ -241,7 +241,7 @@ class MachOImage:
             if name not in self.secs:
                 continue
             rva, size, fo = self.secs[name]
-            q = np.frombuffer(bytes(self.data[fo:fo + size - size % 8]), dtype="<u8").copy()
+            q = np.frombuffer(memoryview(self.data)[fo:fo + size - size % 8], dtype="<u8").copy()
             rebase = (q >> np.uint64(63)) == 0
             q = np.where(rebase, q & np.uint64((1 << 36) - 1), q)
             out.append((rva, q))

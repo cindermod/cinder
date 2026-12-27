@@ -33,7 +33,7 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
 const reaction = (name, normal, burst = 0, id = null) => ({ emoji: { id, name }, count: normal + burst, count_details: { normal, burst }, me: false, me_burst: false, burst_colors: [] });
 const messages = {
     50: [reaction("👍", 5, 1), reaction("blob", 240, 0, "900")], 51: [reaction("🚫", 1)], 52: [],
-    53: [reaction("👍", 5)], 54: [reaction("👍", 5)],
+    53: [reaction("👍", 5)], 54: [reaction("👍", 5)], 56: [reaction("👍", 5, 1)],
 };
 for (const [id, reactions] of Object.entries(messages))
     C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id, channel_id: "30", author: DM, content: "hi", timestamp: "2026-01-01T00:00:00Z", reactions } }));
@@ -123,6 +123,41 @@ await open("50");
 await click("✕");
 await answer();
 check("closed early: what still waited isn't asked for", asked.length, 1);
+
+Plugin.flux.CONNECTION_OPEN();
+await open("54");
+const change = { messageId: "54", emoji: { name: "👍" }, burst: false };
+Plugin.flux.MESSAGE_REACTION_REMOVE({ ...change, userId: "5" });
+Plugin.flux.MESSAGE_REACTION_REMOVE({ ...change, userId: "6" });
+Plugin.flux.MESSAGE_REACTION_ADD({ ...change, userId: "6" });
+await answer();
+check("a late list respects removals and a subsequent re-add", names(), ["Fay", "Dan", "Cat"]);
+await click("✕");
+Plugin.flux.CONNECTION_OPEN();
+
+asked.length = 0;
+await open("50");
+Plugin.flux.CONNECTION_OPEN();
+await answer();
+check("reconnect closes the old list and drops its queue", [windows().length, asked.length, held.length], [0, 1, 0]);
+
+asked.length = 0;
+await open("56");
+event("MESSAGE_REACTION_REMOVE_ALL", { message_id: "56" });
+await answer();
+check("obsolete queued groups are skipped", asked.length, 1);
+await click("✕");
+Plugin.flux.CONNECTION_OPEN();
+
+asked.length = 0;
+await open("54");
+await open("50");
+await click("✕");
+await answer();
+check("closing one window keeps the other queue", [windows().length, asked.length, held.length], [1, 2, 1]);
+await click("✕");
+await answer();
+Plugin.flux.CONNECTION_OPEN();
 
 Plugin.settings.store.reactionLimit = 1;
 check("reactionLimit", [items("50").length, items("54").length], [0, 1]);

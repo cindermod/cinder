@@ -69,6 +69,7 @@ import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
 import ownfolder  # noqa: E402
+import phase_memory  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
@@ -84,13 +85,15 @@ class Timer:
 
     def __init__(self, out=None):
         self.rows, self.out = [], out
+        self.private_mb = {}
 
     @contextlib.contextmanager
     def phase(self, target, phase):
         """Time the block. It may set note["note"] (e.g. a download's size) for the line."""
         note, t = {}, time.monotonic()
         try:
-            yield note
+            with phase_memory.sample(self.private_mb, phase):
+                yield note
         finally:
             s = time.monotonic() - t
             self.rows.append((target, phase, s, note.get("note", "")))

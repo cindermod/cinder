@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
@@ -420,6 +421,22 @@ def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):
     assert "want ? this" in said and "\nFAILED: tools/test_version.py" in said
 
 
+@pytest.mark.parametrize("within, expected", [(1, [60]), (3, [120, 120])])
+def test_timeout_with_a_clock_that_has_not_ticked(monkeypatch, within, expected):
+    calls = []
+
+    def timeout(command, folder, seconds):
+        calls.append(seconds)
+        return None, ""
+
+    monkeypatch.setattr(checks, "time", SimpleNamespace(monotonic=lambda: 10))
+    monkeypatch.setattr(checks, "start", timeout)
+    bad, _ = checks.run(["tools/test_checks.py", "tools/test_version.py"], 2, within=within)
+    assert calls == expected
+    assert len(bad) == 2 and "stopped after" in bad[0]
+    assert ("not started" if within == 1 else "stopped after") in bad[1]
+
+
 def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
     """The first one leaves a program behind that keeps its output open: that must not hold us up."""
     left = ("import subprocess, sys, time; print('so far', flush=True); "
@@ -565,7 +582,11 @@ def test_a_test_that_takes_its_helpers_from_another_one():
 def test_away_from_github_nothing_that_deletes(monkeypatch):
     for n in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
         monkeypatch.delenv(n, raising=False)
-    for t in ("launcher/tests/test_updater.py", "install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
+    monkeypatch.setattr(checks, "system", lambda: "windows")
+    for t in ("launcher/tests/test_launcher.py", "launcher/tests/test_regular_discord.py", "launcher/tests/test_second_start.py",
+              "launcher/tests/test_update_content.py", "launcher/tests/test_updater.py"):
+        assert checks.why_not(t, checks.tests()[t]) == checks.THERE, t
+    for t in ("install/tests/test_uninstall_files.ps1", "installer/tests/kept_test.cmd", "runtime/test/settings_test.cmd",
               "runtime/plugins/messageLogger/test/build.cmd"):
         assert checks.why_not(t, checks.tests()[t]), t
     assert checks.ONLY_THERE <= set(checks.tests())

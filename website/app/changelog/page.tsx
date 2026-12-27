@@ -1,3 +1,4 @@
+import Planned from '../../components/Planned';
 import { SiteText } from '../../components/Site';
 import { pageMetadata } from '../../components/metadata';
 import release from '../../components/release.json';
@@ -40,14 +41,8 @@ export default function Changelog() {
       <h1>
         <SiteText field="">Changelog</SiteText>
       </h1>
-      <p className="lead">What’s new in each version of Cinder, and what comes next.</p>
-      {planned && (
-        <section className="planned" id="next" aria-labelledby="planned">
-          <h2 id="planned">Planned for {planned.version}</h2>
-          <p>These are plans. They can change or move to a later version.</p>
-          <Points items={planned.items} />
-        </section>
-      )}
+      <p className="lead">See what’s new in each version of Cinder and what’s coming next.</p>
+      <Planned built={planned} />
       {released.map(({ version, title, newest, date, day, parts }) => (
         <section className="version" id={version} key={version}>
           <div>
@@ -74,7 +69,7 @@ export default function Changelog() {
         </section>
       ))}
       <p>
-        How Cinder got here: <a href="/project#beginnings">the milestones</a>.
+        To find out how Cinder got here, see <a href="/project#beginnings">Cinder’s milestones</a>.
       </p>
     </div>
   );

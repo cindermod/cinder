@@ -100,7 +100,9 @@ def test_runtime_stamp_reads_the_real_packer_output(tmp_path):
     archive = tmp_path / "payload.bin"
     assert pack(app, archive) == 2
     raw = archive.read_bytes()
-    assert installer_runtime.packed_dll(raw) == dll
+    hashes = {}
+    assert installer_runtime.packed_dll(raw, hashes) == dll
+    assert hashes == {"Cinder.exe": sha(qjs_mark(QJS)), "cindercore.dll": sha(dll)}
     assert installer_runtime.runtime_stamp(raw, b"compressed")[32:] == dll.strip(b"\0")
     for broken in (raw[:-1], raw + b"x", raw.replace(b"cindercore.dll", b"cindercore.tmp"), raw[:-4] + raw[8:]):
         try:
@@ -657,6 +659,10 @@ def test_the_release_for_linux(tmp_path):
     with open(os.path.join(out, "dl", "manifest.json"), encoding="utf-8") as f:
         manifest = json.load(f)
     assert manifest["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}-linux"
+    # the first one has no older ones, and nothing is written before that is said: the same command works without --older
+    r = run_release("--linux", "--dist", dist, "--compat", compat, "--out", os.path.join(root, "first"), "--older", os.path.join(root, "online"), *this)
+    assert r.returncode == 2 and "there is no such folder" in r.stderr and "leave it out" in r.stderr and "Traceback" not in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(root, "first"))
     # only the other system's files: that is the other release
     for files, option, says in ((OTHERS, ["--linux"], "leave out --linux"), ([LINUX], [], "add --linux")):
         wrong, _ = fake_dist(os.path.join(root, says[:3]), names=files)
@@ -845,6 +851,59 @@ def test_a_release_that_would_take_a_system_away(tmp_path):
     for version, build, stops in (("0.7.9", BUILD, True), ("0.8.0", "0.8.0+other", True), ("0.8.0", "0.8.0+abc", False), ("0.8.0", "0.8.0+abcd", False)):
         said = dry(build + version, "--version", version, "--build", build, "--older", online, *drop)
         assert (f"STOPS A DRAFT  Cinder 0.8.0 is online: an installed Cinder never takes {version}." in said) == stops, said
+
+
+def test_runtime_only_delivery():
+    from unittest.mock import patch
+
+    def files(runtime):
+        def asset(role, name, digest, **more):
+            return dict(os="windows", arch="x86_64", role=role, name=name, size=1, sha256=digest * 64, **more)
+        return [asset("app", "app.zip", runtime, content_sha256=make_manifest.app_content_id({"Cinder.exe": "b" * 64}), list_sha256="c" * 64),
+                asset("runtime", "runtime.dll", runtime), asset("script", "install.ps1", "d")]
+
+    previous = dict(version="1.1.0", build="1.1.0+1234567", files=files("a"))
+    plan = dict(head="abcdef1", version="1.1.1", manifest=dict(files=files("f")))
+    check = release.runtime_delivery_problems
+    with patch.object(release.update_levels, "changed", return_value=["runtime/core/js.cpp"]) as changed:
+        packed = {"Cinder.exe": "b" * 64, make_manifest.APP_LIST: "c" * 64, make_manifest.RUNTIME_DLL: "f" * 64}
+        with patch.object(release, "packed_windows_files", side_effect=lambda _plan: (packed.copy(), "d" * 64)):
+            assert not check(plan, previous)
+            changed.assert_called_once_with("1234567", "abcdef1")
+            for key in list(packed):
+                digest = packed[key]
+                packed[key] = "a" * 64
+                assert check(plan, previous)
+                packed[key] = digest
+        with patch.object(release, "packed_windows_files", return_value=(packed.copy(), "e" * 64)):
+            assert "scripts" in check(plan, previous)[0]
+        assert check(plan, None)
+        assert check(plan, dict(previous, build="1.1.0"))
+        assert check(plan, dict(previous, files=[]))
+        assert check(dict(plan, version="1.1.0"), previous)
+        assert check(dict(plan, manifest=dict(files=files("f"), min_updater="1.1.1")), previous)
+        assert check(plan, dict(previous, files=files("f")))
+        for index, field in ((0, "list_sha256"), (0, "content_sha256"), (2, "sha256")):
+            other = files("a")
+            other[index][field] = "e" * 64
+            assert check(plan, dict(previous, files=other))
+            del other[index][field]
+            assert check(plan, dict(previous, files=other))
+        changed.return_value.append("launcher/updater.py")
+        assert check(plan, previous)
+
+
+def test_runtime_only_cli_stops_without_a_previous_release(tmp_path):
+    from unittest.mock import patch
+    plan, _ = _plan(str(tmp_path))
+    with patch.multiple(release, build=lambda args: plan, use_signed_options=lambda args: None,
+                        add_signed=lambda *a: None, fetch_release_branch=lambda args: "main",
+                        local_problems=lambda *a: [], remote_problems=lambda *a: [],
+                        map_report=lambda *a: [], print_plan=lambda *a: None,
+                        make_draft=lambda *a: (_ for _ in ()).throw(AssertionError("draft attempted"))), \
+            patch.object(release.sign_release, "online_manifest", return_value=None), patch.dict(os.environ, GITHUB_TOKEN=TOKEN):
+        assert release.main(["--check-runtime-only", "--older", str(tmp_path)]) == 2
+        assert release.main(["--check-runtime-only", "--draft", "--signed", "x", "--tested", "y"]) == 1
 
 
 def test_a_draft_asks_what_is_online(tmp_path):
@@ -1123,6 +1182,26 @@ def test_a_linux_release_is_never_githubs_latest():
 
 def test_notes_that_github_does_not_take():
     assert release.notes_warnings("x" * 125000) == [] and "--notes" in release.notes_warnings("x" * 125001)[0]
+
+
+def test_urgency_is_part_of_the_signed_release(tmp_path, monkeypatch):
+    monkeypatch.setattr(release.sign_release, "check", lambda *a: None)
+    for urgent in (False, True):
+        m: dict = {"files": [{"os": "windows"}]}
+        if urgent:
+            m["urgent"] = True
+        (tmp_path / "manifest.json").write_text(json.dumps(m))
+        args = types.SimpleNamespace(signed=str(tmp_path), tested="x", linux=False, released=None, min_updater=None)
+        release.use_signed_options(args)
+        assert args.urgent is urgent
+        if not urgent:
+            args.urgent = True
+            try:
+                release.use_signed_options(args)
+            except ValueError as e:
+                assert "--urgent" in str(e)
+            else:
+                raise AssertionError("an ordinary release was relabelled after signing")
 
 
 def test_the_signed_folder_is_of_this_kind(tmp_path, monkeypatch):
@@ -1486,6 +1565,21 @@ def test_a_linux_pin_that_is_about_to_end_stops_a_release(tmp_path):
         json.dump(listed, f)
     args.out = str(tmp_path / "out2")
     assert any("Discord 2.0.7, stopped connecting" in x for x in release.local_problems(release.build(args), args))
+
+
+def test_every_build_notices_a_missing_package():
+    """A folder of packages from before a package was added has to be filled again, or the build stops in the middle."""
+    runtime = os.path.join(REPO, "runtime")
+    needed = set()
+    for name in os.listdir(os.path.join(runtime, "tools")):
+        if name.startswith("build_") and name.endswith(".mjs"):
+            with open(os.path.join(runtime, "tools", name), encoding="utf-8") as f:
+                needed |= set(re.findall(r'^import .* from "(?!node:)([a-z][^"/]*)"', f.read(), re.M))
+    assert {"esbuild", "sucrase"} <= needed
+    for script in ("build.sh", "build.cmd", "platform/mac/build.sh", "tools/build_linux_release.sh"):
+        with open(os.path.join(runtime, *script.split("/")), encoding="utf-8") as f:
+            looks = "".join(x for x in f if "node_modules" in x and "exist" in x or "[ -d tools/node_modules/" in x)
+        assert not [p for p in sorted(needed) if not re.search(rf"\b{re.escape(p)}\b", looks)], script
 
 
 if __name__ == "__main__":   # without pytest

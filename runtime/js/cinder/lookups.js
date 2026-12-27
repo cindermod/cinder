@@ -38,7 +38,7 @@ const load = () => loaded ??= Promise.race([sleep(READ), DataStore.get(KEY).then
 
 function checkPause() {
     const left = Math.max(pause.until, silentUntil) - N.now();
-    if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true });
+    if (left > 0) throw no(`not now, Discord refused or didn't answer (${Math.ceil(left / 1000)} s left)`, { paused: true, transient: pause.until <= N.now() });
 }
 
 // "Missing Access" to a profile is about that one person: no server or friend in common. Any other refusal pauses, also

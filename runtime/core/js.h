@@ -13,6 +13,11 @@ bool cinder_js_starting();
 // Waits at most ms for that to end: true when it has (also when JS failed to start).
 bool cinder_js_wait_started(uint32_t ms);
 bool cinder_js_init(const std::filesystem::path& user_dir);
+// Development mode (core/dev_files.h), for whoever opens the plugins folder: writes the types and tsconfig.json there. renew:
+// only what is there already. Not on the UI thread. False: something could not be written.
+bool cinder_dev_files(bool renew);
+// Makes a plugin to begin with. The name of its folder, or "".
+std::string cinder_new_plugin();
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
@@ -34,7 +39,7 @@ void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 std::string cinder_js_open_link(const std::string& url);
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked = std::string());
+                           const std::string& asked = std::string(), const std::string& upload_id = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 // cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
 // then, for an IDENTIFY, identify_full (core/identify_state.h).

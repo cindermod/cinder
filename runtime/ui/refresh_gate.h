@@ -23,3 +23,22 @@ private:
     uint64_t last = 0;    // UI thread
     bool drawn = false;   // UI thread
 };
+
+// UI thread only. A key and the first wheel turn can share a posted message.
+// Refresh the cached view once per burst, keeping the lighter frames in between.
+struct WheelRefresh {
+    void note(uint64_t now) {
+        if (!turned || now - last >= RefreshGate::kGapMs) requested = true;
+        last = now;
+        turned = true;
+    }
+    bool take() {
+        const bool redraw = requested;
+        requested = false;
+        return redraw;
+    }
+
+private:
+    uint64_t last = 0;
+    bool turned = false, requested = false;
+};

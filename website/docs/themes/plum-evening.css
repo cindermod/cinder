@@ -1,0 +1,31 @@
+/**
+ * @name Plum Evening
+ * @author Cinder
+ * @description Plum and rose, using older names like a Vencord theme.
+ */
+:root {
+  --rose: #a83a68;
+  --brand-experiment: var(--rose);
+}
+
+.theme-dark {
+  --background-tertiary: #1a1020;
+  --background-secondary: #22162a;
+  --background-primary: #2b1d35;
+  --background-floating: #3a2847;
+  --channeltextarea-background: #362542;
+  --header-primary: #fff0f6;
+  --text-normal: #ecdff0;
+  --text-muted: #b9a3c2;
+  --text-link: hsl(330, 90%, 80%);
+}
+
+.theme-light {
+  --background-tertiary: #ead9e6;
+  --background-secondary: #f3e6ef;
+  --background-primary: #fdf7fb;
+  --header-primary: #35152a;
+  --text-normal: #4a2f42;
+  --text-muted: #74596c;
+  --text-link: #a02560;
+}

@@ -22,7 +22,7 @@ function holds(line) {
 // The lines of a source that Linux's compiler sees, without comments, and with nothing but the quotes left of a text. The
 // others stay as empty lines.
 function forLinux(source) {
-    const text = source.replace(/\/\/[^\n]*|\/\*[^]*?\*\/|R"(\w*)\([^]*?\)\1"|"(?:\\[^]|[^"\\\n])*"|(?<!\w)'(?:\\[^]|[^'\\\n])+'/g,
+    const text = source.replaceAll("\r\n", "\n").replace(/\/\/[^\n]*|\/\*[^]*?\*\/|R"(\w*)\([^]*?\)\1"|"(?:\\[^]|[^"\\\n])*"|(?<!\w)'(?:\\[^]|[^'\\\n])+'/g,
         m => (m[0] === "/" ? " " : m[0] === "'" ? "' '" : '""') + m.replace(/[^\n]/g, ""));
     const open = [];    // of each #if: whether this part counts, and whether an earlier one surely did
     return text.split("\n").map(line => {
@@ -90,6 +90,8 @@ check("what goes through Cinder's own, or isn't built for Linux, is fine", look(
 check("a part for Linux and one that depends on something else are looked at", look([
     "#ifdef _WIN32", "#else", "x = p.wstring();", "#endif", "#if defined(_WIN32) || defined(__linux__)", "x = p.wstring();", "#endif", "#ifdef CINDER_PROBES", "x = p.wstring();", "#endif",
 ].join("\n")), [3, 6, 9]);
+
+check("Windows line endings keep the same Linux branches", look("#ifdef _WIN32\r\n#else\r\nx = p.wstring();\r\n#endif\r\n"), [3]);
 
 // ---- Cinder's own
 const files = new Map(fs.readdirSync(R, { recursive: true }).map(f => f.replace(/\\/g, "/"))

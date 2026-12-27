@@ -259,6 +259,7 @@ export default definePlugin({
     tags: ["Media", "Servers", "Appearance"],
     searchTerms: ["ImageUtilities"],
     dependencies: ["DynamicImageModalAPI"],
+    uses: ["image.paint"],
 
     settings,
 

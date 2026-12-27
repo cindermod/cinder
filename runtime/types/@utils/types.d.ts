@@ -126,6 +126,8 @@ export interface UserColorContext {
 export interface PluginDef {
     /** The name of your plugin. No other plugin may have it. */
     name: string;
+    /** Your plugin's version, such as `"1.2.0"`. A plugin with the name of one of Cinder's takes its place only with a higher one. Cinder's have 1.0.0 where they don't say. */
+    version?: string;
     /** One sentence about what your plugin does. It stands in the list of plugins. */
     description: string;
     /** Who made the plugin. */

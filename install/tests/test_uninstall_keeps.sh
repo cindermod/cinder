@@ -77,6 +77,28 @@ if [ "$(uname -s)" = Linux ]; then
    # a second repair in Replace mode: what is in backup/ is never written over. linux_mode alone, sourced
    sed '$d' "$script" >"$tmp/lib0.sh"
    mkdir -p "$tmp/w"
+   # Force the second installer to finish during the copy or just before publication.
+   for race in copy publish; do
+      mkdir "$tmp/$race"
+      sh -c '
+         . "$1"; dry_run= root=$2
+         printf one >"$root/one"; printf two >"$root/two"; printf old >"$root/discord.part"
+         if [ "$3" = copy ]; then
+            cp() {
+               command cp "$@" && (unset -f cp; keep_once "$root/two" "$root/discord")
+            }
+         else
+            ln() {
+               if [ "$3" = "$root/discord" ]; then command cp "$root/two" "$3"; fi
+               command ln "$@"
+            }
+         fi
+         keep_once "$root/one" "$root/discord" &&
+            cmp -s "$root/one" "$root/discord.kept-1" && cmp -s "$root/two" "$root/discord" &&
+            [ "$(cat "$root/discord.part")" = old ] &&
+            [ -z "$(find "$root" -name "discord.????????.part" -print)" ]' sh "$tmp/lib0.sh" "$tmp/$race" "$race"
+      ok $? "two installers ($race): both backups survive and an older copy is untouched"
+   done
    repair() {
       sh -c '. "$1"; os=linux mode=replace dry_run= verbose= log=$3/log work=$3 home=$2 bindir=$2/.local/bin data_home=$2/.local/share state_dir=$2/.local/share/cinder; linux_mode' \
          sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
@@ -194,12 +216,13 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
          case="$sub is a link, record $record"; home_with "link-$(basename $sub)-$record"
          away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"
          printf 'mine\n' >"$bak.part"; mkdir "$d/$sub/empty"
+         printf part >"$bak.0123abcd.part"; printf mine >"$bak.0123xyzq.part"
          [ "$record" = listed ] || rm "$d/installer-undo"
          (cd "$away" && find . | sort) >"$tmp/before"
          uninstall "$script"; kept; says "is a link, and Cinder only uses a folder of its own there"
          (cd "$away" && find . | sort) | cmp -s - "$tmp/before" && [ -L "$d/$sub" ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ]; ok $? "$case: nothing in it is touched"
          rm "$d/$sub"; cp -R "$away" "$d/$sub"; rm -rf "$d/app"
-         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
+         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$bak.0123abcd.part" ] && [ "$(cat "$bak.0123xyzq.part")" = mine ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
          (cd "$away" && find . | sort) | cmp -s - "$tmp/before"; ok $? "$case: and that folder is as it was"
       done
       # nothing there to give back: Cinder's names in it are still not Cinder's

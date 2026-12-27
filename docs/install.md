@@ -46,8 +46,13 @@ On Windows, the PowerShell command and the installer window offer the same two m
 The PowerShell command can also download Discord's new app. The window needs it on the PC already.
 PTB and Canary always install alongside Stable.
 
-If Discord opens by itself with Windows, that is your regular Discord, without Cinder. With Replace, click its icon and Cinder
-asks to switch.
+In Replace mode, the installer uses Discord's existing Windows startup entry when it recognizes it. If startup is off,
+it stays off. Alongside leaves regular Discord startup alone and does not add Cinder at sign-in. Switching back or
+uninstalling restores the original command if it still points to this installation.
+
+If you used Replace in 1.0.1 and Cinder updated automatically, open the new Windows installer once,
+keep **Replace** selected and choose **Repair / Update** to include startup. An automatic update
+leaves the shortcuts and startup command you already had in place.
 
 On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
 On Linux, the installer chooses a mode based on the Discord app it finds and names the app to
@@ -248,7 +253,7 @@ On Windows, a copy of Discord that runs from Cinder's folder doesn't update itse
 working after about two weeks. If the installer downloaded Discord, Cinder looks for a newer one every 6 hours
 and gets it as soon as it can use it. If the download fails, it tries again after 6 hours, and later once a day.
 Once your Discord is too old, it tries every hour.
-Cinder does this while Discord is open and until about two minutes after you close it. Nothing of it starts with Windows.
+Cinder does this while Discord is open and until about two minutes after you close it. The updater has no separate Windows startup entry.
 Turning updates off is only about Cinder's own versions, not about this. Cinder then also still reads its release list
 every 6 hours, to see whether your version of Discord is known not to work with it. If there is no newer Discord when yours is
 about to stop working, it asks you what to do.
@@ -494,7 +499,7 @@ and the last 8 found scroll under it, each with its id and address:
 ```
 
 At the end the list gives way to one line: install.sh says "Cinder works with this version of
-Discord (found 203 of 205 functions)", or "Some of Cinder's features are off on this version of
+Discord" (on macOS also how many functions it found), or "Some of Cinder's features are off on this version of
 Discord" when a required one is missing (then `cinder --status` has the details). With `--verbose` /
 `-Verbose` the summary names the missing ids and every function is printed. Without Unicode the marks are `+` and `x`. The records come from the patcher
 (`patcher/progress_text.py`, `ScanReport`), one tab-separated line each in `progress-detail.txt` next

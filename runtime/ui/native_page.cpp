@@ -83,6 +83,8 @@ extern char** environ;
 #include "core/platform.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
+#include "core/js.h"
+#include "core/user_questions.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
 
@@ -267,8 +269,8 @@ const std::string& intern(const std::string& s) {
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
 // stable (the registry only grows at startup), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -296,7 +298,6 @@ std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
-void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
@@ -359,6 +360,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_PRIVACY_NOTES) {
         cinder_setting_set_bool("Cinder", "privacyNotes", checked != 0);
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_DEV_MODE) {
+        cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -891,10 +897,7 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) {
-        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
-        return;
-    }
+    if (modal_ready() && modal_request_open(credit_key(i))) return;
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
@@ -994,6 +997,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         themes_reload();
         return;
     }
+    if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
+        cinder_user_answer(plugin_of(a), opt_of(a) == 1);
+        return;
+    }
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
 #ifndef __APPLE__
@@ -1005,8 +1012,10 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         const bool folder = opt_of(a) != 3;
         if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
-        plat::start_thread(256 << 10, [dir, folder] {
+        const bool types = opt_of(a) == 1 && cinder_dev_mode();
+        plat::start_thread(256 << 10, [dir, folder, types] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
+            if (types) cinder_dev_files(false);
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
@@ -1023,6 +1032,16 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #elif defined(__APPLE__)
     if (kind_of(a) == K_OPEN) { mac_open_dir(opt_of(a)); return; }   // platform/mac/backup_mac.mm
 #endif
+    if (kind_of(a) == K_NEW_PLUGIN) {
+        plat::start_thread(256 << 10, [] {
+            const std::string name = cinder_new_plugin();
+            if (name.empty()) return tell_user("Couldn't make a new plugin. Check if your disk is full.");
+            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it the next time you open Discord.";
+            if (toast_available()) toast_show(text, 1);
+            else cinder_notify("Cinder", text, nullptr);
+        });
+        return;
+    }
     if (kind_of(a) == K_EXPAND) {
         bool open, was_modal;
         {
@@ -2081,6 +2100,9 @@ void build_core_settings(DivBuf& root) {
     rows.push_back({"cinder-privacy-notes", cinder_setting_bool("Cinder", "privacyNotes", true), "Show privacy notes",
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
+    rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
+                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it.",
+                    action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
     add_label(sec, "Plugins and their settings are on the Plugins tab.", 14, 0, g_look.muted);
@@ -2379,8 +2401,8 @@ bool credit_look(DivBuf& box, size_t i, const char* what) {
     return true;
 }
 
-// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay for
-// somebody Discord hasn't loaded by itself: nobody is asked for here.
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay if
+// the background lookup could not load a credit.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
@@ -2475,6 +2497,7 @@ void build_cinder(DivBuf& root) {
         if (relaunch_possible()) qa.push_back({"cinder-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)});
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
+        if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
         add_div(root, sec);
@@ -2670,6 +2693,30 @@ bool switch_on(const PluginDef& p) {
     return cinder_safe_start() ? cinder_setting_bool(p.name, "enabled", p.enabledByDefault) : cinder_plugin_enabled(p.name, p.enabledByDefault);
 }
 
+// The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
+void user_questions(DivBuf& root) {
+    for (const userplugins::Shown& q : cinder_user_questions()) {
+        const std::string id = std::to_string(q.id);
+        DivBuf c;
+        card(c, 16, 8);
+        st_box(c, g_look.warn_bg, 0, -1, -1);
+        st_border(c, g_look.warn_line);
+        add_label(c, pooled(q.title), 20, 600, g_look.text);
+        for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
+        for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
+        add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
+        for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
+        add_label(c, pooled(q.trust), 14, 0, g_look.text);
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
+        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
+        add_div(c, row);
+        add_div(root, c);
+        space(root, 12);
+    }
+}
+
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
     std::vector<size_t> order(ps.size());
@@ -2696,6 +2743,7 @@ void build_plugins(DivBuf& root) {
         vp_log("native page: dev expand %s (%s)", ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name, open ? "modal requested" : "already open");
         dev_pending = (size_t)-1;
     }
+    user_questions(root);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
@@ -3665,11 +3713,7 @@ bool native_page_modal_scroll_stale() {
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
-    if (key.starts_with(kCreditPrefix)) {
-        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
-        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
-        return;
-    }
+    if (key.starts_with(kCreditPrefix)) return;   // credits stay ready between visits
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
@@ -4077,7 +4121,17 @@ void native_page_read_entity(const void* entity, void* app) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
-void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
+// Keep the order of the native cards. IDs must reach JS as strings without rounding.
+std::string native_page_credit_ids() {
+    std::string ids;
+#ifndef __APPLE__
+    for (const auto& credit : kCredits) {
+        if (!ids.empty()) ids += ',';
+        ids += std::to_string(credit.user);
+    }
+#endif
+    return ids;
+}
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }

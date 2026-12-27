@@ -11,8 +11,8 @@ import build
 import build_coverage as coverage
 import handbook
 import publish
-from check_export import (PreviewCheck, check_ids, check_menu, check_names, check_not_found, check_release,
-                          check_systems, is_docs_link, DISCORD)
+from check_export import (PreviewCheck, check_download, check_ids, check_menu, check_names, check_not_found,
+                          check_places, check_release, check_systems, is_docs_link, DISCORD)
 
 
 class SiteTests(unittest.TestCase):
@@ -22,6 +22,17 @@ class SiteTests(unittest.TestCase):
         page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
         with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
             page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
+    def test_the_download_has_its_checksum(self):
+        plan = {'released': True, 'systems': ['windows'], 'version': '1.2.3', 'installer': 'https://example.org/setup.exe',
+                'installerSha256': 'ab' * 32, 'github': 'https://example.org/releases'}
+        parts = ['<a href="https://example.org/setup.exe">Download</a>', f'<code>{"ab" * 32}</code>',
+                 '<a href="https://example.org/releases/tag/v1.2.3">GitHub</a>']
+        check_download('install.html', ''.join(parts), plan)
+        for part in parts:
+            with self.assertRaisesRegex(ValueError, 'the download has no'):
+                check_download('install.html', ''.join(parts).replace(part, f'<script>{part}</script>'), plan)
+        check_download('install.html', '', plan | {'released': False})
 
     def test_nothing_offered_before_the_release(self):
         plan = {'released': False, 'systems': ['windows'], 'installer': 'https://example.org/setup.exe',
@@ -33,20 +44,21 @@ class SiteTests(unittest.TestCase):
                 check_release('install.html', early, plan)
         plan['released'] = True
         command = '<code>irm https://example.org/i.ps1 | iex</code>'
-        check_release('index.html', command, plan)
-        check_release('install.html', both, plan)
-        with self.assertRaisesRegex(ValueError, 'offers'):   # the .exe alone isn't enough for most people
-            check_release('index.html', both, plan)
+        for page in ('index.html', 'install.html'):
+            check_release(page, both, plan)
+            for one in (command, '<a href="https://example.org/setup.exe">x</a>'):   # the .exe alone isn't enough for most people
+                with self.assertRaisesRegex(ValueError, 'offers'):
+                    check_release(page, one, plan)
         check_release('guide.html', '<p>Steps</p>', plan)
         with self.assertRaisesRegex(ValueError, 'after the release'):
             check_release('guide.html', '<p>It’s currently in testing.</p>', plan)
         with self.assertRaisesRegex(ValueError, 'offers'):
             check_release('install.html', '<p>Steps</p>', plan)
-        for wrong in ('<p>Coming soon</p>', command + plan['shell']):
+        for wrong in ('<p>Coming soon</p>', both + plan['shell']):
             with self.assertRaisesRegex(ValueError, 'offers'):
                 check_release('index.html', wrong, plan)
         plan['systems'].append('linux')
-        check_release('index.html', command + plan['shell'], plan)
+        check_release('index.html', both + plan['shell'], plan)
 
     def test_no_steps_for_a_system_that_is_not_out(self):
         plan = {'released': True, 'systems': ['windows']}
@@ -102,6 +114,25 @@ class SiteTests(unittest.TestCase):
         address = re.findall(r'^CINDER_DEFAULT_BASE=(.+)$', script, re.M)[0]
         self.assertEqual(release['shell'], f'curl -fsSL {address}/install.sh | sh')
         self.assertIn(f"'{address}/' + deb", page)
+
+    def test_places_for_nginx(self):
+        def place(name, query=''):
+            return (f'<!--# block name="{name}" -->x<!--# endblock -->'
+                    f'<!--# include virtual="/page/{name}{query}" stub="{name}" -->')
+        both = place('settings') + place('announcement')
+        pin = place('pin', '?release=1.0.0')
+        check_places('index.html', both + '<p>' + pin)
+        plans = place('planned', '?release=1.0.0')
+        check_places('changelog.html', both + plans)
+        check_places('install.html', both)
+        check_places('admin.html', '<!-- a comment -->')
+        check_places('index.txt', '')
+        for page, text in (('index.html', both), ('changelog.html', both), ('index.html', both + plans), ('index.html', both + pin + pin), ('install.html', ''),
+                           ('install.html', both + '<!--# echo var="uri" -->'), ('admin.html', both), ('index.txt', pin),
+                           ('install.html', both.replace('/page/settings', '/api/admin')),
+                           ('index.html', both + pin.replace('1.0.0', '$arg_x'))):
+            with self.assertRaisesRegex(ValueError, 'places', msg=text):
+                check_places(page, text)
 
     def test_docs_belong_to_developers(self):
         def html(current='', menu='', more='', footer='<a href="/docs">Docs</a>'):
@@ -220,6 +251,47 @@ class SiteTests(unittest.TestCase):
         self.assertTrue(all(credited.values()))
         self.assertEqual({i for ids in credited.values() for i in ids}, set(authors))
         self.assertIn('mailto:contact@inimi.dev', build.team())
+
+    def test_linux_ratings(self):
+        # Every plugin is in one of the lists. One that lacks nothing on Linux is rated as on Windows.
+        states = {name: rating for name, _, rating in build.catalog()}
+        listed = build.linux_plugins()
+        self.assertLessEqual({name.lower() for name in states}, set(listed))
+        for name, (windows, _, linux) in states.items():
+            self.assertEqual(linux, listed[name.lower()] or windows, name)
+        self.assertGreater(len({linux for _, _, linux in states.values()}), 2)
+
+    def test_unfamiliar_linux_lists(self):
+        good = ('# Plugins on Linux\n\n**3** have all they need, **1** work in part, **2** can\'t do anything yet.\n\n'
+                '## Can\'t do anything yet\n\n| Plugin | What is missing |\n|---|---|\n| PinDMs | A \\| B |\n| oneko | C |\n\n'
+                '## Work in part\n\n| Plugin | What is missing |\n|---|---|\n| SilentTyping | Slash commands |\n\n'
+                '## Have all they need\n\nClearURLs, iLoveSpam, Translate.\n')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, 'LINUX', Path(tmp) / 'linux-plugins.md'):
+            def read(text):
+                build.LINUX.write_text(text, encoding='utf-8')
+                return build.linux_plugins()
+            self.assertEqual(read(good), {'pindms': 'Unavailable', 'oneko': 'Unavailable', 'silenttyping': 'Partial',
+                                          'clearurls': None, 'ilovespam': None, 'translate': None})
+            self.assertEqual(read(good + '\n## For developers\n\nThis page is written by `node a.mjs`.\n'), read(good))
+            for old, new, message in [
+                    ('## Work in part', '## Partly', 'Partly'),                      # a list with another name
+                    ('**1** work in part', '1 work in part', 'count above says nothing'),
+                    ('**3** have', '**4** have', 'reads 3 .* says 4'),
+                    ('| oneko | C |', '- oneko: C', 'reads 1 .* says 2'),              # another table
+                    ('Translate.', 'and others like them.', 'Have all they need'),
+                    ('ClearURLs', 'PinDMs', 'PinDMs is there twice'),
+                    ('Translate.\n', 'Translate.\n\n## Tried by nobody\n\nWave.\n', 'Tried by nobody')]:   # a new list
+                self.assertIn(old, good)
+                with self.assertRaisesRegex(ValueError, message):
+                    read(good.replace(old, new))
+            # A plugin that isn't listed gets no rating made up for it, and the build says so.
+            read(good)
+            with mock.patch.object(build, 'in_release', return_value={'pinDms', 'silentTyping', 'clearUrls', 'messageLogger'}), \
+                    mock.patch('builtins.print') as said:
+                linux = {name: rating[2] for name, _, rating in build.catalog()}
+            self.assertEqual(linux['MessageLogger'], 'Unconfirmed')
+            self.assertEqual(linux['SilentTyping'], 'Partial')
+            self.assertIn('MessageLogger is not in', str(said.call_args_list))
 
     def test_plugin_notes(self):
         plugins = build.catalog()

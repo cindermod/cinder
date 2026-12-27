@@ -7,8 +7,9 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { Menu } from "@webpack/common";
 
-import { PinOrder, settings, syncPins } from "..";
+import { headersDrawn, PinOrder, settings, syncPins } from "..";
 import { addChannelToCategory, canMoveChannelInDirection, currentUserCategories, isPinned, moveChannel, removeChannelFromCategory } from "../data";
+import { openCategoriesModal } from "./CategoriesModal";
 import { openCategoryModal } from "./CreateCategoryModal";
 
 function then(fn: () => void) {
@@ -18,6 +19,10 @@ function then(fn: () => void) {
 function createPinMenuItem(channelId: string) {
     const pinned = isPinned(channelId);
     const showSeparator = pinned || currentUserCategories.length > 0;
+
+    // Cinder: a PC's menus have no submenus, so every category would be an item of its own ("Pin DMs: Friends").
+    if (!headersDrawn && !pinned && currentUserCategories.length > 0)
+        return <Menu.MenuItem id="vc-pin-dm" label="Pin DMs" action={() => openCategoriesModal(channelId)} />;
 
     return (
         <Menu.MenuItem
@@ -72,6 +77,7 @@ function createPinMenuItem(channelId: string) {
                             />
                         )
                     }
+                    {!headersDrawn && <Menu.MenuItem id="vc-pin-categories" label="Categories" action={() => openCategoriesModal(channelId)} />}
                 </>
             )}
         </Menu.MenuItem>
