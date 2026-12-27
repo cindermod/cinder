@@ -2400,8 +2400,8 @@ bool credit_look(DivBuf& box, size_t i, const char* what) {
     return true;
 }
 
-// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay for
-// somebody Discord hasn't loaded by itself: nobody is asked for here.
+// A credit's card: who, their role, GitHub and website. The letter and the name are there at once, and stay if
+// the background lookup could not load a credit.
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;

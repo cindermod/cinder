@@ -198,7 +198,7 @@ for (let i = 0; i < 5000; i++) describe(h(StyledName, { user, name: `N${i}` }), 
 const before = new Set(showed.keys());
 ok("many others in between: a new id, none of the old ones", !before.has(draw([crowd[0]])[0]) && !mixed);
 
-// ---- the window of a credit: only whom Discord has loaded by itself, nobody is asked for ----
+// ---- the window of a credit: fill missing cards through the signed-in account ----
 const credit = () => [...slots.keys()].filter(k => k.startsWith("credit:")).sort();
 loaded.clear(); questions();
 now += 601_000;
@@ -208,9 +208,13 @@ wanted.clear();
 C.prepareCredits(credits);
 await settle(); renderAll();
 check("only a name known so far", credit(), ["credit:2:name"]);
-seen(STRANGER);
-seen(FRIEND);
-seen(DELETED);
+const advanceLookups = async () => {
+    for (let i = 0; i < 6; i++) { now += 550; C.tick(); await settle(); renderAll(); }
+};
+await advanceLookups();
+check("one basic lookup per missing or partial card", questions(), [STRANGER, GONE, FRIEND, DELETED].map(id => `GET /users/${id}`));
+check("the missing name appears before a click", texts(slots.get("credit:0:name")).join(""), "Carol");
+ok("the missing user stays outside the store", !UserStore.getUser(STRANGER));
 renderAll();
 const faces = [STRANGER, FRIEND].map(id => `${cdn}avatars/${id}/a_1111.webp?size=128 56x56 r28`);
 const decoration = `${cdn}avatar-decoration-presets/a_2222.png?size=160&passthrough=false 68x68 r0`;
@@ -223,6 +227,13 @@ check("all known cards ready before opening", credit(), ["credit:0:avatar", "cre
 check("native look elements in both cards", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]),
     Array(2).fill([["div", ["look avatar"]], ["div", ["look name"]]]).flat());
 check("the decoration is already there", slots.get("credit:2:avatar").c[0].c.length, 2);
+now += 601_000;
+await advanceLookups();
+check("periodic redraws never repeat the lookups, even after a miss", questions(), []);
+seen(STRANGER);
+seen(FRIEND);
+seen(DELETED);
+renderAll();
 const firstCard = slots.get("credit:0:avatar");
 C.prepareCredits(credits);
 renderAll();
@@ -249,6 +260,33 @@ check("only that decoration disappears", layers(), [2, 1, 2, 2]);
 C.prepareCredits("");
 check("no cards requested: release all slots", credit(), []);
 await settle();
-check("no request from any of it", questions(), []);
+check("no requests for complete profiles or repeat visits", questions(), []);
+const another = "100000000000000010";
+people[another] = everything(another, "Hana");
+const certain = C.accountCertain;
+C.accountCertain = () => false;
+C.prepareCredits(another);
+await advanceLookups();
+check("no requests without a confirmed account", questions(), []);
+C.accountCertain = certain;
+await advanceLookups();
+check("after sign-in only the missing user is requested", questions(), [`GET /users/${another}`]);
+check("received name", texts(slots.get("credit:0:name")).join(""), "Hana");
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "100000000000000098", username: "other" }, guilds: [] } }));
+renderAll();
+check("a different account cannot see the previous answer", credit(), []);
+C.prepareCredits("");
+await advanceLookups();
+check("a late reply cannot restore removed cards", credit(), []);
+now += 601_000;
+questions();
+C.prepareCredits([REFUSED, OFFLINE].join(","));
+await advanceLookups();
+check("a refusal stops the next lookup", questions(), [`GET /users/${REFUSED}`]);
+now += 3_601_000;
+await advanceLookups();
+check("no retry loop after refusal", questions(), []);
+check("no cards from a refused lookup", credit(), []);
+C.prepareCredits("");
 ok("nothing about them in the log", !logged.some(t => /10000000000000000\d|alice|bob|carol|dave|erin/i.test(t)), logged.join("\n"));
 done();
