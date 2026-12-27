@@ -731,7 +731,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task. All plugins
   together have 0.1 s for an event and 2 s for `READY`, which is up to 15 MB on a big account. A
   plugin that uses that up loses its change; in `READY` (and `INITIAL_GUILD`) the other plugins'
-  handlers then run once more without it, so theirs stay.
+  handlers then run once more without it, so theirs stay. Its `flux` handler for `READY` still runs:
+  there it can catch up from the stores (ShowHiddenChannels does).
   Writing all of `READY` anew takes longer than anything else about it. So a handler that changes only
   some places of `d` returns those: `onlyChanged([["user"], ["guilds", 3, "channels", 7]])` from
   `@api/Gateway` instead of `d`. A change it doesn't name can get lost. When a handler gives back the

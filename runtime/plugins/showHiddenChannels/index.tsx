@@ -553,6 +553,16 @@ const inHidden = (path: string) => { const id = channelOf(path); return !!id && 
 const early = new Set<string>();
 const guessed = new Map<string, string>();
 
+// The newest READY changed below. shown: a channel revealed in it, "" when it has none, undefined when the work on it was cut
+// off. stored: Cinder's stores have had it.
+let ready: { session?: string; shown?: string; stored?: boolean; } = { stored: true };
+
+// Whether Phoenix has a channel as Discord sent it, without the overwrite.
+function unchanged(id: string) {
+    const c: any = ChannelStore.getChannel(id), me = UserStore.getCurrentUser()?.id;
+    return !!c && !c.permission_overwrites?.some((o: any) => o.type === 1 && o.id === me && bits(o.allow) & VIEW);
+}
+
 // The lock screen opens once per selection of a hidden channel. Coming back to a server, Discord
 // selects its last channel again: a lock screen already seen there doesn't open once more. Any other
 // channel opened in that server ends that.
@@ -582,6 +592,7 @@ export default definePlugin({
         running = true;
         selected = { id: null, guild: undefined, at: 0, opened: false };
         seenIn.clear();
+        ready = { stored: true };
         reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
         // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
         // before) must finish first.
@@ -598,6 +609,7 @@ export default definePlugin({
 
     gateway: {
         READY(d: any) {
+            ready = { session: d?.session_id };
             const me = d?.user?.id;
             if (!me) return;
             if (settings.store.lastUser !== me) settings.store.lastUser = me;
@@ -613,16 +625,18 @@ export default definePlugin({
             pending.clear();
             scan++;
             const places: (string | number)[][] = [];
+            let one = "";
             const perGuild: [number, number][] = [];   // hidden text channels, all hidden
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
                 const before = hidden.size;
                 const at = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me));
                 for (const k of at) places.push(["guilds", i, "channels", k]);
+                if (at.length) one = g.channels[at[0]].id;
                 const n = hidden.size - before;
                 if (n) perGuild.push([at.filter(k => g.channels[k].type === 0).length, n]);
             });
-            if (places.length) {
+            if (one) {
                 console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
                 perGuild.sort((a, b) => b[0] - a[0]);
                 console.info(`ShowHiddenChannels: by server (text/all) ${perGuild.slice(0, 12).map(([t, n]) => `${t}/${n}`).join(", ")}`);
@@ -634,7 +648,8 @@ export default definePlugin({
                 early.clear();
                 setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
             }
-            return places.length ? onlyChanged(places) : undefined;
+            ready.shown = one;
+            return one ? onlyChanged(places) : undefined;
         },
         GUILD_CREATE(d: any) { return this.onGuild(d); },
         INITIAL_GUILD(d: any) { return this.onGuild(d); },
@@ -726,6 +741,18 @@ export default definePlugin({
     },
 
     flux: {
+        // READY goes to Phoenix as Discord sent it when Cinder ran out of time, when a plugin after this one failed, and when
+        // this one hadn't started yet. Then the hidden channels come from the stores, as when the plugin is turned on.
+        READY({ sessionId }: { sessionId?: string; }) {
+            if (sessionId === ready.session) {
+                ready.stored = true;
+                if (ready.shown ? !unchanged(ready.shown) : ready.shown === "") return;
+            } else if (!ready.stored) return;   // a newer one is on its way
+            for (const id of [...hidden.keys()]) if (unchanged(id)) hidden.delete(id);
+            early.clear();
+            console.info("ShowHiddenChannels: Discord got its list of channels without the hidden ones, they follow now");
+            setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
+        },
         CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
             const id = channelId ?? null;
             if (id !== selected.id) {
