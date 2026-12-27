@@ -453,14 +453,14 @@ def commands(kind, picked):
 
 
 def start(command, folder, seconds):
-    """(exit code, what it said). Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
+    """(exit code, what it said). None means timeout. Its output goes to a file: with a pipe, a program that it left running would keep us waiting."""
     # Windows' own PowerShell finds no Get-FileHash when it takes over the module folders of PowerShell 7, the runner's shell
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"} if command[0] == "powershell" else None
     with tempfile.TemporaryFile() as out:
         try:
             code = subprocess.run(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=seconds).returncode
         except subprocess.TimeoutExpired:
-            code = f"stopped after {seconds / 60:.1f} minutes"
+            code = None
         except OSError as e:
             code = f"could not start: {e.strerror}"
         out.seek(0)
@@ -507,7 +507,14 @@ def run(picked, minutes, within=None):
             if began >= end:
                 bad.append(f"{what}: not started, the {within} minutes for all tests were over")
                 continue
-            code, said = start(command, folder, min(limit(what, minutes) * 60, end - began))
+            remaining = end - began
+            seconds = min(limit(what, minutes) * 60, remaining)
+            code, said = start(command, folder, seconds)
+            if code is None:
+                code = f"stopped after {seconds / 60:.1f} minutes"
+                # A Windows wait can time out just before the clock reaches the deadline.
+                if seconds == remaining:
+                    end = began
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
             last = (cargo_counts(said) if kind == "cargo" else "") or (result or said.strip().splitlines() or [""])[-1][:120]
