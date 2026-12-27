@@ -11,6 +11,11 @@
 // when this account joined its channel (VOICE_STATE_UPDATE, through JS). The panel only redraws on
 // voice events, so a 1 s timer asks for a redraw while connected.
 //
+// Linux (2.0.101989 to 2.0.102204): the same two functions. A redraw of the whole window each second
+// would cost tens of milliseconds there, so only the view the panel is in is asked for
+// (ui/modal.cpp, modal_redraw_voice). If three such redraws in a row don't draw the panel, it is in
+// another view or the call is over: no more are asked for until Discord draws the panel itself.
+//
 // No struct offsets: the label is the String status_label returns, the same function with the
 // same out String on 2.0.101652 (rtc_panel_text 0x8f0a58d there copies the label into a SmolStr,
 // then drops the String), so the hooks are portable. 2.0.101989's (0xa2da2d9) is the same code.
@@ -29,6 +34,12 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 bool cinder_js_voice_elapsed(long long& ms);   // core/js.cpp
+#ifdef __linux__
+// ui/modal.cpp
+void modal_redraw_note_voice();
+uint64_t modal_voice_view(uint32_t* done);
+void modal_redraw_voice();
+#endif
 
 namespace {
 
@@ -46,6 +57,9 @@ std::atomic<ULONGLONG> g_start{0};       // GetTickCount64 when connected, 0 whe
 std::atomic<ULONGLONG> g_last_seen{0};   // last panel render that saw "connected"
 long long g_js_ms = -1;                 // last answer from JS (ms in the call), -1 unknown
 ULONGLONG g_js_at = 0;                  // when it was given
+#ifdef __linux__
+std::atomic<uint32_t> g_draws{0};       // of the panel's text
+#endif
 
 bool enabled() { return cinder_plugin_enabled("CallTimer", false); }
 
@@ -73,6 +87,10 @@ u64 __fastcall panel_hook(ARGS8) {
     t_in_panel = true;
     u64 r = g_panel_orig(PASS8);
     t_in_panel = was;
+#ifdef __linux__
+    g_draws++;
+    modal_redraw_note_voice();
+#endif
     return r;
 }
 
@@ -106,11 +124,46 @@ u64 __fastcall label_hook(ARGS8) {
     return r;
 }
 
+// Once a second while the panel shows a call: its next drawing has the next time.
+#ifdef __linux__
+struct Asked { uint64_t view = 0; uint32_t done = 0, draws = 0; int missed = 0, rounds = 0; } g_asked;   // the ticker's
+
+void ask_redraw() {
+    constexpr int kGiveUp = 3;
+    Asked& a = g_asked;
+    uint32_t done = 0;
+    const uint64_t view = modal_voice_view(&done);
+    const uint32_t draws = g_draws.load();
+    if (!view) return;
+    if (view != a.view) a = {view, done, draws, 0, 0};
+    else if (a.missed >= kGiveUp) {
+        if (draws == a.draws) return;   // the call is over
+        // Discord drew the panel itself: the next call, or the panel is in another view.
+        a = {view, done, draws, 0, a.rounds + 1};
+        if (a.rounds == 2) vp_log("CallTimer: redrawing its view does not redraw the voice panel, the time moves when Discord draws it");
+    } else if (done != a.done) {   // the last one was made (a hidden window makes none): did it draw the panel?
+        a = draws != a.draws ? Asked{view, done, draws, 0, 0} : Asked{view, done, draws, a.missed + 1, a.rounds};
+        if (a.missed >= kGiveUp) return;
+    }
+    modal_redraw_voice();
+}
+#else
+void ask_redraw() { native_page_request_redraw(); }
+#endif
+
 DWORD WINAPI ticker(void*) {
+#ifdef __linux__
+    bool was = enabled();
+#endif
     for (;;) {
         Sleep(1000);
         ULONGLONG seen = g_last_seen.load();
-        if (g_start.load() && seen && GetTickCount64() - seen < 30000 && enabled()) native_page_request_redraw();
+#ifdef __linux__
+        const bool on = enabled();
+        if (on != was && g_start.load()) modal_redraw_voice();   // turned on or off in a call: Discord itself may not draw for minutes
+        was = on;
+#endif
+        if (g_start.load() && seen && GetTickCount64() - seen < 30000 && enabled()) ask_redraw();
     }
 }
 

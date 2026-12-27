@@ -139,6 +139,20 @@ int main() {
     views.closed(11);
     CHECK(notified(true, true) == "1");   // the view is not known: the Workspace is still redrawn
 
+    // The view the voice panel is in: the last on the window's stack of views being drawn.
+    const uint64_t stack[] = {0x100000001, 0x100000002, 0x300000003};
+    struct { const uint64_t* views; uint64_t n; } drawn{stack, 3};
+    const uint8_t* at = (const uint8_t*)&drawn;
+    CHECK(innermost_view(at) == 0x300000003);
+    drawn.n = 1;
+    CHECK(innermost_view(at) == 0x100000001);
+    for (uint64_t n : {0ull, 257ull, ~0ull}) {   // not being drawn, and not a stack
+        drawn.n = n;
+        CHECK(innermost_view(at) == 0);
+    }
+    drawn = {nullptr, 3};
+    CHECK(innermost_view(at) == 0);
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

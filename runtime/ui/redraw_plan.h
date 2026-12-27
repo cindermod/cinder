@@ -7,6 +7,7 @@
 // shows asks for that view alone, and a whole-window redraw is for what may show anywhere.
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <vector>
 
@@ -66,6 +67,16 @@ private:
     std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
     bool narrow_last_ = false;   // UI thread: the last frame redrew views only
 };
+
+// The last entry of gpui Window's stack of views being drawn, `at` its pointer (the length follows).
+// 0: empty, so not this window is being drawn, or not what a stack looks like.
+inline uint64_t innermost_view(const uint8_t* at) {
+    const uint64_t* views;
+    uint64_t n;
+    memcpy(&views, at, 8);
+    memcpy(&n, at + 8, 8);
+    return views && n && n <= 256 ? views[n - 1] : 0;
+}
 
 // Which views (entity ids, 0: none) to notify for a page or front redraw. UI thread only.
 //

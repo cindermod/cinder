@@ -583,6 +583,7 @@ NotifyFn g_notify = nullptr;
 //   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
 //   Phoenix's other views are reused.
 // - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
+// - The call timer in the voice panel (modal_redraw_voice): the view that panel is drawn in.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
@@ -600,13 +601,17 @@ std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
+std::atomic<uint64_t> g_voice{0};  // the one the voice panel was last drawn in, 0: none yet
+std::atomic<bool> g_voice_due{false};
+std::atomic<uint32_t> g_voice_redraws{0};   // frames drawn since that view was notified for one
+int64_t g_view_stack = -1;         // field window_view_stack, below 0: not in the map
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
 // What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
-bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load(); }
+bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load() || g_voice_due.load(); }
 void wake_ui() { ui_task_post(); }
 FrameWake& g_wake = *new FrameWake(&wake_ui, &waits_for_frame);
 
@@ -723,15 +728,26 @@ void run_waiting(uint64_t now) {
         g_wake.look_at(g_next_poll);
     }
 }
+// UI thread: the voice panel's view, when its next second is due. Once a second for a whole call, so nothing else is
+// drawn for it, the Workspace neither.
+bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
+bool g_voice_notified = false;
+bool notify_voice() {
+    void* app = g_app.load(std::memory_order_relaxed);
+    if (!g_voice_due.load(std::memory_order_relaxed) || !app) return false;
+    g_voice_due = false;
+    notify_id(app, g_voice.load(std::memory_order_relaxed));
+    return g_voice_notified = g_redraw_asked = true;
+}
 // g_wake's task: UI thread, App not borrowed, no frame on its way. What needs none is done here, and one
 // is asked for when something waits for it.
 void on_wake() {
     if (g_frame_diag) g_woken++;
     if (g_work.load(std::memory_order_relaxed) || g_poll_owed.load(std::memory_order_relaxed)) run_waiting(GetTickCount64());
+    if (notify_voice()) ui_update_end(g_app.load());
     if (g_redraw.waiting()) ask_frame();
 }
 
-bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
     int kind = g_redraw_asked ? 2 : 0;
     g_redraw_asked = false;
@@ -763,6 +779,8 @@ void frame_hook(void* self, void* opts) {
         if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
             if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
     }
+    if (g_voice_notified) { g_voice_notified = false; g_voice_redraws.fetch_add(1, std::memory_order_relaxed); }
+    notify_voice();
     std::chrono::steady_clock::time_point t0;
     double cpu0 = 0;
     if (g_frame_diag) { g_frame_t0 = t0 = std::chrono::steady_clock::now(); cpu0 = thread_cpu_ms(); }
@@ -992,6 +1010,29 @@ void modal_redraw_note_rail(const void* cx) {
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_rail.store(id, std::memory_order_relaxed);
 }
+// From the voice panel's text (UI thread, while Phoenix draws the window): the innermost of the views
+// being drawn (gpui's Window::current_view) is the one the panel is in. Its function gets no
+// Context to read an id from, as the chat bar's and the server list's do.
+void modal_redraw_note_voice() {
+    const uint8_t* w = (const uint8_t*)g_window.load(std::memory_order_relaxed);
+    if (!w || g_view_stack < 0) return;
+    uint64_t id = 0;
+    SEH_TRY { id = innermost_view(w + g_view_stack); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { id = 0; }
+    if (id) g_voice.store(id, std::memory_order_relaxed);
+}
+// That view (0: not known, or it can't be asked for) and how many frames were drawn after asking for it.
+uint64_t modal_voice_view(uint32_t* done) {
+    *done = g_voice_redraws.load(std::memory_order_relaxed);
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed)) return 0;
+    return g_voice.load(std::memory_order_relaxed);
+}
+// Asks for that view alone, from any thread.
+void modal_redraw_voice() {
+    uint32_t done;
+    if (!modal_voice_view(&done)) return;
+    g_voice_due = true;
+    g_wake.ask(GetTickCount64());
+}
 // A text field Cinder made (UI thread): typing in it redraws the view that draws it.
 void modal_redraw_watch_field(const void* entity) {
     uint64_t id;
@@ -1024,6 +1065,8 @@ bool modal_install() {
         g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
     if (g_frame_hooked) ui_task_install(&on_wake);
+    int64_t views = cinder_field_opt("window_view_stack", kNoField);
+    g_view_stack = views >= 0x400 && views < 0x10000 && views % 8 == 0 ? views : -1;
     int64_t force = cinder_field("request_frame_force", kNoField);
     g_force_off = force >= 0x10 && force < 0x18 ? force : -1;
     void* notify_orig = nullptr;
