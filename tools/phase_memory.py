@@ -2,11 +2,14 @@
 import contextlib
 import functools
 import os
+import sys
 import threading
 
 
 @functools.lru_cache(maxsize=1)
 def _reader():
+    if sys.platform != "win32":
+        raise OSError("Windows process counters unavailable")
     import ctypes
     from ctypes import wintypes
 
