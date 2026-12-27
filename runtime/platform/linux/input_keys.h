@@ -64,6 +64,32 @@ inline bool is_sign(const char* key, size_t len) {
     return len >= 2 && len <= 4 && (uint8_t)key[0] >= 0xC0;   // one UTF-8 character
 }
 
+// The key of the number row that types the character `cp`, and whether that takes Shift; 0: none does. symbols: X11's
+// table of the keyboard, `per_key` keysyms for each keycode from 8 on; group: the layout in use, of which the table
+// has the first two. unicode(keysym): the character it types.
+template <class Unicode>
+int number_row_key(const uint32_t* symbols, uint32_t per_key, uint32_t group, uint32_t cp, Unicode unicode, bool* shift) {
+    if (!cp || group > 1) return 0;
+    for (int i = 0; i < 10; i++) {
+        const uint32_t* s = symbols + (2 + i) * per_key;   // KEY_1, .., KEY_9, KEY_0
+        if (group && per_key > 3 && (s[2] || s[3])) s += 2;   // (a key without a second layout is the same in both)
+        for (uint32_t level = 0; level < 2 && level < per_key; level++)
+            if (s[level] && unicode(s[level]) == cp) { *shift = level == 1; return i == 9 ? '0' : '1' + i; }
+    }
+    return 0;
+}
+
+// The one character of an is_sign() name, 0 if it isn't UTF-8.
+inline uint32_t sign_codepoint(const char* key, size_t len) {
+    if (len == 1) return (uint8_t)*key < 0x80 ? *key : 0;
+    uint32_t cp = (uint8_t)key[0] & (0x7F >> len);
+    for (size_t i = 1; i < len; i++) {
+        if (((uint8_t)key[i] & 0xC0) != 0x80) return 0;
+        cp = cp << 6 | ((uint8_t)key[i] & 0x3F);
+    }
+    return cp;
+}
+
 // The keys text is made of. When they went down would say in what order they were typed.
 inline bool is_text_key(int vk) { return (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || vk == 0x20; }
 
@@ -83,9 +109,11 @@ public:
 
     // A key press (UI thread): notes when it was, and whether a plugin wants the combo, with its vk
     // and mods. `down(vk)`: whether that key is held now; asked only for a sign or a digit while a
-    // plugin wants a digit with these modifiers.
-    template <class Down>
-    bool press(const KeyEvent& k, uint64_t now, Down down, int* vk, int* mods) {
+    // plugin wants a digit with these modifiers. `typed(cp, &shift)`: the key of the number row that types this
+    // character, 0 if that isn't known; asked of a sign when no such key is held, as after a quick tap on X11, whose
+    // server says what is held now and not what was when the event came. (Not of a digit: the number pad types those.)
+    template <class Down, class Typed>
+    bool press(const KeyEvent& k, uint64_t now, Down down, Typed typed, int* vk, int* mods) {
         // While no combo with the Super key is wanted it is left out of the match, as on Windows: a
         // desktop shortcut can leave it read as held.
         int m = meta_.load(std::memory_order_relaxed) ? k.mods : k.mods & 7;
@@ -97,6 +125,9 @@ public:
             if (digit) {
                 v = digit;
                 m = down(0x10) ? m | 2 : m & ~2;
+            } else if (bool shift = false; !v && (digit = typed(sign_codepoint(k.key, k.len), &shift))) {
+                v = digit;
+                m = shift ? m | 2 : m & ~2;
             }
         }
         if (!v) return false;

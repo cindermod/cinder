@@ -42,6 +42,9 @@ int64_t cinder_field_opt(const char* name, int64_t absent) {
 }
 static std::set<int> g_held;
 static int g_held_asked = 0;
+static int g_row = 0;   // what the layout says of a sign: the digit, + 100 with Shift
+static uint32_t g_row_asked = 0;
+int cinder_number_row_key(uint32_t cp, bool* shift) { g_row_asked = cp; *shift = g_row > 100; return g_row % 100; }
 short cinder_key_state(int vk) { g_held_asked++; return g_held.count(vk) ? (short)0x8000 : 0; }
 
 static std::vector<std::string> g_bad;   // what health.json would say doesn't work
@@ -210,7 +213,24 @@ static void keybinds() {
     CHECK(!key("&", CTRL) && heard() == "49:1r");         // the 1 of a French layout
     g_held = {};
     CHECK(!key("1", CTRL) && heard() == "49:1r");         // the number pad's 1
+    // A quick tap: the key is up again when the server is asked, so the layout says which types it.
+    g_row = '1';
+    CHECK(!key("&", CTRL) && g_row_asked == '&' && !key("\xC3\xA9", CTRL) && g_row_asked == 0xE9);
+    g_row = '1' + 100;
+    CHECK(key("!", CTRL));                                // it takes Shift, not the combo
+    g_row = '2';
+    CHECK(key("\"", CTRL));
+    g_row_asked = 0;
+    CHECK(!key("1", CTRL) && heard() == "49:1r" && !g_row_asked);   // a digit is one as it is
     cinder_key_want('1', CTRL, false);
+    cinder_key_want('2', SHIFT, true);
+    g_row = '2' + 100;
+    CHECK(!key("@", 0) && heard() == "50:2");
+    g_row_asked = 0;
+    CHECK(key("k", 0) && key("@", ALT) && !g_row_asked);  // no letter, and no other modifiers
+    g_row = 0;
+    CHECK(key("@", 0) && g_row_asked == '@');
+    cinder_key_want('2', SHIFT, false);
 
     // Without anyone listening, a wanted key goes on.
     cinder_key_want('Z', CTRL, true);
@@ -219,6 +239,27 @@ static void keybinds() {
     cinder_set_key_listener(&listener);
     CHECK(!key("z", CTRL));
     cinder_key_want('Z', CTRL, false);
+}
+
+static void number_row() {
+    // Two layouts as X11's table has them, two symbols each: US, then French (the keysyms of Latin-1 are its characters).
+    constexpr uint32_t n = 4;
+    uint32_t t[12 * n] = {};
+    const char* us = "!@#$%^&*()";
+    const uint32_t fr[10] = {'&', 0xE9, '"', '\'', '(', '-', 0xE8, '_', 0xE7, 0xE0};
+    for (uint32_t i = 0; i < 10; i++) {
+        const uint32_t digit = i == 9 ? '0' : '1' + i;
+        uint32_t* s = t + (2 + i) * n;
+        s[0] = digit; s[1] = us[i]; s[2] = fr[i]; s[3] = digit;
+    }
+    const auto same = [](uint32_t keysym) { return keysym; };
+    const auto of = [&](uint32_t group, uint32_t cp) { bool shift = false; const int d = number_row_key(t, n, group, cp, same, &shift); return d ? d + (shift ? 100 : 0) : 0; };
+    CHECK(of(0, '@') == '2' + 100 && of(0, '2') == '2' && of(0, ')') == '0' + 100 && of(0, '0') == '0' && of(0, 0xE9) == 0 && of(0, 0) == 0);
+    CHECK(of(1, 0xE9) == '2' && of(1, '2') == '2' + 100 && of(1, '&') == '1' && of(1, 0xE0) == '0' && of(1, '@') == 0 && of(2, '2') == 0);
+    for (uint32_t i = 0; i < 12; i++) t[i * n + 2] = t[i * n + 3] = 0;   // these keys have one layout only
+    CHECK(of(1, '@') == '2' + 100);
+    CHECK(sign_codepoint("@", 1) == '@' && sign_codepoint("\xC3\xA9", 2) == 0xE9 && sign_codepoint("\xE2\x82\xAC", 3) == 0x20AC);
+    CHECK(sign_codepoint("\xF0\x9F\x98\x80", 4) == 0x1F600 && sign_codepoint("\xC3z", 2) == 0 && sign_codepoint("\xFF", 1) == 0);
 }
 
 static void repeats() {
@@ -242,17 +283,18 @@ static void repeats() {
 }
 
 static void history() {
+    const auto none = [](uint32_t, bool*) { return 0; };
     static InputKeys k;
     int v, m;
     const auto up = [](int) { return false; };
     CHECK(!k.within(0x70, 1000, 5000));
-    CHECK(!k.press({"f1", 2, 0, false}, 5000, up, &v, &m));
+    CHECK(!k.press({"f1", 2, 0, false}, 5000, up, none, &v, &m));
     CHECK(k.within(0x70, 1000, 5000) && k.within(0x70, 1000, 6000) && !k.within(0x70, 1000, 6001) && !k.within(0x71, 1000, 5000));
     CHECK(!k.within(-1, 1000, 5000) && !k.within(256, 1000, 5000));
     // Nothing is kept of a letter, a digit or Space until a plugin asks about that key.
-    k.press({"k", 1, 0, false}, 5000, up, &v, &m); k.press({"7", 1, 0, false}, 5000, up, &v, &m); k.press({"space", 5, 0, false}, 5000, up, &v, &m);
+    k.press({"k", 1, 0, false}, 5000, up, none, &v, &m); k.press({"7", 1, 0, false}, 5000, up, none, &v, &m); k.press({"space", 5, 0, false}, 5000, up, none, &v, &m);
     CHECK(!k.within('K', 1000, 5000) && !k.within('7', 1000, 5000) && !k.within(0x20, 1000, 5000));
-    k.press({"k", 1, 0, false}, 5500, up, &v, &m); k.press({"j", 1, 0, false}, 5500, up, &v, &m);
+    k.press({"k", 1, 0, false}, 5500, up, none, &v, &m); k.press({"j", 1, 0, false}, 5500, up, none, &v, &m);
     CHECK(k.within('K', 1000, 5500) && !k.within('J', 1000, 5500));
     // The hook notes a key it lets by and one it takes.
     CHECK(!cinder_key_pressed_within(0x71, 5000));
@@ -307,6 +349,7 @@ int main() {
     CHECK(installs({}, "input: hook gpui_input: MH_OK, plugin keybinds on") && linux_keybinds_on());
     cinder_set_key_listener(&listener);
     keybinds();
+    number_row();
     repeats();
     history();
     CHECK(g_log.size() == 1);   // no key is ever logged

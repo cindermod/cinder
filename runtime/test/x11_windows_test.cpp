@@ -1,5 +1,6 @@
 // platform/linux/keys.cpp on X11 with a pretend libxcb (test/fake_libxcb.c): whether the pointer is over one of this
-// process's windows, whether one is the active window, and which key is Backspace in the layout. Built and run by test/x11_windows_test.sh.
+// process's windows, whether one is the active window, and which key is Backspace in the layout and which of
+// the number row types a sign. Built and run by test/x11_windows_test.sh.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 void vp_log(const char*, ...) {}
 void linux_keys_install();
 short cinder_key_state(int vk);
+int cinder_number_row_key(uint32_t cp, bool* shift);
 bool os_app_focused();
 int os_pointer_inside();
 
@@ -32,6 +34,8 @@ int main(int argc, char** argv) {
     if (argc > 1 && !strcmp(argv[1], "none")) {
         *error = 1;
         CHECK(os_pointer_inside() == -2 && !os_app_focused() && cinder_key_state(0x08) >= 0);
+        bool shift;
+        CHECK(cinder_number_row_key('@', &shift) == 0);
         printf("%d checks, %d failed\n", g_checks, g_failed);
         return g_failed ? 1 : 0;
     }
@@ -85,6 +89,17 @@ int main(int argc, char** argv) {
     CHECK(!held());
     hold(42);
     CHECK(!held() && cinder_key_state(0x10) < 0);   // Shift is where it always is
+
+    // The number row's 2 (evdev code 3): "@" with Shift, and a Czech e with a caron (keysym 0x1ec, U+011B) in the second layout.
+    auto digit = [](uint32_t cp) { bool shift = false; const int d = cinder_number_row_key(cp, &shift); return d ? d + (shift ? 100 : 0) : 0; };
+    symbols[3][0] = '2'; symbols[3][1] = '@'; symbols[3][2] = 0x1ec; symbols[3][3] = '2';
+    if (dlopen("libxkbcommon.so.0", RTLD_NOW | RTLD_LOCAL)) {
+        CHECK(digit(0x11B) == '2' && digit('2') == '2' + 100 && digit('@') == 0);
+        *layout = 0;
+        CHECK(digit('@') == '2' + 100 && digit('2') == '2' && digit('#') == 0);
+        *no_symbols = 1;
+        CHECK(digit('@') == 0);
+    } else printf("SKIP: no libxkbcommon, the number row isn't asked for\n");
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

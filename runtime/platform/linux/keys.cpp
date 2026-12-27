@@ -17,6 +17,7 @@
 #include <windows.h>
 #include "MinHook.h"
 #include "platform/linux/held_keys.h"
+#include "platform/linux/input_keys.h"
 #include "platform/linux/layout_keys.h"
 #include "platform/linux/os.h"
 #include "platform/linux/seat_focus.h"
@@ -123,6 +124,18 @@ public:
         free(r);
         return on;
     }
+    // The key of the number row that types this character in the layout in use, and whether with Shift; 0: none, or not known.
+    int number_row(uint32_t cp, bool* shift) {
+        std::lock_guard<std::mutex> lk(mu);
+        XPointerReply* p = conn && root && mapping && unicode ? pointer_reply(conn, pointer(conn, root), nullptr) : nullptr;
+        if (!p) return 0;
+        const uint32_t group = p->mask >> 13 & 3;   // (as in backspace_keys)
+        free(p);
+        XMappingReply* r = mapping_reply(conn, mapping(conn, 8, 248), nullptr);
+        const int digit = r && r->per_key && r->length >= 248u * r->per_key ? number_row_key(r->symbols, r->per_key, group, cp, unicode, shift) : 0;
+        free(r);
+        return digit;
+    }
     // Whether the pointer is over a window of this process: 1, 0, -1 when the server doesn't answer, or -2 when there is none to ask.
     int pointer_inside() {
         std::lock_guard<std::mutex> lk(mu);
@@ -158,6 +171,7 @@ private:
     XPointerReply* (*pointer_reply)(void*, XCookie, void**) = nullptr;
     XCookie (*property)(void*, uint8_t remove, uint32_t window, uint32_t name, uint32_t type, uint32_t offset, uint32_t length) = nullptr;
     XPropertyReply* (*property_reply)(void*, XCookie, void**) = nullptr;
+    uint32_t (*unicode)(uint32_t keysym) = nullptr;   // libxkbcommon's, which Phoenix needs too
 
     X11() {
         const char* display = getenv("DISPLAY");
@@ -187,6 +201,7 @@ private:
         while (number-- > 0 && s.rem > 1) next_screen(&s);
         if (s.rem > 0) root = *s.screen;
         if (!find(mapping, "xcb_get_keyboard_mapping") || !find(mapping_reply, "xcb_get_keyboard_mapping_reply")) mapping = nullptr;
+        if (void* xkb = dlopen("libxkbcommon.so.0", RTLD_NOW | RTLD_LOCAL)) unicode = (decltype(unicode))dlsym(xkb, "xkb_keysym_to_utf32");
         auto named = [&](const char* name) {
             XAtomReply* r = atom_reply(conn, atom(conn, 0, (uint16_t)strlen(name), name), nullptr);
             uint32_t a = r ? r->atom : 0;
@@ -255,6 +270,9 @@ short cinder_key_state(int vk) {
     } else on = X11::get().held(keys, vk == VK_BACK);
     return on ? (short)0x8000 : 0;
 }
+
+// Wayland: 0. There a key's own event is heard before Phoenix's (on_keyboard), so what is held is never late.
+int cinder_number_row_key(uint32_t cp, bool* shift) { return g_wayland.load(std::memory_order_relaxed) ? 0 : X11::get().number_row(cp, shift); }
 
 bool os_app_focused() { return g_wayland.load(std::memory_order_relaxed) ? g_keyboards.on() == 1 : X11::get().focused(); }
 
