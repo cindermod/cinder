@@ -417,6 +417,7 @@ Linux.
    since", or a message with `<t:N:R>`, N being the Unix time 100 minutes ago.
 2. Plugin off: it says "2 hours ago". Plugin on: "1 hour ago" ("an hour ago").
 3. `<t:N:R>` with N 100 minutes ahead: "in an hour", not "in 2 hours".
+4. `<t:N:R>` with N 50 minutes and a half ago: "51 minutes ago" with the plugin off, "50 minutes ago" with it on, not "an hour ago".
 
 ## GifPaste (Linux)
 Linux.
