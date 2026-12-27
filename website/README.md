@@ -158,7 +158,9 @@ a note in the plugin, never here.
 
 **Overview** also has the status pin of the home page. It is automatic at first:
 `admin/pin.mjs` writes it from `components/release.json`, "In testing" before
-the release and "NEW RELEASE" with `Cinder v<version>` after it. A text of your own replaces it
+the release and "NEW RELEASE" with `Cinder v<version>` after it. When Windows and Linux
+have different versions, the pin shows the higher published number. Windows plans still
+follow the Windows version. A text of your own replaces it
 until you press Back to automatic. If a release came out after you wrote the text,
 the editor asks whether it is still true, and the home page shows the automatic
 text until you press Keep it. An empty text means no pin.
