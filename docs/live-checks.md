@@ -403,11 +403,12 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
    Clear Message History takes the second one away.
 6. Dismiss a bot's "Only you can see this" answer: it goes.
 
-## Plugin keybinds (Linux)
+## Plugin keybinds, opened links and the "+" (Linux)
 
 Linux, 2.0.102204 or newer, once on Wayland and once on X11. `cindercore.log` should say `input: hook gpui_input:
-MH_OK, plugin keybinds on`, and never name a key. Against a pretend Discord on X11, 2.0.102204 did all of this but the
-input method in 3.
+MH_OK, plugin keybinds on, rewritten clicks on` and `links: hook link_open: MH_OK`, and never name a key. Against a
+pretend Discord on X11, 2.0.102204 did all of this but the input method in 3, with the links and files
+handed to a stand-in for the desktop.
 1. QuickReply on, in a private test channel with a few messages of both accounts: Ctrl+Up starts a reply to
    the newest message of the other account, again goes one up, Ctrl+Down one down. Ctrl+Shift+Up starts an
    edit of your newest message. Hold Ctrl+Up: it walks up, stops at the oldest loaded message and
@@ -416,3 +417,9 @@ input method in 3.
    forum with a post open they are the post's.
 3. Ordinary typing, an emoji or accent through the input method, Ctrl+K, Escape and the arrow keys work as
    without Cinder. QuickReply off: Ctrl+Up does what Discord does.
+4. Press F1: Discord's help page opens. NoF1 on: it doesn't. Other links open as before in both cases.
+5. OpenInApp on, with Steam or Spotify installed: click a link to a store page or a track. The app opens,
+   not the browser. A link to another site opens in the browser.
+6. BetterUploadButton on: a click on the "+" opens the file picker, a right click opens its menu. A right
+   click on a message, a server and the message box still opens their own menus. Switched off, both
+   clicks do what Discord does.

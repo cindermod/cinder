@@ -107,9 +107,12 @@ plugin hooks waiting for a checked build: ...`). All of Cinder's own are portabl
   jumps to it.
 - Input on Linux (`scanner/src/finders/input.rs`): `gpui_input` is the closure around the one use of
   "dispatching input for window ". It copies the event's 0x48 bytes and passes the copy on, so it
-  owns the event, and `gpui_input_drop` is what the copy is freed with. The fields are the event's own: the tag of a
-  key press (`input_key_down`) from gpui's table of event names, and where the key, its modifiers
-  and its repeat byte are, from the functions that write them. Offsets are inside `PlatformInput` (0x48 bytes).
+  owns the event, and `gpui_input_drop` is what the copy is freed with. The fields are the event's own: the tags of a
+  key press and a mouse press (`input_key_down`, `input_mouse_down`) from gpui's table of event
+  names, and where the key, its modifiers, its repeat byte, the pointer's position and the button
+  are, from the functions that write them. Offsets are inside `PlatformInput` (0x48 bytes).
+- Links on Linux (`link_open.rs`): `link_open` is what calls both the check that logs "refused to hand
+  a link to the OS handler" and the opener that logs "a link's opener thread didn't start".
 - VolumeBooster: no offsets. Both its places are found from the user menu's volume item (the
   function keying "user-volume"): `volume_to_slider_position` is its small callee with the
   curve's constants (6.0, 20.0, cap 200.0; an extra `xorps` on 2.0.101652 broke the pattern), and

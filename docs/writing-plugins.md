@@ -782,9 +782,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   paths, `file:`, other protocol handlers) is refused and the original link opens.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
   was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
-  On Linux, Ctrl, Shift, Alt and the Super key count only while they are held. A letter, a digit or
-  Space counts there from the first time a plugin asks about that key (ask once when the plugin
-  starts); before that Cinder keeps nothing of it.
+  On Linux only links that Phoenix hands to its link opener come here, and Ctrl, Shift, Alt and the
+  Super key count only while they are held. A letter, a digit or Space counts there from the first
+  time a plugin asks about that key (ask once when the plugin starts); before that Cinder keeps
+  nothing of it.
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`

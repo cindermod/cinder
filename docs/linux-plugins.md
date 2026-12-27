@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**61** have all they need, **30** work in part, **45** can't do anything yet.
+**64** have all they need, **30** work in part, **42** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -16,7 +16,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | AlwaysExpandRoles | Cinder can't change this part of Discord |
 | AlwaysTrust | Cinder can't change this part of Discord |
 | BetterGifPicker | Cinder can't change this part of Discord |
-| BetterUploadButton | Cinder can't change this part of Discord |
 | CharacterCounter | Cinder can't change this part of Discord |
 | CustomCommands | Slash commands: run them when sent, and list them while typing |
 | DisableCallIdle | Cinder can't change this part of Discord |
@@ -29,7 +28,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | IrcColors | The colour of the author’s name on a message |
 | LoadingQuotes | The sentences on the loading screen |
 | MessageLatency | Text and icons after the time of a message |
-| NoF1 | See, change or stop a link Discord is about to open |
 | NoMaskedUrlPaste | Cinder can't change this part of Discord |
 | NoPendingCount | Cinder can't change this part of Discord |
 | NoServerEmojis | Cinder can't change this part of Discord |
@@ -38,7 +36,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | NoTypingAnimation | Cinder can't change this part of Discord |
 | NoUnblockToJump | Cinder can't change this part of Discord |
 | oneko | Cinder can't change this part of Discord |
-| OpenInApp | See, change or stop a link Discord is about to open |
 | OverrideForumDefaults | Cinder can't change this part of Discord |
 | petpet | Slash commands: run them when sent, and list them while typing |
 | PictureInPicture | Cinder can't change this part of Discord |
@@ -96,7 +93,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 ## Have all they need
 
-AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, QuickReply, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, XSOverlay.
+AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BetterUploadButton, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoF1, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, OpenInApp, PauseInvitesForever, QuickReply, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, XSOverlay.
 
 ## For developers
 

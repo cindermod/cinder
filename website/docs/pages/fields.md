@@ -322,6 +322,8 @@ Set this to `true` if your keys only start a reply or an edit. If Cinder can't d
 
 Runs before Discord opens a link. Return a different address to open that one instead, `false` to open nothing, or nothing to continue as usual.
 
+On Linux this works from Cinder 1.1.0 on.
+
 ## Only for plugins that come with Cinder {group: fields}
 
 ### `choices`
