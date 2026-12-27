@@ -121,7 +121,7 @@ bool nav_menus_has(const char* menu);                              // ui/nav_men
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
-void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open));   // ui/native_page.cpp
+std::string native_page_credit_ids();   // ui/native_page.cpp
 void native_page_set_option_state(const std::string& plugin, const std::vector<std::string>& hidden,
                                   const std::vector<std::string>& disabled);   // ui/native_page.cpp
 
@@ -1878,11 +1878,8 @@ void register_plugins() {
             if (!res.empty()) click_actions_run_later(res);
         });
     });
-    // Somebody's window on Cinder's page was opened or closed (js/cinder/credits.js).
-    native_page_set_credit_listener([](size_t credit, uint64_t user, bool open) {
-        std::string i = std::to_string(credit), id = std::to_string(user);
-        post([i, id, open] { call_cinder("creditShown", {i, id, open ? "1" : ""}); });
-    });
+    // Prepare all the cards on the JS queue, before a click can open a modal.
+    post([] { call_cinder("prepareCredits", {native_page_credit_ids()}); });
     // A plugin option changed on the settings page: its onChange and hidden() run in JS.
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });

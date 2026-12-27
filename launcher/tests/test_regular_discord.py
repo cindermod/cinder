@@ -42,7 +42,8 @@ def pc(tmp_path, monkeypatch):
             raise TimeoutError(path)
         yield
 
-    def ask(*said):
+    def ask(title, text, yes, no, obsolete):
+        said = (title, text, yes, no)
         p.asked.append(said)
         return p.answer
 
@@ -68,7 +69,7 @@ def pc(tmp_path, monkeypatch):
                         "message_box": lambda text, *a, **k: p.boxes.append(text), "show_window": lambda title, **k: p.shown.append(title) or 1,
                         "with_window": lambda fn, *a: fn()}.items():
         monkeypatch.setattr(cinder, name, value)
-    monkeypatch.setattr(updater, "process_paths", lambda: dict(p.procs))
+    monkeypatch.setattr(updater, "process_paths", lambda **kw: dict(p.procs))
     monkeypatch.setattr(updater, "process_born", lambda pid: 1)
     p.run = lambda *extra, link=(): cinder.main([*p.args, *extra, *(["--", *link] if link else [])])
     p.state = lambda: json.loads((tmp_path / "launcher-state.json").read_text())
@@ -218,6 +219,48 @@ def test_only_a_discord_that_runs_itself_finishes_an_install(pc, monkeypatch, en
     a = SimpleNamespace(source=str(pc.home / "Discord"), out=pc.args[3], was_open=open_, started=(SimpleNamespace(wait=wait),))
     assert cinder.finishes_install(a) == counts
     assert waited == ([] if state == "idle" else [cinder.HANDOVER_SECS if open_ else 0])
+
+
+def test_stale_question_continues_the_click_without_closing_anything(pc, monkeypatch):
+    def ask(title, text, yes, no, obsolete):
+        assert not obsolete()
+        pc.procs.clear()
+        assert obsolete()
+        return None
+
+    monkeypatch.setattr(cinder, "ask_window", ask)
+    assert pc.run(link=LINK) == 0
+    assert pc.launched == [(False, LINK)] and not pc.closed and not pc.ended
+
+
+def test_stale_question_stays_if_the_process_list_is_unavailable(pc, monkeypatch):
+    def unavailable(**kw):
+        raise OSError("process list unavailable")
+
+    def ask(title, text, yes, no, obsolete):
+        with monkeypatch.context() as m:
+            m.setattr(updater, "process_paths", unavailable)
+            assert not obsolete()
+        return False
+
+    monkeypatch.setattr(cinder, "ask_window", ask)
+    assert pc.run(link=LINK) == 0
+    assert pc.started and not pc.launched and not pc.closed and not pc.ended
+
+
+def test_stale_question_dismisses_itself(monkeypatch):
+    callbacks, closed = [], []
+    def tick(buttons, root):
+        callbacks.pop()()
+        assert not closed
+        callbacks.pop()()
+        assert closed == [True] and not callbacks
+
+    Tk.made, Tk.focus, Tk.does = [], [], staticmethod(tick)
+    monkeypatch.setattr(Tk, "after", lambda self, delay, fn: callbacks.append(fn), raising=False)
+    monkeypatch.setattr(Tk, "destroy", lambda self: closed.append(True), raising=False)
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(Tk=Tk, Label=Tk, Frame=Tk, Button=Tk))
+    assert cinder.ask_window("title", "text", "Yes", "No", iter([False, True]).__next__) is None
 
 
 def test_a_window_that_goes_wrong_is_no_yes(monkeypatch):

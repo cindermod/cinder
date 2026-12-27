@@ -1131,7 +1131,7 @@ def _stage_windows(m, files, fbase, opener, dest, os_arch=OS_ARCH):
 
 # ---------------------------------------------------------------- processes (Windows)
 
-def process_paths():
+def process_paths(*, strict=False):
     """{pid: full image path} of the processes this user can see (ctypes, no psutil)."""
     import ctypes
     from ctypes import wintypes
@@ -1139,7 +1139,11 @@ def process_paths():
     arr = (wintypes.DWORD * 4096)()
     needed = wintypes.DWORD()
     if not psapi.EnumProcesses(arr, ctypes.sizeof(arr), ctypes.byref(needed)):
+        if strict:
+            raise ctypes.WinError()
         return {}
+    if strict and needed.value >= ctypes.sizeof(arr):
+        raise OSError("process list may be incomplete")
     out = {}
     for pid in arr[:needed.value // ctypes.sizeof(wintypes.DWORD)]:
         h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
@@ -1215,6 +1219,45 @@ def _discord_among(paths, used):
 
 
 # ---------------------------------------------------------------- the watcher's round
+
+_last_wait = None
+
+
+def _wait_reason(version, reason):
+    """Report a change once per watcher. Never include full process paths in the log."""
+    global _last_wait
+    key = (version, reason) if reason else None
+    if key and key != _last_wait:
+        _log("Cinder %s waits: %s", version, reason)
+    _last_wait = key
+
+
+def _local_time(seconds):
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(seconds)))
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "unknown"
+
+
+def _blocked(paths, st, version, now, procs, my_pid, clicks):
+    if held_off(st, version, now) and not st.get("restart"):
+        _wait_reason(version, "next try at " + _local_time(st["retry_after"]))
+        return True
+    ignore = {my_pid, *clicks()}
+    seen = process_paths() if procs is None else procs
+    used = set(busy(paths, seen, ignore=ignore))
+    if not used:
+        _wait_reason(version, None)
+        return False
+    programs = []
+    for pid, path in seen.items():
+        if pid not in ignore and path in used:
+            born = process_born(pid)
+            since = _local_time(born / 10000000 - 11644473600) if born else "unknown"
+            programs.append(f"{os.path.basename(path)} (pid {pid}, started {since})")
+    _wait_reason(version, ", ".join(sorted(programs)))
+    return True
+
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
          handoff_wait=10, ask=None, runs=None, clicks=lambda: ()):
@@ -1361,10 +1404,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     version = st.get("latest")
     if st.get("state") != "staged" or not version or not want:
         return None
-    if held_off(st, version, now) and not st.get("restart"):
-        return None   # a transient failure: try again later (or now, when the user asks to restart)
-    if busy(paths, procs, ignore={my_pid, *clicks()}):
-        return None   # Discord with Cinder is open: it goes in once it closes
+    if _blocked(paths, st, version, now, procs, my_pid, clicks):
+        return None
     st["mode"] = mode   # (the one from the last check can be another: the applier goes by this)
     if not _ready_to_install(paths, st, version, installed_build(paths), discord_build):
         return None

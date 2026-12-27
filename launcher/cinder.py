@@ -1228,13 +1228,14 @@ def session_of(pid):
         return None
 
 
-def regular_procs(a):
+def regular_procs(a, *, fallback=None):
     """{pid: exe} of the Discord of this channel that is open in this session and isn't Cinder's: the classic app or the
     new one. A stock Discord that Cinder started is Cinder's."""
     roots, here = regular_roots(a), session_of(os.getpid())
     names, found, new = {n.lower() for n in buildinfo.CHANNEL_EXES.values()}, {}, {}
     try:
-        for pid, p in updater.process_paths().items():
+        paths = updater.process_paths(strict=True) if fallback is not None else updater.process_paths()
+        for pid, p in paths.items():
             folder = os.path.dirname(os.path.normcase(os.path.realpath(p)))
             if os.path.basename(p).lower() in names and os.path.dirname(folder) in roots and session_of(pid) == here:
                 if re.fullmatch(r"app-[0-9.]+", os.path.basename(folder)):
@@ -1243,12 +1244,14 @@ def regular_procs(a):
                     new[pid] = p
     except (OSError, AttributeError) as e:      # (AttributeError: not on Windows)
         log.debug("processes not listed: %s", e)
+        if fallback is not None:
+            return fallback
     return found if marked_runs(load_state().get("stock_started"), new) else {**found, **new}
 
 
-def ask_window(title, text, yes, no):
+def ask_window(title, text, yes, no, obsolete=None):
     """A question with these two buttons. True only for a click on yes, or Enter or Space on it; False for no, Esc, the X and a
-    window that went wrong. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
+    window that went wrong. None when the question no longer applies. The keyboard starts on no: the window comes up by itself, and somebody may be typing."""
     try:
         import tkinter as tk
         root = tk.Tk()
@@ -1274,6 +1277,15 @@ def ask_window(title, text, yes, no):
             b.pack(side="left", padx=(8, 0))
         root.update_idletasks()
         root.geometry(f"+{(root.winfo_screenwidth() - root.winfo_reqwidth()) // 2}+{(root.winfo_screenheight() - root.winfo_reqheight()) // 2}")
+        if obsolete is not None:
+            def check():
+                if said:
+                    return
+                if obsolete():
+                    end(None)
+                else:
+                    root.after(1000, check)
+            root.after(1000, check)
         b.focus_force()   # (no)
         root.mainloop()
     except Exception as e:
@@ -1281,7 +1293,7 @@ def ask_window(title, text, yes, no):
         with contextlib.suppress(Exception):
             root.destroy()
         return False
-    return said == [True]
+    return None if said == [None] else said == [True]
 
 
 def to_front(pids):
@@ -1450,9 +1462,19 @@ def regular_open(a):
             return True
         except OSError as e:
             log.info("waiting.lock: %s", e)     # (asked without it)
-        yes = ask_window(REGULAR_TITLE, REGULAR_TEXT, "Open with Cinder", "Keep it open")
+        # A failed or truncated process listing is no evidence that Discord closed.
+        def gone():
+            return not regular_procs(a, fallback=regular)
+
+        yes = ask_window(REGULAR_TITLE, REGULAR_TEXT, "Open with Cinder", "Keep it open", gone)
         gc.collect()   # (that window's remains, as in wait_here)
-        log.info("Discord is open without Cinder: the user was asked, and chose to %s", "open it with Cinder" if yes else "keep it open")
+        if yes is None:
+            log.info("Discord closed while the question was open")
+            if gone():
+                return False    # continue the original click, including any waiting update
+            yes = False         # another Discord appeared: never close it without asking
+        else:
+            log.info("Discord is open without Cinder: the user was asked, and chose to %s", "open it with Cinder" if yes else "keep it open")
         if yes and with_window(lambda: close_regular(a), "Cinder", "Discord is closing. It opens with Cinder in a moment.", 1):
             return False
         regular = regular_procs(a)
@@ -2511,7 +2533,10 @@ def look_for_discord(a, cfg, up, asked=False, now=None):
             st.pop("since", None)
         elif since("since") is None:
             st["since"] = int(now)
-        st["new"], st["offline"] = ".".join(map(str, new)) if new > here else "", False
+        offered = ".".join(map(str, new)) if new > here else ""
+        if offered != st.get("new"):
+            st.pop("why", None)   # the result belonged to a different download
+        st["new"], st["offline"] = offered, False
         if mine and not end:    # (no date: a newer one that has been out for days says that this one is old)
             old = "since" in st and now - st["since"] >= DISCORD_OUT
         if mine and not (old or late or asked) or "since" not in st:
@@ -2545,7 +2570,7 @@ def get_new_discord(a, cfg, look, **kw):
     discord_looked(look, rc)
     mark_renewed(load_config())
     follow_source(a, load_config())
-    if pick_build(a.source, load_config()) == was:
+    if rc in (0, CHECK_ASKED, CHECK_FAILED) and pick_build(a.source, load_config()) == was:
         def stays(st):
             s = st.get("newer_discord")
             if isinstance(s, dict) and s.get("have") == was:
@@ -2555,8 +2580,8 @@ def get_new_discord(a, cfg, look, **kw):
 
 
 def no_newer(st):
-    """Why there is no newer Discord for Cinder yet, by the state: "unsupported", "failed" (the download), "offline" or "none"."""
-    return "offline" if st.get("offline") else "none" if not st.get("new") else st.get("why") or "failed"
+    """Why there is no newer Discord yet, or an empty string until a download has been tried."""
+    return "offline" if st.get("offline") else "none" if not st.get("new") else st.get("why") or ""
 
 
 TOO_OLD = {"unsupported": "This version of Discord has stopped working, and Cinder doesn't support the new one yet.",
@@ -2621,10 +2646,11 @@ def tell_end(a, cfg, usable, now=None, go=0, tried=0):
         return None
     name, exe = run
     kept = load_state().get("newer_discord")
-    st: dict = kept if isinstance(kept, dict) else {}
+    # After a switch the last check can still describe the previous build.
+    st: dict = kept if isinstance(kept, dict) and kept.get("have") == name else {}
     made = when_made(name, exe)
     end = made + DISCORD_LASTS if made else 0
-    if not end and st.get("have") == name and st.get("signed"):
+    if not end and st.get("signed"):
         end = st["signed"] + DISCORD_LASTS - DISCORD_SPARE
     if not end:
         discord_end.say(CINDER_HOME, None)

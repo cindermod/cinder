@@ -297,7 +297,6 @@ std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
 void (*g_expand_cb)(const std::string& plugin, bool open) = nullptr;
-void (*g_credit_cb)(size_t credit, uint64_t user, bool open) = nullptr;
 std::unordered_set<size_t> g_expanded;   // plugins whose settings are open
 
 // A plugin option changed on this page: JS runs its onChange (Vencord calls it for every change,
@@ -897,10 +896,7 @@ std::atomic<int64_t> g_link_hover{-1};   // the link under the mouse (without th
 void open_credit(size_t i) {
     if (i >= kCreditCount) return;
     vp_log("settings: credits: %s", kCredits[i].name);
-    if (modal_ready() && modal_request_open(credit_key(i))) {
-        if (g_credit_cb) g_credit_cb(i, kCredits[i].user, true);   // their picture and name (js/cinder/credits.js)
-        return;
-    }
+    if (modal_ready() && modal_request_open(credit_key(i))) return;
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
@@ -3716,11 +3712,7 @@ bool native_page_modal_scroll_stale() {
 // Phoenix closed the modal of key (backdrop click, Escape, or Cinder's close).
 void native_page_modal_closed(const std::string& key) {
     tree_scrolls_closed(key);
-    if (key.starts_with(kCreditPrefix)) {
-        const size_t i = (size_t)atoi(key.c_str() + sizeof kCreditPrefix - 1);
-        if (i < kCreditCount && g_credit_cb) g_credit_cb(i, kCredits[i].user, false);
-        return;
-    }
+    if (key.starts_with(kCreditPrefix)) return;   // credits stay ready between visits
     if (key == kNotifModal || key == kLogsModal) {   // reopens at the top (the logs then scroll to the end)
         if (auto it = g_scrolls.find(key); it != g_scrolls.end() && it->second.h) {
             it->second.live = false;
@@ -4121,7 +4113,17 @@ void native_page_read_entity(const void* entity, void* app) {
 }
 
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
-void native_page_set_credit_listener(void (*fn)(size_t credit, uint64_t user, bool open)) { g_credit_cb = fn; }
+// Keep the order of the native cards. IDs must reach JS as strings without rounding.
+std::string native_page_credit_ids() {
+    std::string ids;
+#ifndef __APPLE__
+    for (const auto& credit : kCredits) {
+        if (!ids.empty()) ids += ',';
+        ids += std::to_string(credit.user);
+    }
+#endif
+    return ids;
+}
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }
