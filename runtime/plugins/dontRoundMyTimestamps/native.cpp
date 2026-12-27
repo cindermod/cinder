@@ -37,18 +37,19 @@ Bucket* set(Bucket* out, uint64_t unit, double count, bool has) {
     return out;
 }
 
-// moment's relativeTime thresholds (ss 44, s 45, m 45, h 22, d 26, M 11), with floor for round.
+// moment's relativeTime thresholds (ss 44, s 45, m 45, h 22, d 26, M 11), with floor for round. With alt (what
+// <t:N:R> in a message uses) Phoenix counts seconds and minutes up to 60: "50 minutes ago", not "an hour ago".
 Bucket* __fastcall bucket_hook(Bucket* out, double secs, uint64_t alt) {
     if (!enabled() || !(secs >= 0)) return g_orig(out, secs, alt);
     double days = secs / 86400, months = days * 4800 / 146097;
     double s = floor(secs), m = floor(secs / 60), h = floor(secs / 3600), d = floor(days);
     double mo = floor(months), y = floor(months / 12);
     bool a = (alt & 0xff) != 0;
-    double ss = a ? -1 : 44, sT = a ? 60 : 45;
+    double ss = a ? -1 : 44, upTo = a ? 60 : 45;
     if (s <= ss) return set(out, 0, 0, false);
-    if (s < sT) return set(out, 0, s, true);
+    if (s < upTo) return set(out, 0, s, true);
     if (m <= 1) return set(out, 1, 0, false);
-    if (m < 45) return set(out, 1, m, true);
+    if (m < upTo) return set(out, 1, m, true);
     if (h <= 1) return set(out, 2, 0, false);
     if (h < 22) return set(out, 2, h, true);
     if (d <= 1) return set(out, 3, 0, false);
