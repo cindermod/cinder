@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -48,12 +49,12 @@ bool read_file(const fs::path& path, std::string& out) {
 }
 
 bool write_file_atomic(const fs::path& path, const std::string& data, int64_t* mtime) {
-    std::string tmp = path.string() + ".tmp";
-    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    std::string tmp = (path.parent_path() / ".cinder-save-XXXXXX.tmp").string();
+    int fd = mkstemps(tmp.data(), 4);
     if (fd < 0) return false;
     size_t at = 0;
-    bool ok = true;
-    while (at < data.size()) {
+    bool ok = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0;
+    while (ok && at < data.size()) {
         ssize_t w = write(fd, data.data() + at, data.size() - at);
         if (w <= 0) { ok = false; break; }
         at += (size_t)w;

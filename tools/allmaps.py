@@ -1078,12 +1078,26 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
             return make(t, root, run, args, loads, scans)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
         try:
-            waiting = {pool.submit(one, t): t for t in todo}
-            left = set(waiting)
-            while left:                               # in short steps: Windows sees Ctrl+C only between two waits
-                done, left = concurrent.futures.wait(left, timeout=0.5, return_when=concurrent.futures.FIRST_COMPLETED)
-                for f in sorted(done, key=lambda f: numbers[id(waiting[f])]):
-                    yield waiting[f], f.result()
+            # Wait on a separate queue. An interrupt during the wait must not leave the
+            # workers trying to notify an abandoned waiter while shutdown joins them.
+            finished = queue.SimpleQueue()
+            waiting = {}
+            for i, t in enumerate(todo):
+                future = pool.submit(one, t)
+                waiting[i] = future
+                future.add_done_callback(lambda _, index=i: finished.put(index))
+            while waiting:
+                try:
+                    done = [finished.get(timeout=0.5)]   # Windows checks Ctrl+C between waits
+                except queue.Empty:
+                    continue
+                for _ in range(len(waiting) - 1):
+                    try:
+                        done.append(finished.get_nowait())
+                    except queue.Empty:
+                        break
+                for i in sorted(done):
+                    yield todo[i], waiting.pop(i).result()
         finally:                                      # an error or Ctrl+C: the step that runs ends, no other one begins
             room.close()
             pool.shutdown(wait=False, cancel_futures=True)

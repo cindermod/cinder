@@ -61,7 +61,8 @@ def test_both_uninstallers_remove_the_same():
     import linux
     if hasattr(linux, "DATA_NAMES"):   # the runtime's own files have the same names everywhere
         names = [*linux.OURS_FILES, *linux.DATA_NAMES, *linux.DATA_FOLDERS]
-        assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == []
+        # Only the Windows writer uses a GUID. Linux uses mkstemp next to the named file.
+        assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == [".cinder-save-<guid>.tmp"]
 
 
 def test_the_script_leaves_app_before_it_deletes():
@@ -597,10 +598,15 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     runtime = set(re.findall(r'[\w)] / L?"([\w-]+\.[\w.-]+)"', src))
     puts = set(re.findall(r'(?:write_file_atomic|cinder_file_put)\([\w().]+ / L?"([^"]+)"', src))
     assert runtime >= puts | {"settings.json", "core.lock", "msglog.jsonl"} and puts >= {"discord-request.json", "update-request.json", "datastore.json", "health.json"}
-    assert 'path.wstring() + L".tmp"' in (ROOT / "runtime/core/platform_win.cpp").read_text(encoding="utf-8")
+    writer = sources[ROOT / "runtime/core/platform_win.cpp"]
+    assert 'name = L".cinder-save-"' in writer and 'name + L".tmp"' in writer and "CoCreateGuid(&id)" in writer
+    pending = example(".cinder-save-<guid>.tmp")
+    assert gone(pending, purge=True) and not gone(pending)
+    for other in (pending + ".mine", pending.replace("0123", "abc"), pending.replace("0123", "ABCD"), "notes.tmp"):
+        assert not gone(other, purge=True)
     not_written = {"linux.json", "install.sh", "blocked.json"}   # Linux's, and one that is only read
     assert not_written <= runtime - puts
-    names |= runtime - not_written | {n + ".tmp" for n in puts}
+    names |= runtime - not_written | {n + ".tmp" for n in puts}   # keep covering older versions
     assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
 
 
