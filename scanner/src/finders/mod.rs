@@ -29,7 +29,6 @@ pub mod plugin_roles;
 pub mod plugin_sounds;
 pub mod plugin_spotify;
 pub mod plugin_timestamps;
-pub mod plugin_volume;
 pub mod plugins;
 pub mod rail;
 pub mod rest;
@@ -199,9 +198,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("char_counter_props", "plugins", plugins::symbol),
     ("char_counter_render", "plugins", plugins::symbol),
     ("char_counter_number", "plugins", plugins::symbol),
-    ("slider_new", "plugins", plugins::symbol),
-    ("volume_to_slider_position", "plugins", plugins::symbol),
-    ("volume_slider_call_ret", "plugins", plugins::symbol),
     ("idle_timer_poll", "plugins", plugins::symbol),
     ("voice_call_idle_check", "plugins", plugins::symbol),
     ("spotify_auto_pause", "plugins", plugins::symbol),
@@ -593,11 +589,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_159() {
+    fn symbols_are_unique_and_156() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 159);
+        assert_eq!(n.len(), 156);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 159);
+        assert_eq!(n.len(), 156);
     }
 }

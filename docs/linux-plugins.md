@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**73** have all they need, **27** work in part, **36** can't do anything yet.
+**72** have all they need, **28** work in part, **36** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -80,11 +80,12 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
 | ViewIcons | Pictures in what Cinder shows: avatars, icons and previews |
+| VolumeBooster | What it changes inside Discord |
 | WhoReacted | Pictures in what Cinder shows: avatars, icons and previews |
 
 ## Have all they need
 
-AddAttachments, AlwaysExpandRoles, AnonymiseFileNames, AutoDNDWhilePlaying, BetterGifPicker, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, CallTimer, CharacterCounter, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, CustomIdle, Dearrow, DisableCallIdle, DontRoundMyTimestamps, Experiments, FullSearchContext, GameActivityToggle, GifPaste, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NotificationVolume, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, SecretRingToneEnabler, ServerListIndicators, Settings, ShikiCodeblocks, ShowAllMessageButtons, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, SpotifyCrack, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, VolumeBooster, XSOverlay.
+AddAttachments, AlwaysExpandRoles, AnonymiseFileNames, AutoDNDWhilePlaying, BetterGifPicker, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, CallTimer, CharacterCounter, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, CustomIdle, Dearrow, DisableCallIdle, DontRoundMyTimestamps, Experiments, FullSearchContext, GameActivityToggle, GifPaste, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NotificationVolume, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, SecretRingToneEnabler, ServerListIndicators, Settings, ShikiCodeblocks, ShowAllMessageButtons, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, SpotifyCrack, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, XSOverlay.
 
 ## For developers
 

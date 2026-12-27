@@ -62,6 +62,23 @@ tells whether that was all: if the boosted volume is sent as 200 already ("sent 
 had them"), or comes back put back and still shows 200 after a restart, Phoenix
 clamps it itself, and the native steps below are next.
 
+## Linux: 200% is the end at seven places (2.0.101989)
+
+The slider and its curve are the same as on Windows, and the same two hooks make the slider go to 400%. What the slider
+sends is held at 200% before anything is stored, synced or played, so nobody gets louder, and the plugin has no Linux part. The places, each `max(0, volume)` and then `min(200, ...)` (or 2.0 for a gain):
+
+| What | Where |
+|---|---|
+| The client's setter for a user's volume, before the settings, the sync and the voice engine get it | `0x17ab41d0` (clamp at `0x17ab4249`) |
+| The same for a stream's volume | `0x17ab5040` (clamp at `0x17ab50b9`) |
+| The voice engine's setter for a user's volume, before it is kept and sent on | `0x18b25b25` (clamp at `0x18b25b67`) |
+| `libdiscord_media_core.so`: volume in percent to gain | `0x6550641` |
+| `libdiscord_media_core.so`: a participant's gain when it is set, when he is added and when the sound starts | `0x49d2804`, `0x49d776c`, `0x49ab534` |
+
+The last two are in a library that Phoenix loads after its start. The scan reads only the program itself, so a Linux part
+needs a way to find places in that library first, and all seven places have to go up together. Whether Windows has the same
+places was not looked at.
+
 ## What a live run should log to decide
 
 1. **Hook the `0xdbf3ef0` deserializer's result**, or the first read of `local_volumes`, and log each (user id, volume) at startup. If it shows >200, the local store keeps the boost and something later overwrites it.

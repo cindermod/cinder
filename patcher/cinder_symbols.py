@@ -292,9 +292,9 @@ GROUPS = [
         ("channel_list_click", "w", ""),               # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
-        ("slider_new", "wl", ""),                      # volumeBooster
-        ("volume_to_slider_position", "wl", ""),
-        ("volume_slider_call_ret", "wl", ""),          # a return address, not a function
+        ("slider_new", "w", ""),                       # volumeBooster
+        ("volume_to_slider_position", "w", ""),
+        ("volume_slider_call_ret", "w", ""),           # a return address, not a function
         ("char_counter_state", "w", ""),               # characterCounter
         ("char_counter_render", "wlm", ""),
         ("char_counter_props", "wl", ""),              # (counter_state inlined into it on 2.0.101652)
@@ -425,9 +425,6 @@ LINUX_RUST_ONLY = (
     "char_counter_props",
     "char_counter_render",
     "char_counter_number",
-    "slider_new",
-    "volume_to_slider_position",
-    "volume_slider_call_ret",
     "idle_timer_poll",
     "voice_call_idle_check",
     "spotify_auto_pause",

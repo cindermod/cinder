@@ -346,7 +346,7 @@ Any platform, with Spotify connected to the account (normal use, nothing extra i
 
 ## VolumeBooster
 
-Windows and Linux. Changes a synced setting (a user's volume): only on an account whose owner agreed,
+Windows. Changes a synced setting (a user's volume): only on an account whose owner agreed,
 and set it back after.
 1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
    call or DM call with them. The log shows `sent 250% as 200%, kept here`. If it shows
@@ -355,8 +355,7 @@ and set it back after.
    If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
 3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
    stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
-4. Plugin off, after a restart (Phoenix keeps each person's slider once it was opened): a volume over 200 can't be set
-   (the slider stops at 200%), nothing is logged.
+4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
 5. Set the volume back to what it was.
 
 ## FakeNitro (the question where links aren't shown)

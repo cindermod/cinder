@@ -565,18 +565,6 @@
       "rva": 283440508,
       "head": "41574156534883ec304889fb4c8b3649"
     },
-    "slider_new": {
-      "rva": 352962256,
-      "head": "0f28d8f30fc2d8030f28e30f54e1f30f"
-    },
-    "volume_to_slider_position": {
-      "rva": 336311340,
-      "head": "0f28c80f57c00f2ec17364500f57c0f3"
-    },
-    "volume_slider_call_ret": {
-      "rva": 249313436,
-      "head": "c744241c0000803f0f104424080f2984"
-    },
     "idle_timer_poll": {
       "rva": 395998912,
       "head": "554157415641554154534881ec180200"
