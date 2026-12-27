@@ -6,6 +6,7 @@ $file = Join-Path $PSScriptRoot '../install.ps1'
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors)
 if ($errors) { throw "$file $errors" }
+. (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
 foreach ($name in 'Discord-StartupCommand','Set-DiscordStartup','Prop','Discord-Shortcuts') {
     $def = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     . ([scriptblock]::Create($def.Extent.Text))
