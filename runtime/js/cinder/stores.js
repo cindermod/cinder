@@ -143,6 +143,7 @@ function dropFromGuild(guildId, id) {
     if (own?.delete(id) && !own.size) guildChannels.delete(guildId);
 }
 function dropChannel({ id }) {
+    if (typing.delete(id)) typingChanged();
     const ch = channels.get(id);
     if (!ch) return;
     channels.delete(id);
@@ -847,8 +848,11 @@ const handlers = {
         if (d.member?.user) putUser(d.member.user);
         if (d.guild_id && d.member) putMember(d.guild_id, { ...d.member, user: d.member.user ?? { id: d.user_id } });
         if (!typing.has(d.channel_id)) typing.set(d.channel_id, new Map());
-        const isNew = !typing.get(d.channel_id).has(d.user_id);
-        typing.get(d.channel_id).set(d.user_id, N.now() + 9000);
+        // The row may already have hidden an expired indicator before the
+        // once-a-second sweep. A fresh event must redraw it in that gap too.
+        const now = N.now(), users = typing.get(d.channel_id);
+        const isNew = (users.get(d.user_id) ?? 0) <= now;
+        users.set(d.user_id, now + 9000);
         typingTimer ??= setInterval(expireTyping, 1000);
         if (isNew) typingChanged();
     },
