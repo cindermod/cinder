@@ -337,4 +337,13 @@ on Windows, in the System V calling convention:
   is also cleared when Phoenix destroys it (`wl_proxy_destroy`). Under X11 it asks the server at the click (`xcb_query_keymap`).
   Both are public ABIs, so nothing depends on the Discord build. Keys are not logged, stored or given to plugins:
   a plugin only learns at a click whether Backspace was down.
-- **Not there yet:** plugin keybinds, and the replies they start.
+- **Plugin keybinds** (`runtime/platform/linux/input.cpp`): the hook is on the closure Phoenix gives its window for
+  input (`gpui_input`), which every key press, click and mouse move goes through on X11 and Wayland alike. A combo
+  that a plugin named is taken there: Cinder frees the event with Phoenix's own function (`gpui_input_drop`) and
+  answers "handled", so Phoenix inserts no text either. Any other event goes on as it came. Keys are not logged.
+  When a key last went down is kept in memory for `keyPressedWithin`, of letters, digits and Space only once a plugin
+  asked about that key; plugins hear only of their own combos.
+- **The replies they start** have no listener of a message row to run in. Cinder hands them to the UI thread between
+  two frames, as it does for its windows, with the pane of the channel the plugin saw as the open one. A window at
+  rest draws no frames, so the hand-off wakes the UI thread (`runtime/ui/frame_wake.h`), and Cinder ends an update of
+  Phoenix's after the reply has started, so that it is drawn at once.

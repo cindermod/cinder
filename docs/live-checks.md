@@ -402,3 +402,17 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
    "1 attachment deleted" under the message, as for a file on both.
    Clear Message History takes the second one away.
 6. Dismiss a bot's "Only you can see this" answer: it goes.
+
+## Plugin keybinds (Linux)
+
+Linux, 2.0.102204 or newer, once on Wayland and once on X11. `cindercore.log` should say `input: hook gpui_input:
+MH_OK, plugin keybinds on`, and never name a key. Against a pretend Discord on X11, 2.0.102204 did all of this but the
+input method in 3.
+1. QuickReply on, in a private test channel with a few messages of both accounts: Ctrl+Up starts a reply to
+   the newest message of the other account, again goes one up, Ctrl+Down one down. Ctrl+Shift+Up starts an
+   edit of your newest message. Hold Ctrl+Up: it walks up, stops at the oldest loaded message and
+   goes on once older ones are there. Nothing is typed into the message box.
+2. The same with a thread open beside the channel: the keys are the channel's, wherever you clicked last. In a
+   forum with a post open they are the post's.
+3. Ordinary typing, an emoji or accent through the input method, Ctrl+K, Escape and the arrow keys work as
+   without Cinder. QuickReply off: Ctrl+Up does what Discord does.

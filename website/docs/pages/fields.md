@@ -295,7 +295,7 @@ Gets the text of the typing line and returns it with something added. It's made 
 
 ## Keys and links {group: fields}
 
-### `keybinds` {on: Windows only}
+### `keybinds` {on: Windows and Linux}
 
 The key combinations the plugin uses. Discord doesn't see them while the plugin is on. Each has a `key`, and `ctrl`, `shift`, `alt`, `meta` or `primary` if you need them.
 
@@ -308,7 +308,9 @@ onKeyDown(event) {
 
 `primary` is Cmd on a Mac and Ctrl everywhere else.
 
-### `onKeyDown(event)` {on: Windows only}
+On Linux this works from Cinder 1.1.0 on.
+
+### `onKeyDown(event)` {on: Windows and Linux}
 
 Runs when one of the `keybinds` is pressed. `event` has `key`, `code`, `ctrlKey`, `shiftKey`, `altKey` and `repeat`.
 

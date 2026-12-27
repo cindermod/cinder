@@ -13,7 +13,7 @@ const systems = {
     name: 'Linux',
     text: 'Cinder already starts on 64-bit Linux (x86-64), but it isn’t ready for everyone yet.',
     works: ['Cinder’s settings', 'Many plugins', 'Plugin entries in menus', 'Themes'],
-    missing: ['Slash commands', 'Keyboard shortcuts of plugins', 'Extras next to names'],
+    missing: ['Slash commands', 'Extras next to names'],
   },
 };
 export type Later = keyof typeof systems;

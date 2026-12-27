@@ -578,7 +578,7 @@ export default function Install() {
             <p>Ubuntu 22.04, Debian 12 and Fedora 36 fit, and so do newer ones and an up-to-date Arch.</p>
             <p>ARM and systems with musl, such as Alpine, aren’t supported.</p>
             <p>
-              Slash commands, keyboard shortcuts of plugins and what plugins show next to names are still missing on Linux.{' '}
+              Slash commands and what plugins show next to names are still missing on Linux.{' '}
               <a href="https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md">What each plugin can do there</a>.
             </p>
             <a className="textlink" href="/builds">
