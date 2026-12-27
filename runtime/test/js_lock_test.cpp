@@ -2,11 +2,12 @@
 // JS lock to rewrite a frame. The gateway must get the lock within the wait it is given (a dropped
 // or rewritten type: its 100 ms run budget), not after the whole burst; a wait that runs out must
 // end close to its limit and report the time it waited; READY waits for the plugins' startup and the
-// lock, within its limit, wherever it comes. Built and run by test/js_lock_test.sh.
+// lock, within its limit, wherever it comes. Built and run by test/js_lock_test.sh and test\js_lock_test.cmd.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <thread>
@@ -95,6 +96,14 @@ static void burst(const char* what, bool rewrites, int jobs, int job_ms, int tri
     CHECK(most_jobs <= 2);   // the job that was running, and one that began just before this thread counted as waiting
     CHECK(ran == jobs);
     CHECK(order_bad == 0);
+}
+
+// JS_Call as js_inside runs it: a C function that calls back into C++, and that one throws. (bsearch stands in for QuickJS.)
+static int throws(const void*, const void*) { throw 5; }
+static bool js_that_throws(JsLock& lock) {
+    std::lock_guard<JsLock> lk(lock);
+    const char one = 0;
+    return js_inside(lock, [&] { return bsearch(&one, &one, 1, 1, throws); }) != nullptr;
 }
 
 int main() {
@@ -759,6 +768,23 @@ int main() {
         CHECK(queued(q) == 2);   // (left for js_queue_close)
         CHECK(lock.try_lock());
         lock.unlock();
+    }
+
+    // An exception that leaves JS: the lock is let go on its way, and JS is dead. MSVC takes it that a C function
+    // throws nothing (/EHsc), and must not leave that out.
+    {
+        JsLock lock;
+        bool caught = false;
+        try { js_that_throws(lock); } catch (int) { caught = true; }
+        bool free = false;
+        std::thread([&] { free = lock.try_lock(); if (free) lock.unlock(); }).join();
+        printf("an exception through JS: %s, the lock is %s, JS is %s\n", caught ? "caught" : "lost", free ? "free" : "still taken",
+               lock.dead() ? "dead" : "not dead");
+        CHECK(caught);
+        CHECK(free);
+        CHECK(lock.dead());
+        JsLock well;
+        CHECK(js_inside(well, [] { return 7; }) == 7 && !well.dead());   // a call that comes back changes nothing
     }
 
     // The lock stays recursive: a thread that holds it gets it again at once.
