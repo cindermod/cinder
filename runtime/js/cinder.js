@@ -1750,10 +1750,12 @@
     // On Linux a row of the member list or DM list stays as it was built, until Discord has news for it. That is often
     // before a plugin knows (a presence), so what the last rows and message headers got is remembered, and when it isn't
     // what a plugin says now, they are built again. Only then, at most once a second, as everything in the window is.
+    // Each of the two kinds has its own: scrolling through a chat asks for hundreds of headers, while the rows of the
+    // list next to it were built once.
     const MAX_ROWS = 300;
-    const rows = new Map();   // "<server, dm, message or author> <id>" -> { user, ask, text }, the last built one last
+    const listRows = new Map(), headers = new Map();   // "<server, dm, message or author> <id>" -> { user, ask, text }, the last built one last
     let rowsTimer = 0, rowsAt = -Infinity, staleUsers = new Set(), staleAll = false;
-    function rowText(key, user, ask) {
+    function rowText(rows, key, user, ask) {
         const text = ask();
         if (hostPlatform() !== "linux") return text;
         rows.delete(key);
@@ -1766,14 +1768,14 @@
         if (hostPlatform() === "linux") rowsChanged(users); else globalThis.__native.decorationsChanged?.();
     }
     function rowsChanged(users) {
-        if (!rows.size) return;
+        if (!listRows.size && !headers.size) return;
         if (users) for (const id of users) staleUsers.add(id); else staleAll = true;
         rowsTimer ||= timerApi.setTimeout(() => {
             rowsTimer = 0;
             const all = staleAll, ids = staleUsers;
             staleAll = false; staleUsers = new Set();
             let changed = false;
-            for (const r of rows.values()) {
+            for (const rows of [listRows, headers]) for (const r of rows.values()) {
                 if (!all && !ids.has(r.user)) continue;
                 const text = r.ask();
                 if (text !== r.text) { r.text = text; changed = true; }
@@ -1789,7 +1791,8 @@
         let used = decorationsFactories.size ? 1 : 0;
         for (const { onlyIn } of memberListDecorators.values()) used |= onlyIn === "guilds" ? 8 : onlyIn === "dms" ? 16 : 24;
         used |= pluginUses;
-        if (!(used & 27)) rows.clear();
+        if (!(used & 24)) listRows.clear();
+        if (!(used & 3)) headers.clear();
         globalThis.__native.namesUsed?.(used, canWait);
     }
     function namesOf(p) {
@@ -3404,7 +3407,7 @@
         // Text after the name in a member list row: every member list decorator, joined. "" = none.
         // Called while Phoenix draws the row (ui/member_row.cpp). guildId "0": a group DM's list.
         memberDecoration(guildId, userId, isOwner) {
-            return rowText(guildId + " " + userId, userId, () => {
+            return rowText(listRows, guildId + " " + userId, userId, () => {
                 const user = globalThis.__cinder.userById?.(userId) ?? { id: userId };
                 return decorate({ type: "guild", user, guildId: guildId === "0" ? undefined : guildId, isOwner: isOwner === "1" });
             });
@@ -3416,7 +3419,7 @@
             const first = channel.recipients?.[0];   // (cinder/stores keeps ids)
             const uid = userId || (first?.id ?? first) || channel.recipient_ids?.[0];
             if (!uid) return "";
-            return rowText("dm " + channelId, uid, () => {
+            return rowText(listRows, "dm " + channelId, uid, () => {
                 const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
                 return decorate({ type: "dm", user, channel, isOwner: false });
             });
@@ -3431,7 +3434,7 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
-            return rowText("author " + raw.id, raw.author.id, () => authorName(raw, name));
+            return rowText(headers, "author " + raw.id, raw.author.id, () => authorName(raw, name));
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
@@ -3541,7 +3544,7 @@
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }   // not known yet: load it, ask again later
-            return rowText("message " + raw.id, raw.author.id, () => headerText(raw));
+            return rowText(headers, "message " + raw.id, raw.author.id, () => headerText(raw));
         },
 
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,

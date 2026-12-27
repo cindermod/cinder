@@ -112,6 +112,15 @@ check("a message's header", C.messageDecoration(JSON.stringify({ id: "90", chann
 check("a presence of its author: built again", news(() => presence("5", "idle")), [[1], ["90"]]);
 check("of somebody else: nothing", news(() => presence("4", "online")), [[], []]);
 check("everything is asked when a plugin says so, and nothing is drawn for the same answer", news(() => C.decorationsOld()), [[], ["90"]]);
+// Scrolling through a chat asks for hundreds of headers, but the rows of an open list are built once.
+turn("Status", true);
+check("a list's row", C.memberDecoration("10", "6", "0"), "offline");
+for (let i = 0; i < 400; i++) C.messageDecoration(JSON.stringify({ id: String(1000 + i), channel_id: "50", author: user("5") }));
+check("the list that is open after a long scroll: still built again", news(() => presence("6", "dnd")), [[25], ["6"]]);
+C.messageDecoration(JSON.stringify({ id: "93", channel_id: "50", author: user("7") }));
+for (let i = 0; i < 400; i++) C.memberDecoration("10", String(1000 + i), "0");
+check("and a chat's headers after a long list", news(() => presence("7", "dnd")), [[25], ["93"]]);
+turn("Status", false);
 turn("Device", false);
 // An author's name as well: another one can be given on a plugin's own page.
 await bundle({ ts: `
