@@ -87,6 +87,11 @@ const member = (id, nick) => C.flux("GUILD_MEMBER_UPDATE", JSON.stringify({ op: 
 check("a member's nickname or timeout: only that person's are asked", [news(() => member("3", "Al")), news(() => member("4", "Al"))], [[[], ["91"]], [[], []]]);
 check("a friend's nickname too", news(() => C.flux("RELATIONSHIP_UPDATE", JSON.stringify({ op: 0, t: "RELATIONSHIP_UPDATE", d: { id: "2", type: 1, nickname: "Al" } }))), [[], ["90"]]);
 check("and somebody who is no friend any more, whose nickname goes", [news(() => C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id: "2", type: 1 } }))), RelationshipStore.getNickname("2")], [[[], ["90"]], undefined]);
+// The list that comes with a new connection tells of friends who went, or got a nickname, while there was none.
+const readyAgain = relationships => news(() => { C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: user("1"), sessions: [], relationships, private_channels: [{ id: "50", type: 1, recipients: [user("2")] }] } })); for (let i = 0; i < 50; i++) run(1); });
+readyAgain([{ id: "2", type: 1 }]);
+const nicks = [readyAgain([{ id: "2", type: 1, nickname: "Bo" }]), RelationshipStore.getNickname("2"), readyAgain([{ id: "2", type: 1, nickname: "Bo" }]), readyAgain([]), RelationshipStore.getNickname("2")];
+check("a new connection", nicks, [[[], ["90"]], "Bo", [[], []], [[], ["90"]], undefined]);
 check("a plugin says that something changed: all are asked, nothing is drawn for the same answers", news(() => C.decorationsOld()), [[], ["90", "91"]]);
 check("two soon after each other: the second a second later", [
     after(() => { presence("2", "dnd"); run(300); run(0); }), after(() => { presence("2", "online"); run(300); run(600); }), after(() => run(100))], [[1], [], [1]]);

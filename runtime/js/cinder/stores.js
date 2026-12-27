@@ -524,11 +524,58 @@ function changeReaction(d, emoji, userId, burst, delta) {
     });
 }
 
+function relationshipId(d) {
+    return d.user_id ?? d.id ?? d.user?.id;
+}
+
 function setRelationship(d) {
-    const id = d.id ?? d.user?.id;
-    if (d.type !== undefined) relationships.set(id, d.type);
+    const id = relationshipId(d);
+    if (!id) return;
+    if (d.type != null) relationships.set(id, d.type);
     if (d.user_ignored !== undefined) d.user_ignored ? ignored.add(id) : ignored.delete(id);
-    if (d.nickname !== undefined) d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
+    if (d.nickname === undefined || (d.nickname || undefined) === nicknames.get(id)) return;
+    d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
+    nameNews(id);   // (also after a reconnect, whose list says what changed meanwhile)
+}
+
+function forgetRelationship(id) {
+    relationships.delete(id);
+    ignored.delete(id);
+    nicknames.delete(id);
+    nameNews(id);
+}
+
+// Keep the previous list visible while a reconnect is arriving in steps. Only a complete
+// list for the logged-in user can tell us who was removed while we were offline.
+function* refreshRelationships(d, session) {
+    if (!session || session !== login || !Array.isArray(d.relationships)) return;
+    const previous = relationships.size || ignored.size || nicknames.size;
+    let seen = previous && !d.partial && !d.relationships_partial ? new Set() : null;
+    let k = 0;
+    for (const r of d.relationships) {
+        const id = r && relationshipId(r);
+        if (!id || r.type == null) seen = null;
+        if (id) {
+            if (r.user) putUser(r.user);
+            setRelationship(r);
+            seen?.add(id);
+        }
+        if (++k % STEP === 0) {
+            yield;
+            if (session !== login) return;
+        }
+    }
+    if (!seen) return;
+    // A partial update may have supplied only a nickname or ignored flag.
+    for (const store of [relationships, ignored, nicknames]) {
+        for (const id of store.keys()) {
+            if (!seen.has(id)) forgetRelationship(id);
+            if (++k % STEP === 0) {
+                yield;
+                if (session !== login) return;
+            }
+        }
+    }
 }
 
 const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -724,7 +771,7 @@ export const UserGuildSettingsStore = {
 // Read through Phoenix's own REST client the first time someone asks, and again when the gateway
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
-let favoritesLoading = -1;    // the account generation whose request is on its way, -1: none
+let favoritesLoading = null;  // the login with a request on its way
 let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
 let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
@@ -769,10 +816,15 @@ function setFavorites(list) {
 // One request per account at a time: after a switch the new account asks for its own, and the old
 // one's answer (or failure) changes nothing.
 function loadFavorites() {
-    if (favoritesLoading === accountGen) return;
-    const gen = favoritesLoading = accountGen;
+    if (favoritesLoading?.session === login || !accountCertain()) return;
+    const gen = accountGen;
     const seq = favoritesSeq;
-    const done = () => { if (favoritesLoading === gen) favoritesLoading = -1; return gen === accountGen; };
+    const request = favoritesLoading = { session: login };
+    const done = () => {
+        if (favoritesLoading !== request) return false;
+        favoritesLoading = null;
+        return gen === accountGen && request.session === login && accountCertain();
+    };
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
         if (!done() || seq !== favoritesSeq) return;   // another account now, or the gateway gave a newer list
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
@@ -780,7 +832,11 @@ function loadFavorites() {
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && favoritesLoading !== accountGen && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
+    if (!accountCertain()) return [];
+    if (favoriteEmojis === null && favoritesLoading?.session !== login && N.now() >= favoritesRetryAt) {
+        const session = login;
+        setTimeout(() => { if (session === login && favoriteEmojis === null) loadFavorites(); }, 0);
+    }
     return favoriteEmojis ?? [];
 }
 
@@ -788,6 +844,13 @@ const handlers = {
     USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); },
     USER_SETTINGS_PROTO_UPDATE(d) {
         if (d?.settings?.type !== 2) return;
+        if (!accountCertain()) {
+            // An unconfirmed event can invalidate a list, never replace it.
+            favoritesSeq++;
+            favoritesLoading = null;
+            favoriteEmojis = null;
+            return;
+        }
         const list = d.settings.proto ? favoritesFromProto(d.settings.proto) : null;
         if (list) setFavorites(list);
         else if (!d.partial) loadFavorites();
@@ -810,6 +873,7 @@ const handlers = {
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
         login = d.user?.id ? { id: String(d.user.id) } : null;
+        const session = login;
         resuming = null;
         if (login && mySessionId) {
             if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);
@@ -827,13 +891,7 @@ const handlers = {
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
         for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
-        for (const r of d.relationships ?? []) {
-            if (r.user) putUser(r.user);
-            relationships.set(r.user_id ?? r.id ?? r.user?.id, r.type);
-            if (r.user_ignored) ignored.add(r.user_id ?? r.id ?? r.user?.id);
-            if (r.nickname) nicknames.set(r.user_id ?? r.id ?? r.user?.id, r.nickname);
-            if (++k % STEP === 0) yield;
-        }
+        yield* refreshRelationships(d, session);
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
         for (const e of d.read_state?.entries ?? d.read_state ?? []) {
@@ -980,8 +1038,8 @@ const handlers = {
     PRESENCE_UPDATE(d) { putPresence(d); if (presencesStale) presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); if (me) presenceStale(me.id); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
-    RELATIONSHIP_UPDATE(d) { setRelationship(d); nameNews(d.id ?? d.user?.id); },
-    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); nicknames.delete(id); nameNews(id); },
+    RELATIONSHIP_UPDATE(d) { setRelationship(d); nameNews(relationshipId(d)); },
+    RELATIONSHIP_REMOVE(d) { forgetRelationship(relationshipId(d)); },
     MESSAGE_CREATE(d) {
         putMessage(d);
         // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
@@ -1119,7 +1177,7 @@ C.voiceChannelOf = (uid, d) => (d?.member?.user?.bot || users.get(uid)?.bot ? Vo
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
 setTimeout(function preloadFavorites() {
-    if (favoriteEmojis !== null || favoritesLoading === accountGen) return;
+    if (favoriteEmojis !== null || (login && favoritesLoading?.session === login)) return;
     if (!me) return void setTimeout(preloadFavorites, 5000);
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
@@ -1641,28 +1699,31 @@ function resetAffinities() {
     affinitiesLoading = null;
 }
 // Higher first; a user without an affinity after everyone with one.
-const byAffinity = field => (a, b) => (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1);
+const byAffinity = field => (a, b) => accountCertain()
+    ? (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1) : 0;
+const fetchingAffinities = () => !!affinitiesLoading && affinitiesLoading.session === login;
 const AFFINITIES_FRESH_MS = 60 * 60 * 1000;
 export const UserAffinitiesStore = {
     ...listeners(),
-    getState: () => ({ lastFetched: affinitiesFetched, userAffinities: [...userAffinities.values()] }),
-    getUserAffinities: () => [...userAffinities.values()],
-    getUserAffinitiesMap: () => new Map(userAffinities),
-    getUserAffinity: id => userAffinities.get(String(id)),
-    isFetching: () => !!affinitiesLoading,
+    getState: () => accountCertain() ? { lastFetched: affinitiesFetched, userAffinities: [...userAffinities.values()] } : { lastFetched: 0, userAffinities: [] },
+    getUserAffinities: () => accountCertain() ? [...userAffinities.values()] : [],
+    getUserAffinitiesMap: () => accountCertain() ? new Map(userAffinities) : new Map(),
+    getUserAffinity: id => accountCertain() ? userAffinities.get(String(id)) : undefined,
+    isFetching: fetchingAffinities,
     // Not fetched in the last hour, and not on its way.
-    shouldFetch: () => !affinitiesLoading && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
+    shouldFetch: () => accountCertain() && !fetchingAffinities() && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
     compare: (a, b) => byAffinity("communicationProbability")(a, b),
     compareByDmProbability: (a, b) => byAffinity("dmProbability")(a, b),
     // Cinder: ask Discord (unless an answer is fresh, or this account's request is on its way).
     // Resolves to whether the store holds this account's answer now; a failed request is reported to
     // the caller's catch. An answer that lands after an account switch is dropped (resolves false).
     fetch(force = false) {
-        if (affinitiesLoading) return affinitiesLoading.promise;   // this account's: a switch forgets the old one
+        if (!accountCertain()) return Promise.resolve(false);
+        if (fetchingAffinities()) return affinitiesLoading.promise;   // this account's: a switch forgets the old one
         if (!force && !UserAffinitiesStore.shouldFetch()) return Promise.resolve(affinitiesFetched > 0);
-        const mine = { gen: accountGen };
+        const mine = { gen: accountGen, session: login };
         mine.promise = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
-            .then(r => mine.gen === accountGen && putAffinities(r.body))
+            .then(r => mine.gen === accountGen && mine.session === login && accountCertain() && putAffinities(r.body))
             .finally(() => { if (affinitiesLoading === mine) affinitiesLoading = null; });
         affinitiesLoading = mine;
         return mine.promise;
@@ -1708,19 +1769,25 @@ const fetchedAt = new Map();   // channelId -> time of the last history request
 let wanted = null;
 C.wantMessage = id => {
     const ch = shownChannelId();
-    if (!ch || !/^\d+$/.test(String(id))) return;
+    if (!ch || !accountCertain() || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
-    if (wanted) return;
-    // For the account in now: a switch drops the timer (another may start for the new account) and
-    // an answer that lands after one.
+    // Keep one timer. Switching channels while it waits must not lose the new channel's first lookup.
+    if (wanted) {
+        if (wanted.ch !== ch || wanted.session !== login) wanted = { ch, session: login, id };
+        return;
+    }
+    wanted = { ch, session: login, id };
     const gen = accountGen;
-    wanted = setTimeout(() => {
-        if (gen !== accountGen) return;
+    setTimeout(() => {
+        if (gen !== accountGen || !wanted) return;
+        const { ch, session, id } = wanted;
         wanted = null;
+        const sameLogin = () => session === login && accountCertain();
+        if (!sameLogin() || shownChannelId() !== ch) return;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
             .then(r => {
-                if (gen !== accountGen) return;
+                if (gen !== accountGen || !sameLogin()) return;
                 if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
                 N.requestRedraw?.();
             }, () => { });
@@ -1759,6 +1826,7 @@ function switchAccount(id) {
     spotifyActivity = null;
     spotifyToken = null;
     favoriteEmojis = null;
+    favoritesLoading = null;
     favoritesRetryAt = 0;
     myVoice = { channelId: null, since: 0 };
     wanted = null;   // its timer sees the generation changed and does nothing
