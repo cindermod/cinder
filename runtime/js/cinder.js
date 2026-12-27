@@ -2113,7 +2113,15 @@
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
+    // A click can arrive after another search menu has replaced the one it came from.
+    const searchActions = new Set();
+    let nextSearchAction = 0;
     function navMenu(navId, a, b) {
+        const search = navId === "search-result";
+        if (search) {
+            for (const key of searchActions) actions.delete(key);
+            searchActions.clear();
+        }
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
             const open = openMenus.get(navId);
@@ -2148,10 +2156,13 @@
                     collect(children, stock, added);
                 });
                 for (const it of added) {
-                    setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
+                    const id = search ? "search-" + (++nextSearchAction).toString(36) : String(it.id);
+                    const key = `${p.name}\0${navId}|${id}`;
+                    if (search) searchActions.add(key);
+                    setAction(key, it, p.name);
                     const icon = iconName(it.icon);
                     const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                    out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
+                    out.push({ plugin: p.name, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
                 }
             } catch (e) { report(`${p.name} context menu`, e); }
         }
