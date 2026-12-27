@@ -1,7 +1,7 @@
 // The parts of a page that the owner decides. nginx puts them into the page before it sends it (README.md, "What
 // people see first"), and the page draws them with the same functions afterwards. Every text is the owner's, so it gets escaped.
 import { notices } from './settings.mjs';
-import { pinFor } from './pin.mjs';
+import { pinFor, releaseNow } from './pin.mjs';
 import { plansFor } from './planned.mjs';
 
 const escape = (text) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -75,7 +75,7 @@ export const include = (name, otherwise, query = '') =>
 const forRelease = (release) => '?release=' + (release.released ? encodeURIComponent(release.version) : '');
 
 /** The pin as it is built, with the text for that release until nginx knows better. */
-export const pinInclude = (html, release) => include('pin', html, forRelease(release));
+export const pinInclude = (html, release) => include('pin', html, forRelease({ ...release, version: releaseNow(release) }));
 
 /** The plans as they are built, from next.txt. */
 export const plannedInclude = (html, release) => include('planned', html || ' ', forRelease(release));
