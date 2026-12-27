@@ -24,7 +24,11 @@ function creditUser(id) {
         pending.set(id, entry);
         void fetchUser(id).then(user => {
             if (pending === answers && generation === C.accountGeneration() && C.accountCertain() &&
-                user?.id === id && user.username && !user.username.startsWith("deleted_user_")) entry.user = user;
+                user?.id === id && user.username && !user.username.startsWith("deleted_user_")) {
+                entry.user = user;
+                // Start fetching the pictures on the next frame, without waiting for the periodic pass.
+                C.uiSchedule(true, "CREDIT_READY");
+            }
         }).catch(error => {
             const temporary = error?.paused ? error.transient : !error?.twoAccounts &&
                 (error?.status === 0 || error?.status === 408 || error?.status >= 500);
@@ -64,5 +68,5 @@ C.prepareCredits = ids => {
     people = ids;
     answers = new Map();
     // The regular one-second pass also picks up new images and people seen in chat.
-    if (people) addSlotProvider(cards, type => type === "READY" || type === "USER_UPDATE");
+    if (people) addSlotProvider(cards, type => type === "READY" || type === "USER_UPDATE" || type === "CREDIT_READY");
 };
