@@ -105,7 +105,7 @@ for (const field of Object.values(lookFields)) Object.assign(field, { set() { },
 // Gives a raw user what Discord's user objects have, without storing it.
 export function asUser(user) {
     if (!user?.id) return undefined;
-    user.globalName = user.global_name ?? user.globalName ?? null;
+    user.globalName = user.global_name === undefined ? (user.globalName ?? null) : user.global_name;
     // (null: they took it off)
     user.avatarDecorationData = withSku(user.avatar_decoration_data === undefined ? user.avatarDecorationData : user.avatar_decoration_data);
     if (!Object.getOwnPropertyDescriptor(user, "displayNameStyles")?.get) Object.defineProperties(user, lookFields);
