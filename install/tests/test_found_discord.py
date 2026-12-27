@@ -25,7 +25,10 @@ LIMIT = 60   # seconds a run may take (it needs one or two)
 QUESTION = rb"\(arrows, Enter\)|\[Y/n\]|\[y/N\]"
 USE, INSTALL = "Use it?", "Install Cinder?"
 ELF = b"\x7fELF" + b"\0" * 60
-AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} https://cinder.inimi.dev/dl/linux/install.sh | sh -s --"
+# install.sh picks the download address from uname before detect_system runs.
+# The fixture selects Linux for discovery, but macOS still serves the shared script at /dl.
+BASE = "https://cinder.inimi.dev/dl" if sys.platform == "darwin" else "https://cinder.inimi.dev/dl/linux"
+AGAIN = f"{'curl -fsSL' if shutil.which('curl') else 'wget -qO-'} {BASE}/install.sh | sh -s --"
 THERE = f"""a Discord is there already, perhaps from an earlier Cinder. Nothing was changed.
   To use it and have Cinder keep it up to date again: {AGAIN} --phoenix ~/'.local/opt/cinder-phoenix'
   To download one to another folder: {AGAIN} --dir ~/'.local/opt/cinder-phoenix-2'
