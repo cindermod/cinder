@@ -52,9 +52,11 @@ namespace {
 // What is kept, and in which order it goes. Most messages are never deleted: when there are more than kMaxCached of those, the
 // oldest of a server's goes. Those of DMs and groups and those of the channels on screen go only when they are more than
 // kMaxDirect and kMaxShown. The few that are deleted, have an edit history or keep an attachment have places of their
-// own, so that busy servers don't push them out; each old version of an edited message takes one as well.
+// own, so that busy servers don't push them out; each old version of an edited message takes one as well. When all of those are
+// taken, a message that is edited once more gives up its own old versions but the last kFewVersions: a handful of bots that edit
+// a message every few seconds would push out all the others.
 enum class Place : uint8_t { Server, Direct, Shown, Kept };
-constexpr size_t kMaxCached = 5000, kMaxDirect = 1500, kMaxShown = 1000, kMaxKept = 2000, kMaxVersions = 500;
+constexpr size_t kMaxCached = 5000, kMaxDirect = 1500, kMaxShown = 1000, kMaxKept = 2000, kMaxVersions = 500, kFewVersions = 20;
 
 struct Cached {
     json full;                              // the message object as Discord sent it (latest)
@@ -855,9 +857,11 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
             c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
-        if (hist.size() > kMaxVersions) {   // the oldest goes, and the next one was written when it was replaced
-            c->full["_cinder_first_edit"] = hist[0].value("timestamp", json());
-            hist.erase(hist.begin());
+        const size_t most = g_kept_weight < kMaxKept ? kMaxVersions : kFewVersions;
+        if (hist.size() > most) {   // the oldest go, and the next one was written when the last of them was replaced
+            const auto first = hist.end() - (ptrdiff_t)most;
+            c->full["_cinder_first_edit"] = (first - 1)->value("timestamp", json());
+            hist.erase(hist.begin(), first);
         }
         changed(id, *c);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's

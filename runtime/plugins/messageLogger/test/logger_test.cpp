@@ -795,6 +795,14 @@ int main() {
         many(2600);
         check(!there(gone) && !there(changed) && there(last_gone), "2,000 deleted ones, then the oldest of those go");
         check(size() == 7000, "7,000 messages at most");
+        // Bots that edit a message every few seconds (ignoreBots is off)
+        std::vector<std::string> bots;
+        for (int i = 0; i < 5; i++) bots.push_back(say("921", "7"));
+        for (int i = 0; i < 700; i++) for (const std::string& bot : bots) change(bot, "921", i % 2 ? "one" : "two");
+        check(msglog_history_ids("921").size() == 2000 - 5 * 20 && there(last_gone), "they don't push out what else was deleted");
+        check(entry("921", bots[0].c_str())["edits"].size() == 20, "but keep only their last 20 versions while every place is taken");
+        for (const std::string& kept : msglog_history_ids("921")) msglog_clear_history(kept, true);
+        many(5100);
         const std::string often = say("921", "7");
         for (int i = 0; i < 700; i++) change(often, "921", i % 2 ? "one" : "two");
         const json versions = entry("921", often.c_str());
