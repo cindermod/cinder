@@ -236,6 +236,11 @@ static void space_checks() {
     CHECK(with(R"({"t":"div","st":{"h":-500}})") == 0);
     ui_inject_set("accountpanel-above", R"({"t":"div","st":{"h":5000}})");
     CHECK(rail_height(&view, &window, &app) == 0);                        // higher than the window
+    for (const char* odd : {R"({"t":"div","st":{"h":1e39}})", R"({"t":"div","st":{"h":1e30,"m":[1e30,0,0,0]}})"}) {
+        ui_inject_set("accountpanel-above", odd);
+        CHECK(panel_space(58) == 77 + 4000 && rail_height(&view, &window, &app) == 0);
+    }
+    CHECK(with(R"({"t":"div","st":{"h":1e39,"m":[-1e39,0,0,0]}})") == 0);   // (no number)
     CHECK(with(R"({"t":"div","st":{"h":100}})") == 100);
     ui_inject_set("chatbar-buttons", R"({"t":"div","st":{"h":7}})");      // another slot
     CHECK(more() == 100);
@@ -243,6 +248,10 @@ static void space_checks() {
     g_failed = true;                                                      // plugin elements are off
     CHECK(more() == 0);
     g_failed = false;
+    g_ready_stub = false;                                                 // and so are Cinder's own
+    CHECK(more() == 0);
+    g_ready_stub = true;
+    CHECK(more() == 100);
     CHECK(with("") == 0);
     g_logs.clear();
 }

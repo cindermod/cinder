@@ -764,7 +764,10 @@ PanelSpaceFn g_panel_space = nullptr;
 RailHeightFn g_rail_height = nullptr;
 std::atomic<float> g_card_space{0};   // the slot's height, 0 while it is empty (ui_inject_set)
 
-float card_space() { return g_failed ? 0 : g_card_space.load(std::memory_order_relaxed); }
+// A plugin can say any height, also one that Discord can't calculate with.
+float card_space_of(float h) { return h > 0 ? std::min(h, 4000.f) : 0; }
+
+float card_space() { return g_failed || !native_page_ready() ? 0 : g_card_space.load(std::memory_order_relaxed); }
 float panel_space(float panel) { return g_panel_space(panel) + card_space(); }
 float rail_height(void* view, void* window, void* app) { return std::max(0.f, g_rail_height(view, window, app) - card_space()); }
 
@@ -894,7 +897,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
 #ifdef __linux__
-        if (name == "accountpanel-above") g_card_space = node ? std::max(0.f, fixed_height(*node, 0)) : 0.f;
+        if (name == "accountpanel-above") g_card_space = node ? card_space_of(fixed_height(*node, 0)) : 0.f;
 #endif
     }
     redraw_slot(name);
