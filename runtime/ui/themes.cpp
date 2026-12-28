@@ -21,6 +21,7 @@
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/json_get.h"
+#include "core/zip_read.h"
 #include "core/safe_mode.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -367,9 +368,23 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
-void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
+void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false) {
     nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
+    if (packaged) {
+        if (j.contains("format") && (!j["format"].is_number_integer() || j["format"] != 1)) {
+            info.notes.push_back("unsupported theme format");
+            return;
+        }
+        const std::string name = json_str(j, "name");
+        if (name.empty() || name.size() > 256 || name.find_first_not_of(" ") == std::string::npos ||
+            std::any_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32 || ch == 127; })) {
+            info.notes.push_back("theme.json needs a name");
+            return;
+        }
+        if (j.contains("pages") || j.contains("icons") || j.contains("sounds"))
+            info.notes.push_back("only the shared colours of this theme are supported");
+    }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
     if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
@@ -534,18 +549,45 @@ void compose() {
 
 constexpr uintmax_t kMaxThemeBytes = 4 << 20;
 
-// Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
-void read_theme(const std::wstring& path, bool json, ThemeFile& t) {
+// A folder theme has one fixed manifest. Ignore links, nested folders and unrelated files.
+bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type type) {
     std::error_code ec;
-    const std::filesystem::path p(wpath(path));
-    if (!std::filesystem::is_regular_file(p, ec)) { t.info.notes.push_back("not a file"); return; }   // (reading a pipe would never end)
+    if (std::filesystem::symlink_status(path, ec).type() != type || ec) return false;
+#ifdef _WIN32
+    const auto flags = GetFileAttributesW(path.c_str());
+    if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+#endif
+    return true;
+}
+
+// Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
+bool read_theme(const std::wstring& path, const std::string& ext, ThemeFile& t) {
+    std::error_code ec;
+    std::filesystem::path p(wpath(path));
+    if (ext == "folder") {
+        if (!theme_entry(p, std::filesystem::file_type::directory)) return false;
+        p /= "theme.json";
+        if (!theme_entry(p, std::filesystem::file_type::regular)) return false;
+    }
+    if (ext == "ctheme" && !theme_entry(p, std::filesystem::file_type::regular)) return false;
+    if (!std::filesystem::is_regular_file(p, ec)) { t.info.notes.push_back("not a file"); return true; }   // (reading a pipe would never end)
     const uintmax_t size = std::filesystem::file_size(p, ec);
-    if (!ec && size > kMaxThemeBytes) { t.info.notes.push_back("larger than 4 MB, not read"); return; }
+    if (!ec && ext == "folder" && size > 256 * 1024) { t.info.notes.push_back("theme.json is larger than 256 KB"); return true; }
+    if (!ec && size > kMaxThemeBytes) { t.info.notes.push_back("larger than 4 MB, not read"); return true; }
+    if (ec) { t.info.notes.push_back("could not read file size"); return true; }
     std::ifstream f(p, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (!f.is_open() || f.bad()) { t.info.notes.push_back("could not be read"); return; }
+    std::string text((size_t)size, char{});
+    if (!f.is_open() || !f.read(text.data(), (std::streamsize)size) || f.peek() != std::char_traits<char>::eof() || f.bad()) {
+        t.info.notes.push_back("could not be read");
+        return true;
+    }
+    if (ext == "ctheme") {
+        userplugins::Zip zip(std::move(text), kMaxThemeBytes, userplugins::Zip::Kind::Theme);
+        if (!zip.read("theme.json", text)) { t.info.notes.push_back(zip.problem()); return true; }
+    }
     if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-    if (json) load_json(text, t.info, t.c); else load_css(text, t.info, t.c);
+    if (ext == "css") load_css(text, t.info, t.c); else load_json(text, t.info, t.c, ext == "ctheme" || ext == "folder");
+    return true;
 }
 
 std::vector<ThemeFile> read_files() {
@@ -556,22 +598,26 @@ std::vector<ThemeFile> read_files() {
     HANDLE h = dir.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((dir + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            const bool folder = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
             std::wstring w = fd.cFileName;
             std::string file = utf8(w), ext = lower(file.substr(file.find_last_of('.') + 1));
-            if (ext != "json" && ext != "css") continue;
+            if (file.empty() || file == "." || file == ".." || file.find_first_of("/\\") != std::string::npos) continue;
+            if (folder) ext = "folder";
+            else if (ext != "json" && ext != "css" && ext != "ctheme") continue;
             // A name that isn't valid text: Phoenix couldn't show it, and settings.json couldn't keep it.
             if (utf8_repair(file) != file || file.find("\xEF\xBF\xBD") != std::string::npos) {
                 vp_log("themes: a file was left out, as its name isn't valid text");
                 continue;
             }
             ThemeFile t;
-            t.info.file = file;
-            t.info.name = file.substr(0, file.find_last_of('.'));
-            if (!cinder_no_throw("themes: a file", [&] { read_theme(dir + L"\\" + w, ext == "json", t); })) {
+            t.info.file = folder ? file + "/theme.json" : file;
+            t.info.name = folder ? file : file.substr(0, file.find_last_of('.'));
+            bool include = true;
+            if (!cinder_no_throw("themes: a file", [&] { include = read_theme(dir + L"\\" + w, ext, t); })) {
                 t.c = {};
                 t.info.notes = {"could not be read"};
             }
+            if (!include) continue;
             files.push_back(std::move(t));
         } while (FindNextFileW(h, &fd));
         FindClose(h);
