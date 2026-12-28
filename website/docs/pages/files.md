@@ -4,7 +4,9 @@ Where a plugin's file goes, how Cinder loads it and where to look when it doesn'
 
 ## A user plugin
 
-Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. On Linux, the default is `~/.local/share/cinder/userplugins`. If you chose a different data folder, open `userplugins` there. You don't need Cinder's source for this.
+Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. On Linux, the default is `~/.local/share/cinder/userplugins`.
+
+If you chose a different data folder, open `userplugins` there. You don't need Cinder's source for this.
 
 - `myPlugin.tsx` is a plugin in a single file.
 - `myPlugin\index.tsx` is a plugin in its own folder, for when it has several files.
@@ -12,7 +14,9 @@ Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDAT
 
 If there is a folder and a zip with the same name, Cinder uses the folder.
 
-Use a lowercase file extension such as `.tsx`, `.ts`, `.jsx` or `.js`. A `.d.ts` file only provides types. Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
+Use a lowercase file extension such as `.tsx`, `.ts`, `.jsx` or `.js`. A `.d.ts` file only provides types.
+
+Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
 
 ```ts myPlugin.ts
 import definePlugin from "@utils/types";
@@ -27,13 +31,19 @@ export default definePlugin({
 });
 ```
 
-**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file. Restart Discord again for your decision to take effect. You can then turn on the plugin.
+**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file.
+
+Restart Discord again for your decision to take effect. You can then turn on the plugin.
 
 **Windows 1.1.0**. **Add Plugin** in Cinder's settings also puts a file or zip there, and **Add from a Link** downloads one.
 
-The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. The preview lists recognized code files in the plugin. A ZIP can contain other files too. Choose **Review in Plugins**, then check the file and server at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
+The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. The preview lists recognized code files in the plugin. A ZIP can contain other files too.
 
-Adding a different file under an existing name requires you to move the old one first. For an update from a link, **Save File** moves the previous copy to `userplugins-removed`. Declining changed code can leave the plugin off. To restore the old file, follow [Remove a plugin](#remove-a-plugin).
+Choose **Review in Plugins**, then check the file and server at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
+
+Adding a different file under an existing name requires you to move the old one first. For an update from a link, **Save File** moves the previous copy to `userplugins-removed`.
+
+Declining changed code can leave the plugin off. To restore the old file, follow [Remove a plugin](#remove-a-plugin).
 
 Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 
@@ -69,7 +79,9 @@ export default definePlugin({
 
 ### Remove a plugin {since: 1.1.0}
 
-On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**. Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
+On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**.
+
+Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
 
 To restore a plugin, check the copy in `userplugins-removed` and move it back into `userplugins`. Avoid overwriting an existing copy. Review the files again when Cinder asks.
 
@@ -84,7 +96,9 @@ Turn it on under Cinder Settings. It's for people who make plugins:
 - When a plugin can't start, its page shows the lines around the error.
 - On Windows 1.1.0, **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.
 
-Live reload turns off after 14 days without a change, and when you turn off Development mode. Turning Development mode back on requires fresh permission for live reload. For plugins with [their own C++](/docs-native#who-can-use-it), loaded C++ stays active until Discord closes. The JavaScript part can still run on its own.
+Live reload turns off after 14 days without a change, and when you turn off Development mode. Turning Development mode back on requires fresh permission for live reload.
+
+For plugins with [their own C++](/docs-native#who-can-use-it), loaded C++ stays active until Discord closes. The JavaScript part can still run on its own.
 
 A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
