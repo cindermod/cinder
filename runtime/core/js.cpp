@@ -2474,7 +2474,7 @@ static void prepare_native_editor() {
     for (auto& [path, text] : native_plugins::headers()) headers.push_back({"native/" + path, std::move(text)});
     const auto compiler = dev_files::editor_compiler(tool);
     const dev_files::Write write = [](const std::filesystem::path& p, const std::string& s) {
-        return native_plugins::on() && plat::write_file_atomic(p, s);
+        return native_plugins::on() && write_dev_file(p, s);
     };
     if (native_plugins::on() && !dev_files::supply_cpp(g_user_dir.parent_path(), headers, write, compiler))
         vp_log("js: not all of the C++ editor files could be written");
