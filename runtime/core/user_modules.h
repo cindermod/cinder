@@ -27,6 +27,7 @@ public:
         for (size_t i = 0; i < files_.size(); i++) add(files_[i], "user plugin " + std::to_string(i + 1) + " of " + std::to_string(files_.size()));
     }
     const std::vector<std::string>& plugins() const { return files_; }
+    const std::string& root() const { return root_; }
     // A plugin that came or changed while Discord runs, with its number. Its path is its own ("<root>\x01<n>/...": userplugins::moved).
     void later(const std::string& file, int number) {
         if (names_.count(file)) return;

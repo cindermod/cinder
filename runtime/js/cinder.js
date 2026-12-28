@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits fallbackNames fileTypes host iconUtils keys lookups markdown offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -107,6 +107,8 @@
     const wrongs = new Map();       // a plugin -> when it went wrong
     const throwers = new WeakMap();   // an error -> the plugin whose code threw it (runAs)
     let thrown = null;              // the last one: also for what is no object
+    let dataTurn = 0;
+    const dataWaits = new Map();     // files of plugins that are being written: id -> what is called then
     const throwerOf = e => e !== null && typeof e === "object" ? throwers.get(e) : thrown?.e === e ? thrown.by : undefined;
     function wentWrong(name, e) {
         if (!name || !fromUser.has(name) || !byName.get(name)?.started) return;
@@ -454,9 +456,35 @@
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
     // return the value itself; `await Native.fn()` works the same.
     const helperCache = new Map();
+    // The user's own plugins have a native.ts instead, as in Vencord: its exports, which get an event (an empty object) before
+    // the arguments and answer with a promise. It is ordinary plugin code; what it can do more is "cinder/native".
+    const nativeSides = new Map();   // plugin -> the exports
+    let nativeOfFile = null;         // those of the file that is being loaded: index.tsx may ask for them before its definePlugin
+    let nativeLoad = 0;
+    let declaredNative = new Set();
+    function sideFor(plugin, load) {
+        if (nativeOfFile && load === nativeLoad && declaredNative.has(plugin) &&
+            (!byName.has(plugin) || olds.has(plugin) || replaces.has(plugin))) return nativeOfFile;
+        return nativeSides.get(plugin);
+    }
+    // A saved function follows a reload without keeping the old module alive.
+    function nativeCall(plugin, name, load) {
+        return (...args) => new Promise(done => {
+            const side = sideFor(plugin, load);
+            if (typeof side?.[name] !== "function") throw new Error("This plugin helper is no longer available.");
+            done(runAs(plugin, side[name], undefined, {}, ...args));
+        });
+    }
+    const nativeFns = plugin => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, nativeLoad);
+        if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
+        return nativeCall(plugin, name, nativeLoad);
+    } });
     function pluginHelpers(plugin) {
+        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
+        if (!names.length) return nativeFns(plugin);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -1079,7 +1107,7 @@
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
-            if (instead) { replaces.delete(p.name); fromUser.add(p.name); defining?.push(p.name); covered.set(p.name, old); }
+            if (instead) { replaces.delete(p.name); fromUser.add(p.name); defining?.push(p.name); covered.set(p.name, { own: old, native: nativeSides.get(p.name) }); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
@@ -1125,9 +1153,11 @@
         if (!p || !fromUser.has(name)) return;
         forget(name);
         fromUser.delete(name);
-        const own = covered.get(name);
+        nativeSides.delete(name);
+        const { own, native } = covered.get(name) ?? {};
         covered.delete(name);
         if (own) {
+            if (native) nativeSides.set(name, native);
             own.cinderFailed = own.cinderCut = false;
             plugins[plugins.indexOf(p)] = own;
             enlist(own, hideable(own));
@@ -3057,13 +3087,18 @@
         // what describe() says about the plugins it defined.
         // may: { name: version } of Cinder's own plugins that it replaces. before: [name] of what it defined with its files
         // from before, which runs until endUser("1"). After endUser("") it goes on as if nothing had been.
-        beginUser(may, before) {
+        beginUser(may, before, names) {
+            declaredNative = new Set(JSON.parse(names || "[]"));
             usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}")));
             olds = new Set(JSON.parse(before || "[]"));
-            staged = olds.size ? [] : null;
+            // A first load can also fail after definePlugin, even after naming a
+            // built-in to replace. Commit all definitions together at endUser.
+            staged = [];
+            nativeLoad++;
+            nativeOfFile = null;
             loadingFile = { fns: [], timers: [] };
         },
-        endUser(ok) {
+        endUser(ok = "1") {
             const { fns, timers: ids } = loadingFile ?? { fns: [], timers: [] };
             loadingFile = null;
             const next = staged;
@@ -3078,16 +3113,24 @@
             }
             const names = new Set(defining ?? []);
             const file = { fns: new WeakSet(fns), timers: ids };
-            for (const name of names) fileOf.set(name, file);
+            for (const name of names) {
+                fileOf.set(name, file);
+                if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
+            }
+            nativeOfFile = null;
             if (next && ok !== "1") {   // nothing of it stays
                 const nobody = "\x01";   // (no plugin can have this name)
                 fileOf.set(nobody, file);
                 forget(nobody);
             }
             defining = null;
+            declaredNative.clear();
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
+        userNative(exports) { nativeOfFile = exports; },
+        // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
+        ourNative(name, exports) { nativeSides.set(name, exports); },
         removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
 
         // Starts/stops plugins to match their enabled settings.
@@ -3586,6 +3629,14 @@
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
+        fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
+        // A file of a plugin's own (cinder/native): "" or why it isn't written.
+        writeData: (plugin, name, data) => new Promise(done => {
+            const id = String(++dataTurn);
+            dataWaits.set(id, done);
+            if (!N.pluginData("write", plugin, name, data, id)) dataWaits.delete(id), done("the file could not be written");
+        }),
+        dataWritten(id, problem) { const done = dataWaits.get(id); dataWaits.delete(id); done?.(problem); },
         keyDown,
         dropLoginKeys: () => dropKeyCmds("the login changed"),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
