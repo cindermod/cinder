@@ -154,6 +154,8 @@ export const PermissionStore: FluxStore & {
     computePermissions(channelOrGuild: Channel | Guild | null | undefined, guildId?: string, overwrites?: Overwrites, userId?: string): bigint;
     /** May you (or somebody) do this there? */
     can(permission: bigint, channelOrGuild: Channel | Guild | null | undefined, guildId?: string, overwrites?: Overwrites, userId?: string): boolean;
+    /** Posting permission for a normal channel or thread. A thread needs a visible, known parent. */
+    canSendMessages(channel: Channel | null | undefined): boolean;
     getChannelPermissions(channel: Channel): bigint;
     getGuildPermissions(guild: { id: string; } | string): bigint;
     /** You have the permission, and your highest role is above theirs. */
