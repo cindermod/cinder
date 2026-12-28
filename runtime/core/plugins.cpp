@@ -3,6 +3,7 @@
 #include <mutex>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include "core/features.h"
@@ -25,6 +26,7 @@ namespace {
 struct PluginRegistry {
     std::mutex mutex;
     PluginList::Records slots;
+    std::unordered_set<std::string> text;
     std::shared_ptr<const PluginList::Records> view;
 };
 PluginRegistry& registry() {
@@ -40,6 +42,13 @@ PluginList::Record named_definition(const std::string& name) {
     for (const auto& entry : r.slots) if (name == entry->name) return entry;
     return nullptr;
 }
+}
+
+const char* cinder_plugin_text(const std::string& s) {
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    // Rehashing preserves references. Strings are never modified or erased.
+    return r.text.insert(s).first->c_str();
 }
 
 PluginList::PluginList() {

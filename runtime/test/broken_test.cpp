@@ -152,6 +152,13 @@ int main(int argc, char** argv) {
     CHECK(is("hook.Hooks") == "yes" && is("text.typing") == "yes" && is("hook.Says") == "yes" && is("hook.Helps") == "yes");
     CHECK(is("hook.Lacks") == "missing" && is("hook.Waits") == "missing" && is("hook.PinDMs") == "-" && is("hook.Fine") == "missing");
 
+    // A label already in use keeps the same address through growth and reloads.
+    const std::string label(128, 'a');
+    const char* before = cinder_plugin_text(label);
+    for (int i = 0; i < 512; ++i) cinder_plugin_text("label-" + std::to_string(i));
+    CHECK(!strcmp(before, label.c_str()) && before == cinder_plugin_text(label));
+    CHECK(cinder_plugin_text("one") == cinder_plugin_text(std::string("one")));
+
     // what the plugin's page says of it
     PluginDef def{};
     def.name = "Lacks";
@@ -182,6 +189,21 @@ int main(int argc, char** argv) {
         CHECK(latest && !strcmp(latest->off, "Does nothing here") && !latest->part && !latest->note);
     }
     CHECK(second.expired());   // also when the reader only kept one record
+    {
+        def.removal = std::make_shared<const std::string>("same folder");
+        cinder_plugin_put(def);
+        std::weak_ptr<const std::string> asked = def.removal;
+        cinder_plugin_lacks(def.name, nullptr, "part", nullptr);
+        CHECK(asked.lock() == cinder_plugins().pin(at)->removal);
+        {
+            const auto open = cinder_plugins().pin(at);
+            def.removal = std::make_shared<const std::string>(*open->removal);
+            cinder_plugin_put(def);
+            CHECK(asked.lock() == open->removal && asked.lock() != cinder_plugins().pin(at)->removal);
+        }
+        CHECK(asked.expired());
+        def.removal.reset();
+    }
     {
         // A removed plugin keeps its index. Repeated reloads never keep
         // earlier option vectors alive once their last reader lets go.

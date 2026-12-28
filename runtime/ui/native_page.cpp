@@ -296,7 +296,7 @@ int notif_style() {
     for (int i = 0; i < 3; i++) if (v == kNotifStyles[i]) return i;
     return 0;
 }
-const char* g_remove_ask = nullptr;   // UI thread, stable identity from the displayed PluginDef
+std::weak_ptr<const std::string> g_remove_ask;   // UI thread, expires with the displayed removal identity
 uint64_t g_remove_since = 0;
 uint32_t g_review_shown = 0;
 uint64_t g_review_since = 0;
@@ -1108,11 +1108,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             g_remove_ask = p->removal;
             g_remove_since = plat::now_ms();
         } else {
-            if (g_remove_ask != p->removal) return;
+            if (g_remove_ask.lock() != p->removal) return;
             if (opt_of(a) == 1 && plat::now_ms() - g_remove_since < (uint64_t)userplugins::kReadMs)
                 return tell_user("Read the list of affected files first, then choose Move Files again.");
-            g_remove_ask = nullptr;
-            if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, p->removal);
+            g_remove_ask.reset();
+            if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, *p->removal);
         }
         native_page_request_redraw();
         return;
@@ -2799,7 +2799,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         }
         add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
         add_div(box, row);
-        if (p.removal && p.removal == g_remove_ask) {
+        if (p.removal && p.removal == g_remove_ask.lock()) {
             add_label(box, pooled(std::string("Move ") + p.file + " to userplugins-removed?"), 16, 600, g_look.text);
             if (p.siblings) add_label(box, pooled(std::string("This also removes ") + p.siblings + "."), 14, 0, g_look.text);
             add_label(box, "Your settings stay. Erasing Cinder data during uninstall deletes removed plugins and their settings.", 14, 0, g_look.text);

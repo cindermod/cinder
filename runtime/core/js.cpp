@@ -1537,8 +1537,7 @@ bool eval_entry(const std::string& name, const std::string& src, std::string* pr
 }
 
 // ---- registry glue -------------------------------------------------------------------------------
-std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
-const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
+const char* keep(const std::string& s) { return cinder_plugin_text(s); }
 
 struct JsPlugin {
     std::string name;
@@ -2079,7 +2078,7 @@ void list_plugins(bool start) {
         if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
-            d.removal = keep(removal);
+            d.removal = std::make_shared<const std::string>(removal);
             std::string siblings;
             for (const auto& other : g_user_plugins.beside(name)) {
                 if (!siblings.empty()) siblings += ", ";
