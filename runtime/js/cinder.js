@@ -3502,6 +3502,7 @@
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
+        dropLoginKeys: () => dropKeyCmds("the login changed"),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
         themeChanged,
         accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)
