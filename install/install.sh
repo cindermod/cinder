@@ -3262,7 +3262,7 @@ do_install() {
    if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       if discord_ended; then section "This Discord no longer connects"; else section "Up to date"; fi
       ut_what=
-      [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Phoenix $phx_version is a tested build" ;; *) ut_what=" with Phoenix $phx_version" ;; esac; }
+      [ -z "$phx_owned" ] || { compat "$phx_version"; case $cp_status in ok | partial) ut_what=" and Discord $phx_version is a tested build" ;; *) ut_what=" with Discord $phx_version" ;; esac; }
       say "  Cinder $release_build is installed$ut_what.$(discord_until)"
       return 0
    fi

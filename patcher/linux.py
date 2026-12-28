@@ -3279,8 +3279,8 @@ def uninstall(root, purge, force):
             rest = []
         log(f"removed Cinder's files in {root} (settings, themes, user plugins, logs)"
             + (f"; left there, not Cinder's or still needed: {', '.join(rest)}" if rest else ""))
-    log("uninstalled; Phoenix itself was never modified" if not keep else
-        "Cinder is removed, but not everything it changed was put back (above); Phoenix itself was never modified")
+    log("uninstalled; Discord itself was never modified" if not keep else
+        "Cinder is removed, but not everything it changed was put back (above); Discord itself was never modified")
     if owned:
         log(f"the copy of Discord's app that Cinder downloaded stays in {owned}. "
             + ("To remove that too: " + installer_uninstall(root) if recorded else "Delete that folder to remove it."))
