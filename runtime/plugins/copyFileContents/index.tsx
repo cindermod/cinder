@@ -57,7 +57,7 @@ async function copyFile(a: any, active: () => boolean) {
 
 export default definePlugin({
     name: "CopyFileContents",
-    description: "Adds a button to text file attachments to copy their contents",
+    description: "Copy the contents of a text attachment from the message menu.",
     tags: ["Utility"],
     authors: [Devs.Obsidian, Devs.Nuckyz],
     privacy: [],

@@ -53,7 +53,8 @@ const settings = definePluginSettings({
         ],
     },
     inverseShiftReply: {
-        description: "Invert Discord's shift replying behaviour (enable to make shift reply mention user)",
+        description: "Invert the Shift key's effect on reply mentions.",
+        unavailable: "Cinder sees the reply after Discord has handled the key press.",
         type: OptionType.BOOLEAN,
         default: false,
     }

@@ -3,7 +3,7 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 let generation = 0;
-const values = new Map([["MemberCount.memberList", "false"], ["MemberCount.toolTip", "false"]]), states = new Map();
+const values = new Map([["MemberCount.memberList", "false"], ["MemberCount.toolTip", "false"], ["NoReplyMention.inverseShiftReply", "true"]]), states = new Map();
 const C = bootCinder({
     pluginEnabled: () => true,
     now: () => 1000,
@@ -14,7 +14,8 @@ const C = bootCinder({
 });
 const [{ default: Counts }, { default: Emoji }, { planImport }] = await bundle([
     "plugins/memberCount/index.tsx", "plugins/copyEmojiMarkdown/index.tsx",
-    "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx"
+    "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx",
+    "plugins/noReplyMention/index.tsx", "plugins/copyFileContents/index.tsx", "plugins/dearrow/index.tsx"
 ]);
 C.sync();
 const options = name => JSON.parse(C.describe()).find(p => p.name === name).options;
@@ -24,6 +25,14 @@ check("timeout wording", labels("ShowTimeoutDuration", "displayStyle"), ["Includ
 check("only menu controls for counts", options("MemberCount").map(o => o.key), ["showInMenu", "voiceActivity"]);
 const unicode = options("CopyEmojiMarkdown").find(o => o.key === "copyUnicode");
 check("the picker cannot identify standard emoji", [unicode.unavailable, unicode.default, states.get("CopyEmojiMarkdown").disabled], [true, false, ["copyUnicode"]]);
+const shift = options("NoReplyMention").find(o => o.key === "inverseShiftReply");
+check("Phoenix cannot read Shift on a reply", [shift.unavailable, shift.default, states.get("NoReplyMention").disabled], [true, false, ["inverseShiftReply"]]);
+check("keep the imported Shift choice", values.get("NoReplyMention.inverseShiftReply"), "true");
+const copy = JSON.parse(C.describe()).find(p => p.name === "CopyFileContents");
+check("attachment copy is a menu item", copy.description.includes("message menu"), true);
+const toggle = options("Dearrow").find(o => o.key === "hideButton");
+check("the Dearrow control names both menu actions", toggle.description, "Hide Dearrow and Restore Original in the message menu.");
+
 const emoji = id => {
     const children = [];
     Emoji.contextMenus["expression-picker"](children, { target: { dataset: { type: "emoji", name: "cat", id } } });
