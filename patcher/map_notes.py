@@ -68,6 +68,7 @@ FIELDS = {
     "ui_task_time": "a task for the UI thread: offset of the Instant it was queued at",
     "app_pending_updates": "gpui App: offset of the count of updates under way (app_update_end takes one off it)",
     "chat_composer": "chat pane: offset of its message box's handle (Entity<RichTextState>)",
+    "forum_channel": "a forum's view: offset of its channel's id",
     "tokio_context": "tokio's thread-local Context: its offset from the thread pointer (negative)",
     "settings_page_off": "settings HostState: offset of the selected page (set_page no longer stores it itself)",
     "settings_prev_off": "settings HostState: offset of the previous page (on_page_changed compares against it)",

@@ -11,6 +11,10 @@
 //!     the second of them 2 for None. The one function that several others, each of which changes a RichTextState, ask and
 //!     then compare that byte with 2, and that writes the 2 itself.
 //!   - composer_handle_drop: what all of them give that handle back with.
+//!   - forum_page: a forum's or a media channel's own page has no chat pane. `(out: rdi, the forum's view: rsi, window: rdx,
+//!     cx: rcx)`, the one function that names both "forum-page", its element, and "forum-jump-section". What it writes to `out`
+//!     isn't an AnyElement but the element itself, a Stateful<Div> of 0x88 bytes: its one caller has it made into one.
+//!   - field forum_channel: where that view has its channel's id, which the function begins with.
 //!   - field chat_composer: where ChatPaneView has its message box's handle. From the one small function that changes the
 //!     RichTextState at an offset in the pane its caller has just compared the TypeId of (chat_pane_type_id).
 use super::clicks;
@@ -22,6 +26,10 @@ use std::sync::Arc;
 
 const NAMES: [&str; 2] = ["chat-pane", "chat-heading"];
 
+const FORUM: [&str; 2] = ["forum-page", "forum-jump-section"];
+/// sizeof(Div), of a Stateful<Div> as well (ui/native_page.cpp kDiv).
+const DIV: &str = "edx, 0x88";
+
 const RICH_TEXT: &str = "mana_gpui::components::rich_text::state::RichTextState";
 /// Option<(Entity<RichTextState>, flag, flag)>: its second flag, 2 for None. The runtime knows it too.
 const TARGET_NONE: i64 = 0x21;
@@ -31,11 +39,70 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "chat_body" => *s.memo("chat", || search(s))?,
         "composer_type_target" => typed(s)?.0,
         "composer_handle_drop" => typed(s)?.1,
+        "forum_page" => forum(s)?.0,
         _ => miss!("chat has no {name}"),
     })
 }
 
 pub fn fields(s: &Scan) -> R<Fields> { Ok(vec![("chat_composer".into(), composer(s)?)]) }
+
+pub fn forum_fields(s: &Scan) -> R<Fields> { Ok(vec![("forum_channel".into(), forum(s)?.1)]) }
+
+/// forum_page and forum_channel.
+fn forum(s: &Scan) -> R<Arc<(u64, i64)>> {
+    s.memo("forum", || {
+        let mut hits = s.string_funcs(FORUM[0]);
+        let other = s.string_funcs(FORUM[1]);
+        hits.retain(|f| other.contains(f));
+        let page = one(hits, "a forum's page")?;
+        let site = one(s.lx_callers(page), "a forum's page: its calls")?;
+        let Some((render, _)) = s.lx_fn(site) else { miss!("a forum's page: {site:#x} is in no function") };
+        let Some(channel) = forum_channel(&s.lx_body(page, None)?) else { miss!("a forum's page: {page:#x} doesn't begin with its channel") };
+        let ins = s.lx_body(render, None)?;
+        let Some(made) = ins.iter().position(|x| x.address == site).and_then(|at| makes_any(&ins, at)) else { miss!("a forum's page: {render:#x} doesn't make an element of it") };
+        let mut to = s.lx_body(made, None)?;
+        if let [x] = &to[..] {   // (a jump to it)
+            let Some(next) = (x.mnemonic == "jmp").then(|| parse_int(&x.op_str)).flatten() else { miss!("a forum's page: {made:#x} makes no element") };
+            to = s.lx_body(next as u64, Some(0x80))?;
+        }
+        if !takes_div(&to) { miss!("a forum's page: {made:#x} doesn't take a div"); }
+        Ok((page, channel))
+    })
+}
+
+/// Where the view that a function gets second has the id it asks about before anything else: the function keeps its four
+/// arguments, takes no more, and reads the id there again and again.
+fn forum_channel(ins: &[Ins]) -> Option<i64> {
+    let (Some(_), Some(view), Some(_), Some(_)) = (keeps(ins, "rdi"), keeps(ins, "rsi"), keeps(ins, "rdx"), keeps(ins, "rcx")) else { return None };
+    let head = &ins[..ins.iter().position(|x| x.mnemonic == "call")?];
+    for r in ["r8", "r9"] {
+        let used = head.iter().find(|x| x.op_str.contains(r));
+        if used.is_some_and(|x| x.mnemonic != "mov" || !x.op_str.starts_with(&format!("{r}, "))) { return None; }
+    }
+    let of = |o: &str| place(o.strip_prefix("qword ptr [")?.strip_suffix(']')?).filter(|p| p.0 == view).map(|p| p.1);
+    let id = ins.iter().filter_map(mov).find_map(|(to, from)| if to == "rdx" { of(from) } else { None })?;
+    let again = ins.iter().filter(|x| matches!(&x.mnemonic[..], "mov" | "lea") && x.op_str.ends_with(&format!("[{view} + {id:#x}]"))).count();
+    (id >= 0x100 && id & 7 == 0 && again >= 6).then_some(id)
+}
+
+/// What the call at `at`, to a function that writes to a place on the stack, has its result handed to: (another place, this one).
+fn makes_any(ins: &[Ins], at: usize) -> Option<u64> {
+    let before = &ins[at.saturating_sub(5)..at];
+    let out = before.iter().find(|x| x.mnemonic == "lea").and_then(|x| x.op_str.strip_prefix("rdi, "))?;
+    if !out.starts_with("[rsp") || !["rsi, r", "rdx, r"].iter().all(|a| before.iter().any(|x| x.mnemonic == "mov" && x.op_str.starts_with(a)))
+        || !before.iter().any(|x| x.mnemonic == "lea" && x.op_str.starts_with("rcx, [rsp")) { return None; }
+    let [a, b, call] = ins.get(at + 1..at + 4)? else { return None };
+    let given = |x: &Ins, r: &str| x.mnemonic == "lea" && x.op_str.starts_with(&format!("{r}, [rsp"));
+    (given(a, "rdi") && given(b, "rsi") && b.op_str[5..] == *out && call.mnemonic == "call").then(|| parse_int(&call.op_str)).flatten().map(|v| v as u64)
+}
+
+/// Whether the first thing the function moves is a div, out of its second argument.
+fn takes_div(ins: &[Ins]) -> bool {
+    let Some(from) = keeps(ins, "rsi") else { return false };
+    let Some(at) = ins.iter().position(|x| x.mnemonic == "call") else { return false };
+    let set = |text: &str| ins[at.saturating_sub(4)..at].iter().any(|x| x.mnemonic == "mov" && x.op_str == text);
+    set(DIV) && set(&format!("rsi, {from}"))
+}
 
 fn search(s: &Scan) -> R<u64> {
     let mut hits = s.string_funcs(NAMES[0]);
@@ -226,6 +293,29 @@ mod tests {
         assert!(!may_give_none(&code(&ASKED.replace("[rbx + 0x21], 2", "[rbx + 0x21], 1"))));
         assert!(!may_give_none(&code(&ASKED.replace("mov r12, rsp", "mov r12, r8"))));                // a fifth argument
         assert!(!may_give_none(&code(&ASKED.replace("mov rax, rbx", "xor eax, eax"))));
+    }
+
+    // 2.0.102204, shortened.
+    const FORUM_PAGE: &str = "sub rsp, 0xa88\nmov r14, rcx\nmov rcx, rdx\nmov r13, rsi\nmov qword ptr [rsp + 0x108], rdi\nmov r8, qword ptr [r14]\ncall 0x700\n\
+        mov rdx, qword ptr [r13 + 0xab8]\nlea rdi, [rsp + 0x200]\ncall 0x710\nlea rax, [r13 + 0xab8]\nmov bl, byte ptr [r13 + 0xd30]\n\
+        lea rax, [r13 + 0xab8]\nlea rsi, [r13 + 0xab8]\nmov r15, qword ptr [r13 + 0xab8]\nmov rcx, qword ptr [r13 + 0xab8]\nret";
+    const FORUM_RENDER: &str = "mov qword ptr [r13 - 8], r12\nlea rdi, [rsp + 0x50]\nlea rcx, [rsp + 0x28]\nmov rsi, r14\nmov rdx, r15\ncall 0x900\n\
+        lea rdi, [rsp + 8]\nlea rsi, [rsp + 0x50]\ncall 0x910\nlea rdi, [rsp + 0x38]";
+    const FORUM_ANY: &str = "mov r15, rsi\nmov r14, rdi\nlea rbx, [rsp + 0xb0]\nmov edx, 0x88\nmov rdi, rbx\nmov rsi, r15\ncall qword ptr [rip + 0x505526b]";
+
+    #[test]
+    fn a_forum_s_page_and_its_channel() {
+        assert_eq!(forum_channel(&code(FORUM_PAGE)), Some(0xab8));
+        assert_eq!(forum_channel(&code(&FORUM_PAGE.replace("mov r8, qword ptr [r14]", "mov rbx, r8"))), None);            // a fifth argument
+        assert_eq!(forum_channel(&code(&FORUM_PAGE.replace("mov rdx, qword ptr [r13 + 0xab8]", "mov rdx, qword ptr [r13 + 0xac0]"))), None);   // read once only
+        assert_eq!(forum_channel(&code(&FORUM_PAGE.replace("mov r13, rsi", "mov r13, r10"))), None);                      // of something else
+        let any = |lines: &str| makes_any(&code(lines), lines.lines().position(|l| l.trim() == "call 0x900").unwrap());
+        assert_eq!(any(FORUM_RENDER), Some(0x910));
+        assert_eq!(any(&FORUM_RENDER.replace("lea rsi, [rsp + 0x50]", "lea rsi, [rsp + 0x58]")), None);                   // another thing is made into one
+        assert_eq!(any(&FORUM_RENDER.replace("lea rdi, [rsp + 0x50]", "mov rdi, rbx")), None);
+        assert!(takes_div(&code(FORUM_ANY)));
+        assert!(!takes_div(&code(&FORUM_ANY.replace("0x88", "0x90"))));                                                  // of another size
+        assert!(!takes_div(&code(&FORUM_ANY.replace("mov rsi, r15", "mov rsi, r14"))));
     }
 
     #[test]

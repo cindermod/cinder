@@ -121,6 +121,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("chat_body", 9, false),
     ("composer_type_target", 9, false),
     ("composer_handle_drop", 9, false),
+    ("forum_page", 9, false),
     ("footer_copy_text", 9, false),
     ("footer_version_child_call", 9, false),
     ("footer_version_child", 9, false),

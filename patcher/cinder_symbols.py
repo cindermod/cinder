@@ -180,6 +180,7 @@ GROUPS = [
         ("chat_body", "l", ""),                        # platform/linux/chat_page.cpp
         ("composer_type_target", "l", ""),             # so that nothing is typed into a covered message box
         ("composer_handle_drop", "l", ""),
+        ("forum_page", "l", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -421,6 +422,7 @@ LINUX_RUST_ONLY = (
     "chat_body",
     "composer_type_target",
     "composer_handle_drop",
+    "forum_page",
     "deep_link_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
@@ -440,6 +442,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "chat_composer",
+    "forum_channel",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

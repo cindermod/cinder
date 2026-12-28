@@ -545,6 +545,10 @@
       "rva": 241875680,
       "head": "415653504889fbff15432eea0c4883c3"
     },
+    "forum_page": {
+      "rva": 218294153,
+      "head": "554157415641554154534881ec880a00"
+    },
     "deep_link_open": {
       "rva": 299794974,
       "head": "415741564154534883ec784889d34989"
@@ -602,6 +606,7 @@
     "ui_task_location": 40,
     "ui_task_time": 48,
     "app_pending_updates": 1512,
-    "chat_composer": 6800
+    "chat_composer": 6800,
+    "forum_channel": 2744
   }
 }

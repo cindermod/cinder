@@ -182,6 +182,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("chat_body", "chat", chat::symbol),
     ("composer_type_target", "chat", chat::symbol),
     ("composer_handle_drop", "chat", chat::symbol),
+    ("forum_page", "chat", chat::symbol),
     ("deep_link_open", "opens", opens::symbol),
 ];
 
@@ -213,6 +214,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (chat::fields, Some("chat")),             // chat_composer
+    (chat::forum_fields, Some("chat")),       // forum_channel
 ];
 
 pub struct Found {
@@ -560,11 +562,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_141() {
+    fn symbols_are_unique_and_142() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
     }
 }
