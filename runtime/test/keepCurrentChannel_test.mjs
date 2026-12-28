@@ -160,7 +160,7 @@ await Plugin.start();
 C.paneChannel("500");
 await settle();
 check("the first READY slice cannot replace the saved channel", (await saved()).channelId, "200");
-for (const _ of steps) { }
+Array.from(steps);   // finish feeding the rest of the guilds
 C.dispatchFlux("CONNECTION_OPEN", { type: "CONNECTION_OPEN" });
 await settle();
 check("restored once the new account knows the channel", navigated.slice(beforeSwitch), ["/channels/100/200"]);
