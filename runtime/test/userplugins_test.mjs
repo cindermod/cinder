@@ -314,6 +314,35 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     check("removing the replacement restores the built-in helpers", await helpers.Palette.colour(), "built-in");
 }
 
+// A folder can define several plugins. A new copy can drop one of them and later remove native.ts entirely.
+{
+    const C = bootCinder({ now: () => 1000 });
+    const helpers = globalThis.VencordNative.pluginHelpers;
+    const define = name => C.definePlugin({ name, authors: [] });
+    const names = '["Oak","Leaf"]', renamed = '["Leaf","Tree"]';
+    C.beginUser("{}", "[]", names);
+    C.userNative({ a: (e, x) => x * 2, b: () => 1 });
+    const oak = helpers.Oak, leaf = helpers.Leaf, first = oak.a;
+    define("Oak"); define("Leaf"); C.endUser();
+    check("both names have the first version", [await oak.a(3), await leaf.a(6), await first(4)], [6, 12, 8]);
+    C.beginUser("{}", names, renamed);
+    C.userNative({ a: (e, x) => x * 3 });
+    const tree = helpers.Tree, second = helpers.Leaf.a;
+    check("incoming file and running file", [await first(1), await leaf.a(2), await second(2), await tree.a(1)], [2, 4, 6, 3]);
+    define("Leaf"); define("Tree"); C.endUser();
+    check("removed name loses its exports", [typeof oak.a, await first(4).catch(() => "gone")], ["undefined", "gone"]);
+    check("the other names share the new exports", [await leaf.a(4), await tree.a(4), await second(4), typeof helpers.Leaf.b], [12, 12, 12, "undefined"]);
+    C.beginUser("{}", renamed, "[]");
+    check("no native.ts in the new index", [typeof helpers.Leaf.a, typeof helpers.Tree.a, await tree.a(1), await leaf.a(2)], ["undefined", "undefined", 3, 6]);
+    define("Tree"); define("Leaf"); C.endUser("");
+    check("failed reload restores both names", [await helpers.Tree.a(1), await tree.a(1), await leaf.a(2)], [3, 3, 6]);
+    C.beginUser("{}", renamed, "[]");
+    define("Tree"); define("Leaf"); C.endUser();
+    check("no stale exports without native.ts", [typeof helpers.Tree.a, typeof tree.a, typeof leaf.a, await second(1).catch(() => "gone")],
+        ["undefined", "undefined", "undefined", "gone"]);
+    C.removeUsers(renamed);
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
