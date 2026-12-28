@@ -5,6 +5,7 @@
 #include "core/user_remove.h"
 #include "core/plugin_data.h"
 #include "core/user_add.h"
+#include "core/user_folder.h"
 #include "core/user_link.h"
 #include <cstdarg>
 #include <cstdio>
@@ -235,6 +236,26 @@ int main() {
         save(dir / "linked" / "index.js", "l");
         fs::create_directory_symlink(dir / "linked", from / "link", ec);
         if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
+    }
+
+    // What is in the plugins folder, and what a link that leads nowhere does to the rest of it: nothing.
+    {
+        const fs::path in = dir / "Look";
+        auto look = [&] { userplugins::Folder f = userplugins::look_into(in, "/u"); std::sort(f.files.begin(), f.files.end()); return f; };
+        check("no folder: nothing, and that is all of it", look().listed && look().files.empty());
+        fs::create_directories(in / "Two", ec);
+        fs::create_directories(in / "notes", ec);
+        save(in / "one.tsx", "1"); save(in / "one.d.ts", "1"); save(in / "Two" / "index.ts", "2"); save(in / "three.zip", "3"); save(in / "notes" / "a.md", "4");
+        const std::vector<std::string> both = {"/u/Two/index.ts", "/u/one.tsx"};
+        check("plugins and zips", look().listed && look().files == both && look().zips == std::vector<std::string>{"three.zip"});
+        fs::create_symlink("nowhere", in / ".#one.tsx", ec);
+        if (!ec) fs::create_directory_symlink(dir / "gone", in / "Moved", ec);
+        if (!ec) {
+            check("a link that leads nowhere: the others are there all the same", look().listed && look().files == both);
+            fs::create_directory_symlink(in / "Two", in / "Linked", ec);
+            check("a link to a plugin is one", look().listed && look().files.size() == 3 && look().files[0] == "/u/Linked/index.ts");
+        }
+        ec.clear();
     }
 
     // "Add Plugin": into the folder, and nothing that was there is lost.

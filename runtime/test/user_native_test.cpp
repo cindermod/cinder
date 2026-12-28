@@ -162,6 +162,15 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     const Sources newer = sources_in(mine);
     check("... and of all of it, also what else the library is made of", newer.hash != s.hash && input(newer, headers) != input(s, headers));
 
+    std::error_code no_link;
+    fs::create_directory_symlink("My Plugin", plugins / "Linked", no_link);   // (not everybody may make one on Windows)
+    if (!no_link) {
+        const Sources linked = sources_in(plugins / "Linked");
+        check("a folder that is a link: said, and never built", linked.any() && linked.files.empty() && linked.hash.empty() && linked.problem.find("is a link") != std::string::npos, linked.problem);
+        fs::create_directory_symlink("Js", plugins / "Linked Js", no_link);
+        check("... and nothing about one without C++", !sources_in(plugins / "Linked Js").any());
+    }
+
     // what the compiler says
     const std::string said = short_errors(
         "u0.cpp\r\nplugins\\X\\native.cpp(12): error C2065: 'x': undeclared identifier\r\nplugins\\X\\native.cpp(13): warning C4244: possible error\r\nplugins/X/a.cpp:3:5: error: 'y' was not declared\n"

@@ -83,6 +83,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
 #include "core/features.h"
@@ -1813,41 +1814,9 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    std::vector<std::string> files, zips;
-    bool folder = std::filesystem::exists(dir, ec) || ec;
-    ec.clear();
-    if (folder) {
-        std::filesystem::directory_iterator it(dir, ec), end;
-        for (; !ec && it != end; it.increment(ec)) try {
-            std::error_code ec2;
-            const std::filesystem::path& p = it->path();
-            const bool folder_of_one = it->is_directory(ec2);
-            if (ec2) { d.listed = false; continue; }
-            const std::string name = ustr(p.filename());
-            std::string index;
-            if (folder_of_one) {
-                for (const char* e : userplugins::kEndings) {
-                    const bool found = std::filesystem::exists(p / (std::string("index") + e), ec2);
-                    // An inaccessible entry may take precedence over a later one.
-                    if (ec2) { d.listed = false; break; }
-                    if (found) { index = std::string("/index") + e; break; }
-                }
-                if (index.empty()) continue;
-            } else if (!userplugins::plugin_file(name) && !userplugins::zip_file(name)) continue;
-            if (!userplugins::good_name(name)) {
-                failed++;
-                vp_log("js: a user plugin was left out, its file's name has a control character");
-                continue;
-            }
-            if (!folder_of_one && userplugins::zip_file(name)) zips.push_back(name);
-            else files.push_back(d.folder + "/" + name + index);
-        } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
-            failed++;
-            d.listed = false;
-            vp_log("js: a user plugin was left out");
-        }
-        if (ec) d.listed = false;
-    }
+    userplugins::Folder in = userplugins::look_into(dir, d.folder);
+    std::vector<std::string>&files = in.files, &zips = in.zips;
+    d.listed = in.listed, failed += in.left_out;
     userplugins::Zips all;
     if (!zips.empty()) {
         std::sort(zips.begin(), zips.end());
