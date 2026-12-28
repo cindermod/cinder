@@ -616,6 +616,8 @@ int main() {
         CHECK(kReadyStartupWaitMs + kReadyLateLockMs + kGatewayReadyBudgetMs < 20000);
         // also when INITIAL_GUILD and then READY, on the same task, each wait for the lock (only the first waits for the startup)
         CHECK(kReadyStartupWaitMs + 2 * (kReadyLateLockMs + kGatewayReadyBudgetMs) < 30000);
+        // and when IDENTIFY waited for the startup just before
+        CHECK(kIdentifyStartupWaitMs + kReadyStartupWaitMs + 2 * (kReadyLateLockMs + kGatewayReadyBudgetMs) < 38000);
         // after the startup's 10 s: longer than one plugin's start may take (more on Linux, core/js_budget.h)
 #ifdef __linux__
         CHECK(kReadyLateLockMs >= 2 * 3000);

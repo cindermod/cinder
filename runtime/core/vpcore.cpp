@@ -973,7 +973,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 
 // Cinder's start reads what people write: settings, themes, plugins. Whatever is in there, Discord goes on.
 static DWORD WINAPI vp_start(LPVOID self) {
-    cinder_no_throw("vpcore: the start", [&] { vp_main(self); });
+    if (!cinder_no_throw("vpcore: the start", [&] { vp_main(self); })) cinder_js_not_started();
     return 0;
 }
 

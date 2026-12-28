@@ -134,8 +134,10 @@ int main(int argc, char** argv) {
     const std::string identify = R"({"op":2,"d":{"token":"x","properties":{},"presence":{"status":"online","activities":[]},)"
                                  R"("client_state":{"guild_versions":{"100000000000000009":"5"},"private_channels_version":"7","read_state_version":12}}})";
     uint64_t frame[8] = {(uint64_t)bytes_vtable, (uint64_t)identify.data(), identify.size()}, out[8];
-    ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
-    printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    if (!strcmp(argv[1], "ready") || !strcmp(argv[1], "alone")) {   // (the others' session is older; a sign-in waits until the plugins are loaded)
+        ((void* (*)(void*, void*, void*, uint64_t*))(void*)buffer_frame_a)(out, out, out, frame);
+        printf("asked for everything: %d\n", std::string((const char*)frame[1], frame[2]).find("\"guild_versions\":{}") != std::string::npos);
+    }
     uint64_t r[3];
     parse_a(r, (const uint8_t*)hello.data(), hello.size());
     if (!strcmp(argv[1], "alone")) {   // Cinder has no thread of its own, so nothing here waits for one
