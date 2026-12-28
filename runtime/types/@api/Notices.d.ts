@@ -42,8 +42,10 @@ export interface NoticeData {
     onToast?(...args: any[]): void;
     /** Only in Cinder. */
     onNotificationClick?(...args: any[]): void;
-    /** Only in Cinder. */
+    /** Only in Cinder. What the notification says that a click does. */
     notificationButton?: any;
+    /** Only in Cinder. What the notification says instead of `message`. */
+    notificationMessage?: string;
     /** Only in Cinder. */
     toast?: any;
     /** Only in Cinder. Also shown when another account signs in. */
