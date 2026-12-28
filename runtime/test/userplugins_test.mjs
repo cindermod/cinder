@@ -26,13 +26,6 @@ async function session({ errors, has = {} } = {}) {
     const long = async () => { for (const ms of [100, 1600, 100]) { clock += ms; C.tick(); await new Promise(setImmediate); } };   // a window is drawn
     return { cuts, toasts, slots, long, C };
 }
-const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
-const text = t => nodes(t).map(x => x.s ?? "").join(" ");
-const click = (s, label, times = 1) => {
-    const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
-    ok("button: " + label, !!button);
-    if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
-};
 // ---- what a user plugin says about itself
 let s = await session();
 s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
