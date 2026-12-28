@@ -397,6 +397,12 @@ export function currentLogin(): { id?: string; } | null;
 export function loadingReady(): boolean;
 /** Is it certain whose data the stores have? `false` while accounts change. */
 export function accountCertain(): boolean;
+/** Whether the current login has a full server list. */
+export function guildsComplete(): boolean;
+/** Whether the current login has a full relationship list. */
+export function relationshipsComplete(): boolean;
+/** Whether this account has received a full list of DMs and groups. */
+export function privateChannelsComplete(): boolean;
 /** Called when signing out or waiting for Discord to confirm a new or resumed session. */
 export function onLoginLost(fn: () => void): () => void;
 /** Goes up when another account signs in. Compare it before and after an `await`. */
