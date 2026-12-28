@@ -53,6 +53,7 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id);
 
 namespace {
 using u64 = uint64_t;
@@ -254,7 +255,8 @@ bool phoenix_action_ready(const nlohmann::json& j) {
     return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
 
-void run_phoenix_action(const std::string& plugin, const std::string& json) {
+void run_phoenix_action(const std::string& plugin, const std::string& key, const std::string& json) {
+    if (!cinder_js_menu_action_current(plugin, key)) return;
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = menu_json_str(j, "type");
     void* args[3] = {};
@@ -357,7 +359,7 @@ void append_a(void* vec, const Ctx& c) {
         std::string nav = c.nav, phoenix = it.phoenix;
         if (!it.disabled)
             m.action = [nav, plugin, id, native, phoenix](uint64_t) {
-                if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
+                if (!phoenix.empty()) run_phoenix_action(plugin, nav + "|" + id, phoenix);
                 else run_item(nav, plugin, id, native);
             };
         context_menu_convert_item(buf, m);

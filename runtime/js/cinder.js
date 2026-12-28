@@ -2287,10 +2287,15 @@
         return JSON.stringify(out);
     }
 
-    function menuAction(pluginName, id) {
+    function currentMenuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
-        if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
+        if (!current(a)) return;   // switched off while the menu was open
         if (a.login !== undefined && (a.login !== menuLogin() || N.changesHeld?.())) return;
+        return a;
+    }
+    function menuAction(pluginName, id) {
+        const a = currentMenuAction(pluginName, id);
+        if (typeof a?.fn !== "function") return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -3672,6 +3677,7 @@
         },
 
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        menuActionCurrent: (pluginName, id) => !!currentMenuAction(pluginName, id),
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
