@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Picks and runs the tests that a change can affect. GitHub's checks use it, and it works the same on your computer.
 
+    python tools/checks.py plan [--base origin/develop]        which GitHub jobs are needed (no tests run)
     python tools/checks.py pick [--base origin/develop]        which tests, why, and what is left out
     python tools/checks.py run  [--base origin/develop]        the same, and runs those that this system can run
     python tools/checks.py run  --all                          every test that this system can run (the nightly run)
@@ -9,7 +10,7 @@
 
 A test counts as affected when the changed file is one it reaches: it imports it, includes it or names it, or something it
 imports does. When that can't be told, more is picked:
-- a file that all tests stand on (ALL) picks everything, and so does any deleted or renamed one, also a text;
+- a file that all tests stand on (ALL) picks everything, and so does a deletion outside the known independent paths;
 - a changed file that no test reaches picks every test of its part (PARTS), and everything when it has no part;
 - a test that goes through folders by itself runs with any change to a part of the repository that it lies in or names.
 
@@ -33,22 +34,35 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KINDS = ("js", "py", "sh", "native", "ps1", "cargo", "website")
-ALL = re.compile(r"""\.github/workflows/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard)\.
+# No application or site inputs. Keep the title, commit and privacy checks even when only these change.
+METADATA = re.compile(r"\.github/(ISSUE_TEMPLATE/[^/]+\.ya?ml|dependabot\.yml|pull_request_template\.md|workflows/discord-(events|push)\.yml)")
+SITE_WORKFLOW = ".github/workflows/website.yml"
+ALL = re.compile(r"""^\.github/|conftest\.py$|pytest\.ini$|\.gitmodules$|runtime/third_party/|tools/(checks|testguard)\.
     |runtime/test/(harness|quickjs_env|test_folder|run_all|keep_in_folder)\.|runtime/tools/(package(-lock)?\.json|core_facts|plugin_syntax)
     |[^/]*/requirements[^/]*\.txt$|(^|/)keep_in_folder\.py$|(^|/)only_vm\.""", re.X)
 # part of the repository: the kinds of tests that stand in for a file there which no test reaches
 PARTS = (("runtime/js/", "js"), ("runtime/plugins/", "js sh native"), ("runtime/tools/", "js py"), ("runtime/", "js sh native"), ("scanner/", "cargo py"),
          ("website/", "website"), ("launcher/", "py"), ("patcher/", "py"), ("tools/", "py js"), ("install/", "py ps1 sh"), ("installer/", "native py"), ("sandbox/", ""))
 # Only text for people: nothing runs it. Tests that read one (docs/install.md, PROGRESS.md) are found by its name.
-PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$|\.github/(ISSUE_TEMPLATE|dependabot|pull_request)", re.I)
-# What the website is made from: a change there picks all of its tests, and it is built
-WEBSITE = re.compile(r"(website|runtime/plugins|runtime/js|runtime/tools)/|(runtime/core/js\.cpp|PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|docs/writing-plugins\.md|install/compat\.json|runtime/ui/native_page\.cpp)$")
+PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$", re.I)
+# The site builds its catalogue and course from Cinder. Its other inputs are data, not Python imports:
+# e.g. website/test_changelog.py mentions tools/release.py in a comment without using it.
+# The site's course and MCP tests also run check-plugin/linux.mjs, which reads Linux feature data.
+WEBSITE = re.compile(r"""(website|runtime/plugins|runtime/js|docs/releases)/
+    |runtime/tools/(check-plugin/|.*\.[cm]?js$|package(-lock)?\.json$)
+    |(runtime/(build\.sh|platform/linux/os\.cpp|core/inline_icons\.cpp)|patcher/cinder_symbols\.py)$
+    |(runtime/core/js\.cpp|runtime/ui/(native_page|themes)\.cpp|runtime/test/theme_cases\.json
+    |AGENTS\.md|PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|docs/(writing-plugins|linux-plugins|patch-maps|install)\.md
+    |install/(compat\.json|install\.sh)|patcher/linux\.py)$""", re.X)
+THEMES = "runtime/test/theme_cases_test.sh"   # the C++ reader checks the website's example files too
 # What the runtime is built from, and what of it only one system uses
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
-# What the dry runs of install.ps1 (install/tests/run_windows.ps1) are for and made with
-INSTALL = re.compile(r"(install/(install\.ps1|compat\.json|make_manifest\.py|tests/([^/]+\.ps1|make_fixtures\.py))|patcher/(cinder_symbols|progress_text)\.py)$")
+# Both installers use make_fixtures.py and make_manifest.py, including the two scripts and Debian packaging.
+FIXTURES = re.compile(r"install/(install\.ps1|install\.sh|compat\.json|linux-pkg/.*|tests/make_fixtures\.py|make_manifest\.py|dl_page\.py)$|tools/version\.py$")
+INSTALL = {"linux": re.compile(r"install/tests/(run_sh|own_home|test_uninstall_keeps)\.sh$|patcher/[^/]+\.py$"),
+           "windows": re.compile(r"install/tests/[^/]+\.ps1$|launcher/[^/]+\.py$")}
 THERE = "it installs, uninstalls, deletes or stops programs: only on GitHub's own runners"
 ONLY_THERE = {"patcher/tests/test_" + n + ".py" for n in "linux_desktop linux_found linux_install linux_replace linux_steps linux_discord linux_official linux_data_folder linux_launcher_starts url_handler linux_scan mapapply".split()} | \
     {"launcher/tests/test_" + n + ".py" for n in "launcher regular_discord second_start uninstall_last uninstall_app update_content updater updater_stage updater_steps way_back".split()} | \
@@ -270,7 +284,10 @@ def closure(test):
         mine = family(f)
         if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            for g in reaches(f, False):
+            # Paths in the selector describe other tests and their fixtures. A test that mentions the
+            # selector depends on its code and imports, not on all the files being classified.
+            dependencies = imports(f) if f == "tools/checks.py" else reaches(f, False)
+            for g in dependencies:
                 if f != test and kind_of(g) == "py" and g not in imports(f):
                     seen.add(g)
                 elif f in near or not g.endswith(".md"):
@@ -288,7 +305,21 @@ def changed(base):
     fields = git("diff", "--no-renames", "--name-status", "-z", start).split("\0")
     for state, name in zip(fields[::2], fields[1::2]):
         (gone if state == "D" else now).add(name)
+    # website/milestones.py builds this page from both the file and the commit trailers.
+    if git("log", "--no-show-signature", "--format=%(trailers:key=X-Milestone,valueonly)", start + "..HEAD").strip():
+        now.add("website/milestones.json")
     return sorted(now), sorted(gone)
+
+
+# In these Python tests a directory walk of "runtime" sees a temporary installation or native sources,
+# never the JavaScript or TypeScript of a plugin, the core or its tests. A direct reference still counts.
+NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
+    ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
+    ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
+                      "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
+                      "mapapply stale_maps symbol_decls"),
+    ("tools", "mapai mapneeds own_cinder release"),
+) for name in names.split()}
 
 
 def comes_past(test, path):
@@ -296,35 +327,62 @@ def comes_past(test, path):
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
     top, said = path.split("/")[0], text(test)
     known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
-    return not known or test.startswith(top + "/") or bool(re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) or WALKS_ALL.search(said))
+    if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
+        return True
+    if test in NATIVE_OR_DATA and path.startswith(("runtime/plugins/", "runtime/js/", "runtime/test/")) and family(path) == "js":
+        return False
+    return re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) is not None
+
+
+@functools.lru_cache(None)
+def site_links():
+    # website/build.py reads the title of every local link in AGENTS.md.
+    return set(re.findall(r"\[[^\]]+\]\((?!https?:)([^)#]+)", text("AGENTS.md")))
 
 
 def pick(now, gone):
     """({test: why}, [notes])"""
     every, notes, out = tests(), [], {}
-    for f in gone:        # what named it can't be told any more
-        return dict.fromkeys(every, f"{f} is gone"), [f"everything: {f} was deleted or renamed"]
+    # Classify both sides of renames. A site or metadata change must never hide an unrelated deletion.
+    def separate(f):
+        return METADATA.fullmatch(f) or f.startswith("website/") or f == SITE_WORKFLOW
+
+    inputs = [*now, *gone]
+    for f in gone:
+        if not separate(f):   # what named it can't be told any more
+            return dict.fromkeys(every, f"{f} is gone"), [f"everything: {f} was deleted or renamed"]
+    now = [f for f in now if not separate(f)]
     for f in now:
         if ALL.search(f):
             return dict.fromkeys(every, f), [f"everything: all tests stand on {f}"]
-    for t in every:
+    made_of = next((f for f in inputs if f == SITE_WORKFLOW or WEBSITE.match(f) or f in site_links()), None)
+    if made_of:
+        out.update((t, made_of) for t, k in every.items() if k == "website")
+    example = next((f for f in inputs if f.startswith("website/docs/themes/")), None)
+    if example and THEMES in every:
+        out[THEMES] = example
+    if not now:
+        return out, notes
+    # Site coverage never replaces the fallback for an application file no application test reads.
+    covered = set()
+    changed_files = set(now)
+    for t, kind in every.items():
+        if kind == "website":
+            continue
         near = closure(t)
-        hit = next((f for f in now if f in near), None)
+        hits = changed_files.intersection(near)
+        covered.update(hits)
+        hit = min(hits, default=None)
         if hit:
             out[t] = hit
     for f in now:
-        if PROSE.search(f) or any(f in closure(t) for t in every):
+        if PROSE.search(f) or f in covered:
             continue
         part = next((k.split() for top, k in PARTS if f.startswith(top)), KINDS)
         notes.append(f"no test reaches {f}" + (f": every {', '.join(part)} test instead" if part else ""))
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
-    made_of = next((f for f in now if WEBSITE.match(f)), None)
-    if made_of:
-        for t, k in every.items():
-            if k == "website":
-                out.setdefault(t, made_of)
     built = next((f for f in now if goes_into_build(f, "linux")), None)
     if built and START in every:
         out.setdefault(START, built)
@@ -419,15 +477,45 @@ def goes_into_build(f, on):
     return bool(BUILT_FROM.match(f)) and "/test/" not in f and not PROSE.search(f) and not kind_of(f) and not (other and other.match(f))
 
 
-def needs_build(picked, files):
+def needs_build(picked, files, on=None):
     """Whether this system's runtime has to be built: something it is built from has changed, or a test uses what was built."""
-    return any(goes_into_build(f, system()) for f in files) or \
-        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], system()) and re.search(r"out[/\\]((?:qjs|obj)\b|libcinder\.so)", text(t)) for t in picked)
+    on = on or system()
+    return any(goes_into_build(f, on) for f in files) or \
+        any(tests()[t] in ("native", "sh") and not why_not(t, tests()[t], on) and re.search(r"out[/\\]((?:qjs|obj)\b|libcinder\.so)", text(t)) for t in picked)
 
 
-def needs_dry_runs(picked, files):
-    """Whether install.ps1's dry runs are due: something they are about has changed, or everything is picked."""
-    return len(picked) == len(tests()) or any(INSTALL.match(f) for f in files)
+@functools.lru_cache(None)
+def fixture_modules(on):
+    """Follow imports of the fixture builder, including the Python programs it starts."""
+    seen, todo = set(), ["install/tests/make_fixtures.py", "install/linux-pkg/make_deb.py"]
+    if on == "windows":
+        todo.append("launcher/cinder.py")  # the fixture starts this program through its stub
+    while todo:
+        path = todo.pop()
+        if path not in seen:
+            seen.add(path)
+            todo.extend(imports(path))
+    return seen
+
+
+def needs_dry_runs(picked, files, on="windows"):
+    """Whether an installer or its fixtures changed. run_sh.sh needs the separate fixtures step."""
+    return len(picked) == len(tests()) or (on == "linux" and "install/tests/run_sh.sh" in picked) or \
+        any(INSTALL[on].match(f) or FIXTURES.match(f) or f in fixture_modules(on) for f in files)
+
+
+def plan(picked, files) -> dict:
+    """Job names and booleans only. A build or a dry run can be due even with no test of its kind."""
+    jobs = {name: any(wanted(t, only.split(","), part) and not why_not(t, tests()[t], on) for t in picked)
+            for name, (on, only, part) in JOBS.items()}
+    linux = needs_build(picked, files, "linux")
+    windows = needs_build(picked, files, "windows")
+    install = needs_dry_runs(picked, files, "linux")
+    jobs["linux"] |= linux or install
+    jobs["windows-native"] |= windows
+    jobs["windows-install"] = needs_dry_runs(picked, files)
+    jobs["lint"] = len(picked) == len(tests()) or any(not METADATA.fullmatch(f) and not PROSE.search(f) and f != SITE_WORKFLOW for f in files)
+    return {"jobs": jobs, "linux_build": linux, "windows_build": windows, "linux_install": install}
 
 
 def commands(kind, picked):
@@ -534,7 +622,7 @@ def run(picked, minutes, within=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Picks and runs the tests that a change can affect.")
-    ap.add_argument("do", choices=("pick", "run"))
+    ap.add_argument("do", choices=("plan", "pick", "run"))
     ap.add_argument("--base", default="origin/develop", help="the branch this change goes to")
     ap.add_argument("--files", nargs="+", help="as if these files had changed")
     ap.add_argument("--all", action="store_true", help="every test")
@@ -584,15 +672,18 @@ def main(argv=None):
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"notes": notes, "picked": picked, "left_out": left}, f, indent=1)
-    if os.environ.get("GITHUB_OUTPUT"):       # for the steps after this one: what has to be built, and are install.ps1's dry runs due?
-        site = any(k == "website" for k in map(tests().get, picked))
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-            for name, due in (("build", needs_build(picked, now)), ("website", site), ("install", needs_dry_runs(picked, now))):
-                f.write(f"{name}={'true' if due else 'false'}\n")
+    if a.do == "plan":
+        outputs = plan(picked, now)
+        for name, due in outputs["jobs"].items():
+            print(f"{'run' if due else 'skip'}: {name}")
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                for name, value in outputs.items():
+                    f.write(f"{name}={json.dumps(value)}\n")
     lost = [] if a.all else nobody_runs(picked)
     for t in lost:
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")
-    if a.do == "pick":
+    if a.do != "run":
         return 1 if lost else 0
     bad, not_run = run(mine, a.minutes, a.within)
     for t, why in not_run:
