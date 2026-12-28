@@ -145,7 +145,7 @@ function isChannelReadOnly(channelId: string): boolean {
     const channel = ChannelStore.getChannel(channelId);
     if (channel == null || channel.isPrivate()) return false;
 
-    return !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+    return !PermissionStore.canSendMessages(channel);
 }
 
 const settings = definePluginSettings({
