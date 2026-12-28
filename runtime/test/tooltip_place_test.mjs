@@ -4,7 +4,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const slots = new Map();
 let now = 1000;
-let room;
+let room, kept;
 const asked = [];
 const C = bootCinder({
     now: () => now, uiSet: (slot, json) => { slots.set(slot, json); }, modalOpen: () => true,
@@ -44,10 +44,13 @@ const over = async (text, at, props) => {
     C.uiClick(find(node(), n => n.hv).click, 3);
     await settle();
     const layer = find(node(), n => n.st?.layer), tip = layer.c[0];
+    const column = find(node(), n => n.c?.includes(layer) || (n.c ?? []).some(c => c.st?.layer));
+    kept = { align: column.st.align, child: column.c.find(c => c.hv)?.st };
     return { justify: layer.st.justify, align: layer.st.align, m: tip.st.m, w: tip.st.w, h: tip.st.h, inner: tip.c[0].st.h };
 };
 const CENTER = 4, plain = { justify: CENTER, align: START, m: [-40, 0, 0, 0], w: undefined, h: 32, inner: 30 };
 check("in the middle of the window: over the middle, as ever", await over(LONG, [200, 40, 200]), plain);
+check("what is hovered keeps its width, the layer is at its middle", kept, { align: CENTER, child: { w: 40.5 } });
 check("asked for the element that is hovered, once", asked.length === 1 && asked[0] > 0, true);
 check("near the left edge: from there on", await over(LONG, [12, 40, 448]), { ...plain, justify: START, m: [-40, 0, 0, 4 - 32] });
 check("near the right edge: up to there", await over(LONG, [448, 40, 12]), { ...plain, justify: END, m: [-40, 4 - 32, 0, 0] });

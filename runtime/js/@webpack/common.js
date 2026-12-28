@@ -211,9 +211,14 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
     // (A row centres what is in it from top to bottom: without alignItems, half the bubble's height off. One in lines is as
     // high as they need, so over the element it stands on its lower edge.)
     const layer = C.h("div", { style: { display: "flex", justifyContent, alignItems: width && !below ? "flex-end" : "flex-start", height: 0, width: 0, zIndex: 1000 } }, bubble);
+    // The column is as wide as the child: across all of a wider parent it would move the child to the middle. A child that was as
+    // wide as its parent (a label, next to its text) keeps the width it had, where that is known (and half a pixel: widths come rounded, and a
+    // text that lacks a hair goes into a second line).
+    const own = child?.props?.style?.width, full = own === "100%";
+    const sized = room && child?.type === "div" && (own === undefined || full);
+    if (sized) child = { ...child, props: { ...child.props, style: { ...child.props?.style, width: room[1] + 0.5 } } };
     const over = C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
-    // The column is as wide as the child: across all of a wider parent it would move the child to the middle.
-    return child?.props?.style?.width === "100%" ? over : C.h("div", { style: { display: "flex" } }, over);
+    return full && !sized ? over : C.h("div", { style: { display: "flex" } }, over);
 }
 Tooltip.Colors = { PRIMARY: "primary", BLACK: "black", GREY: "grey", BRAND: "brand", GREEN: "green", YELLOW: "yellow", RED: "red", CUSTOM: "custom", PREMIUM: "premium" };
 Tooltip.Positions = { TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", CENTER: "center", WINDOW_CENTER: "window_center" };
