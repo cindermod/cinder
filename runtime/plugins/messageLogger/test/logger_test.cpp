@@ -632,12 +632,13 @@ int main() {
         for (int i = 0; i < 300; i++) create(std::to_string(500000 + i).c_str(), "45", "newer");
         cinder_defer_drain();
         check(entry("900", "3000").is_null() && msglog_history_ids("900").empty(), "a message that fell out of the cache has no history any more");
-        create("3001", "45", "old");
-        edit("3001", "45", "new");
-        msglog_clear_history("3001", false);
+        // The cache is full. A newly created message has a later ID than the ones above.
+        create("510001", "45", "old");
+        edit("510001", "45", "new");
+        msglog_clear_history("510001", false);
         check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
-        edit("3001", "45", "newer");
-        check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+        edit("510001", "45", "newer");
+        check(msglog_history_ids("900") == std::vector<std::string>{"510001"}, "until it is edited again");
     }
 
     // Random messages, edits, deletes, clearings and loaded history: the ids with a history are the ones that asking
@@ -727,10 +728,25 @@ int main() {
         cinder_defer_drain();
         check(msglog_entries_version() != version, "an edit does");
         version = msglog_entries_version(), was = msglog_entries_json("900");
-        for (int i = 1; i <= 5000; i++) create(std::to_string(720000 + i).c_str(), "45", "newer");
+        for (int i = 1; i <= 5000; i++) create(std::to_string(1000000 + i).c_str(), "45", "newer");
         cinder_defer_drain();
         check(was.find("710000") != std::string::npos && msglog_entries_json("900").find("710000") == std::string::npos && msglog_entries_version() != version,
               "and so does a message with a history that goes for newer ones");
+
+        // A page may arrive long after its messages were sent. Include a digit boundary
+        // and a repeated ID so lexical and arrival order would both get this wrong.
+        auto row = [](const char* id) { return json{{"id", id}, {"channel_id", "900"}, {"content", "earlier"}, {"author", {{"id", "45"}}}}; };
+        msglog_remember(json::array({row("999998"), row("999997"), row("999996"), row("999998")}));
+        check(msglog_stats().in_cache == 5000 && !msglog_menu_state("999998").cached && !msglog_menu_state("999996").cached,
+              "an older history page cannot displace newer messages");
+        edit("1000001", "45", "after scrolling");
+        cinder_defer_drain();
+        const json first = entry("900", "1000001");
+        check(first.is_object() && first["edits"][0]["content"] == "newer", "an edit still has its original text after scrolling");
+        msglog_remember(json::array({row("1005001"), row("999997"), row("1005002")}));
+        check(!msglog_menu_state("1000001").cached && !msglog_menu_state("1000002").cached && msglog_menu_state("1000003").cached &&
+              msglog_menu_state("1005001").cached && msglog_menu_state("1005002").cached && msglog_stats().in_cache == 5000,
+              "a mixed page replaces only the two oldest messages");
     }
 
     // ---- A saved ignore setting of the wrong type: nobody knows who should be ignored, so everyone is
@@ -745,7 +761,7 @@ int main() {
             p.options.push_back({"ignoreBots", OptionType::Boolean, "", true});
             cinder_settings_know(p);
         }
-        int id = known ? 16100 : 16000;
+        int id = known ? 1100100 : 1100000;
         auto logged = [&](const char* opts, const char* author, bool bot = false) {
             settings(opts);
             const std::string m = std::to_string(++id);
@@ -793,15 +809,15 @@ int main() {
         check(g_said.size() == 4 && !value, "... and nothing of what is in it");
     }
     settings(R"("logToFile":true)");
-    create("995", "44", "before");
-    edit("995", "44", "after");
+    create("1200000", "44", "before");
+    edit("1200000", "44", "after");
     cinder_defer_drain();
     check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
           "opt-in saves history");
     {   // The file does not grow without end: a full one is moved aside, in place of the one before it.
         const std::filesystem::path log = "msglog_test.jsonl", old = "msglog_test.jsonl.old";
         std::filesystem::remove(old);   // from a run before
-        auto save = [](const char* text) { edit("995", "44", text); cinder_defer_drain(); };
+        auto save = [](const char* text) { edit("1200000", "44", text); cinder_defer_drain(); };
         auto has = [](const std::filesystem::path& p, const char* text) {
             std::ifstream in(p);
             std::stringstream ss;
