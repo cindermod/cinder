@@ -26,7 +26,7 @@ import { ChannelStore, closeModal, ContextMenuApi, FluxDispatcher, Menu, openMod
 
 import { contextMenus } from "./components/contextMenu";
 import { openCategoryModal } from "./components/CreateCategoryModal";
-import { canMoveCategory, canMoveCategoryInDirection, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
+import { canMoveCategory, canMoveCategoryInDirection, categoriesCurrent, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
 
 // Absent on phones, whose host takes the pins from dmSections below.
 const Native = VencordNative.pluginHelpers.PinDMs as {
@@ -106,7 +106,23 @@ let unlisten: (() => void) | undefined;
 // drew it, including an action already queued when the window closes.
 let revision = 0;
 let editor: { key?: string; } | undefined;
-export const pinsReady = () => active && owner === accountGeneration() && accountCertain();
+const accountReady = () => active && owner === accountGeneration() && accountCertain();
+let refreshQueued = false;
+export function pinsReady() {
+    if (!accountReady()) return false;
+    if (categoriesCurrent()) return true;
+    // Import replaces the settings object. A menu or editor from before it holds
+    // a saving proxy for the entire old list, including other accounts.
+    // Wait until after the current render before retiring the old views.
+    if (!refreshQueued) {
+        refreshQueued = true;
+        queueMicrotask(() => {
+            refreshQueued = false;
+            if (accountReady() && !categoriesCurrent()) void init();
+        });
+    }
+    return false;
+}
 export function pinAction(fn: () => void) {
     const started = revision, ready = pinsReady();
     return () => { if (ready && started === revision && pinsReady()) fn(); };
@@ -181,7 +197,7 @@ function resort() {
 
 async function init() {
     const generation = accountGeneration();
-    if (owner !== generation) invalidateViews();
+    if (owner !== generation || !categoriesCurrent()) invalidateViews();
     await initData();
     if (!active || generation !== accountGeneration()) return;
     owner = generation;

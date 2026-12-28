@@ -31,6 +31,11 @@ export async function init() {
     forceUpdateDms?.();
 }
 
+export function categoriesCurrent() {
+    const id = UserStore.getCurrentUser()?.id;
+    return id != null && settings.store.userBasedCategoryList[id] === currentUserCategories;
+}
+
 export function usePinnedDms() {
     forceUpdateDms = useForceUpdater();
     settings.use(["pinOrder", "userBasedCategoryList"]);

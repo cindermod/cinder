@@ -257,6 +257,28 @@ check("a previous group's Unpin is ignored", data.getCategory("shared").channels
 C.menuAction("PinDMs", `gdm-context|${nextGroup}`);
 check("the new action unpins only the selected chat", data.getCategory("shared").channels, ["10", "15"]);
 
+// Import replaces the saved value directly, even while the old menu is open.
+// Reuse both the category and DM IDs. A stale action could otherwise look valid.
+{
+    const beforeImport = unpinId("user-context", "810");
+    const imported = {
+        "1": [{ id: "shared", name: "One imported", color: 2, channels: ["11"] }],
+        "2": [{ id: "shared", name: "Two imported", color: 3, channels: ["10", "16"] }],
+    };
+    const key = "PinDMs.userBasedCategoryList";
+    stored.set(key, JSON.stringify(imported));
+    C.menuAction("PinDMs", `user-context|${beforeImport}`);
+    await settle();
+    check("old menu cannot undo either account's import", JSON.parse(stored.get(key)), imported);
+    check("refresh uses the imported pins without restarting", [names(), last().ids.slice().sort()], [["Two imported"], ["10", "16"]]);
+    C.menuAction("PinDMs", `user-context|${beforeImport}`);
+    check("old action remains retired after refresh", JSON.parse(stored.get(key)), imported);
+    const afterImport = unpinId("user-context", "810");
+    C.menuAction("PinDMs", `user-context|${afterImport}`);
+    imported["2"][0].channels = ["16"];
+    check("new menu edits the imported list only", JSON.parse(stored.get(key)), imported);
+}
+
 C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
 await settle();
 check("logout drops pins immediately", [last().ids, headers()], [[], {}]);
