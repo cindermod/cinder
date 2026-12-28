@@ -4,9 +4,9 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), uiSlots = new Map(), asked = [], held = [], opened = [];
-let enabled = true, uncertain = false, failing = false, now = 1000;
+let enabled = true, filter = true, uncertain = false, failing = false, now = 1000;
 const C = bootCinder({
-    changesHeld: () => uncertain, now: () => now, pluginEnabled: name => (name === "WhoReacted" && enabled) || name === "NoBlockedMessages", log() { },
+    changesHeld: () => uncertain, now: () => now, pluginEnabled: name => (name === "WhoReacted" && enabled) || (name === "NoBlockedMessages" && filter), log() { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, modalClose: key => C.modalClosed(key),
     imageReady: () => true, imageMarker: src => `[img:${src}]`, openUrl: u => { opened.push(u); return true; },
@@ -239,7 +239,47 @@ Plugin.settings.store.reactionLimit = 1;
 check("reactionLimit", [items("50").length, items("54").length], [0, 1]);
 Plugin.settings.store.reactionLimit = 8;
 Plugin.settings.store.reactorLimit = 4;
-check("reactorLimit: a group with more people isn't there", [items("54").length, items("50").length], [0, 1]);
+asked.length = 0;
+filter = false;
+C.sync();
+check("no filtering: a group over the limit stays hidden", [items("54").length, items("50").length], [0, 1]);
+filter = true;
+C.sync();
+check("one blocked user can bring five down to four without asking on menu open", [items("54").length, asked.length], [1, 0]);
+await open("54");
+await answer();
+check("five total, four visible", [names(), asked.length], [["Fay", "Dan", "Ann", "Cat"], 1]);
+await click("✕");
+await open("54");
+check("the cached list agrees", [names(), asked.length], [["Fay", "Dan", "Ann", "Cat"], 1]);
+await click("✕");
+Plugin.settings.store.reactorLimit = 3;
+check("the filtered list still respects a lower limit", items("54").length, 0);
+Plugin.settings.store.reactorLimit = 4;
+Plugin.flux.CONNECTION_OPEN();
+const blocking = C.plugins.find(p => p.name === "NoBlockedMessages");
+event("RELATIONSHIP_UPDATE", { id: "4", type: 0, user_ignored: true });
+blocking.settings.store.applyToIgnoredUsers = false;
+check("ignoring disabled: the group is over the limit", items("54").length, 0);
+blocking.settings.store.applyToIgnoredUsers = true;
+blocking.settings.store.ignoreMessages = false;
+check("ignoring enabled independently of incoming messages", items("54").length, 1);
+await open("54");
+await answer();
+check("four are shown after ignoring one", names(), ["Fay", "Dan", "Ann", "Cat"]);
+await click("✕");
+blocking.settings.store.ignoreMessages = true;
+event("RELATIONSHIP_UPDATE", { id: "4", type: 0, user_ignored: false });
+event("RELATIONSHIP_ADD", { id: "77", type: 2 });
+Plugin.flux.CONNECTION_OPEN();
+asked.length = 0;
+await open("54");
+await answer();
+check("the blocked user did not react, so five are too many", [asked.length, shown().includes("There are no reactions to show.")], [1, true]);
+await click("✕");
+check("a known over-limit group stays hidden", [items("54").length, asked.length], [0, 1]);
+event("RELATIONSHIP_REMOVE", { id: "77", type: 0 });
+event("RELATIONSHIP_UPDATE", { id: "4", type: 2, user_ignored: false });
 Plugin.settings.store.reactorLimit = 0;
 
 for (const id of ["2", "4"]) C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id, type: 0 } }));
