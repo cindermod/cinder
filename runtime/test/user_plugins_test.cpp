@@ -50,6 +50,17 @@ int main() {
     check("a file and all it imports", one.files.size() == 3 && one.files.count("/p/lib/b.js") && one.entry == "/p/one.js");
     check("a circle of imports ends, and nothing is read twice", reads == 3 + 6 + 8);   // each missing name before a .js, and all of "./gone"
     check("a folder's index.js", collect("/p", "two/index.js", read).files.size() == 2);
+    {   // its native.ts, which nothing imports
+        std::map<std::string, std::string> disk{{"/p/pet/index.tsx", "1"}, {"/p/pet/native.ts", "import \"./more\";"}, {"/p/pet/more.ts", "2"}, {"/p/one.js", "1"}, {"/p/native.ts", "3"}};
+        const Reader files = [&](const std::string& p, std::string& out) { auto it = disk.find(p); if (it == disk.end()) return false; out = it->second; return true; };
+        const Plugin pet = collect("/p", "pet/index.tsx", files);
+        check("a folder's native.ts belongs to it", pet.native == "/p/pet/native.ts" && pet.files.size() == 3);
+        check("... also after a change", moved(pet, "/p", 2).native == "/p\x01" "2/pet/native.ts");
+        disk["/p/pet/native.ts"] = "4";
+        check("... which is asked about", collect("/p", "pet/index.tsx", files).hash != pet.hash);
+        check("a single file has none", collect("/p", "one.js", files).native.empty() && collect("/p", "one.js", files).files.size() == 1);
+        check("what Node could do: said", library_missing("/p/pet", "child_process") == "This plugin wants to start programs. Cinder doesn't allow that." && library_missing("", "node:fs/promises").find("any file") != std::string::npos && library_missing("/p/pet", "gifenc").find("gifenc.js") != std::string::npos);
+    }
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
     disk["/p/lib/b.js"] = "b2";
@@ -1003,7 +1014,7 @@ int main() {
         check("question: something new", q.set(json::array({foo, bar}), protects) && !q.set(json::array({foo, bar}), protects));
         check("question: a yes before it was on the screen", q.answer(1, true, 99999, s) == Click::Soon);
         const auto shown = q.drawn(1000);
-        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 3 && !shown[0].trust.empty());
+        check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 4 && !shown[0].trust.empty());
         check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{
             "This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects file names. That protection then comes from this file.", "This replaces Cinder's own Other (1.0.0) with 2.0.0."});
         q.drawn(2000);

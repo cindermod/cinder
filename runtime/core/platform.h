@@ -49,6 +49,10 @@ bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::strin
 // name "" when cancelled. Files over 500 MB are refused.
 void pick_file(const std::string& title, std::function<void(std::string name, std::string error, std::string bytes)> done);
 
+// The system "Save" dialog with this name in it, then the file is written where the user said; done(saved, error) on another
+// thread. Not saved and no error: cancelled.
+void save_file(const std::string& title, const std::string& name, std::string bytes, std::function<void(bool saved, std::string error)> done);
+
 // Runs fn on a new detached thread with at least `stack` bytes of stack.
 void start_thread(size_t stack, std::function<void()> fn);
 

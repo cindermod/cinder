@@ -13,6 +13,11 @@ export interface UploadFile {
 
 /** Lets the person at this computer choose a file. `null` if they don't. */
 export function openFile(options?: { title?: string }): Promise<{ name: string; data: ArrayBuffer } | null>;
+/**
+ * Lets the person at this computer choose where to save a file. `false` if they don't.
+ * @example await saveFile({ name: "notes.txt", data: "Hello!" });
+ */
+export function saveFile(file: Pick<UploadFile, "name" | "data">, options?: { title?: string }): Promise<boolean>;
 /** The type of a file from its name: "image/png" for "cat.png". */
 export function contentTypeOf(name: string): string;
 /** Loads files up without sending a message. */

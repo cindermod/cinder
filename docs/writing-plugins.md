@@ -266,10 +266,19 @@ an error change nothing. QuickJS can't unload a module, so the old code stays in
 of their own (`userplugins::moved`). Its log name is then `user plugin 3, version 2`. When a file is gone its plugin is too, its settings
 stay, and a built-in plugin that it replaced is back.
 
+**native.ts** beside `index.tsx` runs before it, in the same JavaScript engine: what it exports is
+`VencordNative.pluginHelpers.<Plugin>`, each function gets an empty event first and answers with a promise. Nothing of it is more
+trusted than the rest of the plugin. `cinder/native` (`js/cinder/native.js`) is what it has instead of Node: files of its own in
+`plugin-data/<file or folder of the plugin>` (`core/plugin_data.h`: names and no paths, 10 MB a file, 50 MB and 500 files together), the
+Open and Save dialogs, copying text, opening a link. `"electron"` is `js/cinder/electron.js` there. A module of Node's stops the plugin with a
+sentence about what it is for (`node_module()` in `core/user_plugins.h`). A `native.ts` in `runtime/plugins` works the same way
+(`tools/plugin_syntax.mjs`).
+
 **Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
 them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
 a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
-and underlines an import that Cinder doesn't have. "New Plugin" makes `MyPlugin/index.tsx`. A plugin that can't start has the
+and underlines an import that Cinder doesn't have. "New Plugin" supplies missing TypeScript definitions, writes the new folder's
+`tsconfig.json` and creates `MyPlugin/index.tsx` last. It leaves existing projects alone. A plugin that can't start has the
 lines around the error on its page. A `tsconfig.json` starts with a checksum: Cinder writes one again, after an update for
 example, only while it is still exactly what Cinder wrote. The code is `core/dev_files.h`; the texts are in `types/user`.
 "I'm working on this plugin", on the page of a plugin with its own folder, is live reload: what changes in that folder runs without a
