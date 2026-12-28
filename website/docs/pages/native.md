@@ -20,7 +20,8 @@ export async function addNote(_event: unknown, text: string) {
 ```
 
 ```ts In index.tsx
-import definePlugin, { type PluginNative } from "@utils/types";
+import definePlugin from "@utils/types";
+import type { PluginNative } from "@utils/types";
 
 const Native = VencordNative.pluginHelpers.MyPlugin as PluginNative<typeof import("./native")>;
 // Call helpers after the plugin has loaded.
