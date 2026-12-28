@@ -2462,13 +2462,29 @@ static std::vector<dev_files::File> plugin_types() {
         if (strncmp(e->path, "types/", 6) == 0) types.push_back({e->path + 6, std::string(e->data, e->size)});
     return types;
 }
+// Runs on the existing folder or compiler worker, also when the first C++ file
+// is added after New Plugin. Never replace a header the author already has.
+static void prepare_native_editor() {
+    std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    const auto tool = native_plugins::editor_tool();
+    if (tool.empty() || g_user_dir.empty()) return;
+    std::vector<dev_files::File> headers;
+    for (auto& [path, text] : native_plugins::headers()) headers.push_back({"native/" + path, std::move(text)});
+    const auto compiler = dev_files::editor_compiler(tool);
+    const dev_files::Write write = [](const std::filesystem::path& p, const std::string& s) {
+        return native_plugins::on() && kDevWrite(p, s);
+    };
+    if (native_plugins::on() && !dev_files::supply_cpp(g_user_dir.parent_path(), headers, write, compiler))
+        vp_log("js: not all of the C++ editor files could be written");
+}
 bool cinder_dev_files(bool renew) try {
     std::string tsconfig;
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
     auto types = plugin_types();
     for (auto& [path, text] : native_plugins::headers()) types.push_back({"native/" + path, std::move(text)});
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
-    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew);
+    const auto compiler = dev_files::editor_compiler(native_plugins::editor_tool());
+    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew, compiler);
     if (!ok) vp_log("js: not all of the files for plugin authors could be written");
     return ok;
 } catch (const std::exception&) { return false; }   // (never what(): it has the path)
@@ -2530,7 +2546,7 @@ void cinder_user_plugin_native(const std::string& name, NativeClick what) {
 }
 void cinder_user_native_start() {
     if (!g_plugins_loaded) return;
-    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); });
+    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); }, prepare_native_editor);
     native_plugins::start(native_wants(true));
     native_plugins::look(native_wants(false));
 }

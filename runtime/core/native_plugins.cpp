@@ -69,6 +69,12 @@ const std::vector<Header>& packed() {
 
 fs::path folder_of(const std::string& key) { return g_plugins / dev_files::from_utf8(key); }
 
+PrepareEditor g_editor = nullptr;
+bool g_editor_on = false;   // under g_mu
+void prepare_editor() {
+    if (g_editor && on()) cinder_no_throw("plugins: native editor files", g_editor);
+}
+
 void find_tools(bool again) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
@@ -82,12 +88,15 @@ void find_tools(bool again) {
             t = user_native::find_tools(g_state->dir(), packed());
         });
         vp_log("plugins: C++: compiler %s, SDK %s, test file %s", t.compiler ? "found" : "missing", t.sdk ? "found" : "missing", t.headers ? "works" : "doesn't work");
+        bool editor;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_tools = t;
+            editor = t.ready() && on() && !g_safe;
             g_checking = false;
         }
         changed();
+        if (editor) prepare_editor();
     });
 }
 
@@ -115,7 +124,7 @@ void build(const std::string& key) {
     plat::start_thread(2 << 20, [key] {
         user_native::Built b;
         std::string hash, input;
-        bool late = false;
+        bool late = false, found_tools = false;
         cinder_no_throw("plugins: a build", [&] {
             std::lock_guard<std::mutex> one(g_build_mu);
             Tools tools;
@@ -125,6 +134,7 @@ void build(const std::string& key) {
                 tools = user_native::find_tools(g_state->dir(), packed());
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_tools = tools;
+                found_tools = tools.ready();
             }
             const Sources s = user_native::sources_in(folder_of(key));
             hash = s.hash, input = user_native::input(s, packed());
@@ -153,15 +163,24 @@ void build(const std::string& key) {
             } else if (!late) i.errors = b.errors.empty() ? "It couldn't be built." : b.errors, i.failed = hash;
         }
         changed();
+        if (found_tools) prepare_editor();
     });
 }
 
 }  // namespace
 
-void init(const fs::path& plugins, bool safe, std::function<void()> on_change) {
+fs::path editor_tool() {
+    if (!on()) return {};
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_safe || !g_tools || !g_tools->ready()) return {};
+    return g_tools->path;
+}
+
+void init(const fs::path& plugins, bool safe, std::function<void()> on_change, PrepareEditor prepare) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_state || plugins.empty()) return;
     g_plugins = plugins, g_safe = safe, g_changed = std::move(on_change);
+    g_editor = safe ? nullptr : prepare;
     g_state.emplace(plugins.parent_path() / "plugin-builds", [](const fs::path& p, const std::string& s) { return plat::write_file_atomic(p, s); });
 }
 
@@ -224,17 +243,21 @@ void look(std::vector<Plugin> all) {
     plat::start_thread(1 << 20, [all = std::move(all), turn] {
         cinder_no_throw("plugins: a look at their C++", [&] {
             std::vector<std::string> again;
-            bool news = false, any = false;
+            bool news = false, any = false, editor = false;
             std::map<std::string, Sources> found;
             for (const Plugin& p : all) found[p.key] = user_native::sources_in(folder_of(p.key));
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 if (turn != g_look) return;   // (a newer look is on its way)
                 if (g_state->removals_pending() && g_state->retry_removals()) news = true;
+                const bool enabled = on();
+                editor = enabled && !g_editor_on;
+                g_editor_on = enabled;
                 for (auto& [key, s] : found) {
                     if (!s.any() && !g_items.count(key)) continue;
                     Item& i = g_items[key];
                     news = news || i.hash != s.hash || i.problem != s.problem;
+                    if (enabled && i.hash.empty() && !s.hash.empty()) editor = true;
                     any = any || s.any();
                     if (i.hash != s.hash) i.asking = "";   // (the question was about others)
                     i.hash = s.hash, i.problem = s.problem;
@@ -261,6 +284,7 @@ void look(std::vector<Plugin> all) {
             for (const std::string& key : again) build(key);
             if (any && on()) find_tools(false);
             if (news) changed();
+            if (any && editor) prepare_editor();
         });
     });
 }
