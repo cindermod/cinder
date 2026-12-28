@@ -75,7 +75,7 @@ fs.writeFileSync(side, await withLib());
 await import(pathToFileURL(side).href);
 check("a built-in helper works before the plugin is defined", await globalThis.earlyResult, 7);
 delete globalThis.earlyResult;
-const held = VencordNative.pluginHelpers.Early.read;
+const held = globalThis.VencordNative.pluginHelpers.Early.read;
 let failed = false;
 try { C.ourNative("Early", { read: () => 10 }, () => { throw new Error("failed load"); }); }
 catch { failed = true; }
