@@ -383,7 +383,7 @@ list is about Linux only.
 - The server list's items no longer hold the code of `rail/pending.rs`.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
-  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, the channel, group and server menus.
+  box, element ids, the sizes of Switch and Select, message rows, the channel, group and server menus.
 - **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
@@ -393,6 +393,10 @@ list is about Linux only.
   this one doesn't make it, so none was left. Now only openers of the same slot are compared, and the function has to look
   like one that makes a SmolStr. The slots of open and close moved (0x668 to 0x648 and 0x6b0 to 0x690) and are read from each
   build. The code of `modal_open`, `modal_close`, `workspace_lookup` and `smol_str_new` is the same as before.
+- **Cinder's own requests.** RequestOpts has the 0x2e0 bytes that Windows' Canary has since 2.0.102155 (`core/request_opts.h`), on
+  2.0.102220 already. `rest_encode_body` reads both newer layouts alike, and the finder said 0x2b8: the first request of a
+  plugin ended in a fault and turned Cinder's requests off. `rest_opts_size` now also looks where the executor reads the
+  function that says whether a request may still be sent (+0x298 or +0x2b8).
 - That one miss took eight other names with it, redraws and the text of toasts among them. Each has a search of its own now,
   and so has each part of `modal_install`: without the lookup or the key there are no modals, but redraws go on, and
   so do toasts without the lookup (their text needs `smol_str_new`).
