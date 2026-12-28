@@ -122,13 +122,13 @@ WIDGET_SIZES = {
     "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
 }
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
-WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
+NEW_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): WIN_REQUEST_SIZES | WIDGET_SIZES | {
+    ("win", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
+    ("linux", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that

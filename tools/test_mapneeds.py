@@ -261,7 +261,7 @@ def test_a_linux_build_without_the_switchs_row(allow):
 
 
 def test_the_values_of_a_request(allow):
-    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
+    for system, sizes in ((("win", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("linux", "x64"), "0x2a0 and 0x2b8 and 0x2e0"), (("osx", "arm64"), "0x2a0 and 0x2b8")):
         m = a_map(system)
         for size in (0x2a0, 0x2b8):
             m["fields"]["rest_opts_size"] = size
@@ -273,7 +273,7 @@ def test_the_values_of_a_request(allow):
     assert set(mn.missing(m)) == {"requests"} and "doesn't take 0x2e0" in mn.why_not(m)
     with open(os.path.join(RUNTIME, "core", "request_opts.h"), encoding="utf-8") as f:
         known = [int(x, 16) for x in re.findall(r"^constexpr size_t k\w+ = (0x\w+);", f.read(), re.M)]
-    assert mn.TAKES["win", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
+    assert mn.TAKES["win", "x64"]["rest_opts_size"] == mn.TAKES["linux", "x64"]["rest_opts_size"] == tuple(known), "the runtime knows other sizes now"
 
 
 def test_a_new_value_needs_the_cinder_that_knows_it(allow, monkeypatch):
