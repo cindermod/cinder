@@ -16,7 +16,8 @@ for (const f of files) {
 check("only these write a file themselves", found, {
     "core/file_writer.cpp": 1,       // on its own thread
     "core/health.cpp": 1,            // on its own thread
-    "core/js.cpp": 3,                // the copy before an import and the files for plugin authors, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
+    "core/js.cpp": 4,                // the copy before an import, the files for plugin authors and a file of a plugin's own, on a thread, and the answer about a new user plugin: it has to be on the disk before the plugin starts
+    "core/native_plugins.cpp": 1,    // state.json, after a click on Build or on a thread: the yes has to be on the disk before anything is built
     "core/settings.cpp": 2,          // on its writer thread, and Export Settings on the thread of the file dialog
     "core/updater_native.cpp": 2,    // after a click in Updates: the launcher (Windows) or linux.py reads both at once
 });

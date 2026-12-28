@@ -10,6 +10,7 @@ const C = globalThis.__cinder;
 let people = "", generation = -1;
 let answers = new Map();
 const seen = new Map();
+const picturesById = new Map();
 
 // The store can evict people between passes. Keep just the four cards' local
 // fields so a trim cannot uncover an older lookup or undo an explicit removal.
@@ -93,6 +94,7 @@ const cards = C.unowned(() => {
     if (generation !== C.accountGeneration()) {
         generation = C.accountGeneration();
         seen.clear();
+        picturesById.clear();
         answers = new Map();
     }
     const slots = new Map();
@@ -100,7 +102,9 @@ const cards = C.unowned(() => {
         if (!/^[0-9]{17,20}$/.test(id) || index >= 4) return;
         const user = creditUser(id);
         if (!user?.username || user.username.startsWith("deleted_user_")) return;
-        slots.set(`credit:${index}:avatar`, () => C.h(UserAvatar, { user, size: 56, fallback: null, preloadDecoration: true }));
+        if (!picturesById.has(id)) picturesById.set(id, {});
+        const credit = picturesById.get(id);
+        slots.set(`credit:${index}:avatar`, () => C.h(UserAvatar, { user, size: 56, fallback: null, credit }));
         slots.set(`credit:${index}:name`, () => C.h(StyledName, { user, style: { fontSize: 18, fontWeight: 700 } }));
     });
     return slots;
@@ -117,6 +121,7 @@ C.prepareCredits = ids => {
         removeSlotProvider(cards);
     }
     people = ids;
+    picturesById.clear();
     seen.clear();
     answers = new Map();
     // The regular one-second pass also picks up new images and people seen in chat.

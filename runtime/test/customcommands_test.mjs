@@ -48,6 +48,7 @@ const C = bootCinder({
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));
 const [{ default: Plugin, parseTagArguments }, { FluxDispatcher }, { renderAll }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui"]);
 C.sync();
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
 
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 const local = [];

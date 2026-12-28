@@ -79,6 +79,13 @@ uint32_t crc32(const std::string& s) {
     return ~c;
 }
 
+bool inflate(const std::string& packed, size_t size, std::string& out) {
+    out.resize(size + 1);   // (one more: a text that is longer is noticed)
+    const int got = stbi_zlib_decode_noheader_buffer(out.data(), (int)out.size(), packed.data(), (int)packed.size());
+    out.resize(size);
+    return got >= 0 && (size_t)got == size;
+}
+
 Zip::Zip(std::string bytes, size_t max_bytes) : bytes_(std::move(bytes)), left_(max_bytes) { problem_ = open(); }
 
 std::string Zip::open() {
@@ -137,6 +144,12 @@ std::string Zip::open() {
         root_ = *folders.begin();
     }
     return "there is no index.tsx at the top of it (or .ts, .jsx, .js).";
+}
+
+std::vector<std::string> Zip::names() const {
+    std::vector<std::string> out;
+    for (const auto& [path, e] : files_) if (path.compare(0, root_.size(), root_) == 0) out.push_back(path.substr(root_.size()));
+    return out;
 }
 
 bool Zip::read(const std::string& path, std::string& out) {

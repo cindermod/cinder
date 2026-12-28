@@ -61,6 +61,7 @@ void mac_open_dir(int which) {
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (which == 1 && cinder_dev_mode()) cinder_dev_files(false);
+    if (which == 1) cinder_watch_user_plugins();
     std::string p = dir.string();
     dispatch_async(dispatch_get_main_queue(), ^{
         NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:p.c_str()] isDirectory:YES];

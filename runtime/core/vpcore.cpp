@@ -961,6 +961,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (baseline)
         for (const PluginDef& p : cinder_plugins())
             if (p.start) p.start();   // registers the plugin's patches; each checks its own enabled flag
+    cinder_user_native_start();
     if (const std::string waiting = cinder_install_native_patches(!baseline); !waiting.empty())
         cinder_health("offsets", ("native plugin hooks: " + waiting).c_str(), false, std::string("struct offsets checked on ") + kCinderBaseline + " only");
     cinder_hooks_apply();
