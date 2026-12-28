@@ -34,6 +34,7 @@ export const FEATURE_SYMBOLS = {
     "composer.stickerToDraft": ["composer_sticker_draft"],
     "composer.text": ["ui_site_chatbar_gift", "rich_text_set_text", "entity_read_rich_text"],
     "slot.chatbar": ["ui_site_chatbar_gift"],   // (its hook starts each pass over the buttons, ui/ui_inject.cpp)
+    "slot.chat": ["chat_body"],
     "slot.serverList": ["ui_site_rail_item"],
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],

@@ -55,7 +55,7 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@api": "Assets Badges ChatButtons ChatPages Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
         "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
@@ -166,6 +166,7 @@
         ["composer.refuse", "", "Keep a typed message from being sent"],
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.chat", "chatPages", "A page in place of a channel’s chat"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],
@@ -340,7 +341,7 @@
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
-        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        chatBarButton: "slot.chatbar", chatPage: "slot.chat", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",

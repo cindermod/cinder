@@ -15,8 +15,9 @@ struct RedrawFrame {
     bool page = false;        // notify the view Cinder draws in (an open modal's Workspace, the settings view)
     bool front = false;       // notify only the front one of these: the modal's Workspace, else the settings view
     bool pane = false;        // notify the chat pane
+    bool chat = false;        // notify the chat panes whose page changed (platform/linux/chat_page.cpp)
     bool workspace = false;   // notify the Workspace: any draw will do (what waits runs inside a render)
-    bool any() const { return window || page || front || pane || workspace; }
+    bool any() const { return window || page || front || pane || chat || workspace; }
 };
 
 class RedrawPlan {
@@ -28,10 +29,11 @@ public:
     void want_page() { page_ = 1; }
     void want_front() { front_ = 1; }
     void want_pane() { pane_ = 1; }
+    void want_chat() { chat_ = 1; }
     void want_workspace() { workspace_ = kWorkspaceFrames; }
     // Any thread: whether a request still waits for a frame.
     bool waiting() const {
-        for (const auto* n : {&window_, &page_, &front_, &pane_, &workspace_})
+        for (const auto* n : {&window_, &page_, &front_, &pane_, &chat_, &workspace_})
             if (n->load(std::memory_order_relaxed) > 0) return true;
         return false;
     }
@@ -46,6 +48,7 @@ public:
             f.page = take(page_);
             f.front = take(front_) && !f.page;   // the page's redraw includes it
             f.pane = take(pane_);
+            f.chat = take(chat_);
             f.workspace = take(workspace_);
             if (!f.any() && take(window_)) f.window = true;
         }
@@ -63,7 +66,7 @@ private:
         n.fetch_sub(1, std::memory_order_acq_rel);
         return true;
     }
-    std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
+    std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, chat_{0}, workspace_{0};
     bool narrow_last_ = false;   // UI thread: the last frame redrew views only
 };
 

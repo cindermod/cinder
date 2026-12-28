@@ -409,6 +409,7 @@ Imports use Vencord's paths. What exists:
 | `@api/Notices` | `showNotice({ message, buttonText, color, callback })` (or Vencord's older `showNotice(message, buttonText, onOkClick)`), `popNotice`, `NoticeColors`: Phoenix's own notice bar across the top of the window, one notice at a time and the rest queued, as in Vencord. `callback({ dismiss })` runs on the button; Phoenix's Dismiss button closes it. It stays until then, also when another server or page is opened (not on macOS yet); it goes when your plugin is switched off, and with a log out or another account's sign-in. The message is shown as plain text |
 | `@api/MessageAccessories` | `addMessageAccessory(id, props => element, position?)` / `removeMessageAccessory`, or `renderMessageAccessory(props)` in `definePlugin`: elements under a message, lined up with its text (props: `{ message, channel }`). Drawn for the open channel's newest 80 messages. Asked again within 250 ms after events about its messages and events in the plugin's `flux`, otherwise once a second; `__cinder.uiSchedule()` asks sooner |
 | `@api/ChatButtons` | `addChatBarButton(id, props => element, icon)` / `removeChatBarButton(id)`, or `chatBarButton: { icon, render }` in `definePlugin`, and the `ChatBarButton` component (`tooltip`, `onClick`, `onContextMenu` for a right-click, `children` = the icon): buttons in the chat bar, left of Phoenix's gift button, as in Vencord. Only the main message box has them (`isMainChat` and `isAnyChat` are always true; not the edit box), none when you can't send in the channel. `props` = `{ channel, disabled, isEmpty, type, isMainChat, isAnyChat }` (`isEmpty` follows the message box; the buttons are rebuilt when it becomes empty or not). A button can be hidden with `Settings.uiElements.chatBarButtons[id].enabled = false`. The `tooltip` shows above the button on hover; icons are one colour (see "Icons in text"). |
+| `@api/ChatPages` | `addChatPage(id, channel => element)` / `removeChatPage(id)`, or `chatPage(channel)` in `definePlugin` (Cinder only, Linux so far): your page in place of a channel's messages and message box; `chatPagesSupported()` says whether it shows here (see "Elements in Phoenix's UI") |
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
 | `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
@@ -555,7 +556,7 @@ row when their children flow inline and a column when they stack (`display: flex
 `fontWeight` (`<strong>`/`<b>` are bold), `padding*`, `margin*`, `width` (px or `"100%"`),
 `height`, `maxHeight` (px, or `"100vh"`: as high as Discord's window leaves room for, for a modal's root), `position` (`"absolute"`/`"relative"`) with `top`/`right`/`bottom`/`left`
 in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
-offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
+offset kept across renders; `"hidden"` clips), `textAlign: "center"`, on Linux also `flex: 1` with `minWidth: 0` (the rest of a row), and a centred text with `width: "100%"` wraps, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout). Colours must
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see
@@ -856,6 +857,13 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   an `<a>` or has `role="link"`. Its name is its `aria-label`, `title` or, of an `<img>`, `alt`;
   without one it is the text in it. So give an icon you can click an `aria-label`
   (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
+- `chatPage(channel)` (Cinder only, Linux so far): your page in place of a channel's chat, or `null` for a channel whose
+  chat stays (Vencord patches the component that draws the chat; ShowHiddenChannels' lock screen). Phoenix doesn't build
+  the chat then: no messages, no message box, no loading placeholders. The channel's header and the member list stay. The
+  page is in the middle, at most 600 px wide, and can be scrolled when it is higher than the window. It is asked for when a
+  chat begins to show the channel, and again as every element is, so draw it from the stores each time. The first plugin with
+  a page for a channel has the place. A forum has no chat, so no page either. Where `chatPagesSupported()` is false nobody
+  asks: open a window instead, for example.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
   to keep it. The first started plugin that answers wins. Only the header changes (the member

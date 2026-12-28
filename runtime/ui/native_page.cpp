@@ -3829,7 +3829,7 @@ bool native_page_build_modal(const std::string& key, void* out, void* window, vo
 
 // The scrolling boxes of plugins' windows (build_tree), by window and the box's id. Their ids are new each time a window
 // opens (js/cinder/ui.js), so a closed window's handles are kept for the next boxes instead of piling up.
-struct TreeScrolls { uint64_t build = 0; std::unordered_map<std::string, ScrollState> boxes; };
+struct TreeScrolls { uint64_t build = 0; bool area = false; std::unordered_map<std::string, ScrollState> boxes; };   // area: of native_tree_build_area
 static std::unordered_map<std::string, TreeScrolls> g_tree_scrolls;
 static TreeScrolls* g_tree_window_scrolls = nullptr;   // of the window being built, null: not a window
 static std::vector<uint8_t*> g_spare_scrolls;
@@ -3873,6 +3873,21 @@ static void tree_scrolls_closed(const std::string& key) {
     g_tree_scrolls.erase(it);
 }
 
+// Whether a scrollbar is out of date. Once per change, even if a rebuild is skipped.
+static bool scroll_stale(ScrollState& s) {
+    float v[3];
+    if (!s.live || !scroll_read(s.h, v) || (std::fabs(v[0] - s.built[0]) <= 0.25f && std::fabs(v[1] - s.built[1]) <= 0.25f &&
+                                            std::fabs(v[2] - s.built[2]) <= 0.25f)) return false;
+    memcpy(s.built, v, sizeof v);
+    return true;
+}
+static bool tree_scrolls_stale(TreeScrolls& w) {
+    bool stale = false;
+    for (auto& [sid, s] : w.boxes)
+        if (s.seen == w.build) stale |= scroll_stale(s);
+    return stale;
+}
+
 // UI thread, each frame while a modal is open: whether a Cinder modal's scrollbar is out of date
 // (scrolled, or resized since it was built). Phoenix's settings views are cached and do not
 // repaint on a scroll by themselves, so the caller then refreshes the windows.
@@ -3880,19 +3895,8 @@ bool native_page_modal_scroll_stale() {
     if (!g_ready) return false;
     SEH_TRY {
         bool stale = false;   // inside the guard (core/seh.h): not valid after a fault
-        auto look = [&stale](ScrollState& s) {
-            float v[3];
-            if (s.live && scroll_read(s.h, v) &&
-                (std::fabs(v[0] - s.built[0]) > 0.25f || std::fabs(v[1] - s.built[1]) > 0.25f ||
-                 std::fabs(v[2] - s.built[2]) > 0.25f)) {
-                memcpy(s.built, v, sizeof v);   // one refresh per change, even if a rebuild is skipped
-                stale = true;
-            }
-        };
-        for (auto& [k, s] : g_scrolls) look(s);
-        for (auto& [k, w] : g_tree_scrolls)
-            for (auto& [sid, s] : w.boxes)
-                if (s.seen == w.build) look(s);
+        for (auto& [k, s] : g_scrolls) stale |= scroll_stale(s);
+        for (auto& [k, w] : g_tree_scrolls) stale |= !w.area && tree_scrolls_stale(w);
         return stale;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -4167,11 +4171,19 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
                 if (s.empty()) continue;
                 const nlohmann::json& cst = c.contains("st") && c["st"].is_object() ? c["st"] : kEmpty;
                 if (cst.value("upper", 0)) for (auto& ch : s) ch = (char)toupper((unsigned char)ch);
-                if (cst.empty()) { add_text(out, tree_text(s)); continue; }
+#ifdef __linux__
+                // A centred text is as wide as it wants to be, over both edges. One alone in an element with width: "100%" gets
+                // the element's width and wraps, and stands in the middle by its own alignment (tree_style).
+                const bool wraps = st.value("center", 0) && st.value("fullWidth", 0) && n["c"].size() == 1;
+#else
+                constexpr bool wraps = false;
+#endif
+                if (cst.empty() && !wraps) { add_text(out, tree_text(s)); continue; }
                 DivBuf span;   // styled text: its own box carrying the text style (a column, so
                 column(span, 0);   // the text takes the parent's width and wraps)
                 add_text(span, tree_text(s));
                 tree_style(span, cst);
+                if (uint8_t* S = wraps ? style_of(span) : nullptr) put_len(S + kWidth, 2, 1.0f);
                 add_div(out, span);
             } else if (c.value("t", std::string()) == "input") {
                 tree_input(out, c);
@@ -4253,6 +4265,9 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
     else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
     if (num(st, "h", v)) put_len(S + kHeight, 0, v);
+#ifdef __linux__
+    if (st.value("fill", 0)) st_grow(d);   // flex: 1, min-width: 0
+#endif
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
         put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
@@ -4367,6 +4382,73 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
     return true;
 }
+
+#ifdef __linux__   // for platform/linux/chat_page.cpp
+constexpr float kAreaWide = 600, kAreaPad = 24;
+
+// The tree in place of a whole view that grows in a row or column of Phoenix's: it takes the same room, whatever is in
+// it, and has the tree in the middle, scrolled when it is higher. key: of its scrollbars, native_tree_area_closed ends them.
+bool native_tree_build_area(const std::string& key, const nlohmann::json& node, void* any_out, void* app, void* window,
+                            void (*click)(uint8_t* div, uint64_t id)) {
+    if (!g_ready || !any_out || !node.is_object()) return false;
+    native_tree_set_context(app, window);
+    native_tree_set_window(&key);
+    if (g_tree_window_scrolls) g_tree_window_scrolls->area = true;
+    DivBuf tree, wide, middle, body, area;
+    build_tree(tree, node, 0, click);
+    column(wide, 0);
+    if (uint8_t* S = style_of(wide)) {
+        put_len(S + kWidth, 2, 1.0f);
+        put_len(S + kMaxHeight - 8, 0, kAreaWide);   // max_size's width
+        put_len(S + kFlexShrink, 1, 0.0f);
+    }
+    add_div(wide, tree);
+    column(middle, 0);
+    if (uint8_t* S = style_of(middle)) {   // as high as the area, or as the tree when that is higher: its top can be reached
+        put_len(S + kFlexGrow, 1, 1.0f);
+        put_len(S + kFlexShrink, 1, 0.0f);
+        for (int i = 0; i < 4; i++) put_len(S + kPadding + i * 8, 0, kAreaPad);
+        S[kJustify] = 4;
+        S[kAlignItems] = 4;
+    }
+    add_div(middle, wide);
+    column(body, 0);
+    add_div(body, middle);
+    if (uint8_t* S = style_of(body)) put_len(S + kFlexGrow, 1, 1.0f);
+    if (ScrollState* scroll = tree_scroll("cinder-area")) {
+        st_scroll_tracked(body, "cinder-area", *scroll);
+        scroll_area(area, body, *scroll, themes_token(app, "scrollbar-thin-thumb", 0x1a1a1eff));
+    } else {
+        st_scroll(body, "cinder-area");
+        if (uint8_t* S = style_of(body)) { put_len(S + kFlexShrink, 1, 1.0f); put_len(S + kMinSize + 8, 0, 0.0f); }
+        column(area, 0);
+        add_div(area, body);
+    }
+    if (uint8_t* S = style_of(area)) {   // as Phoenix's "chat-pane": relative, flex 1 1 0, min-width 0, height 100%
+        S[kPosition] = 0;
+        put_len(S + kFlexGrow, 1, 1.0f);
+        put_len(S + kFlexShrink, 1, 1.0f);
+        put_len(S + kFlexBasis, 2, 0.0f);
+        put_len(S + kMinSize, 0, 0.0f);
+        put_len(S + kMinSize + 8, 0, 0.0f);
+        put_len(S + kHeight, 2, 1.0f);
+        S[kOverflowX] = 2;
+        S[kOverflowY] = 2;
+    }
+    native_tree_set_window(nullptr);
+    native_tree_set_context(nullptr, nullptr);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, area.b);
+    return true;
+}
+
+// Between frames: whether a scrollbar in it is out of date (scrolled, or measured since it was built).
+bool native_tree_area_stale(const std::string& key) {
+    auto it = g_tree_scrolls.find(key);
+    if (!g_ready || it == g_tree_scrolls.end()) return false;
+    SEH_TRY { return tree_scrolls_stale(it->second); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void native_tree_area_closed(const std::string& key) { tree_scrolls_closed(key); }
+#endif
 
 // An empty box in any_out, also after a fault turned the native pages off: a modal that is open, or an
 // element already in a message, still has to hand Phoenix an element then, and one it never got is

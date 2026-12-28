@@ -382,3 +382,36 @@ a new text showed up with the next hover over the list or the next thing that Di
 | rail_render | 0xc879545 | 0xca82a37 |
 | rail_remeasure | 0x14dd9030 | 0x15535d10 |
 | rail_list | 0x370 | 0x370 |
+
+## 14. The chat pane's body: `chat_body` (runtime/platform/linux/chat_page.cpp)
+
+A plugin's page in place of a chat (js/@api/ChatPages.js) needs the element that holds the messages and the message box, but
+not the channel's header and the member list. ChatPaneView's render builds it with one call of one function: the only one
+that has both "chat-pane" (the element's id) and "chat-heading". Its element is the root of what the pane shows: relative,
+flex 1 1 0, min-width 0, height 100%, a column. The render puts it into its own result, wrapped in a full-size column for
+some kinds of pane.
+
+`chat_body(out, pane, window, cx)`: rdi is where its AnyElement goes (0x20 bytes, which the render copies on), rsi the pane
+(`Option<ChannelId>` first: 1 at +0, the id at +8), rdx the window, rcx the pane's `Context` (the App, then the view's id).
+The render has given back its borrow of the timeline by then, and nothing after the call asks whether the body ran, so a
+pane can have another element there: Cinder's own, with the same style. Phoenix's function isn't called then, so there is
+no message box that could have the focus, no placeholder that moves, and no element of the chat for a screen reader.
+
+The finder (scanner/src/finders/chat.rs) proves both sides: the function reads the pane's channel as above, and its only
+caller hands it out, pane, window and Context as they came in and takes the 0x20 bytes from out.
+
+| | 2.0.101989 | 2.0.102204 |
+|---|---|---|
+| chat_body | 0xe906e8b | 0xe90918b |
+| its call, in ChatPaneView's render | 0xe9405be | 0xe9428be |
+| the render | 0xe93ff52 | 0xe942252 |
+| composer_type_target | 0xe9bc02e | 0xe9be32e |
+| composer_handle_drop | 0xe6abae0 | 0xe6adde0 |
+| chat_composer (a field) | 0x1a90 | 0x1a90 |
+
+A message box that isn't drawn could still get text. The Workspace has key listeners of its own: a letter that no focused
+element took is put into the open chat's message box, which gets the focus with it, and pasted text and a few others go the
+same way. All five ask `composer_type_target(out, workspace, window, cx)` which box that is, and do nothing when the answer
+is None (2 at +0x21 of out; else the box's `Entity<RichTextState>` is at +0). So Cinder answers None for the box of a pane
+that shows a page, and gives the handle back with `composer_handle_drop`, as those five do. The pane has its box's handle at
+`chat_composer`. Without any one of these there are no pages.

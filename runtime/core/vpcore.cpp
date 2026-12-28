@@ -685,6 +685,8 @@ static void record_features() {
 #endif
 #ifdef __linux__
     extern bool cinder_keys_on(), cinder_link_hook_on();                       // platform/linux/os.cpp
+    extern bool chat_page_on();                                                // platform/linux/chat_page.cpp
+    feature_is({"slot.chat"}, chat_page_on(), {"chat_body", "composer_type_target", "composer_handle_drop"});
     cinder_feature_try("keys", cinder_keys_on);
     cinder_feature_try("links.hook", cinder_link_hook_on);
 #endif
@@ -938,6 +940,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
     { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
+    { extern void chat_page_install(); chat_page_install(); }   // plugins' pages in place of a chat
 #endif
 #if defined(_WIN32) || defined(__linux__)
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol

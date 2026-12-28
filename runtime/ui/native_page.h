@@ -56,6 +56,13 @@ void native_tree_set_context(void* app, void* window);
 void native_tree_set_window(const std::string* key);
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
+#ifdef __linux__
+// The tree in place of a view of Phoenix's (platform/linux/chat_page.cpp): as large as the view, the tree in the middle.
+bool native_tree_build_area(const std::string& key, const nlohmann::json& node, void* any_out, void* app, void* window,
+                            void (*click)(uint8_t* div, uint64_t id));
+bool native_tree_area_stale(const std::string& key);
+void native_tree_area_closed(const std::string& key);
+#endif
 // An empty box, for a caller that has to leave an element whatever happens: also works after a fault
 // turned the native pages off. The caller guards against faults.
 bool native_empty_element(void* any_out);

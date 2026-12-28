@@ -58,7 +58,7 @@ export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" 
     | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest" | "http.request" | "http.response" | "http.block" | "http.url"
     | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook" | "toast" | "notice" | "notify" | "menu.message"
     | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"
-    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
+    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.chat" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
     | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName" | "text.memberRow" | "text.dmRow"
     | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "redraw" | "spoilers.reveal" | "image.inline"
     | "image.paint" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices"
@@ -207,6 +207,8 @@ export interface PluginDef {
      * @example chatBarButton: { icon: MyIcon, render: () => <ChatBarButton tooltip="Press me" onClick={press}><MyIcon /></ChatBarButton> }
      */
     chatBarButton?: ChatBarButtonData;
+    /** A page in place of a channel's chat, `null` for a channel whose chat stays. On Linux only so far. See `@api/ChatPages`. */
+    chatPage?(channel: Channel): ReactNode;
     /** Draws something below every message. Give back `null` to draw nothing. */
     renderMessageAccessory?: MessageAccessoryFactory;
     /** Draws something small after the time of a message. */

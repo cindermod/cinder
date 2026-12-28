@@ -116,6 +116,8 @@ using json = nlohmann::json;
 void native_page_request_redraw();   // ui/native_page.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
+void chat_page_want(bool on);        // platform/linux/chat_page.cpp
+bool chat_page_may();
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -804,6 +806,14 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
+#ifdef __linux__
+// chatPages(on?): whether plugins have pages to show in place of a chat (js/@api/ChatPages.js, platform/linux/chat_page.cpp).
+// Without an argument only asks. False when they can't show.
+JSValue n_chat_pages(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc >= 1 && !JS_IsUndefined(argv[0])) chat_page_want(JS_ToBool(ctx, argv[0]) == 1);
+    return JS_NewBool(ctx, chat_page_may());
+}
+#endif
 // serverMenus(): whether plugins can add to the menu of a server here (ui/nav_menus.cpp; not on macOS yet). On Linux
 // once its hook is in.
 JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
@@ -1371,6 +1381,9 @@ void install_native() {
 #endif
         {"channelListRows", n_channel_list_rows, 0},
         {"serverMenus", n_server_menus, 0},
+#ifdef __linux__   // no other platform's Cinder can put a page in place of a chat yet
+        {"chatPages", n_chat_pages, 1},
+#endif
         {"assetOverrides", n_asset_overrides, 1},
         {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
@@ -2732,7 +2745,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"@api/ChatPages\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -3191,6 +3204,23 @@ bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, s
     out = call_cinder("channelListName", {std::to_string(channel_id), name});
     return true;
 }
+
+#ifdef __linux__
+// The channels that chat panes show, "id,id" (platform/linux/chat_page.cpp): plugins are asked for their pages, which are
+// in the slots when this returns, so that the frame being drawn has them already. Never waits for the JS runtime: when it
+// is busy or takes too long, it does this when it can, and the page comes a frame later.
+void cinder_js_chat_channels(const std::string& ids) {
+    if (!g_ctx) return;
+    if (g_mu.try_lock()) {
+        std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+        JsScope js(20);
+        bool threw = false;
+        call_cinder("chatChannels", {ids}, &threw);
+        if (!threw) return;
+    }
+    post([ids] { call_cinder("chatChannels", {ids}); });
+}
+#endif
 
 // MemberListDecoratorsAPI: the decorator text for a server member list row ("" = none). Phoenix's
 // UI thread: false when the JS thread is busy.

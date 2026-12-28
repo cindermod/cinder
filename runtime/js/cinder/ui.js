@@ -75,6 +75,7 @@ function readStyle(type, p, s) {
     if (typeof s.zIndex === "number" && s.zIndex > 0) st.layer = s.zIndex;   // painted over later elements
     if (s.width === "100%") st.fullWidth = 1;
     else if (px(s.width) !== undefined) st.w = px(s.width);
+    if (+s.flex === 1 && s.minWidth === 0) st.fill = 1;   // the rest of a row, a long text wraps in it (Linux only so far)
     if (px(s.height) !== undefined) st.h = px(s.height);
     if (px(s.maxHeight) !== undefined) st.maxh = px(s.maxHeight);
     else if (s.maxHeight === "100vh") st.fit = 1;   // a window: no higher than Discord's leaves room for
@@ -458,8 +459,8 @@ export function removeSlotRenderer(slot, fn) {
     schedule();
 }
 
-// A plugin's window, and its components among its settings (Cinder shows those in a window).
-const IN_A_WINDOW = /^(modal|setting):/;
+// A plugin's window, its components among its settings (Cinder shows those in a window), and its page in place of a chat.
+const ON_ITS_OWN = /^(modal|setting|chat):/;
 const prefixOf = (name, s) => name + "@" + (s.epoch ?? 0) + ":";
 
 function renderSlot(name, s) {
@@ -473,8 +474,9 @@ function renderSlot(name, s) {
         forgetInputs(s);
         return describe(trees, clicks, prefix);
     });
-    // Discord's window layer has no text colour of its own: a text without one is black there, in the dark theme too.
-    const text = d && IN_A_WINDOW.test(name) ? C.themeColor?.("--text-default") : null;
+    // Discord's window layer has no text colour of its own, nor has the place of a chat: a text without one is black there,
+    // in the dark theme too.
+    const text = d && ON_ITS_OWN.test(name) ? C.themeColor?.("--text-default") : null;
     if (text) d.st.color ??= text;
     const json = d ? JSON.stringify(d) : "";
     const now = new Set(clicks);
@@ -502,6 +504,12 @@ export function removeSlotProvider(fn) {
     const had = providers.get(fn)?.had;
     providers.delete(fn);
     for (const [name, s] of had ?? []) { forgetInputs(s); for (const id of s.clicks) forgetClick(id); C.dropHookScope(prefixOf(name, s)); forgetHovers(prefixOf(name, s)); if (s.last) N.uiSet?.(name, ""); }
+}
+
+// This provider's slots now, not when the others' turn comes: Phoenix is about to draw one (@api/ChatPages).
+export function renderProviderNow(fn) {
+    const p = providers.get(fn);
+    if (p) renderProvider(fn, p.had);
 }
 
 function renderProvider(fn, had) {

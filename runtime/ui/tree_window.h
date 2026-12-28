@@ -15,7 +15,7 @@ inline float window_max_height(float discord) { return discord > 0 ? (std::max)(
 // Whether a style of the box (js/cinder/ui.js, styleOf) belongs to the outer one: its place, its size and its background.
 // The rest (padding, gap, how its children stand, the scrolling itself) belongs to the inner one.
 inline bool scroll_outer_style(std::string_view k) {
-    for (std::string_view o : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "m", "pos", "inset", "bg", "radius"})
+    for (std::string_view o : {"w", "fullWidth", "h", "minh", "maxh", "fit", "fixed", "fill", "m", "pos", "inset", "bg", "radius"})
         if (k == o) return true;
     return false;
 }

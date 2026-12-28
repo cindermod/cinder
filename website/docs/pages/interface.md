@@ -318,6 +318,32 @@ Removes it.
 
 - `decoratorsFactories` {inner}: the list of all decorators.
 
+## `@api/ChatPages` {on: Linux only; since: 1.0.2}
+
+Your own page in place of a channel's messages and message box, for example a note why there's nothing to read. The channel's name and the member list stay. The `chatPage` field does the same.
+
+### `addChatPage(id, page)`
+
+`page` gets a channel and returns an element, or `null` if the chat should stay. The first plugin with a page for a channel gets the place. The page is in the middle and can be scrolled when it doesn't fit.
+
+```tsx
+import { addChatPage } from "@api/ChatPages";
+
+addChatPage("quiet", channel => channel.name === "quiet-room"
+    ? <div>Nobody talks in {channel.name}.</div>
+    : null);
+```
+
+Cinder asks again whenever something changes, so read what you show from the stores each time. A forum has no chat, so it gets no page.
+
+### `removeChatPage(id)`
+
+Removes it. The chat comes back.
+
+### `chatPagesSupported()`
+
+Whether pages show in this version of Cinder and Discord. If not, show your page in another way, for example with `openModal`.
+
 ## `@api/ServerList`
 
 ### `addServerListElement(position, render)`

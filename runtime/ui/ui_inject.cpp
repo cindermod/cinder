@@ -415,6 +415,7 @@ bool modal_redraw_pane();
 bool modal_redraw_rail();                       // the server list
 void modal_redraw_front();
 void modal_redraw_front_from_event();
+void modal_redraw_chat();                       // a plugin's page in place of a chat
 void click_actions_note_chat_bar(const uint8_t* cx, uint64_t channel);   // ui/click_actions.cpp
 #endif
 namespace {
@@ -504,6 +505,15 @@ void* chat_hook_for(int i) { return chat_hooks_of(i, typename MakeSeq<kChatKindC
 }  // namespace
 
 #ifdef __linux__
+// A pane whose chat has a plugin's page over it (platform/linux/chat_page.cpp) builds no chat bar: what is read there of
+// other panes, for this one. No message box means no text in it.
+void ui_inject_pane_covered(const void* pane, void* window, void* cx) {
+    const uint64_t channel = read_channel((const uint8_t*)pane);
+    modal_redraw_note_pane(cx);
+    click_actions_note_chat_bar((const uint8_t*)cx, channel);
+    modal_capture(window, *(void**)cx);
+}
+
 // The settings footer on Linux: the "settings-footer" slot goes inside Discord's build line element
 // ("settings-footer-version", Click to copy version), under its text and above the links, where
 // Vencord's info rows are. Each line is drawn with Phoenix's own Text in the build line's
@@ -829,6 +839,7 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
+    if (name.starts_with("chat:")) { modal_redraw_chat(); return; }
 #endif
     native_page_request_redraw();
 }

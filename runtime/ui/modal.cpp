@@ -52,6 +52,10 @@ void native_page_read_entity(const void* entity, void* app);                    
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app);   // ui/native_page.cpp
 void native_page_modal_closed(const std::string& key);                           // ui/native_page.cpp
 bool native_page_modal_scroll_stale();                                            // ui/native_page.cpp
+#ifndef _WIN32
+void chat_page_frame(void (*notify)(void* app, uint64_t view), void* app);        // platform/linux/chat_page.cpp
+bool chat_page_scrolled(void (*notify)(void* app, uint64_t view), void* app);
+#endif
 
 namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
@@ -599,6 +603,7 @@ NotifyFn g_notify = nullptr;
 //   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
 //   Phoenix's other views are reused.
 // - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
+// - A plugin's page in place of a chat (modal_redraw_chat): the panes it is, was or will be in.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
@@ -767,6 +772,7 @@ void frame_hook(void* self, void* opts) {
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
+        if (f.chat && app) chat_page_frame(&notify_id, app);
         if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
@@ -792,6 +798,7 @@ void frame_hook(void* self, void* opts) {
     // scroll after the build) needs one more, from the next frame.
     if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
         if (void* app = g_app.load()) { redraw_modal(app); ui_update_end(app); g_redraw_asked = true; }
+    if (void* app = g_app.load(std::memory_order_relaxed); app && g_notify && chat_page_scrolled(&notify_id, app)) { ui_update_end(app); g_redraw_asked = true; }
     // The second frame of a request, or one asked for meanwhile: on its own Phoenix may draw none.
     if (g_redraw.waiting()) { ask_frame(); g_redraw_asked = true; }
 }
@@ -1001,7 +1008,13 @@ void modal_redraw_note_pane(void* cx) {
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_pane.store(id, std::memory_order_relaxed);
 }
-// The same two for the plugins' part of the server list, which a forced frame draws as it was (platform/linux/rail_heights.cpp).
+// The chat panes that show another page of a plugin's than they should, or none (platform/linux/chat_page.cpp).
+void modal_redraw_chat() {
+    if (!g_frame_hooked || !g_notify) { native_page_request_redraw(); return; }
+    g_redraw.want_chat();
+    g_wake.ask(GetTickCount64());
+}
+// The two of the chat bar's plugin elements for the plugins' part of the server list, which a forced frame draws as it was (platform/linux/rail_heights.cpp).
 bool modal_redraw_rail() {
     if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_rail.load(std::memory_order_relaxed)) return false;
     g_rail_due = true;

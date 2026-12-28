@@ -19,3 +19,5 @@ export function renderAll(onlyDue?: boolean): void;
 export function describe(tree: ReactNode, clicks?: number[], prefix?: string): any;
 /** Cinder's own use. */
 export function owned(tree: ReactNode, owner: string | null): any;
+/** Cinder's own use. */
+export function renderProviderNow(provider: () => Map<string, () => ReactNode>): void;
