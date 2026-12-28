@@ -104,7 +104,7 @@ jobs:
               if branch == "main" and "[skip ci]" in message.lower():
                   raise SystemExit(0)
               by = head.get("author") or {}
-              account = {"login": by.get("username")}
+              account = {"login": by.get("username"), "id": by.get("id")}
 
           # Credit the person who opened the merged PR, even if somebody else merged it.
           # Direct pushes use the head commit author. Never include a commit email.
@@ -117,11 +117,17 @@ jobs:
           except (OSError, http.client.HTTPException, ValueError):
               print("PR lookup unavailable. Using the commit author.")
 
+          if not closed and not account.get("id") and (account.get("login") or "").endswith("[bot]"):
+              try:
+                  account = github(f"commits/{sha}").get("author") or account
+              except (OSError, http.client.HTTPException, ValueError):
+                  print("Bot avatar unavailable. Keeping the public login.")
+
           login = account.get("login") or ""
           if re.fullmatch("[a-zA-Z0-9-]{1,39}", login):
               profile = f"https://github.com/{login}"
               author = {"name": login, "url": profile, "icon_url": f"{profile}.png?size=96"}
-          elif type(account.get("id")) is int and login.endswith("[bot]") and re.fullmatch("[a-zA-Z0-9-]+", login[:-5]):
+          elif login.endswith("[bot]") and re.fullmatch("[a-zA-Z0-9-]+", login[:-5]):
               author = {"name": login}
           else:
               name = " ".join((by.get("name") or "").split())
