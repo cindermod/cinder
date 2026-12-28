@@ -29,7 +29,11 @@ export default definePlugin({
 
 **Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file. Restart Discord again for your decision to take effect. You can then turn on the plugin.
 
-**Windows 1.1.0**. Use **Add Plugin** to copy a file or ZIP. Move an existing file with the same name first.
+**Windows 1.1.0**. **Add Plugin** in Cinder's settings also puts a file or zip there, and **Add from a Link** downloads one.
+
+The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. The preview lists recognized code files in the plugin. A ZIP can contain other files too. Choose **Review in Plugins**, then check the file and server at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
+
+Adding a different file under an existing name requires you to move the old one first. For an update from a link, **Save File** moves the previous copy to `userplugins-removed`. Declining changed code can leave the plugin off. To restore the old file, follow [Remove a plugin](#remove-a-plugin).
 
 Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 

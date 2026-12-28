@@ -223,12 +223,72 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.endUser();
     settings.set("Curious.enabled", true); s.C.syncOne("Curious");
     check("a plugin's JavaScript has no answer to it", answers, []);
-    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!Cut$)/.test(n)), []);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Fetch|Text|Review)$)/.test(n)), []);
     settings.delete("Curious.enabled");
     const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
     check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);
     const about = JSON.parse((await session()).C.describe());
     ok("no plugin of these tests is left", about.every(p => p.name !== "Curious"));
 }
-check("removal is not a script action", (await session()).C.askRemove, undefined);
+// Closing the native window may still be queued when another click arrives.
+{
+    const actions = [];
+    const s = await session({ has: {
+        modalClose: () => {},
+        userPluginFetch: () => "",
+        userPluginReview: () => actions.push("take"),
+    } });
+    const modal = key => ({ C: s.C, tree: () => JSON.parse(s.slots.get("modal:" + key) || "null") });
+    check("removal is not a script action", s.C.askRemove, undefined);
+    s.C.askLink("A", "A"); await s.long();
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: false, files: [] })); await s.long();
+    const l = modal("cinder-plugin-link");
+    ok("update warns about replacement", text(l.tree()).includes("replaces the installed file"));
+    click(l, "Cancel"); click(l, "Review in Plugins");
+    check("Cancel wins while closing", actions, []);
+    s.C.modalClosed("cinder-plugin-link");
+}
+
+// A plugin from a link: nothing goes into the folder before everything in it could be seen.
+{
+    const s = await session([]), calls = [];
+    let why = "";
+    Object.assign(globalThis.__native, {
+        userPluginFetch: (url, key) => { calls.push(["fetch", url, key]); return why; },
+        userPluginText: (path, from) => JSON.stringify({ text: `${path} from ${from}`, more: from === 0 }),
+        userPluginReview: () => { calls.push(["take"]); return true; },
+    });
+    const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
+    s.C.askLink("", ""); await s.long();
+    ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
+    check("... and nothing is asked for yet", calls, []);
+    click(l, "Download"); await s.long();
+    ok("... nor without an address", text(l.tree()).includes("Type an address first.") && !calls.length);
+    type(" http://example.com/a.zip ");
+    why = "The address has to start with https://.";
+    click(l, "Download"); await s.long();
+    ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
+    why = "";
+    click(l, "Download"); await s.long();
+    ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
+    ok("every file is listed", ["Add a.zip?", "index.tsx (300 display rows)", "b.ts (1 display row)", "Cinder asks before running new or changed code"].every(t => text(l.tree()).includes(t)));
+    click(l, "Show"); await s.long();
+    ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    click(l, "Next page"); await s.long();
+    ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("Next page"));
+    check("no request for native review yet", calls.some(c => c[0] === "take"), false);
+    click(l, "Review in Plugins", 2); await s.long();
+    check("... once", calls.filter(c => c[0] === "take").length, 1);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "late.js", same: false, files: [] })); await s.long();
+    check("an answer after the window is gone does nothing", l.tree(), null);
+    calls.length = 0;
+    s.C.askLink("My\u202ePlugin", "MyPlugin"); await s.long();
+    check("an update asks the core for its address", calls.slice(0, 1), [["fetch", "", "My\u202ePlugin"]]);
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, files: [] })); await s.long();
+    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Review in Plugins"));
+    click(l, "Close"); await s.long();
+    check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
+}
 done();

@@ -269,7 +269,7 @@ const std::string& intern(const std::string& s) {
 // stable (a plugin keeps its place in the registry), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
 enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_ADD, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -295,6 +295,8 @@ int notif_style() {
 }
 const char* g_remove_ask = nullptr;   // UI thread, stable identity from the displayed PluginDef
 uint64_t g_remove_since = 0;
+uint32_t g_review_shown = 0;
+uint64_t g_review_since = 0;
 std::pair<size_t, uint64_t> g_live_ask{(size_t)-1, 0};   // UI thread: the plugin whose page asks about live reload, and since when
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
@@ -1006,6 +1008,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         themes_reload();
         return;
     }
+    if (kind_of(a) == K_DOWNLOAD) {
+        if (!g_review_shown || g_review_shown != plugin_of(a)) return;
+        if (opt_of(a) == 1 && plat::now_ms() - g_review_since < (uint64_t)userplugins::kReadMs)
+            return tell_user("Check the download first, then choose Save File again.");
+        cinder_download_answer(g_review_shown, opt_of(a) == 1);
+        g_review_shown = 0;
+        return;
+    }
     if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
         cinder_user_answer(plugin_of(a), opt_of(a) == 1);
         return;
@@ -1062,7 +1072,12 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         });
         return;
     }
-    if (kind_of(a) == K_ADD) { cinder_add_plugin(); return; }
+    if (kind_of(a) == K_ADD) {   // opt 0: a file, 1: a link, 2: an update of this plugin from its link
+        if (opt_of(a) == 0) cinder_add_plugin();
+        else if (opt_of(a) == 1) cinder_add_plugin_link();
+        else if (p && p->link) cinder_add_plugin_link(p->name);
+        return;
+    }
     if (kind_of(a) == K_REMOVE) {
         if (!p || !p->removal || p->gone) return;
         if (opt_of(a) == 0) {
@@ -2534,6 +2549,7 @@ void build_cinder(DivBuf& root) {
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
         qa.push_back({"cinder-add-plugin", "Add Plugin", "File", action(K_ADD)});
+        if (modal_ready()) qa.push_back({"cinder-add-link", "Add from a Link", "Link", action(K_ADD, 0, 1)});
         if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
@@ -2712,7 +2728,11 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         stack(box, 8);
         add_label(box, "File", 16, 600, g_look.text);
         add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
-        hrow(row, 0);
+        hrow(row, 8);
+        if (p.link && modal_ready()) {
+            add_label(box, pooled(std::string("From ") + p.link + ". Cinder looks for an update only when you click the button, and that server then sees your IP address."), 14, 0, g_look.muted);
+            add_button(row, pooled(std::string("cinder-update-") + p.name), "Check for an Update", action(K_ADD, i, 2), {BV_SECONDARY, BS_SMALL});
+        }
         add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
         add_div(box, row);
         if (p.removal && p.removal == g_remove_ask) {
@@ -2779,6 +2799,25 @@ bool switch_on(const PluginDef& p) {
 
 // The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
 void user_questions(DivBuf& root) {
+    if (const auto review = cinder_download_review(); review.id) {
+        if (review.id != g_review_shown) {
+            g_review_shown = review.id;
+            g_review_since = plat::now_ms();
+        }
+        DivBuf c, row;
+        card(c, 16, 8);
+        st_border(c, g_look.warn_line);
+        add_label(c, pooled("Save " + review.file + " from " + review.host + "?"), 16, 600, g_look.text);
+        add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
+        if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
+        hrow(row, 8);
+        const auto id = std::to_string(review.id);
+        add_button(row, pooled("cinder-download-no-" + id), "Cancel", action(K_DOWNLOAD, review.id, 0), {});
+        add_button(row, pooled("cinder-download-yes-" + id), "Save File", action(K_DOWNLOAD, review.id, 1), {BV_SECONDARY});
+        add_div(c, row);
+        add_div(root, c);
+        space(root, 12);
+    }
     for (const userplugins::Shown& q : cinder_user_questions()) {
         const std::string id = std::to_string(q.id);
         DivBuf c;
