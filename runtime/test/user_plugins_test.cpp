@@ -921,6 +921,65 @@ int main() {
     check("off the list: the answer still counts", m.ran("a.js") && m.now["A"]);
     m.end(); m.files["/u/two.js"] = "x"; m.start(); m.say("two.js", true); m.end(); m.start();
     check("two plugins in one file", m.ran("two.js") && m.now["T1"] && m.now["T2"]);
+    // An approval is about the file. Its plugins still have separate switches.
+    for (bool restart : {false, true}) {
+        Machine t;
+        t.files = {{"/u/two.js", "1"}};
+        t.start(); t.say("two.js", true); t.l.step();
+        t.flip("T2", false);
+        if (restart) { t.end(); t.files["/u/two.js"] = "2"; t.start(); }
+        else t.change({{"/u/two.js", "2"}});
+        check("allow an edit without enabling a disabled sibling", t.say("two.js", true) && t.now["T1"] && !t.now.at("T2"));
+        check("the new code runs with just the enabled plugin", t.l.step().ok && t.now["T1"] && !t.now.at("T2"));
+        t.end(); t.start();
+        check("the sibling is still off after restart", t.ran("two.js") && t.now["T1"] && !t.now.at("T2"));
+        t.flip("T2", true);
+        check("the user can turn it back on", t.now["T2"] && t.l.page_note("T2").empty());
+    }
+    {
+        Machine t;
+        t.files = {{"/u/two.js", "1"}};
+        t.start(); t.say("two.js", true); t.l.step();
+        t.flip("T1", false); t.flip("T2", false); t.end();
+        t.files["/u/two.js"] = "2"; t.start(); t.flip("T2", true);
+        t.settings_full = true;
+        check("only the chosen switch needs a retry", t.say("two.js", true) && flag_of(parse(t.record).plugins["two.js"], "turnOn"));
+        t.settings_full = false; t.start();
+        check("retry keeps the other one off", t.ran("two.js") && !t.now.at("T1") && t.now.at("T2") && !parse(t.record).plugins["two.js"].contains("keepOff"));
+        t.end(); t.start();
+        check("the recovered switches were saved", !t.now.at("T1") && t.now.at("T2"));
+    }
+    for (int choice : {0, 1, 2}) {   // leave only T1 on, turn T2 on again, or turn the last one off
+        Machine t;
+        t.files = {{"/u/two.js", "1"}};
+        t.start(); t.say("two.js", true); t.l.step(); t.end();
+        t.settings_full = true;
+        t.flip("T2", false);
+        t.change({{"/u/two.js", "2"}});
+        check("both switches are still on in the old settings", t.say("two.js", true) && t.disk.at("T1") && t.disk.at("T2") && !t.now.at("T2"));
+        check("the update can run while saves fail", t.l.step().ok && !t.now.at("T2"));
+        if (choice == 1) t.flip("T2", true);
+        if (choice == 2) t.flip("T1", false);
+        const bool first = choice != 2, second = choice == 1;
+        t.settings_full = false; t.start();
+        check("retry writes the latest choice over the old switches", t.ran("two.js") == first && t.now.at("T1") == first && t.now.at("T2") == second
+              && t.disk.at("T1") == first && t.disk.at("T2") == second);
+        t.end(); t.start();
+        check("the latest choice survives another restart", t.ran("two.js") == first && t.now.at("T1") == first && t.now.at("T2") == second);
+    }
+    {
+        Machine t;
+        t.own = {"T1"}; t.own_versions = {{"T1", "1.0.0"}};
+        t.files = {{"/u/two.js", "definePlugin({ name: \"T1\", version: \"2.0.0\" })"}};
+        t.disk = {{"T1", false}};
+        t.start();
+        check("the first approval can turn on a replacement", t.say("two.js", true) && t.l.step().ok && t.now.at("T1") && t.now.at("T2"));
+        t.flip("T2", false);
+        t.change({{"/u/two.js", "definePlugin({ name: \"T1\", version: \"2.1.0\" })"}});
+        check("updating the replacement leaves the other switch off", t.say("two.js", true) && t.l.step().ok && t.now.at("T1") && !t.now.at("T2"));
+        t.end(); t.start();
+        check("the replacement and the disabled sibling keep their switches", t.ran("two.js") && t.now.at("T1") && !t.now.at("T2"));
+    }
     m.end(); m.broken["T2"] = ""; m.start();
     check("one of them is on the list: none of the file runs, the other files do", !m.ran("two.js") && m.ran("a.js") && m.stub("T1")["off"] == "Off in this version of Discord. It comes back by itself.");
     m.flip("T1", false); m.flip("T1", true);

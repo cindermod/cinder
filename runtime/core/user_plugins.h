@@ -406,6 +406,7 @@ inline std::string lines_around(const Plugin& p, const std::string& problem) {
 //   allowed  the user's answer for these files
 //   fresh    allowed by an answer, but not run yet: its plugins are switched on when it first runs
 //   turnOn   they had a switch that was off, and turning it on with the answer could not be saved
+//   keepOff  existing switches to leave alone when applying that answer to a file with several plugins
 //   about    the plugins it defined when it last ran (cinder.js describe()), so a plugin that is off
 //            has its place on the Plugins page without its code being loaded
 //   big      it has more files than Cinder looks at, and the user has been told
@@ -459,7 +460,8 @@ inline bool valid_entry(const nlohmann::json& e) {
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
     if (e.contains("live") && !e["live"].is_number()) return false;
     if (e.contains("link") && !e["link"].is_string()) return false;
-    if (e.contains("replaces") && (!e["replaces"].is_array() || !std::all_of(e["replaces"].begin(), e["replaces"].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
+    for (const char* k : {"replaces", "keepOff"})
+        if (e.contains(k) && (!e[k].is_array() || !std::all_of(e[k].begin(), e[k].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("cut")) {
         if (!e["cut"].is_object()) return false;
         for (const auto& [name, c] : e["cut"].items())
@@ -559,7 +561,7 @@ inline void answer(Record& r, const std::string& key, const std::string& hash, b
     e["sha256"] = hash;
     e["allowed"] = yes;
     e["fresh"] = yes;
-    for (const char* k : {"turnOn", "cut", "quiet", "replaces"}) e.erase(k);
+    for (const char* k : {"turnOn", "keepOff", "cut", "quiet", "replaces"}) e.erase(k);
 }
 
 // It ran: what it defined, for the next start.
@@ -795,6 +797,7 @@ public:
             next_number = std::max(next_number, number(u) + 1);
             if (host.safe) u.what = Load::Held;   // none runs, none is asked about, and nothing is written about them
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
+            if (u.what == Load::Run || u.what == Load::Off) restore_off(u);
             if (u.loses.empty() && u.broken.empty() && u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
             if (!u.broken.empty()) failed++;
             card(u);
@@ -1256,8 +1259,9 @@ public:
             if (host.has_switch(name) && !host.saved_on(name)) kept_off(u);
             return;
         }
-        if (host.on(name)) seen_on.insert(name);
-        else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
+        if (host.on(name)) {
+            if (seen_on.insert(name).second && !u.left_out) switched_on(u, name);
+        } else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
         bool on = false;
         for (const auto& [n, i] : by_name) on = on || (i == it->second && host.on(n));
         if (!on) u.left_out = false;
@@ -1301,6 +1305,15 @@ public:
             u.question.open = false;
             Record before = record;
             userplugins::answer(record, key, hash, yes);
+            // Allow approves the changed file. A sibling that the user switched off
+            // stays off, including when turnOn has to retry a settings write later.
+            std::set<std::string> keep_off;
+            if (yes) {
+                const auto names = names_of(record.plugins[key]);
+                if (names.size() > 1) for (const auto& name : names)
+                    if (host.has_switch(name) && !host.saved_on(name)) keep_off.insert(name);
+                if (!keep_off.empty()) record.plugins[key]["keepOff"] = keep_off;
+            }
             for (const auto& [name, version] : u.files.replaces) if (yes) {
                 record.plugins[key]["replaces"].push_back(name);
                 record.plugins[key]["turnOn"] = true;   // (the switch it shares with Cinder's may be off)
@@ -1315,6 +1328,7 @@ public:
             bool set = false, kept = true;
             for (const auto& [name, i] : by_name)
                 if ((&items[i] == &u || i == u.old) && (saved || !yes) && host.has_switch(name)) {
+                    if (keep_off.count(name)) continue;
                     kept = host.set_switch(name, yes) && kept;
                     set = true;
                     if (host.on(name)) seen_on.insert(name);
@@ -1497,7 +1511,7 @@ private:
                 e["cut"][n] = {{"why", u.crashed}};
                 if (!host.set_switch(n, false)) switches = false;
             }
-            for (const char* k : {"fresh", "turnOn", "quiet"}) e.erase(k);
+            for (const char* k : {"fresh", "turnOn", "keepOff", "quiet"}) e.erase(k);
             u.what = Load::Off;
             u.left_out = std::any_of(names.begin(), names.end(), host.on);   // (a switch that couldn't be changed)
             any = true;
@@ -1511,13 +1525,51 @@ private:
         return true;
     }
 
+    // The last enabled sibling was switched off before the pending settings
+    // write succeeded. Don't load that file just to repair the old switches.
+    void restore_off(Item& u) {
+        auto e = record.plugins.find(u.files.key);
+        if (e == record.plugins.end() || !e->contains("keepOff") || flag_of(*e, "fresh") ||
+            !flag_of(*e, "allowed") || text_of(*e, "sha256") != u.files.hash) return;
+        const auto names = names_of(*e);
+        const auto off = (*e)["keepOff"].get<std::set<std::string>>();
+        if (names.empty() || !std::all_of(names.begin(), names.end(), [&](const auto& n) { return off.count(n); })) return;
+        bool saved = true;
+        for (const auto& n : names)
+            if (host.saved_on(n) && (!own.count(n) || in_place(u, n))) saved = host.set_switch(n, false) && saved;
+        u.what = Load::Off;
+        u.left_out = std::any_of(names.begin(), names.end(), host.on);
+        if (!u.left_out && saved && host.flush()) e->erase("keepOff");
+    }
+
+    // A manual enable after the answer supersedes a pending off state.
+    void switched_on(const Item& u, const std::string& name) {
+        auto e = record.plugins.find(u.files.key);
+        if (e == record.plugins.end() || !e->contains("keepOff")) return;
+        auto& off = (*e)["keepOff"];
+        auto p = std::find(off.begin(), off.end(), name);
+        if (p == off.end()) return;
+        off.erase(p);
+        if (off.empty()) e->erase("keepOff");
+        (*e)["fresh"] = (*e)["turnOn"] = true;
+        save();
+    }
+
     // The user has switched off a plugin of this file. That is newer than a yes whose switch is still to be turned
     // on at the next start, so the record forgets that part. The files stay allowed.
     void switched_off(Item& u) {
         const nlohmann::json e = entry_of(record, u.files.key);
         if (!flag_of(e, "fresh") && !flag_of(e, "turnOn")) return;
-        record.plugins[u.files.key].erase("fresh");
-        record.plugins[u.files.key].erase("turnOn");
+        auto& current = record.plugins[u.files.key];
+        const auto names = names_of(e);
+        if (names.size() > 1) {
+            std::set<std::string> off;
+            for (const auto& n : names) if (host.has_switch(n) && !host.saved_on(n)) off.insert(n);
+            if (!off.empty()) current["keepOff"] = off;
+            if (off.size() != names.size()) { save(); return; }
+        }
+        current.erase("fresh");
+        current.erase("turnOn");
         save();
     }
 
@@ -1617,12 +1669,14 @@ private:
         // user had it off in between (switched_off).
         const bool said_yes = flag_of(was, "fresh") || ((before.empty() || only_file_card(was)) && host.on(u.files.key)) ||
                               (silent && std::any_of(before.begin(), before.end(), host.on)), turn_on = flag_of(was, "turnOn");
+        const auto keep_off = was.contains("keepOff") ? was["keepOff"].get<std::set<std::string>>() : std::set<std::string>{};
         bool set = false, kept = true, own_name = false;   // own_name: one of its plugins is called like the file
         for (nlohmann::json& a : about) {
             std::string name = text_of(a, "name");
             own_name = own_name || name == u.files.key;
-            if (said_yes && (turn_on || !host.has_switch(name))) {   // the user has just allowed it
-                kept = host.set_switch(name, true) && kept;
+            if (said_yes && (turn_on || !host.has_switch(name))) {
+                // After a failed flush the old settings may still have both on.
+                kept = host.set_switch(name, !keep_off.count(name)) && kept;
                 set = true;
                 if (host.on(name)) seen_on.insert(name);
             }
@@ -1637,7 +1691,7 @@ private:
         if (kept) {
             ran(record, u.files, about);
             // Stopped halfway: the yes still counts for what it defines when it gets through.
-            if (!ok) for (const char* k : {"fresh", "turnOn"}) if (flag_of(was, k)) record.plugins[u.files.key][k] = true;
+            if (!ok) for (const char* k : {"fresh", "turnOn", "keepOff"}) if (was.contains(k)) record.plugins[u.files.key][k] = was[k];
         }
         return ok;
     }
