@@ -393,6 +393,8 @@ export function shownChannelId(): string | undefined;
 export function channelsOnScreen(): string[];
 /** The login that Discord has confirmed, or `null`. A new object after every login. */
 export function currentLogin(): { id?: string; } | null;
+/** Is the current READY still filling the stores in steps? */
+export function loadingReady(): boolean;
 /** Is it certain whose data the stores have? `false` while accounts change. */
 export function accountCertain(): boolean;
 /** Called when signing out or waiting for Discord to confirm a new or resumed session. */
