@@ -1739,10 +1739,10 @@
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
     const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
         || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
-    // The same for Discord's message headers, which ask the native side whenever they are built (core/names_used.h
-    // has the bits). Told when such a plugin starts or stops and when a decoration comes or goes, also when the bits
-    // stay the same, as the headers are then drawn again.
-    const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4 };
+    // The same for Discord's message headers and the rows of its channel list, which ask the native side whenever they
+    // are built (core/names_used.h has the bits). Told when such a plugin starts or stops and when a decoration comes or
+    // goes, also when the bits stay the same, as headers and rows are then drawn again.
+    const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4, channelListName: 64 };
     const nameUses = new Map();   // plugin -> its bits
     let missedTimer = 0, missedAt = -Infinity;
     let cutTimer = 0, cutAt = -Infinity, cutWait = 300;
@@ -1765,6 +1765,7 @@
         if (hostPlatform() === "linux") rowsChanged(users); else globalThis.__native.decorationsChanged?.();
     }
     function rowsChanged(users) {
+        if (!users) channelNamesOld();
         if (!rows.size) return;
         if (users) for (const id of users) staleUsers.add(id); else staleAll = true;
         rowsTimer ||= timerApi.setTimeout(() => {
@@ -1788,6 +1789,7 @@
         let used = decorationsFactories.size ? 1 : 0;
         for (const bits of nameUses.values()) used |= bits;
         if (!(used & 3)) rows.clear();
+        if (!(used & 64)) channelNames.clear();
         globalThis.__native.namesUsed?.(used, canWait);
     }
     function namesOf(p) {
@@ -1804,6 +1806,39 @@
                 const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                 if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
             } catch (e) { report(`${p.name} messageAuthorName`, e); }
+        }
+        return "";
+    }
+    // The names of channels in the open server's list. On Linux a text channel's row stays as it was built as well, and
+    // who is typing changes all the time, so only these rows are asked again, at most once a second, and nothing is
+    // drawn unless one of them has another name now. False elsewhere: there a redraw asks for the names.
+    const channelNames = new Map();   // channel id -> { ask, text }, only for the server in channelNamesGuild
+    let channelNamesGuild = "", channelNamesTimer = 0, channelNamesAt = -Infinity;
+    function channelNamesOld() {
+        if (hostPlatform() !== "linux") return false;
+        if (channelNames.size) channelNamesTimer ||= timerApi.setTimeout(() => {
+            channelNamesTimer = 0;
+            channelNamesAt = globalThis.__native.now();
+            let changed = false;
+            for (const row of channelNames.values()) {
+                const text = row.ask();
+                if (text !== row.text) { row.text = text; changed = true; }
+            }
+            if (changed) tellNames();
+        }, Math.max(0, channelNamesAt + 1000 - globalThis.__native.now()));
+        return true;
+    }
+    // The first plugin's name for a channel ("": none has another one).
+    function channelName(channelId, name) {
+        const channel = globalThis.__cinder.channelById?.(channelId);
+        if (!channel?.guild_id) return "";
+        for (const p of plugins) {
+            if (!can(p, "channelListName")) continue;
+            try {
+                // A string, or elements: their text, with <svg> drawn inline as in decorators.
+                const t = runAs(p.name, () => { const r = p.channelListName(channel, name); return typeof r === "string" ? r : r == null ? "" : textOf(r); });
+                if (t && t !== name) return t.slice(0, 400);
+            } catch (e) { report(`${p.name} channelListName`, e); }
         }
         return "";
     }
@@ -3385,6 +3420,7 @@
         decorates,
         tellNames,
         rowsChanged,
+        channelNamesOld,
         decorationsOld,
         // Headers were built while JavaScript was busy (core/js.cpp names_missed). Not at once, as it is often busy for a
         // while, and seldom when it goes on: everything in the window is drawn again.
@@ -3524,17 +3560,12 @@
         // name). "" keeps Phoenix's name.
         channelListName(channelId, name) {
             if (!plugins.some(p => can(p, "channelListName"))) return "";
-            const channel = globalThis.__cinder.channelById?.(channelId);
-            if (!channel?.guild_id) return "";
-            for (const p of plugins) {
-                if (!can(p, "channelListName")) continue;
-                try {
-                    // A string, or elements: their text, with <svg> drawn inline as in decorators.
-                    const t = runAs(p.name, () => { const r = p.channelListName(channel, name); return typeof r === "string" ? r : r == null ? "" : textOf(r); });
-                    if (t && t !== name) return t.slice(0, 400);
-                } catch (e) { report(`${p.name} channelListName`, e); }
-            }
-            return "";
+            const text = channelName(channelId, name);
+            if (hostPlatform() !== "linux") return text;
+            const guild = globalThis.__cinder.channelById?.(channelId)?.guild_id;
+            if (guild !== channelNamesGuild) { channelNames.clear(); channelNamesGuild = guild; }
+            channelNames.set(channelId, { ask: () => channelName(channelId, name), text });
+            return text;
         },
 
         messageDecoration(messageJson) {

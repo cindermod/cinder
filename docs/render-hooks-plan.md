@@ -93,7 +93,7 @@ note says which part of it the group covers.
 
 | Plugin | Status | Part |
 |---|:-:|---|
-| TypingIndicator | ⚠️ | text channel rows are built once and never again |
+| TypingIndicator | ⚠️ | text channel rows are built once and never again (on Linux Cinder has them built again) |
 
 Also makes updates prompt for what already works: UserMessagesPronouns ("at the header's next
 redraw"), message decorations, member list decorators, live RoleColorEverywhere toggles, animated

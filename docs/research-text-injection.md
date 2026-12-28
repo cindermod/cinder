@@ -361,3 +361,29 @@ open: Discord sends it for guild channels only to sessions subscribed to the gui
     of the next text row build after opening a server).
 - The tag-25 (Arc) name path is safe: with a 26-byte plugin name, the Arc's strong count was 3 after
   the builder returned (the row took clones), so dropping our own reference is correct.
+
+### 3.9 Linux (2.0.101686, 2.0.101989, 2.0.102170, 2.0.102204)
+
+The same three functions, found by `scanner/src/finders/channels.rs` and hooked by the same code
+(`ui/channel_list.cpp`, `ui/channel_click.cpp`). Addresses are 2.0.101989's.
+
+| what | address | arguments (System V) | how it is found |
+|---|---|---|---|
+| `channel_list_label` | `0xdab422a` | `rdi` out, `rsi` &ElementId, `rdx` ArcInner, `rcx` length | the one function that gets both a `"ch-name"` and a `"cat-name"` id, each stored as `{5, id at +8, 0x18 at +0x10, text at +0x18, length at +0x20}`, and a name whose reference count went up just before the call |
+| `channel_list_item` | `0xdb01328` | `rdi` &item, five registers, one word on the stack | names `"sidebar-channel"` and `"APP_CHANNEL_APP_RUNNING"`, without the row buttons' `"ch-chat-ix"` |
+| `channel_list_click` | `0xdaf7084` | `rdi` window, `rsi` app, `rdx` row, `rcx` the row's action | the row boxes a closure of 0x30 bytes that has the label's channel id; its vtable's call only reorders the arguments and jumps here |
+| `click_dispatch` | `0x14ca9e90` | `rdi` props, `rsi` ClickEvent, `edx` u8, `rcx` window, `r8` app | loads the event's kind among its first instructions, has the app as its fifth argument, and compares the event's count with 2 |
+
+- The label owns the name's Arc afterwards, as on Windows; the item is only borrowed. Item: name `+0x78`, id
+  `+0xd8`. Row of a click: id `+0x20`. ClickEvent: kind `+0x2e` (2: not the mouse), count `+0x08`, read from a
+  component's handler that takes only the count (`mov esi, 1; cmp byte [rdi + 0x2e], 2; je; mov rsi, [rdi + 8]`).
+  All of them are fields of the map, so no list of compared builds is needed for clicks on Linux.
+- The click isn't given the event: its fourth argument points to the row's action, a part of the props of Discord's
+  clickable element (seen in a debugger on 2.0.102204). Read as an event, every click counted as a hundred, and Enter
+  was a click of the mouse. `click_dispatch` gets the event of every such element and calls the action before it
+  returns, so Cinder remembers the event there while it runs.
+- As in 3.5, voice and stage rows go through the label, and text, announcement and forum rows through the item
+  (seen on 2.0.102204 against a pretend Discord).
+- Text rows are kept here too: a forced frame draws them as they were built. They are rows of the same lists as the
+  members, so `list_rows_outdate` and a redraw build them again (docs/ui-inject-research.md, "Built rows are kept").
+  That is the whole window's work, so Cinder asks the plugins first, and only for the rows of the open server.

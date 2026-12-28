@@ -544,6 +544,22 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "channel_list_label": {
+      "rva": 229336362,
+      "head": "5541574156534881ecf80200004989cf"
+    },
+    "channel_list_item": {
+      "rva": 229652008,
+      "head": "554157415641554154534881ec080600"
+    },
+    "channel_list_click": {
+      "rva": 229610372,
+      "head": "4157415641554154534883ec104989cf"
+    },
+    "click_dispatch": {
+      "rva": 348862496,
+      "head": "554157415641554154534883ec784c89"
     }
   },
   "fields": {
@@ -598,6 +614,11 @@
     "ui_task_location": 40,
     "ui_task_time": 48,
     "app_pending_updates": 1512,
-    "header_name_color": 4
+    "header_name_color": 4,
+    "channel_item_name": 120,
+    "channel_item_id": 216,
+    "channel_click_id": 32,
+    "click_event_kind": 46,
+    "click_event_count": 8
   }
 }

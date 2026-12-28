@@ -629,6 +629,13 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+def test_startcheck_names_in_the_channel_list_on_linux():
+    piece, said = "channel list: name label hook ", "channel list: name label not found on this build, plugin names on voice rows off"
+    found = startcheck.check(a_log("linux", {piece}, (said,)), "linux") or {}
+    assert found.pop("voicerows") == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+    assert (startcheck.check(a_log("linux"), "linux") or {})["voicerows"][0] == "ready"
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -720,7 +727,7 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "names", "wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts", "names", "voicerows"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

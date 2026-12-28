@@ -20,8 +20,8 @@ export function requestRedraw() {
     globalThis.__cinder.rowsChanged();
 }
 // The same when only channelListName answers changed. Does nothing where no channel row asks for them
-// (Linux and macOS for now, __native.channelListRows), as a redraw is expensive.
+// (macOS for now, __native.channelListRows), as a redraw is expensive. On Linux only when an answer has changed.
 export function redrawChannelNames() {
     const N = globalThis.__native;
-    if (N.channelListRows?.() !== 0) N.requestRedraw?.();
+    if (N.channelListRows?.() !== 0 && !globalThis.__cinder.channelNamesOld()) N.requestRedraw?.();
 }

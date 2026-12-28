@@ -131,7 +131,7 @@ The log has `the ring is always a secret one` (or `always Snow Halation`) at sta
 ## VoiceChatDoubleClick
 **Not fully tested.** Passed in the Windows Sandbox (#284). Nobody tried Narrator (step 6) yet.
 
-Windows, 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and a text channel; nobody else in them.
+Linux, or Windows with 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and a text channel; nobody else in them.
 1. Plugin off: one click on the voice channel joins. Leave it again.
 2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
    clicks join. The same for the stage channel.
@@ -142,6 +142,17 @@ Windows, 2.0.101989 or 2.0.102170. In the test server, with a voice, a stage and
    Narrator, its own click (Caps Lock + Enter) joins at once too.
 7. The row's buttons (chat, invite, settings) work with one click.
 The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
+
+## Names in the channel list (ShowHiddenChannels, TypingIndicator)
+Linux, or Windows. In a server with a hidden text channel and a hidden voice channel.
+1. ShowHiddenChannels on: both are in the list. Windows: with Discord's lock icon before the name, in the row's colour,
+   not a "🔒". Linux: with one lock, Discord's small one on the channel's icon when @everyone can't see the channel, else the
+   one before the name. The other mode: an eye-slash after each. Off: both are gone. The other names, unread marks and
+   mention badges are as before.
+2. TypingIndicator on, and the alt types in a channel you don't have open: three dots after its name within a second,
+   gone about 9 seconds later.
+3. Scroll the list up and down for a while, fold and unfold a category, switch servers: nothing flickers or is left over.
+The log has `channel list: name label hook @ ...: MH_OK` and `channel list: sidebar item hook @ ...: MH_OK`.
 
 ## NotificationVolume
 Windows, 2.0.101989 or 2.0.102170. Needs the other account, for a call. Same system volume throughout.

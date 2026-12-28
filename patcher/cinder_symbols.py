@@ -288,9 +288,10 @@ GROUPS = [
         ("context_menu_open", "w", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
-        ("channel_list_label", "w", ""),
-        ("channel_list_item", "wm", ""),
-        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
+        ("channel_list_label", "wl", ""),
+        ("channel_list_item", "wlm", ""),
+        ("channel_list_click", "wl", ""),              # ui/channel_click.cpp
+        ("click_dispatch", "l", ""),                   # ui/channel_click.cpp: which click it was
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
@@ -419,6 +420,10 @@ LINUX_RUST_ONLY = (
     "header_author_name",
     "list_rows_outdate",
     "rust_panic_cleanup",
+    "channel_list_label",
+    "channel_list_item",
+    "channel_list_click",
+    "click_dispatch",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -437,6 +442,11 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "header_name_color",
+    "channel_item_name",
+    "channel_item_id",
+    "channel_click_id",
+    "click_event_kind",
+    "click_event_count",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -4,6 +4,7 @@
 //! One module per group of finders; each ports the Python named in its header.
 pub mod access;
 pub mod calls;
+pub mod channels;
 pub mod clicks;
 pub mod clipboard;
 pub mod footer;
@@ -182,6 +183,10 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("header_author_name", "names", names::symbol),
     ("list_rows_outdate", "themes", themes::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("channel_list_label", "channels", channels::symbol),
+    ("channel_list_item", "channels", channels::symbol),
+    ("channel_list_click", "channels", channels::symbol),
+    ("click_dispatch", "channels", channels::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -212,6 +217,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (names::header_fields, Some("names")),    // header_name_color
+    (channels::item_fields, Some("channels")),   // channel_item_name, channel_item_id
+    (channels::click_fields, Some("channels")),  // channel_click_id, click_event_kind, click_event_count
 ];
 
 pub struct Found {
@@ -559,11 +566,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_140() {
+    fn symbols_are_unique_and_144() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 140);
+        assert_eq!(n.len(), 144);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 140);
+        assert_eq!(n.len(), 144);
     }
 }

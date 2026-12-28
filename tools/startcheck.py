@@ -70,6 +70,7 @@ LINES = {
         "names": (("header: time builder hook ", "header: author name hook "),
                   ("message decorations off", "plugin author names off", "plugin author colours off", "comes and goes late")),
         "requests": REQUESTS,
+        "voicerows": (("channel list: name label hook ",), ("plugin names on voice rows off", "plugin channel names off")),
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
         # what core/features.h says of every part, also of those that no line above is about
         "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
@@ -91,8 +92,8 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "version": "Version line under the settings", "text": "Icons and colours in text", "menu": "Plugin entries in the message menu",
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
-         "voicerows": "Plugin names on voice channels", "names": "Plugin text next to names and times",
-          "wake": "Toasts and changes at once while Discord is idle",
+         "voicerows": "Plugin names in the channel list", "names": "Plugin text next to names and times",
+         "wake": "Toasts and changes at once while Discord is idle",
          "parts": "Everything else that plugins use"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.

@@ -20,8 +20,9 @@
  * server's first. A batch holds channel ids; each update is made when its batch goes, and a newer
  * Discord event drops it.
  *
- * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
+ * Where Cinder can change the channel list's names (Windows, Linux), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
+ * On Linux not where Discord's own icon has a lock already (@everyone can't see the channel).
  * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
  * channel's context menu ("Hidden Channel Info", the only way for voice channels).
  */
@@ -29,7 +30,7 @@
 import { sendBotMessage } from "@api/Commands";
 import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
-import { Devs } from "@utils/constants";
+import { Devs, IS_LINUX } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
@@ -61,7 +62,7 @@ export const settings = definePluginSettings({
         onChange: reapplyOnChange,
     },
     showMode: {
-        description: "The mode used to display hidden channels (Cinder: a lock icon before the name, or an eye-slash icon after it; no muted colour).",
+        description: "The mode used to display hidden channels (Cinder: a lock icon before the name, on Linux only where Discord's own icon has none, or an eye-slash icon after it; no muted colour).",
         type: OptionType.SELECT,
         options: [
             { label: "Plain style with Lock Icon instead", value: ShowMode.LockIcon, default: true },
@@ -71,7 +72,7 @@ export const settings = definePluginSettings({
         onChange: reapplyOnChange,
     },
     namePrefix: {
-        description: "Put in front of hidden channels' names. Empty: \"🔒 \" only where Cinder can't draw the icon (Linux, macOS, categories).",
+        description: "Put in front of hidden channels' names. Empty: \"🔒 \" only where Cinder can't draw the icon (macOS, categories).",
         type: OptionType.STRING,
         default: "",
         onChange: reapplyOnChange,
@@ -141,6 +142,14 @@ function iconRow(channel: any) {
 
 function prefixFor(channel: any) {
     return settings.store.namePrefix || (iconRow(channel) ? "" : FALLBACK_PREFIX);
+}
+
+// Whether Discord draws a small lock on this channel's own icon: it does where @everyone can't see the channel. An
+// age-restricted one has the mark for that in its place, except a stage.
+function hasDiscordsLock(channel: any) {
+    if (channel.nsfw && channel.type !== 13) return false;
+    const g = GuildStore.getGuild(channel.guild_id);
+    return !!g && !canView(channel, { id: g.id, roles: guildInfo(g).roles }, "", []);
 }
 
 // Hidden channels Phoenix has been given with the overwrite (id -> the channel as Discord sent it).
@@ -691,6 +700,7 @@ export default definePlugin({
     channelListName(channel: any, name: string) {
         if (!hidden.has(channel?.id)) return;
         if (settings.store.showMode === ShowMode.HiddenIconWithMutedStyle) return [name, " ", <PhoenixIcon name="EyeSlash" />];
+        if (IS_LINUX && hasDiscordsLock(hidden.get(channel.id))) return;   // one lock is enough
         return [<PhoenixIcon name="Lock" />, " ", name];
     },
 

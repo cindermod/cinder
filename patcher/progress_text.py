@@ -288,6 +288,7 @@ DESCRIPTIONS = {
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
     "channel_list_click": "clicks on channels",
+    "click_dispatch": "what kind of click it was",
     # Opened spoilers
     "spoiler_is_open": "opened spoilers",
     # Native plugins

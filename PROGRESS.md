@@ -183,7 +183,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ShikiCodeblocks | ⚠️ | Brings vscode-style codeblocks into Discord, powered by Shiki | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too; no language icons |
 | ShowAllMessageButtons | ✅ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
 | ShowConnections | ✅ | Show connected accounts in user popouts and the DM sidebar | Ported |
-| ShowHiddenChannels | ✅ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
+| ShowHiddenChannels | ✅ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows, Linux; on macOS and for categories a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
 | ShowHiddenThings | ⚠️ | Displays various hidden & moderator-only things regardless of permissions. | Timeouts; paused invites as a greyed out row in the server menu, not a tooltip (not checked live yet). Mod view needs a UI hook |
 | ShowMeYourName | ✅ | Display usernames next to nicks, or no nicks at all | Header author name; the suffix is not dimmed |
 | ShowTimeoutDuration | ✅ | Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it | Ported |
@@ -203,7 +203,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ThemeAttributes | 🚫 | Adds data attributes to various elements for theming purposes | CSS only |
 | ToneIndicators | ✅ | Show what tone indicators like /srs, /gen, etc. mean, under the message they are in. | Not in Vencord: A line under the message instead of a tooltip. From Equicord; not checked live yet |
 | Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Accessory, modal, Auto Translate; no Shift+click |
-| TypingIndicator | ⚠️ | Adds an indicator if someone is typing on a channel. | Dots on voice rows; text rows mostly miss typing; not on macOS |
+| TypingIndicator | ⚠️ | Adds an indicator if someone is typing on a channel. | Avatars and dots after the name; on Windows text rows mostly miss typing; not on macOS |
 | TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text with avatars and, on Windows, role colours on its names (not checked live yet); only colours on macOS |
 | Unindent | ✅ | Trims leading indentation from codeblocks | Ported |
 | UnitConverter | ✅ | Converts metric units to Imperial units and vice versa | Not in Vencord: An entry in the message menu. From Equicord; not checked live yet |
@@ -221,7 +221,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VesktopPatches | 🚫 | Contains patches for Vesktop | Vesktop only |
 | ViewIcons | ⚠️ | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons, also in a profile's "..." menu, with the profile's banner and server banner; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
 | ViewRaw | ✅ | Copy and view the raw content/data of any message, channel or guild | Vencord's modal from the server, channel, thread, group DM, user, role and message menus; no message popover yet, so the message menu always has View Raw and Copy Raw |
-| VoiceChatDoubleClick | ⚠️ | Join voice chats via double click instead of single click | A second click joins a voice or stage channel, invites still join by themselves; Windows only, passed in the Windows sandbox, Narrator not tested |
+| VoiceChatDoubleClick | ⚠️ | Join voice chats via double click instead of single click | A second click joins a voice or stage channel, invites still join by themselves; Windows and Linux, passed in the Windows sandbox, Narrator not tested |
 | VoiceDownload | ✅ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
 | VoiceMessages | ✅ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
 | VolumeBooster | ⚠️ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session. Across restarts as Vencord: synced as 200, kept here and put back when it comes back unchanged (not checked live; docs/triage/volume-booster.md) |

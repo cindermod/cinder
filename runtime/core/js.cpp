@@ -756,8 +756,8 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
 // channelListRows(): the server channel list rows that take plugins' channelListName (ui/channel_list.cpp):
-// bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (Linux and macOS for now, a build
-// whose finders failed, or after the hook turned itself off).
+// bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (macOS for now, a build whose finders
+// failed, or after the hook turned itself off).
 std::atomic<int> g_channel_list_rows{0};
 JSValue n_channel_list_rows(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_channel_list_rows.load()); }
 // assetOverrides(json?): the JS plugins' asset overrides ({"<path>": {"path": ...} | {"data": ...}},
@@ -2746,12 +2746,14 @@ bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool c
 }
 
 // The name a server's channel list shows for a channel (ui/channel_list.cpp), while Phoenix draws:
-// never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name.
-bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out) {
-    if (!g_ctx || !g_mu.try_lock()) return false;
+// never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name. kept: Phoenix keeps the row
+// it builds now, so one that got no answer is built again soon.
+bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, bool kept, std::string& out) {
+    if (!g_ctx) return false;
+    if (!g_mu.try_lock()) { if (kept) names_missed(); return false; }
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(20);
-    out = call_cinder("channelListName", {std::to_string(channel_id), name});
+    JsScope js(20, JsWork::paint);
+    out = ask_names("channelListName", {std::to_string(channel_id), name});
     return true;
 }
 

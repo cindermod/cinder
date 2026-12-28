@@ -265,11 +265,11 @@ A button next to the message box. It has an `icon` and a `render` function. See 
 
 Text or an icon after a name in the member list and in private chats. See [@api/MemberListDecorators](/docs-interface#api-memberlistdecorators).
 
-### `channelListName(channel, name)` {on: Windows only}
+### `channelListName(channel, name)` {on: Not on macOS}
 
 Shows a different name for a channel in the channel list. Return a string or elements. Call [redrawChannelNames](/docs-imports#utils-misc-redrawchannelnames) when the name you return changes.
 
-### `onChannelClick(channel, event)` {on: Windows only}
+### `onChannelClick(channel, event)` {on: Not on macOS}
 
 Runs when someone clicks a channel in the list, before Discord opens it. `event.preventDefault()` makes the click do nothing. `event.detail` is the number of clicks, or 0 for the keyboard.
 

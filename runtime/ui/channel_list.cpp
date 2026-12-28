@@ -7,15 +7,18 @@
 // header's author name producer (ui/message_header.cpp): a plugin's name goes in as a new Arc<str>
 // from Phoenix's allocator and the caller's reference is released here. The arguments are the same on 2.0.101989,
 // 2.0.102154 and 2.0.102155; the patcher checks how both callers fill them (sym_channel_list_label).
-// See docs/research-text-injection.md (section 3).
+// On Linux label_new is 0xdab422a on 2.0.101989 (scanner/src/finders/channels.rs) and takes the same
+// arguments in rdi, rsi, rdx and rcx. See docs/research-text-injection.md (section 3).
 //
-// Only voice channel rows build their name this way. Text channel rows come from a sidebar item
-// builder (0xffb964e) that takes &item: the item holds the name
-// as a SmolStr at +0x28 and the channel id at +0x70. For those Cinder puts a SmolStr of the plugin's
-// name there for the call and puts Phoenix's back afterwards.
+// Only voice and stage channel rows build their name this way. Text channel rows (announcements and
+// forums too) come from a sidebar item builder (0xffb964e; Linux 0xdb01328) that takes &item: the item
+// holds the name as a SmolStr at +0x28 and the channel id at +0x70 (both read per build). For those Cinder
+// puts a SmolStr of the plugin's name there for the call and puts Phoenix's back afterwards.
 //
-// Rows are rebuilt when Phoenix redraws the list; plugins call N.requestRedraw() when their answer
-// changes. Answers are cached briefly per channel; the JS runtime is only asked when it is free.
+// Voice rows are built again whenever Phoenix draws the list. Text rows are kept: on Linux cinder.js has all of
+// them built again when a plugin's answer changes (channelNamesOld, native_page_request_rebuild). Answers are cached
+// briefly per channel; the JS runtime is only asked when it is free, and not at all while no plugin that is
+// on names channels (core/names_used.h).
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -30,7 +33,10 @@
 
 #include "core/log.h"
 #include "core/hook_batch.h"
-bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out);   // core/js.cpp
+#include "core/names_used.h"
+// core/js.cpp
+bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, bool kept, std::string& out);
+uint32_t cinder_deco_gen();   // moves on when plugins' answers may have changed
 void cinder_channel_list_rows_set(int rows);                                                           // core/js.cpp
 
 namespace {
@@ -46,7 +52,7 @@ std::atomic<bool> g_failed{false};
 
 constexpr ULONGLONG kTtlMs = 250;   // short: answers change while the list is open (typing)
 
-struct Entry { std::string text; ULONGLONG at = 0; };
+struct Entry { std::string text; ULONGLONG at = 0; uint32_t gen = 0; };
 std::mutex g_mu;
 std::unordered_map<std::string, Entry> g_cache;   // "id:name" -> answer
 
@@ -72,28 +78,30 @@ bool read_arc_str(u64 arc, u64 len, std::string* out) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-std::string name_for(u64 channel, const std::string& name) {
+std::string name_for(u64 channel, const std::string& name, bool kept) {
     std::string key = std::to_string(channel) + ":" + name;
     ULONGLONG now = GetTickCount64();
+    uint32_t gen = cinder_deco_gen();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_cache.find(key);
-        if (it != g_cache.end() && now - it->second.at < kTtlMs) return it->second.text;
+        if (it != g_cache.end() && it->second.gen == gen && now - it->second.at < kTtlMs) return it->second.text;
     }
     std::string text;
-    bool asked = cinder_js_channel_list_name(channel, name, text);
+    bool asked = cinder_js_channel_list_name(channel, name, kept, text);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) {   // JS busy: keep the last answer
         auto it = g_cache.find(key);
         return it != g_cache.end() ? it->second.text : std::string();
     }
     if (g_cache.size() >= 2000) g_cache.clear();
-    g_cache[key] = {text, now};
+    g_cache[key] = {text, now, gen};
     return text;
 }
 
 u64 swap_label(label_t orig, const char* key, ARGS8) {
     u64 channel = 0;
+    if (!cinder_names_used(kNamesChannel)) return orig(PASS8);
     if (g_failed || a3 < 0x10000 || !a4 || !channel_row(a2, &channel, key) || !channel) return orig(PASS8);
     std::string name;
     if (!read_arc_str(a3, a4, &name)) {
@@ -102,7 +110,7 @@ u64 swap_label(label_t orig, const char* key, ARGS8) {
         vp_log("channel list: unexpected name layout, plugin channel names off");
         return orig(PASS8);
     }
-    std::string ours = name_for(channel, name);
+    std::string ours = name_for(channel, name, false);
     if (ours.empty() || ours == name) return orig(PASS8);
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
     uint8_t* arc = (uint8_t*)native_alloc(8, size);
@@ -158,12 +166,13 @@ bool read_smol(const uint8_t* p, std::string* out) {
 }
 
 u64 __fastcall item_hook(ARGS8) {
+    if (!cinder_names_used(kNamesChannel)) return g_item_orig(PASS8);
     uint8_t* item = (uint8_t*)a1;
     std::string name;
     u64 channel = 0;
     if (g_failed || a1 < 0x10000) return g_item_orig(PASS8);
     if (!read_u64(item + g_item_id, &channel) || channel < (1ull << 32) || !read_smol(item + g_item_name, &name) || name.empty()) return g_item_orig(PASS8);
-    std::string ours = name_for(channel, name);
+    std::string ours = name_for(channel, name, true);
     if (ours.empty() || ours == name) return g_item_orig(PASS8);
 
     uint8_t saved[24], repl[24] = {};

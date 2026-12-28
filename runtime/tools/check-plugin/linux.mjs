@@ -38,7 +38,7 @@ export const FEATURE_SYMBOLS = {
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
     "slot.message": ["click_row_render", "chat_pane_type_id"],
-    "channel.click": ["channel_list_click"],
+    "channel.click": ["channel_list_click", "click_dispatch"],
     "text.messageHeader": ["header_time_build"],
     "text.authorName": ["header_author_name"],
     "message.authorColor": ["header_author_name"],
