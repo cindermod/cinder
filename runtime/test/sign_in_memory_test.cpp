@@ -148,8 +148,10 @@ int main() {
         const std::string code = "meanwhile(" + std::to_string(k) + ")";
         JSValue list = JS_Eval(maker, code.c_str(), code.size(), "test.js", JS_EVAL_TYPE_GLOBAL);
         int64_t length = -1;
-        if (JS_IsException(list)) text_of(maker, list);
-        else JS_GetLength(maker, list, &length);
+        const bool is_list = JS_IsArray(list);   // (a text has a length too)
+        if (is_list) JS_GetLength(maker, list, &length);
+        else text_of(maker, list);
+        check("  what happens meanwhile is a list", is_list);
         check("  and then " + std::to_string(kLists + kMessages) + " events come", length == 2 * (kLists + kMessages));
         uint32_t lists = 0, messages = 0;
         for (uint32_t i = 0; length > 0 && i < kLists + kMessages; i++) {
