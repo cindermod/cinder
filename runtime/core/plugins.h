@@ -7,6 +7,7 @@
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -150,21 +151,31 @@ struct NativeHelper {
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);
 std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 
-// Every plugin, in places that stay: a change while Discord runs (cinder_plugin_put) puts another PluginDef in one place, and
-// the one from before is never freed, so whoever draws the page can go on with it. No lock.
+// A reader keeps one list of immutable definitions for the whole draw, even if a
+// plugin reloads in the meantime. Use pin() for a single record that must outlive
+// the list. The strings still belong to the plugin's backing store.
 class PluginList {
 public:
+    using Record = std::shared_ptr<const PluginDef>;
+    using Records = std::vector<Record>;
     struct Iterator {
+        std::shared_ptr<const Records> rows;
         size_t i;
-        const PluginDef& operator*() const { return PluginList()[i]; }
+        const PluginDef& operator*() const { return *(*rows)[i]; }
         Iterator& operator++() { i++; return *this; }
         bool operator!=(const Iterator& o) const { return i != o.i; }
     };
-    size_t size() const;
-    const PluginDef& operator[](size_t i) const;
-    const PluginDef& back() const { return (*this)[size() - 1]; }
-    Iterator begin() const { return {0}; }
-    Iterator end() const { return {size()}; }
+    PluginList();
+    size_t size() const { return rows->size(); }
+    Record pin(size_t i) const { return i < size() ? (*rows)[i] : nullptr; }
+    const PluginDef& operator[](size_t i) const & { return *(*rows)[i]; }
+    const PluginDef& operator[](size_t) const && = delete;
+    const PluginDef& back() const & { return *rows->back(); }
+    const PluginDef& back() const && = delete;
+    Iterator begin() const { return {rows, 0}; }
+    Iterator end() const { return {rows, size()}; }
+private:
+    std::shared_ptr<const Records> rows;
 };
 inline PluginList cinder_plugins() { return {}; }
 // The plugin of that name is this one from now on, or it is new.

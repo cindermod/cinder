@@ -329,9 +329,9 @@ void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint6
     *(const void* const**)(widget + slot + 8) = vtable;
 }
 
-const PluginDef* plugin_at(size_t i) {
-    const auto& ps = cinder_plugins();
-    return i < ps.size() && !ps[i].gone ? &ps[i] : nullptr;
+PluginList::Record plugin_at(size_t i) {
+    auto entry = cinder_plugins().pin(i);
+    return entry && !entry->gone ? entry : nullptr;
 }
 const PluginOption* option_at(const PluginDef* p, size_t i) {
     return p && i < p->options.size() ? &p->options[i] : nullptr;
@@ -396,7 +396,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         native_page_request_redraw();
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
+    const auto p = plugin_at(plugin_of(a));
     if (kind_of(a) == K_ENABLE && p && p->off) {
         // turned off for this version of Discord: the saved choice stays
     } else if (kind_of(a) == K_ENABLE && p) {
@@ -406,9 +406,9 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         if (checked) g_live_ask = {plugin_of(a), plat::now_ms()};   // the question stands below the switch now
         else cinder_user_plugin_live(p->name, false), g_live_ask = {(size_t)-1, 0};
     } else if (kind_of(a) == K_BOOL && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a)); o && o->type == OptionType::Boolean) {
+        if (const PluginOption* o = option_at(p.get(), opt_of(a)); o && o->type == OptionType::Boolean) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -923,7 +923,7 @@ void open_credit(size_t i) {
 
 // An author's Discord profile, in the browser: a click on this page has no way to open Phoenix's own (nav_open_user_profile).
 void open_author(size_t plugin, size_t author) {
-    const PluginDef* p = plugin_at(plugin);
+    const auto p = plugin_at(plugin);
     if (!p || author >= p->author_ids.size()) return;
     const std::string url = author_profile_url(p->author_ids[author]);
     if (url.empty()) return;
@@ -1030,7 +1030,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     }
     size_t pi = plugin_of(a);
-    const PluginDef* p = plugin_at(pi);
+    const auto p = plugin_at(pi);
     if (kind_of(a) == K_LIVE) {   // the question below that switch. opt 1: yes
         if (!p || g_live_ask.first != pi) return;
         if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.second < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
@@ -1134,7 +1134,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             modal_request_close(modal_key(*p));
         }
     } else if ((kind_of(a) == K_DEC || kind_of(a) == K_INC) && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p.get(), opt_of(a))) {
             nlohmann::json v = option_value(*p, *o);
             double d = v.is_number() ? v.get<double>() : 0;
             bool up = kind_of(a) == K_INC;
@@ -1146,7 +1146,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
                     if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
             }
             cinder_setting_set_number(p->name, o->key, next);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -1176,13 +1176,13 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
         redraw_after_change(app);
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
-    const PluginOption* o = option_at(p, opt_of(a));
+    const auto p = plugin_at(plugin_of(a));
+    const PluginOption* o = option_at(p.get(), opt_of(a));
     if (!o) return;
     if (v.empty() || i >= o->choices.size()) return;
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
-    option_changed(p, o);
+    option_changed(p.get(), o);
     redraw_after_change(app);
 }
 
