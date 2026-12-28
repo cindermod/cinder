@@ -18,10 +18,17 @@
 using namespace native_plugins;
 namespace fs = std::filesystem;
 
-// This file is the first one on the command line, so its variables are made first, and what is asked for here runs last: after the
-// variables of the files behind it are gone. A thread of core/native_plugins.cpp can still work then.
-static bool still_there();
-[[maybe_unused]] static const int g_last = atexit([] { if (!still_there()) { printf("FAIL Discord closes: the look at the files has lost its data\n"); fflush(stdout); std::_Exit(1); } });
+// What is asked for here runs last, after the variables of all files are gone: a thread of core/native_plugins.cpp can still work
+// then. It is registered before any of them is made, whatever order the linker has the files in.
+static bool looks_at_exit();
+static void at_exit() { atexit([] { if (!looks_at_exit()) { printf("FAIL Discord closes: the look at the files has lost its data\n"); fflush(stdout); std::_Exit(1); } }); }
+#ifdef _MSC_VER
+#pragma warning(disable : 4075)   // (a section of its own is what this is for)
+#pragma init_seg(".CRT$XCM")      // this file's variables: after the C++ library's (.CRT$XCL), which must still be there then, before all others' (.CRT$XCU)
+[[maybe_unused]] static const bool g_at_exit = (at_exit(), true);
+#else
+__attribute__((constructor(101))) static void before_all() { at_exit(); }
+#endif
 static std::string& g_log = *new std::string;   // (never destroyed, for the same reason; g_kept too)
 void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); static std::mutex& m = *new std::mutex; std::lock_guard<std::mutex> lk(m); g_log += s; g_log += '\n'; }
 #ifndef _WIN32
@@ -78,27 +85,33 @@ static EmbeddedJs entry(int i) {   // (before main: so from the folder it is sta
 extern const EmbeddedJs cinder_js_files[] = {FOUR(0), FOUR(4), FOUR(8), FOUR(12), FOUR(16), FOUR(20), FOUR(24), FOUR(28), {}};
 
 static int all = 0, bad = 0;
-static void check(const char* what, bool ok, const std::string& more = "") {
+static void check(const char* what, bool ok) {
     all++;
-    if (!ok) bad++, printf("FAIL %s\n     %s\n", what, more.c_str());
+    if (!ok) bad++, printf("FAIL %s\n     the page: %s\n     the log: %s\n", what, view("Mine").text.c_str(), g_log.c_str());
 }
-template <class F> static bool wait(F f) {   // at most two minutes: a compiler can be slow on a busy computer
-    for (int i = 0; i < 2400; i++) { if (f()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+// The core gives a compiler three minutes, and it can need two on a busy computer: a look for tools and a build fit in here.
+template <class F> static bool wait(F f, int seconds = 300) {
+    for (int i = 0; i < seconds * 20; i++) { if (f()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
     return false;
 }
 static bool says(const char* text) { return wait([&] { return view("Mine").text.find(text) != std::string::npos; }); }
 static void save(const fs::path& p, const std::string& s) { std::error_code ec; fs::create_directories(p.parent_path(), ec); std::ofstream(p, std::ios::binary) << s; }
 
-static bool still_there() {   // (nothing to see when a wrong command line ended it)
-    look({{"Mine", {"MinePlugin"}, true}});
-    for (int i = 0; i < 200; i++) { if (!all || !view("Mine").text.empty()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
-    return false;
+// A plugin that nobody has looked at before: there is only something about it once this look has gone through.
+static fs::path& g_last = *new fs::path;
+static bool looks_at_exit() {
+    if (g_last.empty()) return true;   // (a wrong command line)
+    save(g_last / "Last" / "native.cpp", "int last;\n");
+    if (!view("Last").text.empty()) return false;
+    look({{"Mine", {"MinePlugin"}, true}, {"Last", {"LastPlugin"}, true}});   // (with "Mine": the yes of one that is gone is forgotten)
+    return wait([] { return !view("Last").text.empty(); }, 60);   // (nothing is built for that)
 }
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
     const fs::path plugins = fs::path(argv[1]) / "userplugins", file = plugins / "Mine" / "native.cpp", note = fs::path(argv[1]) / "plugin-builds" / "running.json";
     const std::string turn = argv[2];
+    g_last = plugins;
     const std::string code = "#include \"core/plugins.h\"\nstatic NativeHelper two{\"MinePlugin\", \"two\", [](const nlohmann::json&) { return nlohmann::json(2); }, true};\n";
     const std::vector<Plugin> mine = {{"Mine", {"MinePlugin"}, true}};
     if (turn == "1") {
@@ -116,21 +129,21 @@ int main(int argc, char** argv) {
         check("a yes that nobody asked for: nothing", !answer("Mine", true) && view("Mine").button == "Build");
         ask("Mine");
         const View q = view("Mine");
-        check("the question: what it can do, and its files", q.asking && q.text.find("anything on your PC") != std::string::npos && q.text.find("native.cpp (" + std::to_string(code.size()) + " bytes)") != std::string::npos, q.text);
+        check("the question: what it can do, and its files", q.asking && q.text.find("anything on your PC") != std::string::npos && q.text.find("native.cpp (" + std::to_string(code.size()) + " bytes)") != std::string::npos);
         check("no", !answer("Mine", false) && view("Mine").button == "Build" && !answer("Mine", true));
         ask("Mine");
         save(file, code + "int x = nothing;\n");
         look(mine);
         check("changed while it asks: the question is gone, and a yes to it is none", wait([] { return !view("Mine").asking; }) && !answer("Mine", true));
-        check("nothing was built before the yes", g_log.find("is built") == std::string::npos && g_log.find("can't be built") == std::string::npos, g_log);
+        check("nothing was built before the yes", g_log.find("is built") == std::string::npos && g_log.find("can't be built") == std::string::npos);
         ask("Mine");
-        check("yes: it is built, and the page has the error", answer("Mine", true) && wait([] { return view("Mine").button == "Try Again"; }) && view("Mine").bad && view("Mine").text.find("nothing") != std::string::npos, view("Mine").text);
+        check("yes: it is built, and the page has the error", answer("Mine", true) && wait([] { return view("Mine").button == "Try Again"; }) && view("Mine").bad && view("Mine").text.find("nothing") != std::string::npos);
         save(file, code);
         look(mine);
         check("another file: asked again", says("has changed"));
         ask("Mine");
         check("... yes", view("Mine").asking && answer("Mine", true));
-        check("... built: runs from the next start", says("when you restart Discord"), view("Mine").text + g_log);
+        check("... built: runs from the next start", says("when you restart Discord"));
         check("nothing runs before that", cinder_native_helper("MinePlugin", "two") == nullptr);
         check("the switch says what is there", checks().ready && !checks().running);
     } else {
@@ -144,10 +157,10 @@ int main(int argc, char** argv) {
         start(asked);
         const bool runs = cinder_native_helper("MinePlugin", "two") != nullptr;
         if (turn == "run" || turn == "crash") {
-            check("loaded", runs, g_log);
+            check("loaded", runs);
             check("the note for a crash is there", fs::exists(note));
             look(mine);
-            check("... and the page says it runs", says("code runs."), view("Mine").text);
+            check("... and the page says it runs", says("code runs."));
             g_dev = false;
             check("Development mode off does not unload running code", says("still loaded until you close Discord"));
             g_dev = true; g_native = false;
@@ -155,10 +168,10 @@ int main(int argc, char** argv) {
             g_native = true;
             if (turn == "crash") { printf("%d/%d checks passed\n", all - bad, all); fflush(stdout); std::_Exit(bad); }
         } else {
-            check(("not loaded: " + turn).c_str(), !runs, g_log);
+            check(("not loaded: " + turn).c_str(), !runs);
             check("... and no note for a crash", !fs::exists(note));
             look(mine);
-            if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build", view("Mine").text);
+            if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build");
             if (turn == "cut") { ask("Mine"); check("... with a new question", view("Mine").asking); }
         }
     }
