@@ -133,6 +133,10 @@ def known_list(base):
         base = "origin/main"
     if git("rev-parse", "--verify", "--quiet", base + "^{commit}").returncode:
         raise NotRun(f"there is no {base} here to compare with (git fetch)")
+    # Keep the event baseline if a test merge cannot be verified. Never use the PR's own limits.
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and base == os.environ.get("BASE"):
+        from checks import pr_base
+        base = pr_base(base) or base
     p = git("show", f"{base}:{KNOWN}")
     if p.returncode:        # the change that brings this check in
         print(f"note: {base} has no {KNOWN} yet, so the one of this change counts")

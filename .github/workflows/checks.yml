@@ -31,6 +31,8 @@ permissions:
 env:
   # All workers compare the same commits, even if the base branch advances while they wait.
   BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  # The event base can lag the target used by GitHub's test merge. Check both parents on every runner.
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
