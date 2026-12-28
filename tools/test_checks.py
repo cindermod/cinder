@@ -121,6 +121,58 @@ def test_the_plan_includes_builds_without_tests_and_only_runnable_shards():
     assert all(checks.plan(checks.tests(), [])["jobs"].values())
 
 
+def test_plan_and_workers_compare_a_pr_with_the_target_it_was_merged_into(monkeypatch):
+    assert "  PR_HEAD: ${{ github.event.pull_request.head.sha }}" in checks.text(".github/workflows/checks.yml")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+    monkeypatch.setenv("GITHUB_SHA", "merge")
+    monkeypatch.setenv("PR_HEAD", "topic")
+    monkeypatch.setenv("BASE", "old")
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        if args[0] == "rev-list":
+            return "merge target topic" if args[-1] == "HEAD" else ""
+        return {"merge-base": args[1], "ls-files": "", "diff": "M" + chr(0) + ".github/dependabot.yml" + chr(0), "log": ""}[args[0]]
+
+    monkeypatch.setattr(checks, "git", git)
+    assert checks.changed("old") == ([".github/dependabot.yml"], [], {".github/dependabot.yml"})
+    assert ("rev-list", "--max-count=1", "target..old") in calls
+    assert next(c for c in calls if c[0] == "diff")[-1] == "target"
+    assert next(c for c in calls if c[0] == "log")[-1] == "target..HEAD"
+    def lint_git(*args):
+        calls.append(args)
+        return SimpleNamespace(returncode=0, stdout="{}" if args[0] == "show" else "")
+
+    monkeypatch.setattr(lint, "git", lint_git)
+    lint.known_list("old")
+    assert ("show", "target:" + lint.KNOWN) in calls
+    monkeypatch.setenv("PR_HEAD", "wrong")
+    lint.known_list("old")
+    assert ("show", "old:" + lint.KNOWN) in calls
+    monkeypatch.setenv("PR_HEAD", "topic")
+    assert checks.pr_base("origin/main") == "origin/main"   # an explicit local comparison
+    monkeypatch.setenv("BASE", "target")
+    assert checks.pr_base("target") == "target"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("BASE", "old")
+    assert checks.pr_base("old") == "old"
+
+
+def test_an_unexpected_pr_checkout_never_reduces_the_test_set(monkeypatch):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+    monkeypatch.setenv("GITHUB_SHA", "merge")
+    monkeypatch.setenv("PR_HEAD", "topic")
+    monkeypatch.setenv("BASE", "old")
+    for record in ("merge target", "merge target topic more", "stale target topic", "merge target other", "merge topic target", "merge target topic"):
+        monkeypatch.setattr(checks, "git", lambda *args: record if args[-1] == "HEAD" else "unrelated")
+        assert checks.changed("old") is None
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/topic")
+    assert checks.changed("old") is None
+
+
 def test_milestones_are_site_inputs_even_when_no_page_changed(monkeypatch):
     def git(*args):
         return {"merge-base": "base", "ls-files": "", "diff": "M\0.github/dependabot.yml\0", "log": "New feature\n"}[args[0]]
