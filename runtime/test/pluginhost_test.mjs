@@ -178,6 +178,38 @@ check("and when it cannot be set aside: never saved over (logged)", [dataSaves.l
 dataFile = "{\"VencordStore\":{\"a\":1}}";
 const DS3 = await bundle("@api/DataStore");
 check("a good file reads as before", await DS3.get("a"), 1);
+const notes = DS3.createStore("Notes", "local");
+await DS3.setMany([[1, "number"], ["1", "text"], [-3, "first"]], notes);
+await DS3.set(1, "default");
+await DS3.update(1, value => value + "!", notes);
+check("numeric keys stay separate", await DS3.getMany(["1", 1, -3], notes), ["text", "number!", "first"]);
+await after(300);
+dataFile = dataSaves.at(-1);
+const DS4 = await bundle("@api/DataStore");
+check("read both stores again", await DS4.getMany(["a", 1, "1"]), [1, "default", undefined]);
+check("keys keep their type", await DS4.keys(notes), [-3, 1, "1"]);
+check("entries have the same order", await DS4.entries(notes), [[-3, "first"], [1, "number!"], ["1", "text"]]);
+check("values have the same order", await DS4.values(notes), ["first", "number!", "text"]);
+await DS4.delMany([-3, "1"], notes);
+check("delete just the named keys", await DS4.entries(notes), [[1, "number!"]]);
+await DS4.del(1);
+await DS4.clear(notes);
+check("clear both kinds in one store", [await DS4.keys(notes), await DS4.keys()], [[], ["a"]]);
+
+dataFile = JSON.stringify({ VencordStore: { "1": 10, "2": 20, "3": 30, "04": "text" } });
+const oldKeys = await bundle("@api/DataStore");
+check("read old numeric keys as before", await oldKeys.getMany([1, "1", 2, "04", 4]), [10, 10, 20, "text", undefined]);
+check("old keys are listed once", await oldKeys.keys(), ["1", "2", "3", "04"]);
+await oldKeys.update(1, n => n + 1);
+await oldKeys.del(2);
+await oldKeys.set("4", "new");
+await after(300);
+dataFile = dataSaves.at(-1);
+const split = await bundle("@api/DataStore");
+check("a numeric update preserves the old text key", await split.getMany([1, "1", 2, "2", 3, 4, "4"]),
+    [11, 10, undefined, undefined, 30, undefined, "new"]);
+await split.del(1);
+check("a deleted numeric value stays gone", await split.getMany([1, "1"]), [undefined, 10]);
 
 // ---- notices ---------------------------------------------------------------------------------
 M.showNotice({ message: "first", buttonText: "ok", callback() { } });

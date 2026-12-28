@@ -23,15 +23,23 @@ export async function readText(name) {
     return bytes && new TextDecoder().decode(bytes);
 }
 let writing = Promise.resolve();
+function change(fn) {
+    const next = writing.then(fn);
+    writing = next.catch(() => {});   // a failed change still lets the next one through
+    return next;
+}
 /** Writes a file into the plugin's own folder. */
 export async function writeFile(name, data) {
     nameOf(name);
     const bytes = typeof data === "string" || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : String(data);
     // (one after the other: the last one is what stays)
-    const problem = await (writing = writing.then(() => globalThis.__cinder.writeData(plugin, name, bytes)));
+    const problem = await change(() => globalThis.__cinder.writeData(plugin, name, bytes));
     if (problem) throw new Error(`${name}: ${problem}`);
 }
 /** Deletes one of the plugin's files. Whether it was there. */
-export async function deleteFile(name) { return !!N.pluginData("remove", plugin, nameOf(name)); }
+export async function deleteFile(name) {
+    nameOf(name);
+    return change(() => !!N.pluginData("remove", plugin, name));
+}
 /** The plugin's files. */
 export async function listFiles() { return JSON.parse(N.pluginData("list", plugin) || "[]").map(([name, size]) => ({ name, size })); }

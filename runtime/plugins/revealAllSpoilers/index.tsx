@@ -58,7 +58,7 @@ const forget = () => { if (revealed.size) apply(new Set()); };
 
 export default definePlugin({
     name: "RevealAllSpoilers",
-    description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989 or 2.0.102170.",
+    description: "Ctrl-click a message to reveal text spoilers. Ctrl+Shift-click includes cached messages in the channel. This does not reveal images or files. Available on Windows with Discord 2.0.101989 or 2.0.102170.",
     authors: [Devs.whqwert],
     privacy: [],
     security: [],
@@ -74,7 +74,7 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id || revealed.has(message.id) || !hasSpoiler(message) || !apply(revealed)) return;
-            children.push(<Menu.MenuItem id="vc-reveal-spoilers" label="Reveal Spoilers" icon="Eye" action={() => reveal([message])} />);
+            children.push(<Menu.MenuItem id="vc-reveal-spoilers" label="Reveal Spoilers" icon="Eye" freshMessageAction action={() => reveal([message])} />);
         },
     },
 

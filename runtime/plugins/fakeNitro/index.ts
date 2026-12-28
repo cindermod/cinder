@@ -394,7 +394,7 @@ export default definePlugin({
     security: [
         { text: "Works around Nitro limits, which is against Discord's rules." },
     ],
-    description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
+    description: "Change how custom emoji and sticker links appear. This plugin does not grant a subscription or guarantee stream quality.",
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 

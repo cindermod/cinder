@@ -1,8 +1,10 @@
 #include "core/plugins.h"
 #include <algorithm>
-#include <atomic>
+#include <mutex>
 #include <cstring>
 #include <string>
+#include <unordered_set>
+#include <utility>
 
 #include "core/features.h"
 #include "core/log.h"
@@ -17,10 +19,44 @@ PluginOption plugin_bool(const char* key, const char* description, bool def) {
 // registered as a NativePatch). JS plugins are added by cinder_register_plugin.
 
 static constexpr size_t kMostPlugins = 8192;
-static std::atomic<PluginDef*> g_plugins[kMostPlugins];
-static std::atomic<size_t> g_plugin_count{0};
-size_t PluginList::size() const { return g_plugin_count.load(std::memory_order_acquire); }
-const PluginDef& PluginList::operator[](size_t i) const { return *g_plugins[i].load(std::memory_order_acquire); }
+namespace {
+// One writer registers the plugins at startup, then the JS thread replaces
+// individual records. Copy the pointer list only on the first read after a
+// change. No lock is held while a page is drawn or a callback runs.
+struct PluginRegistry {
+    std::mutex mutex;
+    PluginList::Records slots;
+    std::unordered_set<std::string> text;
+    std::shared_ptr<const PluginList::Records> view;
+};
+PluginRegistry& registry() {
+    // Background work may still read the current list during process exit.
+    static auto* const instance = new PluginRegistry;
+    return *instance;
+}
+// Setters run in batches during startup. Reading one record here must not
+// build and discard the whole page snapshot for every status change.
+PluginList::Record named_definition(const std::string& name) {
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    for (const auto& entry : r.slots) if (name == entry->name) return entry;
+    return nullptr;
+}
+}
+
+const char* cinder_plugin_text(const std::string& s) {
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    // Rehashing preserves references. Strings are never modified or erased.
+    return r.text.insert(s).first->c_str();
+}
+
+PluginList::PluginList() {
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    if (!r.view) r.view = std::make_shared<const Records>(r.slots);
+    rows = r.view;
+}
 
 static std::vector<const NativePatch*>& native_patches() {
     static std::vector<const NativePatch*> list;   // filled by static constructors, before vp_main
@@ -93,8 +129,8 @@ void cinder_log_native_patches_skipped(const char* why) {
            helpers.empty() ? "none" : helpers.c_str());
 }
 void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why) {
-    for (const PluginDef& p : cinder_plugins()) if (plugin == p.name) {
-        PluginDef d = p;
+    if (const auto current = named_definition(plugin)) {
+        PluginDef d = *current;
         d.arm64_off = why;
         return cinder_plugin_put(d);
     }
@@ -107,21 +143,38 @@ bool cinder_plugin_has_native(const std::string& plugin) {
     return false;
 }
 #endif
-// (one thread at a time adds and changes plugins: the one that loads them, then the JS thread)
-void cinder_register_plugin(const PluginDef& def) {
-    const size_t n = g_plugin_count.load();
-    if (n == kMostPlugins) return vp_log("plugins: there are too many, the others aren't shown");
-    g_plugins[n].store(new PluginDef(def), std::memory_order_release);
-    g_plugin_count.store(n + 1, std::memory_order_release);
+static void put_definition(const PluginDef& def, bool replace) {
+    auto record = std::make_shared<const PluginDef>(def);
+    auto& r = registry();
+    // Release retired records outside the lock. Other readers keep their own
+    // references to the original list or to an individual definition.
+    std::shared_ptr<const PluginList::Records> previous;
+    PluginList::Record retired;
+    {
+        std::lock_guard lock(r.mutex);
+        if (replace) {
+            for (auto& slot : r.slots) {
+                if (strcmp(slot->name, def.name) != 0) continue;
+                retired = std::move(slot);
+                slot = std::move(record);
+                previous = std::move(r.view);
+                return;
+            }
+            if (def.gone) return;
+        }
+        if (r.slots.size() < kMostPlugins) {
+            r.slots.push_back(std::move(record));
+            previous = std::move(r.view);
+            return;
+        }
+    }
+    vp_log("plugins: there are too many, the others aren't shown");
 }
-void cinder_plugin_put(const PluginDef& def) {
-    for (size_t i = 0; i < cinder_plugins().size(); i++)
-        if (!strcmp(cinder_plugins()[i].name, def.name)) return g_plugins[i].store(new PluginDef(def), std::memory_order_release);
-    if (!def.gone) cinder_register_plugin(def);
-}
+void cinder_register_plugin(const PluginDef& def) { put_definition(def, false); }
+void cinder_plugin_put(const PluginDef& def) { put_definition(def, true); }
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note) {
-    for (const PluginDef& p : cinder_plugins()) if (name == p.name) {
-        PluginDef d = p;
+    if (const auto current = named_definition(name)) {
+        PluginDef d = *current;
         d.off = off ? off : d.off, d.part = part, d.note = note;
         return cinder_plugin_put(d);
     }

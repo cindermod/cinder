@@ -28,6 +28,19 @@ def check_native(root):
     print('Native registry checks passed')
 
 
+def check_helper_build(root):
+    # Exercise the generated entry and its build stamp on the temporary copy.
+    helper = root / 'plugins/byteCount/native.ts'
+    with helper.open('x', encoding='utf-8') as out:
+        out.write('export function utf8Size(_event: unknown, text: string) { return new TextEncoder().encode(text).length; }')
+    command = ['node', 'tools/build_plugins.mjs', '--only', 'byteCount']
+    for expected in ('bundled 1 JS plugin', '1 unchanged'):
+        result = subprocess.run(command, cwd=root, check=True, stdout=subprocess.PIPE, text=True)
+        if expected not in result.stdout:
+            raise RuntimeError(f'Expected {expected!r}, got {result.stdout!r}')
+    print('Native helper bundle and incremental build passed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--native', action='store_true', help='also compile and run the C++ test')
@@ -41,6 +54,7 @@ def main():
         shutil.copytree(HERE / 'examples', root, dirs_exist_ok=True)
         shutil.copytree(RUNTIME / 'js', root / 'js')
         for rel in ('core/js.cpp', 'tools/build_plugins.mjs', 'tools/build_translator.mjs', 'tools/plugin_syntax.mjs',
+                    'tools/check-plugin/diagnostics.mjs', 'tools/plugin_notes.mjs',
                     'tools/package.json', 'tools/core_facts.mjs', 'test/harness.mjs',
                     'test/keep_in_folder.mjs', 'test/test_folder.mjs'):
             (root / rel).parent.mkdir(exist_ok=True)
@@ -54,6 +68,7 @@ def main():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(RUNTIME / rel, root / rel)
             check_native(root)
+        check_helper_build(root)
 
 
 if __name__ == '__main__':

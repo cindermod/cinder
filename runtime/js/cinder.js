@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -463,8 +463,13 @@
     let nativeLoad = 0;
     let declaredNative = new Set();
     function sideFor(plugin, load) {
-        if (nativeOfFile && load === nativeLoad && declaredNative.has(plugin) &&
-            (!byName.has(plugin) || olds.has(plugin) || replaces.has(plugin))) return nativeOfFile;
+        // Only objects requested by the incoming file can see its exports. endUser clears staged
+        // before stopping the previous version, which may look up a helper again in stop().
+        if (staged && load === nativeLoad) {
+            const replacing = olds.has(plugin) || replaces.has(plugin);
+            if (nativeOfFile && declaredNative.has(plugin) && (!byName.has(plugin) || replacing)) return nativeOfFile;
+            if (!nativeOfFile && replacing) return undefined;   // the new index may cache the compiled helpers instead
+        }
         return nativeSides.get(plugin);
     }
     // A saved function follows a reload without keeping the old module alive.
@@ -475,16 +480,16 @@
             done(runAs(plugin, side[name], undefined, {}, ...args));
         });
     }
-    const nativeFns = plugin => new Proxy({}, { get(_, name) {
-        const now = sideFor(plugin, nativeLoad);
+    const nativeFns = (plugin, load) => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, load);
         if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
-        return nativeCall(plugin, name, nativeLoad);
+        return nativeCall(plugin, name, load);
     } });
     function pluginHelpers(plugin) {
-        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
+        if (sideFor(plugin, nativeLoad)) return nativeFns(plugin, nativeLoad);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
-        if (!names.length) return nativeFns(plugin);
+        if (!names.length) return nativeFns(plugin, nativeLoad);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -2061,7 +2066,7 @@
         const place = () => ({ $after: out.$after ?? "", $path: path });
         if (c.type === "MenuControlItem") {
             const s = p.id ? sliderOf(p) : null;
-            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, ...place(), $label: it.label.slice(prefix.length) })));
+            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, freshNavAction: p.freshNavAction, ...place(), $label: it.label.slice(prefix.length) })));
             return;
         }
         if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled, path); return; }
@@ -2101,7 +2106,9 @@
     };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it) and that plugin's start; a disabled item has none (its click never runs anything).
-    const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o) });
+    // Undefined marks an ordinary action. Null records a menu opened before login.
+    const menuLogin = () => globalThis.__cinder.currentLogin?.() ?? null;
+    const setAction = (key, it, o, login) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o), login });
     // Whether what a plugin made for a menu still counts: it is on, and hasn't been off since. A menu that was
     // open meanwhile does nothing; the next one has the items of the new start.
     const current = m => !!m && startOf(m.owner) !== 0 && startOf(m.owner) === m.start;
@@ -2150,6 +2157,8 @@
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const reserved = added.some(it => it.freshMessageAction === true)
             ? new Set(added.map(it => cutId(String(it.id)))) : null;
+        const login = reserved ? menuLogin() : undefined;
+        const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const transient = it.freshMessageAction === true;
@@ -2162,7 +2171,9 @@
                 if (!shortLivedActions.has(p)) shortLivedActions.set(p, new Set());
                 shortLivedActions.get(p).add(key);
             }
-            setAction(key, it, pluginName);
+            // Disable the row itself while the host has more than one account connected.
+            if (transient && held) it = { ...it, disabled: true };
+            setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
@@ -2213,41 +2224,68 @@
     const openMenus = new Map();   // "cinder-open:<n>" -> { tree, owner, start }: rendered menu, who opened it, and in which start
     let openSeq = 0;
     function openContextMenu(event, render) {
+        // Opening another menu also retires opt-in clicks in a different slot of the ring.
+        for (const open of openMenus.values()) retireNavActions(open.recent);
         const navId = `cinder-open:${openSeq++ % 8}`;
         for (const k of actions.keys()) if (k.startsWith(`Cinder\0${navId}|`)) actions.delete(k);
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
-        openMenus.set(navId, { tree, owner, start: startOf(owner) });
+        openMenus.set(navId, { tree, owner, start: startOf(owner), login: menuLogin(), held: !!N.changesHeld?.(), recent: new Set() });
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
-    // Delayed clicks belong to the result or role that opened the menu.
-    const transientMenus = new Map([["search-result", new Set()], ["dev-context", new Set()]]);
+    // Role and search menus always need fresh actions. Elsewhere a plugin opts a
+    // row in when its target can change between drawing the menu and the click.
+    const transientMenus = new Map([
+        "search-result", "dev-context", "user-context", "user-profile-actions", "channel-context",
+        "thread-context", "gdm-context", "guild-context", "expression-picker"
+    ].map(id => [id, new Set()]));
     let nextNavAction = 0;
+    function retireNavActions(recent) {
+        if (!recent?.size) return;
+        for (const key of recent) actions.delete(key);
+        recent.clear();
+    }
     function navMenu(navId, a, b) {
-        const recent = transientMenus.get(navId);
-        if (recent) {
-            for (const key of recent) actions.delete(key);
-            recent.clear();
-        }
-        if (navId.startsWith("cinder-open:")) {
-            const stock = new Set(), added = [], out = [];
-            const open = openMenus.get(navId);
-            if (!current(open)) return "[]";   // switched off since it opened
-            runAs(open?.owner, collect, undefined, open?.tree, stock, added);
-            for (const it of added) {
-                setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
+        const open = openMenus.get(navId);
+        const recent = transientMenus.get(navId) ?? open?.recent;
+        retireNavActions(recent);
+        // A plugin can open its menu before the native side requests its rows.
+        const login = menuLogin();
+        const held = N.changesHeld?.() || (open && (open.held || open.login !== login));
+        const out = [];
+        function append(plugin, owner, added) {
+            const all = navId === "search-result" || navId === "dev-context";
+            const reserved = recent && !all && added.some(it => it.freshNavAction === true)
+                ? new Set(added.map(it => String(it.id))) : null;
+            for (let it of added) {
+                const fresh = recent && (all || it.freshNavAction === true);
+                let id = String(it.id);
+                if (fresh) {
+                    do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
+                }
+                const key = `${plugin}\0${navId}|${id}`;
+                if (fresh) {
+                    recent.add(key);
+                    if (held) it = { ...it, disabled: true };
+                }
+                setAction(key, it, owner, fresh ? login : undefined);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(open?.owner, rowOf, undefined, it) });
+                out.push({ plugin, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
             }
+        }
+        if (navId.startsWith("cinder-open:")) {
+            const stock = new Set(), added = [];
+            if (!current(open)) return "[]";   // switched off since it opened
+            runAs(open.owner, collect, undefined, open.tree, stock, added);
+            append("Cinder", open.owner, added);
             return JSON.stringify(out);
         }
         const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
-        const out = [];
         for (const p of plugins) {
             if (!p.started) continue;
             const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
@@ -2266,15 +2304,7 @@
                     }
                     collect(children, stock, added);
                 });
-                for (const it of added) {
-                    const id = recent ? "nav-" + (++nextNavAction).toString(36) : String(it.id);
-                    const key = `${p.name}\0${navId}|${id}`;
-                    recent?.add(key);
-                    setAction(key, it, p.name);
-                    const icon = iconName(it.icon);
-                    const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                    out.push({ plugin: p.name, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
-                }
+                append(p.name, p.name, added);
             } catch (e) { report(`${p.name} context menu`, e); }
         }
         return JSON.stringify(out);
@@ -2283,6 +2313,7 @@
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
+        if (a.login !== undefined && (a.login !== menuLogin() || N.changesHeld?.())) return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -3153,7 +3184,21 @@
         },
         userNative(exports) { nativeOfFile = exports; },
         // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
-        ourNative(name, exports) { nativeSides.set(name, exports); },
+        ourNative(name, exports, load) {
+            if (!load) { nativeSides.set(name, exports); return; }
+            const previous = nativeSides.get(name);
+            nativeSides.set(name, exports);
+            let actual;
+            try {
+                actual = load()?.name;
+                if (typeof actual !== "string" || !actual) throw new Error("Missing plugin name for native helpers.");
+            } finally {
+                if (actual !== name) {
+                    if (previous) nativeSides.set(name, previous); else nativeSides.delete(name);
+                }
+            }
+            if (actual !== name) nativeSides.set(actual, exports);
+        },
         removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
 
         // Starts/stops plugins to match their enabled settings.

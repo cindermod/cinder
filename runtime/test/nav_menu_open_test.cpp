@@ -22,7 +22,25 @@ bool context_menu_layout_known() { return false; }
 bool context_menu_click_args(void**) { return false; }
 bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_asked++; return true; }
 
+// Work only with the action table. No menu, click dispatch or UI is involved.
+static bool batch_actions() {
+    GuildRows history;
+    for (size_t i = 0; i < kGuildActionLimit - 2; ++i)
+        history.emplace_back(std::to_string(i), GuildAction{"guild-context", "Test", "old", {}});
+    publish_guild_actions(history);
+    GuildRows exact = {{"a", {"guild-context", "Test", "a", {}}}, {"b", {"guild-context", "Test", "b", {}}}};
+    publish_guild_actions(exact);
+    if (g_guild_actions.size() != kGuildActionLimit || !g_guild_actions.count("0")) return false;
+    GuildRows next = {{"c", {"expression-picker", "Test", "first", {}}}, {"d", {"expression-picker", "Test", "last", {}}}};
+    publish_guild_actions(next);
+    if (g_guild_actions.size() != 2 || g_guild_actions.at("c").id != "first" || g_guild_actions.at("d").id != "last") return false;
+    GuildRows disabled = {{"c", {}}};
+    publish_guild_actions(disabled);
+    return g_guild_actions.size() == 1 && g_guild_actions.count("d");
+}
+
 int main() {
+    if (!batch_actions()) { puts("FAIL menu action batches"); return 1; }
     g_ok_a = true;   // as after nav_menus_install: the user menu takes items
     const bool without = nav_menu_open("made-up", 1, 1);
     const bool quiet = g_asked == 0;

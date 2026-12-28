@@ -262,7 +262,7 @@ async function apply() {
 
 export default definePlugin({
     name: "ShikiCodeblocks",
-    description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
+    description: "Apply VS Code theme colours to Discord's built-in code highlighting.",
     tags: ["Appearance", "Chat", "Customisation"],
     authors: [Devs.Vap],
     privacy: [

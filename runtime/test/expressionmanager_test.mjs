@@ -76,8 +76,8 @@ check("GUILD_STICKERS_UPDATE fills one", names(), ["admin", "big", "full", "unkn
 // ---- 3. the message menu --------------------------------------------------------------------------
 const menu = msg => JSON.parse(C.messageMenu("ExpressionManager", JSON.stringify({ id: "5", channel_id: "c", content: "", author: { id: "8" }, ...msg })) ?? "null")?.add ?? [];
 const png = { id: "42", name: "wave", format_type: 1 }, lottie = { id: "44", name: "anim", format_type: 3 }, gif = { id: "45", name: "dance", format_type: 4 };
-check("menu: one sticker, Lottie left out", menu({ sticker_items: [png, lottie] }).filter(i => i.id.startsWith("vc-em-clone-sticker")).map(i => i.label), ["Clone Sticker"]);
-check("menu: several stickers are named", menu({ sticker_items: [png, gif] }).filter(i => i.id.startsWith("vc-em-clone-sticker")).map(i => i.label), ["Clone Sticker (wave)", "Clone Sticker (dance)"]);
+check("menu: one sticker, Lottie left out", menu({ sticker_items: [png, lottie] }).filter(i => i.label.startsWith("Clone Sticker")).map(i => i.label), ["Clone Sticker"]);
+check("menu: several stickers are named", menu({ sticker_items: [png, gif] }).filter(i => i.label.startsWith("Clone Sticker")).map(i => i.label), ["Clone Sticker (wave)", "Clone Sticker (dance)"]);
 
 // ---- 4. the dialog -------------------------------------------------------------------------------
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };

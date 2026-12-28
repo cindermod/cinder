@@ -145,7 +145,7 @@ function isChannelReadOnly(channelId: string): boolean {
     const channel = ChannelStore.getChannel(channelId);
     if (channel == null || channel.isPrivate()) return false;
 
-    return !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+    return !PermissionStore.canSendMessages(channel);
 }
 
 const settings = definePluginSettings({
@@ -155,7 +155,7 @@ const settings = definePluginSettings({
         component: () => Paragraph({ children: "Discord's new app has no room for avatars next to a reaction yet. Open a message's menu and choose Who Reacted: a window shows them." })
     },
     clickableAvatars: {
-        description: "While this is enabled, clicking a reacting user's avatar will open their profile instead of adding the reaction",
+        description: "Open a user's profile when you click their row in Who Reacted. When disabled, the row does nothing.",
         type: OptionType.BOOLEAN,
         default: true,
         restartNeeded: true
@@ -211,6 +211,7 @@ function groupsOf(message: any): Group[] {
     if (disableReadOnlyChannels && isChannelReadOnly(msg.channel_id)) return [];
 
     const groups: Group[] = [];
+    let mayHideUsers: boolean | undefined;
     for (const reaction of list) {
         for (const type of [0, 1]) {
             const count = countOf(reaction, type);
@@ -218,8 +219,15 @@ function groupsOf(message: any): Group[] {
 
             const key = reactionKey(msg.id, reaction.emoji, type);
             const entry = reactions.get(msg.id)?.get(key);
-            const shown = entry?.state === "loaded" ? reactingUsers(entry).length : count;
-            if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
+            if (entry?.state === "loaded") {
+                const shown = reactingUsers(entry).length;
+                if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
+            } else if (reactorLimit !== 0 && count > reactorLimit) {
+                // A raw count includes blocked and ignored users. Keep the menu
+                // available until the filtered list can settle the limit.
+                mayHideUsers ??= isPluginEnabled("NoBlockedMessages") && (plugins.NoBlockedMessages as any).hasIgnoredUsers();
+                if (!mayHideUsers) continue;
+            }
             groups.push({ key, emoji: reaction.emoji, type, count, entry });
         }
     }
@@ -239,13 +247,24 @@ function Emoji({ emoji }: { emoji: ReactionEmoji; }) {
     return <img src={`https://cdn.discordapp.com/emojis/${emoji.id}.webp?size=48`} alt={`:${emoji.name ?? "emoji"}:`} width={24} height={24} />;
 }
 
-function Person({ user, guildId }: { user: any; guildId?: string; }) {
+// A reaction can disappear while a native click is still in flight. Keep an
+// opaque number with its target, without keeping the user or group alive.
+const clickRevisions = new WeakMap<object, number>();
+let nextRevision = 0;
+function clickRevision(target: object) {
+    const current = clickRevisions.get(target);
+    if (current !== undefined) return current;
+    clickRevisions.set(target, ++nextRevision);
+    return nextRevision;
+}
+
+function Person({ user, guildId, select }: { user: any; guildId?: string; select: (user: any) => void; }) {
     // Somebody who reacted just now can be known by id only.
     const known = UserStore.getUser(user.id) ?? user;
     const person = known.username ? known : { ...known, username: "Unknown user" };
-    const onClick = settings.store.clickableAvatars ? () => openUserProfile(user.id) : undefined;
+    const onClick = settings.store.clickableAvatars ? () => select(user) : undefined;
     return (
-        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "2px 0" }} onClick={onClick}>
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "2px 0" }} data-click-revision={clickRevision(user)} onClick={onClick}>
             <UserAvatar user={person} size={24} decoration={false} />
             <StyledName user={person} name={displayName(person, guildId)} />
         </div>
@@ -273,6 +292,11 @@ function WhoReactedModal({ message, modalProps }: { message: any; modalProps: an
                     const { state, users } = entry!;
                     const people = closestFirst(reactingUsers(entry!));
                     const shown = pages[key] ?? PAGE;
+                    const select = (user: any) => {
+                        if (settings.store.clickableAvatars && windows.has(message.id) && canView(message.channel_id)
+                            && reactions.get(message.id)?.get(key) === entry && reactingUsers(entry!).includes(user))
+                            openUserProfile(user.id);
+                    };
                     return (
                         <div key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -281,10 +305,10 @@ function WhoReactedModal({ message, modalProps }: { message: any; modalProps: an
                             </div>
                             {state === "loading" && <Paragraph>Loading...</Paragraph>}
                             {state === "failed" && <Paragraph>Couldn't load who reacted. Open this window again to retry.</Paragraph>}
-                            {state === "loaded" && people.slice(0, shown).map(user => <Person key={user.id} user={user} guildId={guildId} />)}
+                            {state === "loaded" && people.slice(0, shown).map(user => <Person key={user.id} user={user} guildId={guildId} select={select} />)}
                             {state === "loaded" && people.length > shown && (
                                 <div style={{ display: "flex", flexDirection: "row" }}>
-                                    <Button size="small" variant="secondary" onClick={() => setPages({ ...pages, [key]: shown + PAGE })}>{`Show more (${people.length - shown})`}</Button>
+                                    <Button data-click-revision={clickRevision(entry!)} size="small" variant="secondary" onClick={() => setPages({ ...pages, [key]: shown + PAGE })}>{`Show more (${people.length - shown})`}</Button>
                                 </div>
                             )}
                             {state === "loaded" && users.size >= LIMIT && count > users.size && (
@@ -397,7 +421,7 @@ function openWhoReacted(message: any) {
 
 export default definePlugin({
     name: "WhoReacted",
-    description: "Renders the avatars of users who reacted to a message",
+    description: "Choose Who Reacted from the message menu to see names and avatars grouped by reaction.",
     tags: ["Reactions", "Chat", "Appearance"],
     authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     privacy: [],

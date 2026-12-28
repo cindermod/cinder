@@ -228,7 +228,7 @@ C.runCommand = (text, channelId) => {
         commands.get(command.name) === entry;
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
-    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
+    const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null, isCurrent: current };
     C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         if (!current()) return;
         const args = parseArgs(command, rest);
