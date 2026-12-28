@@ -23,9 +23,9 @@
  * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
  * Vencord's lock screen is in place of the chat, as there, where Cinder can put a page there
- * (@api/ChatPages, Linux). Elsewhere, and for channels that don't open with a chat (forums, voice),
- * it is a modal when you open a hidden channel. From the channel's context menu ("Hidden Channel
- * Info", the only way for a voice channel you can't open) it is always the modal.
+ * (@api/ChatPages, Linux), and in place of a forum's posts. Elsewhere, and for voice and stage
+ * channels, it is a modal when you open a hidden channel. From the channel's context menu ("Hidden
+ * Channel Info", the only way for a voice channel you can't open) it is always the modal.
  */
 
 import { addChatPage, chatPagesSupported, removeChatPage } from "@api/ChatPages";
@@ -537,10 +537,13 @@ const guessed = new Map<string, string>();
 let selected = { id: null as string | null, guild: undefined as string | undefined, at: 0, opened: false };
 const seenIn = new Map<string, string>();   // server id -> its open channel, whose lock screen was shown
 
-// Whether a channel opens with its chat, so that the lock screen is in place of it (start). A forum has none, and a voice or
-// stage channel opens with the call: its chat, with the lock screen there, only beside that.
-const CHAT_TYPES = new Set([0, 5]);
-const hasPage = (id: string) => chatPagesSupported() && CHAT_TYPES.has(ChannelStore.getChannel(id)?.type);
+// Whether a channel opens with its chat or its posts, so that the lock screen is in place of them (start). A voice or stage
+// channel opens with the call: its chat, with the lock screen there, only beside that.
+const PAGE_TYPES = new Set([0, 5, 15, 16]);
+function hasPage(id: string) {
+    const c = ChannelStore.getChannel(id);
+    return PAGE_TYPES.has(c?.type) && chatPagesSupported(c);
+}
 
 function showLockOnce(id: string) {
     selected.opened = true;
@@ -552,10 +555,11 @@ function showLockOnce(id: string) {
 // Whether you can see a hidden channel now: a role you got, or one that changed.
 function visibleNow(c: any) {
     const me = UserStore.getCurrentUser()?.id, guild = GuildStore.getGuild(c.guild_id);
-    return !!me && !!guild && canView(c, guildInfo(guild), me, rolesFromStore(c.guild_id, me));
+    const mine = me && GuildMemberStore.getMember(c.guild_id, me);   // (not known yet: nobody can say, a role may take it away)
+    return !!mine && !!guild && canView(c, guildInfo(guild), me, mine.roles ?? []);
 }
 
-// The lock screen in place of a chat. Drawn at every event, so this is where a new role is noticed.
+// The lock screen in place of a chat or a forum's posts. Drawn at every event, so this is where a new role is noticed.
 function chatPage({ id }: { id: string; }) {
     const c = hidden.get(id);
     if (!c) return null;

@@ -1,10 +1,10 @@
 // Node test: ShowHiddenChannels where Cinder can put a page in place of a chat (@api/ChatPages, Linux): the lock screen is
-// there, drawn anew when something on it changes, and no window opens over it. Channels that don't open with a chat (forums,
-// voice) keep the window, and so does "Hidden Channel Info" in the channel's menu. Without it: showhiddenchannels_test.mjs.
+// there, drawn anew when something on it changes, and no window opens over it, in forums too. Channels that open with a call
+// keep the window, and so does "Hidden Channel Info" in the channel's menu. Without it: showhiddenchannels_test.mjs.
 // Run: node runtime/test/showhiddenchannels_page_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-let clock = 1000, enabled = true, works = true;
+let clock = 1000, enabled = true, works = 3;
 let focused = false;
 const slots = new Map(), opened = [], asked = [], injected = [], went = [];
 const C = bootCinder({
@@ -16,7 +16,7 @@ const C = bootCinder({
     appFocused: () => focused, navigate: (path, inside) => { if (inside) went.push(path); return true; },
     chatPages: on => { if (on !== undefined) asked.push(on); return works; },
 });
-const [{ default: Plugin, hidden }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"], { imports: BOOT_IMPORTS });
+const [{ default: Plugin, hidden }, { ChannelStore, GuildMemberStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"], { imports: BOOT_IMPORTS });
 C.sync();
 
 const pass = async (ms = 300) => { for (let i = 0; i < ms; i += 10) { clock += 10; C.tick(); } await new Promise(r => setImmediate(r)); };
@@ -79,11 +79,16 @@ ok("... somebody joins", page("300").includes("Connected - 1") && page("300").in
 await open("200", "300");
 check("two panes: a page for each", [page("200").includes("staff"), page("300").includes("staff-vc")], [true, true]);
 
-// ---- a forum has no chat
+// ---- a forum
 opened.length = 0;
 await open("400");
-check("a hidden forum: its window", opened, ["shc-lock-400"]);
+check("a hidden forum: the page in place of its posts, no window", [["staff-forum", "You don't have access to this forum channel.", "Default layout"].every(s => page("400").split("\n").includes(s)), opened], [true, []]);
+await open("100");
+works = 1;
+await open("400");
+check("... its window where Discord's forums have no place for a page", opened, ["shc-lock-400"]);
 C.modalClosed("shc-lock-400");
+works = 3;
 
 // ---- the channel's menu
 opened.length = 0;
@@ -129,6 +134,23 @@ gw("CHANNEL_UPDATE", channel("200"));
 await open("200");
 ok("(hidden again)", page("200").includes("mods only"));
 
+// ---- who you are in the server isn't known (yet): a role could be what keeps you out
+gw("CHANNEL_UPDATE", channel("200", { permission_overwrites: [{ id: "6", type: 0, allow: "0", deny: VIEW }] }));
+await pass();
+check("everybody can see it: the chat", [slots.get("chat:200"), hidden.has("200")], ["", false]);
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ME, username: "alice" }, roles: ["6"] });
+gw("CHANNEL_UPDATE", channel("200", { permission_overwrites: [{ id: "6", type: 0, allow: "0", deny: VIEW }] }));
+await pass();
+ok("... but not with your role", page("200").includes("mods only"), page("200"));
+const getMember = GuildMemberStore.getMember;
+GuildMemberStore.getMember = () => undefined;
+await pass(600);
+ok("... whose list isn't there for a moment: the page stays", page("200").includes("mods only") && hidden.has("200"), page("200"));
+GuildMemberStore.getMember = getMember;
+gw("GUILD_MEMBER_UPDATE", { guild_id: G, user: { id: ME, username: "alice" }, roles: [] });
+gw("CHANNEL_UPDATE", channel("200"));
+await pass();
+
 // ---- off and on
 enabled = false;
 C.sync();
@@ -141,7 +163,7 @@ await open("200");
 check("on again: the page, no window", [page("200").includes("mods only"), asked, opened], [true, [true, false, true], []]);
 
 // ---- Discord can't draw pages any more: the window, as on a system without them
-works = false;
+works = 0;
 await open("100");
 await open("200");
 check("pages failed in Discord: its window", opened, ["shc-lock-200"]);
