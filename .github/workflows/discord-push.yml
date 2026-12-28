@@ -48,14 +48,13 @@ jobs:
   notify:
     if: >-
       github.repository == 'cindermod/cinder' && github.run_attempt == 1 &&
-      ((github.event_name == 'workflow_run' && github.ref == 'refs/heads/develop' &&
-        github.event.workflow_run.path == '.github/workflows/discord-events.yml' &&
-        (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'release')) ||
+      ((github.event_name == 'workflow_run' && github.ref == 'refs/heads/develop') ||
        (github.event_name == 'push' && !github.event.deleted) ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: discord-notifications
@@ -229,28 +228,37 @@ jobs:
 
           def public_event():
               # No checkout, artifacts, cache or executable input from the triggering run.
-              run = data["workflow_run"]
+              # A requested event can arrive before GitHub fills in the run title.
+              # Read the canonical record by ID, never a URL from a PR or tag.
+              signal = data["workflow_run"]
+              run_id = int(signal["id"])
+              run = github(f"actions/runs/{run_id}")
+              if not run.get("display_title"):
+                  time.sleep(2)
+                  run = github(f"actions/runs/{run_id}")
               kind = run["event"]
+              if run["id"] != run_id or any(signal.get(k) and signal[k] != run[k] for k in ("event", "path")):
+                  raise SystemExit("Notification run identity mismatch")
               marker = re.fullmatch("Cinder (pull_request|release) ([1-9][0-9]{0,17})", run.get("display_title") or "")
               if (branch != "develop" or not marker or marker[1] != kind or run.get("run_attempt") != 1
                       or run.get("path") != ".github/workflows/discord-events.yml"
                       or run["repository"]["full_name"] != repo):
-                  raise SystemExit(0)
+                  raise SystemExit("Notification run metadata did not match the event")
               number = int(marker[2])
               if kind == "pull_request":
                   related = run.get("pull_requests") or []
                   if related and not any(item.get("number") == number for item in related):
-                      raise SystemExit(0)
+                      raise SystemExit("Notification PR number did not match the run")
                   pr = github(f"pulls/{number}")
                   if (pr["base"]["ref"] not in branches or pr["base"]["repo"]["full_name"] != repo
                           or pr["head"]["ref"] != run["head_branch"]
                           or (pr["head"].get("repo") or {}).get("id") != run["head_repository"]["id"]):
-                      raise SystemExit(0)
+                      raise SystemExit("Notification PR source or base did not match the run")
                   embed = pull(pr, opened=True)
               else:
                   release = github(f"releases/{number}")
                   if release["draft"] or not release["published_at"] or run["head_repository"]["full_name"] != repo:
-                      raise SystemExit(0)
+                      raise SystemExit("Notification requires a published release from this repository")
                   tag = release["tag_name"]
                   url = f"{root}/releases/tag/{quote(tag, safe='')}"
                   label = "PRE-RELEASE" if release["prerelease"] else "NEW RELEASE"
