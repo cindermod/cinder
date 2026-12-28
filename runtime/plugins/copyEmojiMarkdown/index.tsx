@@ -42,7 +42,7 @@ const settings = definePluginSettings({
     copyUnicode: {
         type: OptionType.BOOLEAN,
         description: "Copy standard emoji as Unicode instead of a shortcode.",
-        unavailable: "Discord's picker only identifies custom emoji for Cinder.",
+        unavailable: "Not on Cinder yet. Discord's picker only identifies custom emoji.",
         default: true,
     },
 });

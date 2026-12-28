@@ -12,9 +12,9 @@ const C = bootCinder({
     settingGet: (name, key) => values.get(name + "." + key),
     settingSet: (name, key, value) => { values.set(name + "." + key, value); generation++; },
 });
-const [{ default: Counts }, { default: Emoji }] = await bundle([
+const [{ default: Counts }, { default: Emoji }, { planImport }] = await bundle([
     "plugins/memberCount/index.tsx", "plugins/copyEmojiMarkdown/index.tsx",
-    "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx"
+    "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx"
 ]);
 C.sync();
 const options = name => JSON.parse(C.describe()).find(p => p.name === name).options;
@@ -41,8 +41,14 @@ const menu = () => {
 };
 const counts = ["12 online · 1,234 members"];
 check("both legacy choices off at startup", [options("MemberCount")[0].default, menu()], [false, []]);
+const malformed = planImport(JSON.stringify({ plugins: { MemberCount: { toolTip: "false", memberList: 1 } } }));
+check("invalid old choices cannot overwrite the saved booleans", [malformed.options, malformed.unknownOptions.map(o => o.key), menu()],
+    [[], ["toolTip", "memberList"], []]);
 values.clear();
 generation++;
+const importPreview = planImport(JSON.stringify({ plugins: { MemberCount: { toolTip: false, memberList: false } } }));
+check("both legacy keys are recognized on import", [importPreview.unknownOptions, importPreview.options.map(o => [o.key, o.to])],
+    [[], [["toolTip", false], ["memberList", false]]]);
 check("a server message shows the counts by default", menu(), counts);
 const prefs = Counts.settings.store;
 for (const list of [true, false]) for (const tooltip of [true, false]) {

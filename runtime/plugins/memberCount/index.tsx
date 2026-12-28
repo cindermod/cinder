@@ -24,10 +24,6 @@ import { accountCertain, currentLogin } from "cinder/stores";
 import { ChannelStore, GuildMemberCountStore, Menu, PermissionsBits, PermissionStore, RestAPI, VoiceStateStore } from "@webpack/common";
 
 export const settings = definePluginSettings({
-    // Keep the old keys available for imports. Until the menu choice is set,
-    // a user who disabled both old locations still sees no counts.
-    toolTip: { type: OptionType.BOOLEAN, description: "Legacy tooltip choice", hidden: true, default: true },
-    memberList: { type: OptionType.BOOLEAN, description: "Legacy member list choice", hidden: true, default: true },
     showInMenu: {
         type: OptionType.BOOLEAN,
         description: "Show member counts in the message menu",
@@ -40,7 +36,12 @@ export const settings = definePluginSettings({
         description: "Include members in visible voice channels when counts are shown",
         default: true
     }
-});
+}).withPrivateSettings<{
+    // Keep these as import keys. Until the menu choice is set, a user
+    // who disabled both old locations still sees no counts.
+    toolTip?: boolean;
+    memberList?: boolean;
+}>(["toolTip", "memberList"]);
 
 // Intl.NumberFormat is not available in Cinder's JS engine.
 export const numberFormat = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
