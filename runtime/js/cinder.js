@@ -2208,9 +2208,9 @@
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
-    // Role and search menus always need fresh actions. DM and plugin menus opt
+    // Role and search menus always need fresh actions. DM, server and plugin menus opt
     // individual actions in so a delayed click cannot act on another chat.
-    const transientMenus = new Map(["search-result", "dev-context", "user-context", "gdm-context"].map(id => [id, new Set()]));
+    const transientMenus = new Map(["search-result", "dev-context", "user-context", "gdm-context", "guild-context"].map(id => [id, new Set()]));
     let nextNavAction = 0;
     function retireNavActions(recent) {
         if (!recent?.size) return;

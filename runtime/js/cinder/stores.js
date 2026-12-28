@@ -1074,8 +1074,13 @@ const handlers = {
 // Raw gateway payloads, before Flux shaping (called by __cinder.flux). storeSteps feeds one: a
 // handler that is a generator (READY) is returned as its steps, for the caller to run (cinder.js
 // fluxSteps); any other has run when it returns. storeFeed runs it all at once.
+// A confirmed login can still be partway through its first list of channels.
+let fillingReady = null;
+export const loadingReady = () => fillingReady !== null;
 function* storeGuarded(type, it) {
+    const batch = type === "READY" ? (fillingReady = {}) : null;
     try { yield* it; } catch (e) { C.report(`store ${type}`, e); }
+    finally { if (batch && fillingReady === batch) fillingReady = null; }
 }
 C.storeSteps = (type, d) => {
     const h = handlers[type];
