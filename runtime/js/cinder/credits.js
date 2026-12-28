@@ -98,13 +98,16 @@ const cards = C.unowned(() => {
         answers = new Map();
     }
     const slots = new Map();
+    // Desktop hosts without image decoding still show styled names. Recheck on
+    // each pass so a host that gains picture support can warm the avatars too.
+    const pictures = C.host?.full?.() || C.host?.has?.("image.paint") !== false;
     people.split(",").forEach((id, index) => {
         if (!/^[0-9]{17,20}$/.test(id) || index >= 4) return;
         const user = creditUser(id);
         if (!user?.username || user.username.startsWith("deleted_user_")) return;
         if (!picturesById.has(id)) picturesById.set(id, {});
         const credit = picturesById.get(id);
-        slots.set(`credit:${index}:avatar`, () => C.h(UserAvatar, { user, size: 56, fallback: null, credit }));
+        if (pictures) slots.set(`credit:${index}:avatar`, () => C.h(UserAvatar, { user, size: 56, fallback: null, credit }));
         slots.set(`credit:${index}:name`, () => C.h(StyledName, { user, style: { fontSize: 18, fontWeight: 700 } }));
     });
     return slots;
