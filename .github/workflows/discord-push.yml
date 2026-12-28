@@ -60,6 +60,7 @@ jobs:
           DISCORD_PUSH_WEBHOOK: ${{ secrets.DISCORD_PUSH_WEBHOOK }}
         shell: python
         run: |
+          from datetime import datetime, timezone
           import http.client
           import json
           import os
@@ -108,9 +109,11 @@ jobs:
 
           # Credit the person who opened the merged PR, even if somebody else merged it.
           # Direct pushes use the head commit author. Never include a commit email.
+          merged = None
           try:
               for pr in github(f"commits/{sha}/pulls"):
                   if pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == branch:
+                      merged = pr
                       if pr["user"]:
                           account = pr["user"]
                       break
@@ -136,15 +139,56 @@ jobs:
           if login and type(account.get("id")) is int:
               author["icon_url"] = f"https://avatars.githubusercontent.com/u/{account['id']}?s=96"
 
-          subject = " ".join(message.splitlines()[:1]).replace("[skip ci]", "").strip()
-          subject = re.sub("[^a-zA-Z0-9 ./():+#,'-]", " ", subject)[:200].strip()
+          def subject(value, limit):
+              first = " ".join(value.splitlines()[:1])
+              # Do not echo links or email addresses from individual commit subjects.
+              first = " ".join(word for word in first.split()
+                               if "@" not in word and "://" not in word and not word.lower().startswith("www."))
+              clean = re.sub("[^a-zA-Z0-9 ./():+#,'-]", " ", first.replace("[skip ci]", ""))
+              clean = " ".join(clean.split()) or "Branch updated"
+              return clean if len(clean) <= limit else clean[:limit-1] + "…"
+
+          root = f"https://github.com/{repo}"
+          timestamp = datetime.now(timezone.utc).isoformat()
           embed = {
               "author": author,
-              "title": f"Cinder · {branch} · {sha[:9]}",
-              "url": f"https://github.com/{repo}/commit/{sha}",
-              "description": subject or "Branch updated",
-              "color": 0xEA633D if branch == "main" else 0x5377CE,
+              "title": f"Commit {sha[:9]} · {branch}",
+              "url": f"{root}/commit/{sha}",
+              "description": "**" + subject(message, 180) + "**",
+              "color": 0x5377CE,
+              "footer": {"text": "Cinder"},
+              "timestamp": timestamp,
           }
+          if merged:
+              number = int(merged["number"])
+              link = f"{root}/pull/{number}"
+              embed.update(title=f"Merged PR #{number} into {branch}", url=link,
+                           color=0xA371F7, timestamp=merged["merged_at"],
+                           description="**" + subject(merged["title"], 180) + "**")
+              # Fetch a fixed preview even for PRs larger than the commits API limit.
+              more = f"[View commits on GitHub]({link}/commits)"
+              lines = [more]
+              try:
+                  count = int(github(f"pulls/{number}")["commits"])
+                  commits = github(f"pulls/{number}/commits?per_page=3")
+                  rows = []
+                  for item in commits[:3]:
+                      oid = item["sha"]
+                      if re.fullmatch("[0-9a-f]{40}", oid):
+                          label = subject(item["commit"]["message"], 90)
+                          rows.append(f"[{oid[:7]}]({root}/commit/{oid}) {label}")
+                  if rows and count >= len(rows):
+                      noun = "commit" if count == 1 else "commits"
+                      lines = [f"**{count} {noun}**", *rows]
+                      if count > len(rows):
+                          lines.append(f"[+{count - len(rows)} more on GitHub]({link}/commits)")
+              except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+                  print("Commit preview unavailable. Linking to the PR commits.")
+              embed["description"] += chr(10) * 2 + chr(10).join(lines)
+          elif closed:
+              embed["timestamp"] = (commit["commit"].get("committer") or {}).get("date") or timestamp
+          else:
+              embed["timestamp"] = head.get("timestamp") or timestamp
           payload = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}})
           hook = os.environ["DISCORD_PUSH_WEBHOOK"]
           if not re.fullmatch("https://discord[.]com/api/webhooks/[0-9]+/[a-zA-Z0-9_-]+", hook):
