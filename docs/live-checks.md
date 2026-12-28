@@ -435,7 +435,8 @@ Linux. Everything here is checked against a pretend Discord only.
    channel list, not cut off by its parent, and clicks on it go to it. (SpotifyControls uses it too, but its place above
    the account panel isn't there on Linux yet.)
 2. Scroll the list under it and open one of Discord's windows: the window is on top.
-3. TextReplace's settings, the mouse on a rule's label: its tooltip shows over the window, and goes with the mouse.
+3. TextReplace's settings, the mouse on a rule's label: its tooltip shows over the window, whole (a long one in lines), and goes with the
+   mouse. An image with a tooltip at the right edge of a window (a badge of ReviewDB): the same.
 
 **Tooltips of icons in text**
 

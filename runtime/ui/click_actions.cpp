@@ -304,6 +304,27 @@ std::atomic<int> g_move_logs{0};
 int hovered_guarded(const void* hitbox, void* window) {
     SEH_TRY { return ((hovered_t)g_fn[S_HOVERED])(hitbox, window) ? 1 : 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
+#ifdef __linux__
+// Where the element that was hovered last is in what cuts it off (gpui's Hitbox: its bounds at +8, then those of the content
+// mask it was drawn under, a window's scrolled part): from the mask's left, its width, to the mask's right.
+std::mutex g_room_mu;
+struct { uint64_t id; float room[3]; } g_room = {};   // under g_room_mu
+void note_room(uint64_t id, const uint8_t* ev, const uint8_t* hitbox) {
+    float pos[2], b[8];
+    SEH_TRY {
+        memcpy(pos, ev + kEvPosition, sizeof pos);
+        memcpy(b, hitbox + 8, sizeof b);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    const float* mask = b + 4;
+    // Only if they are what they should be: the mouse is in both.
+    for (const float* r : {(const float*)b, mask})
+        for (int i = 0; i < 2; i++) if (!(r[i + 2] > 0 && r[i + 2] < 1e5f && pos[i] >= r[i] - 1 && pos[i] <= r[i] + r[i + 2] + 1)) return;
+    std::lock_guard<std::mutex> lk(g_room_mu);
+    g_room = {id, {b[0] - mask[0], b[2], mask[0] + mask[2] - b[0] - b[2]}};
+}
+#endif
 void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     uint64_t id = (uint64_t)(uintptr_t)data;
     if (!g_ui_hover || phase != kPhaseBubble) return;
@@ -316,6 +337,9 @@ void __fastcall ui_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, vo
     if (it != g_hovered.end() && it->second == (h == 1)) return;
     if (g_hovered.size() > 4096) g_hovered.clear();
     g_hovered[id] = h == 1;
+#ifdef __linux__
+    if (h == 1) note_room(id, ev, (const uint8_t*)hitbox);
+#endif
     g_ui_hover(id, h == 1);
 }
 const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&ui_move, (void*)&ui_move, (void*)&ui_move};
@@ -765,6 +789,16 @@ bool click_actions_hovered(uint64_t id) {
 }
 // Any thread: nothing is hovered any more, until the next mouse move.
 void click_actions_hover_end() { g_hover_ended = true; }
+
+#ifdef __linux__
+// Any thread: what note_room kept for this element. False: another one was hovered since, or it isn't known.
+bool click_actions_hover_room(uint64_t id, float room[3]) {
+    std::lock_guard<std::mutex> lk(g_room_mu);
+    if (!id || g_room.id != id) return false;
+    memcpy(room, g_room.room, sizeof g_room.room);
+    return true;
+}
+#endif
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {

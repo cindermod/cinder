@@ -521,6 +521,11 @@ function schedule(soon, type, d) {
     timer = setTimeout(() => { timer = null; renderAll(true); }, soon ? 16 : 250);
 }
 
+// What is drawn in a window ends at its edges, on Linux the layers in it too (ui/native_page.cpp InLayer): where the element
+// under the mouse is in there, for a Tooltip to stay inside ([from the left edge, its width, to the right edge]).
+const IN_WINDOW = /^(modal|setting|import|credit):/;
+const hoverRoom = (id, h) => IN_WINDOW.test(h.hkey ?? "") ? N.hoverRoom?.(+id) : undefined;
+
 // From the native side: an element with onClick was clicked.
 // button: 0 left, 2 any other (right), 3 the pointer came in, 4 it left. As in the browser, onClick
 // is the left button only and a right-click goes to onContextMenu.
@@ -536,7 +541,10 @@ C.uiClick = (id, button) => {
         return;
     }
     try {
-        C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
+        C.runAs(h.owner, fn, undefined, {
+            button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,
+            ...(+button === 3 && { room: hoverRoom(id, h) }),
+        });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);
 };

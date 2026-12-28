@@ -3,6 +3,7 @@
 // Run from runtime/: sh test/tooltip_listeners_test.sh
 #include "ui/click_actions.cpp"
 
+#include <cmath>
 #include <cstdarg>
 #include <map>
 #include <vector>
@@ -67,6 +68,28 @@ int main() {
         check(g_got == std::vector<int>{(int)what} && g_got_app == &app, "it says what happened, with the App");
     }
     check(((Vec*)(inter + 0x1c8))->len == 0 && ((Vec*)(inter + 0x1e0))->len == 0 && ((Vec*)(inter + 0x210))->len == 0, "no other list touched");
+
+    // Where a hovered element of a plugin's is in what cuts it off, for the tooltip that JS draws in a window.
+    check(click_actions_add_hover((uint8_t*)div, 7, [](uint64_t id, bool on) { g_got = {(int)id, on}; }), "a hover listener");
+    struct { uint64_t id; float bounds[4], mask[4]; } hitbox = {1, {120, 50, 40, 20}, {100, 0, 500, 400}};
+    float ev[2] = {130, 60}, room[3] = {};
+    const Vec& moves = *(Vec*)(inter + 0x1e0);
+    auto move = [&](uint64_t id) {
+        g_hovered.clear();
+        ((void (*)(void*, uint8_t*, uint8_t, void*, void*, void*))((const void* const*)moves.ptr[1])[5])((void*)id, (uint8_t*)ev, kPhaseBubble, &hitbox, nullptr, &app);
+    };
+    check(!click_actions_hover_room(7, room), "nothing before the mouse was there");
+    move(7);
+    check(g_got == std::vector<int>{7, 1} && click_actions_hover_room(7, room) && room[0] == 20 && room[1] == 40 && room[2] == 440, "left of it, its width, right of it");
+    check(!click_actions_hover_room(8, room), "of no other element");
+    for (float bad : {0.f, -1.f, NAN, 1e9f}) {
+        hitbox.mask[2] = bad;
+        move(8);
+        check(g_got == std::vector<int>{8, 1} && !click_actions_hover_room(8, room), "a mask that isn't one: hovered, and not known where");
+    }
+    hitbox.mask[2] = 20;   // left of the mouse
+    move(8);
+    check(!click_actions_hover_room(8, room), "nor one the mouse is outside of");
     printf("tooltip listeners: %d checks, %d failed\n", g_checks, g_bad);
     return g_bad != 0;
 }
