@@ -688,13 +688,15 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   again for 6 hours, also not at a start. Discord's servers see the same `User-Agent` as from `install.sh`'s curl.
 - **How much, when and how often**: a package is about 340 MB, and a build lasts 14 days, so this is about 340 MB every one to two
   weeks. The download runs in the background and holds up no start. One that nobody asked for begins when Discord has run for a minute,
-  unless the installed one has ended. Four times the package's size has to be free on that disk. The same build is never downloaded whole again
+  unless the installed one has ended or doesn't open at all. Four times the package's size has to be free on that disk. The same build is never downloaded whole again
   and again: a second time at the next look, a third time after a day, and then every 3 days (`whole` in `discord.json`, written before a
   download begins). The rest of a download that was cut short doesn't count.
 - **Metered connections**: Cinder can't tell whether a connection is metered, neither for its own releases nor for Discord. On one,
   `cinder --updates notify` makes it ask before each download.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
   app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
+- **Windows** (`tell`): "A new Discord is ready" comes as a window once the installed one has ended, because that one shows only its own page.
+  It isn't said at the start that puts the new one in, there is only one at a time, and the swap, an install and an uninstall close it.
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back.

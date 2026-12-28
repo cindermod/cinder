@@ -25,7 +25,7 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, html, json, os, re, shutil, subprocess, sys, tarfile, time
+import calendar, contextlib, errno, glob, hashlib, html, json, os, re, shutil, signal, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
@@ -818,6 +818,22 @@ def _screen():
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+READY_TITLE, ENDED_TITLE = "A new Discord is ready", "This Discord no longer connects"
+
+
+def close_windows(*titles):
+    """Closes the user's windows of tell() that have one of these titles: what they say is no longer so, or is said again."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError):
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                args = f.read().decode(errors="replace").split("\0")[:-1]
+            text = args[-1].removeprefix("--text=") if "--info" in args or "--msgbox" in args else ""
+            if ("--title=Cinder" in args or "Cinder" in args) and text.startswith(tuple(t + "\n\n" for t in titles)):
+                os.kill(int(pid), signal.SIGTERM)
+
+
 def tell(title, body, window=False):
     """A notification. window, or no notify-send that works: a window that nobody has to answer."""
     said = False
@@ -827,6 +843,7 @@ def tell(title, body, window=False):
                                    timeout=NOTIFY_SECS) == 0
     if (said and not window) or not _screen():
         return
+    close_windows(title)
     for cmd in (["zenity", "--info", "--title=Cinder", "--width=420", "--no-markup", f"--timeout={ASK_SECS}", f"--text={title}\n\n{body}"],
                 ["kdialog", "--title", "Cinder", "--msgbox", f"{title}\n\n{body}"]):
         if shutil.which(cmd[0]):
@@ -855,7 +872,7 @@ def ask(title, body, yes):
 
 def _warning(end, now):
     if end <= now:
-        return "This Discord no longer connects", f"Discord stops every version 14 days after it was made. Yours ended on {day(end)}."
+        return ENDED_TITLE, f"Discord stops every version 14 days after it was made. Yours ended on {day(end)}."
     return (f"Discord stops connecting {in_days(end - now)}",
             f"Discord stops every version 14 days after it was made. Yours ends on {day(end)}.")
 
@@ -915,7 +932,7 @@ def _refresh(root, lx, opener, now, say, question):
         due, ended = left <= WARN or bad, left <= 0
         if st.get("state") == READY:
             if _still_ready(root, lx, st, folder, current, now, patcher):
-                if left <= 0:
+                if left <= 0 and in_use(folder):   # (else this very start puts it in)
                     _say_ready(st, say, window=True)
                 save(root, st)
                 return 0
@@ -1042,7 +1059,7 @@ def _wanted(root, lx, offer, end, now, bad, say, question, off):
 def _say_ready(st, say, window=False, how=None):
     """how: Cinder did it by itself, and yours still connects: (Cinder's command, why it did)."""
     version = st["ready"]["version"]
-    say("A new Discord is ready", f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
+    say(READY_TITLE, f"Cinder downloaded Discord {version}, because {how[1]}. It goes in the next time Discord starts. "
         f"To be asked before the next download, run `{how[0]} --updates notify`." if how and not window else
         " ".join(filter(None, (f"Quit Discord and open it again to get Discord {version}.", st["ready"].get("less")))), window)
 
@@ -1199,6 +1216,7 @@ def _swapped(root, lx, st, folder, now, say):
     save(root, st)
     write_end(root, r.get("end"))
     _log(f"Discord {r['version']} is in (it was {r.get('from')})")
+    close_windows(READY_TITLE, ENDED_TITLE)
     end = r.get("old_end") or 0
     say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
         + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))

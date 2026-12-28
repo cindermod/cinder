@@ -1088,7 +1088,11 @@ def test_an_app_that_can_not_be_moved_keeps_its_warnings():
             assert h.start() == 0
         assert h.here() == OLD and h.state["state"] == LD.READY
         h.now += 3 * DAY
-        h.look()
+        said = len(h.said)
+        h.look()                                                    # (at a start: the swap comes right after it)
+        assert len(h.said) == said
+        with mock.patch.object(LD, "in_use", lambda *a: True):      # the old one was opened
+            h.look()
         assert h.said[-1][0] == "A new Discord is ready" and h.said[-1][2] is True
 
 
@@ -1612,6 +1616,57 @@ def test_tell_falls_back_to_a_window():
                 f.write(f"#!/bin/sh\nexit {rc}\n")
             with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}):
                 assert LD.ask("Title", "Body", "Download") is answer, rc
+
+
+def test_a_window_goes_when_what_it_says_is_over():
+    """Stand-ins that stay open like the real windows, by the arguments that tell() gives them."""
+    def opened(t, count):
+        end, found = time.monotonic() + 20, []
+        while time.monotonic() < end:
+            found = [n for n in os.listdir(t) if n.startswith("up.") and os.path.isdir("/proc/" + n[3:])]
+            if len(found) == count:
+                break
+            time.sleep(0.05)
+        return len(found)
+    for program_name in ("zenity", "kdialog"):
+        with home(mode="auto", left=-1) as h, tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, program_name), "w") as f:
+                f.write(f"#!{sys.executable}\nimport os, time\nopen(os.path.join({t!r}, 'up.%d' % os.getpid()), 'w').close()\ntime.sleep(60)\n")
+            os.chmod(os.path.join(t, program_name), 0o755)
+            os.symlink(shutil.which("cat") or "/bin/cat", os.path.join(t, "cat"))   # (what unpacks the package here)
+            real, started = subprocess.Popen, []
+
+            def popen(*a, **kw):
+                started.append(real(*a, **kw))
+                return started[-1]
+
+            def left_open(count):   # (their parent is this test: it has to look at those that ended)
+                for p in started:
+                    p.poll()
+                return opened(t, count) == count
+            try:
+                with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}), mock.patch.object(LD.subprocess, "Popen", popen):
+                    LD.tell("A new Discord is ready", "Quit Discord.", True)
+                    LD.tell("No room for a new Discord", "It needs more.")
+                    assert opened(t, 2) == 2
+                    LD.tell("A new Discord is ready", "Quit Discord.", True)    # again: one window, not two
+                    time.sleep(0.5)
+                    assert left_open(2)
+                    h.server.offer(NEW, fresh(NEW))
+                    with mock.patch.object(LD, "in_use", lambda *a: False):
+                        h.look()
+                        assert h.start() == linux.EXIT_RELAUNCH
+                    time.sleep(0.5)
+                    assert left_open(1)                                         # what is about something else stays
+                    LD.tell("This Discord no longer connects", "Yours ended.", True)
+                    assert opened(t, 2) == 2
+                    linux.close_discords_windows()                              # (an uninstall, and an install)
+                    time.sleep(0.5)
+                    assert left_open(1)
+            finally:
+                for p in started:
+                    p.kill()
+                    p.wait()
 
 
 def test_a_notification_that_hangs_holds_nothing_up():

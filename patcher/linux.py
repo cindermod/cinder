@@ -2560,6 +2560,7 @@ def install(a, root):
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(root, f))
     launcher = write_launcher(conf, root)
+    close_discords_windows()
     # The old Python scanner's packages (numpy, capstone, ...): nothing uses <data>/venv any more
     # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
     venv = os.path.join(root, "venv")
@@ -3149,6 +3150,13 @@ def installer_uninstall(root):
     return f"{get}| {where}{shell} -s -- --uninstall"
 
 
+def close_discords_windows():
+    """What an open window says about a new Discord can be over after an install or an uninstall."""
+    with contextlib.suppress(Exception):   # (a damaged Cinder is uninstalled all the same)
+        import linux_discord
+        linux_discord.close_windows(linux_discord.READY_TITLE, linux_discord.ENDED_TITLE)
+
+
 def uninstall(root, purge, force):
     problem = unsafe_base(root)
     if problem:
@@ -3176,6 +3184,7 @@ def uninstall(root, purge, force):
         with usual_sigpipe():
             os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
                        dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+    close_discords_windows()
     by_installer = bool(os.environ.get("CINDER_INSTALLER"))
     owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
