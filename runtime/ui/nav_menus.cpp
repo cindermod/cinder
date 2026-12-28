@@ -537,8 +537,8 @@ R20 __fastcall finish_a_hook(ARGS20) {
 // 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
 // 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
 // three such sites on 2.0.101652).
-// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: known for the 0x4b0-byte
-// record alone, the only one that menu was made of.
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: +0x496 of 0x4b0. Since
+// 2.0.102221 the map says where, and the picker's copy items have it in a second place too.
 std::mutex g_guild_mu;
 struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
@@ -578,6 +578,7 @@ void append_b(void* vec, const Ctx& c) {
         if (size_t ki = emoji && !it.icon.empty() ? g_b.icon : 0) {
             int icon = phoenix_icon(it.icon);
             if (icon >= 0) *(uint16_t*)(buf + ki) = (uint16_t)icon;
+            if (icon >= 0 && g_b.icon_2) *(uint16_t*)(buf + g_b.icon_2) = (uint16_t)icon;
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
@@ -761,7 +762,7 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
-// ---- the emoji picker's menu made of the server menu's records (2.0.101989)
+// ---- the emoji picker's menu made of the server menu's records (2.0.101989, on Linux since 2.0.102221)
 // The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
 // emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
 // list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
@@ -1029,7 +1030,8 @@ bool nav_menus_install() {
         hook(EMOJI_OPEN, (void*)&emoji_open_hook))
         list = true;
     // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but on Windows its picker shows the list:
-    // there the older hook alone is no emoji menu. On Linux the picker of that build still uses the older kind.
+    // there the older hook alone is no emoji menu. On Linux it shows the list too (seen on 2.0.102204), but maps
+    // of builds before 2.0.102221 don't have its functions: the older hook is all there is.
 #if defined(__linux__)
     if (list || chain) {
 #else

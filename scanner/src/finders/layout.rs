@@ -32,7 +32,7 @@ pub struct ItemLayout {
 pub const TEMPLATE: i64 = 0x20;
 
 /// A register's full name and how many of its bytes this name stands for.
-fn family(reg: &str) -> Option<(String, usize)> {
+pub fn family(reg: &str) -> Option<(String, usize)> {
     let old = |r: &str| matches!(r, "ax" | "bx" | "cx" | "dx" | "si" | "di" | "bp" | "sp");
     if let Some(n) = reg.strip_prefix('r').filter(|n| n.starts_with(|c: char| c.is_ascii_digit())) {
         let digits = n.trim_end_matches(|c: char| c.is_ascii_alphabetic());

@@ -86,6 +86,8 @@ FIELDS = {
                          "of a size the runtime doesn't know",
     "menu_record_id": "server menu record: offset of the id (SmolStr)",
     "menu_record_disabled": "server menu record: offset of the disabled flag",
+    "menu_record_icon": "server menu record: offset of the icon (0xffff: none), as the emoji picker's menu stores it",
+    "menu_record_icon_2": "server menu record: offset of the second icon, which the picker's copy items have too",
     "menu_chain_item": "emoji menu: size of an item; menu_chain_* are only there for a layout the runtime doesn't know",
     "menu_chain_slot": "emoji menu item: offset of its element",
     "menu_chain_menu": "emoji menu: size of the menu value",

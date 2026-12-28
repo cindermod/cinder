@@ -159,6 +159,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("menu_chain_set_click", "navmenus", navmenus::symbol),
     ("menu_chain_push", "navmenus", navmenus::symbol),
     ("menu_chain_alloc", "navmenus", navmenus::symbol),
+    ("menu_emoji_open", "navmenus", navmenus::symbol),     // since 2.0.102221
+    ("menu_emoji_click", "navmenus", navmenus::symbol),
     ("toast_show", "toast", toast::symbol),
     ("ui_task_post", "tasks", tasks::symbol),
     ("app_update_end", "tasks", tasks::symbol),
@@ -201,7 +203,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
     // Only where the layout is none the runtime knows by its size (2.0.102221):
     (navmenus::item_fields, Some("navmenus")),     // menu_item_label, _id, _icon, _icon_2, _disabled, _danger
-    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled
+    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled, _icon, _icon_2
     (navmenus::chain_fields, Some("navmenus")),    // menu_chain_item, _slot, _menu, _icon_2
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
@@ -558,11 +560,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_139() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
     }
 }

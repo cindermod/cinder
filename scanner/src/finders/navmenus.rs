@@ -67,6 +67,13 @@
 //!     menu_chain_alloc the allocator the functions calling it make their RcBox with
 //!     (`mov edi, size; mov esi, 8; call`): Phoenix's __rust_alloc(size, align), which returns null
 //!     when out of memory. Linux has no rc_alloc (align, size) that aborts instead.
+//!   - the emoji picker's menu made of the server menu's records, as on Windows since 2.0.101989: the picker does
+//!         builder(&vec, &emoji, url.is_some()); menu_emoji_open(&out, window, &args)
+//!     with the list at the start of args and the emoji's image URL at +0x78 (where the runtime reads both). The
+//!     sticker picker uses the same builder, with another opener and other args. The opener boxes the menu's click
+//!     closure, menu_emoji_click(&captures, &id, app), which compares the id with "favorite", "copy" and the rest and
+//!     updates its EmojiPickerView. Looked for only where the runtime learns the record's layout from the map, so the
+//!     maps of older builds stay as they are.
 //!   - 2.0.102221 moved every part of these layouts: items of 0x270 bytes, records of 0x500, chain items of
 //!     0x130 with the element at +0xd8 and a menu value of 0xb8. Records are pushed with `lea rdi, [n + n*4];
 //!     shl rdi, 8` for the multiplication. The runtime tells the older layouts by their sizes; for any other
@@ -75,7 +82,7 @@
 //! Every step must give exactly one answer, or the finder misses.
 use super::layout::{self, ItemLayout};
 use super::menus;
-use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
+use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, DESKTOP, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,6 +97,17 @@ pub struct NavMenus {
     search: R<u64>,
     role: R<Role>,
     emoji: R<Emoji>,
+    picker: R<Picker>,
+}
+
+/// The emoji picker's menu made of the server menu's records.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picker {
+    pub open: u64,
+    pub click: u64,
+    /// Where its builder stores a record's icon, and the second one (since 2.0.102221).
+    pub icon: i64,
+    pub icon_2: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -170,6 +188,8 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "menu_chain_set_click" => m.emoji.clone()?.set_click,
         "menu_chain_push" => m.emoji.clone()?.push,
         "menu_chain_alloc" => m.emoji.clone()?.alloc,
+        "menu_emoji_open" => m.picker.clone()?.open,
+        "menu_emoji_click" => m.picker.clone()?.click,
         _ => return Err(Miss::Error(format!("nav menus have no {name}"))),
     })
 }
@@ -216,7 +236,12 @@ pub fn record_fields(s: &Scan) -> R<Fields> {
     let Ok(guild) = &m.guild else { return Ok(vec![]) };
     if RECORDS.contains(&guild.size) { return Ok(vec![]); }
     let (label, id, disabled) = record(s)?;
-    Ok(vec![("menu_record_label".to_string(), label), ("menu_record_id".to_string(), id), ("menu_record_disabled".to_string(), disabled)])
+    let mut out = vec![("menu_record_label".to_string(), label), ("menu_record_id".to_string(), id), ("menu_record_disabled".to_string(), disabled)];
+    if let Ok(p) = &m.picker {   // a miss is said by its symbols
+        out.push(("menu_record_icon".to_string(), p.icon));
+        out.extend(p.icon_2.map(|k| ("menu_record_icon_2".to_string(), k)));
+    }
+    Ok(out)
 }
 
 /// (label, id, disabled flag) of a server menu record, on any build. The flag is what "Mark As Read" stores when
@@ -444,7 +469,191 @@ fn search(s: &Scan) -> R<NavMenus> {
     let profile = profile_actions(s, &chan);
     let search = search_result(s, &chan);
     let role = role_menu(s, &chan);
-    Ok(NavMenus { chan, user: user_menu(s), profile, guild: guild_menu(s), search, role, emoji: emoji_menu(s) })
+    let guild = guild_menu(s);
+    let picker = match &guild {
+        Ok(g) if RECORDS.contains(&g.size) => Err(Miss::Absent("menu_emoji_open: not looked for in a build with an older record".into())),
+        Ok(g) => picker_menu(s, g.item_new, g.size),
+        Err(_) => Err(Miss::Error("menu_emoji_open: menu_guild_item_new not known".into())),
+    };
+    Ok(NavMenus { chan, user: user_menu(s), profile, guild, search, role, emoji: emoji_menu(s), picker })
+}
+
+/// The emoji picker's menu made of records, on any build.
+pub fn picker(s: &Scan) -> R<Picker> {
+    let g = find(s)?.guild.clone()?;
+    picker_menu(s, g.item_new, g.size)
+}
+
+/// Where the picker's args have the emoji's image URL (nav_menus.cpp kOpenUrl).
+const OPEN_URL: i64 = 0x78;
+
+fn picker_menu(s: &Scan, item_new: u64, size: u64) -> R<Picker> {
+    // The one function that makes records and has at least two of the emoji menu's labels and keys of each kind.
+    let count = |texts: [&str; 4]| {
+        let mut n: BTreeMap<u64, usize> = BTreeMap::new();
+        for f in texts.into_iter().flat_map(|t| s.string_funcs(t)) { *n.entry(f).or_default() += 1; }
+        n.into_iter().filter(|e| e.1 >= 2).map(|e| e.0).collect::<BTreeSet<u64>>()
+    };
+    let both = &count(["Favorite Emoji", "Unfavorite Emoji", "FAVORITE_EMOJI", "UNFAVORITE_EMOJI"])
+        & &count(["Copy Emoji ID", "Copy Emoji Image Link", "COPY_ID_EMOJI", "COPY_EMOJI_IMAGE_LINK"]);
+    let mut makers = BTreeSet::new();
+    for f in both { if callees(s, f)?.contains(&item_new) { makers.insert(f); } }
+    let build = one(makers, "menu_emoji_open: functions that make the emoji menu's records")?;
+    // Its caller hands the list and the URL on in args; the sticker picker's opener has no closure of the emoji menu.
+    let mut found = BTreeSet::new();
+    for site in s.call_sites(build) {
+        let Some((f, _)) = s.lx_fn(site) else { continue };
+        let Some(got) = handed_args(&body(s, f)?, site) else { continue };
+        for click in emoji_clicks(s, got.to)? {
+            if !got.complete() { miss!("menu_emoji_open {:#x} does not get the list and the image URL where Cinder looks for them", got.to); }
+            found.insert((got.to, click));
+        }
+    }
+    let (open, click) = one(found, "menu_emoji_open (the opener of the emoji picker's menu, with its click closure)")?;
+    let (icons, second) = record_icons(&body(s, build)?, item_new);
+    let icon = one(icons, "the emoji menu record's icon")?;
+    let icon_2 = if second.is_empty() { None } else { Some(one(second, "the emoji menu record's second icon")?) };
+    let ctor = body(s, item_new)?;
+    let kept = ctor.iter().take(8).find_map(|x| rmatch(r"(r\w+), rdi$", &x.op_str).filter(|_| x.mnemonic == "mov").map(|m| m[1].to_string()));
+    let made = kept.map(|o| layout::stores(&ctor, &o)).unwrap_or_default();
+    if [Some(icon), icon_2].into_iter().flatten().any(|k| k + 2 > size as i64 || !layout::writes(&made, k, &[0xff, 0xff])) {
+        miss!("menu_guild_item_new {item_new:#x} does not make a record without icons ({icon:#x}, {icon_2:x?})");
+    }
+    Ok(Picker { open, click, icon, icon_2 })
+}
+
+/// What the records' builder is followed by: the opener, and which stack slots its args are copied from.
+#[derive(Debug, PartialEq)]
+struct Handed { to: u64, args: BTreeMap<i64, i64>, list: i64, url: i64 }
+
+impl Handed {
+    /// Whether all three words of the list and of the URL are where the runtime reads them.
+    fn complete(&self) -> bool {
+        let at = |k: i64| self.args.get(&k).copied();
+        at(0) == Some(self.list) && at(0x10) == Some(self.list + 0x10)
+            && at(OPEN_URL) == Some(self.url) && at(OPEN_URL + 0x10) == Some(self.url + 0x10)
+    }
+}
+
+/// D of an `[rsp + D]` operand, with or without its size.
+fn stack_slot(op: &str) -> Option<i64> {
+    rmatch(r"(?:\w+ ptr )?\[rsp(?: \+ (0x[0-9a-f]+|[0-9]))?\]$", op).map(|m| m.get(1).map_or(0, |v| parse_int(v.as_str()).unwrap()))
+}
+
+/// The builder's call at `site`: `lea rdi, [list]`, `cmp qword ptr [url], -1; setne dl`. Then the next call whose
+/// third argument (`lea rdx, [args]`, filled in one straight run of copies) starts with that list.
+fn handed_args(ins: &[Ins], site: u64) -> Option<Handed> {
+    let i = ins.iter().position(|x| x.address == site)?;
+    let list = reg_slot(ins, i, "rdi")?;
+    let from = i.saturating_sub(8);
+    let near = &ins[from..i];
+    let near = &near[near.iter().rposition(|x| x.mnemonic == "call" || x.mnemonic.starts_with('j')).map_or(0, |k| k + 1)..];
+    let url = near.windows(2).find_map(|w| {
+        (w[1].mnemonic == "setne" && w[1].op_str == "dl" && w[0].mnemonic == "cmp").then(|| w[0].op_str.strip_suffix(", -1").and_then(stack_slot)).flatten()
+    })?;
+    let mut held: BTreeMap<String, i64> = BTreeMap::new();   // register -> the stack slot it was loaded from
+    let mut args: Option<BTreeMap<i64, i64>> = None;
+    for x in ins[i + 1..].iter().take(200) {
+        if x.mnemonic == "call" {
+            if let (Some(a), Some(to)) = (&args, call_target(x)) {
+                if a.get(&0) == Some(&list) { return Some(Handed { to, args: args.unwrap(), list, url }); }
+            }
+            held.clear();
+            args = None;
+            continue;
+        }
+        if x.mnemonic.starts_with('j') || x.mnemonic == "ret" {
+            if args.is_some() { return None; }
+            held.clear();
+            continue;
+        }
+        if matches!(x.mnemonic.as_str(), "cmp" | "test") { continue; }
+        let (dst, src) = x.op_str.split_once(", ").unwrap_or((&x.op_str, ""));
+        if dst.contains('[') {
+            if let (Some(a), Some(m)) = (&mut args, rmatch(r"(?:\w+ ptr )?\[rdx(?: \+ (0x[0-9a-f]+|[0-9]))?\]$", dst)) {
+                let at = m.get(1).map_or(0, |v| parse_int(v.as_str()).unwrap());
+                match held.get(src).filter(|_| x.mnemonic.starts_with("mov")) {
+                    Some(&d) => { a.insert(at, d); }
+                    None => { a.remove(&at); }
+                }
+            }
+            continue;
+        }
+        // A register changes: a plain load of a whole one is remembered, anything else is not known.
+        let loads = matches!(x.mnemonic.as_str(), "mov" | "movups" | "movaps" | "movdqu" | "movdqa")
+            && (src.starts_with("qword") || src.starts_with("xmmword"));
+        if matches!(dst, "rdx" | "edx" | "dx" | "dl") { args = (x.mnemonic == "lea" && dst == "rdx").then(BTreeMap::new); }
+        match stack_slot(src).filter(|_| loads) {
+            Some(d) => { held.insert(dst.to_string(), d); }
+            None => { held.remove(&layout::family(dst).map_or(dst.to_string(), |f| f.0)); }
+        }
+    }
+    None
+}
+
+/// The ids of the emoji menu's own items, as the immediates its click closure compares the first bytes with.
+const EMOJI_IDS: [&[u8]; 5] = [b"favorite", b"unfavori", b"copy", b"copy-ima", b"devmode-"];
+
+/// Click closures of the emoji picker's menu among the closures whose vtable {drop, size, align, call_once, call_mut,
+/// call} the opener takes the address of. One says which picker it updates by the name of the view's type.
+fn emoji_clicks(s: &Scan, open: u64) -> R<BTreeSet<u64>> {
+    let mut out = BTreeSet::new();
+    for vt in body(s, open)?.iter().filter(|x| x.mnemonic == "lea").filter_map(rip_target) {
+        let [size, align, call_mut, call] = [1, 2, 4, 5].map(|n| s.qword(vt + 8 * n));
+        if align != 8 || size == 0 || size >= 0x1000 || call_mut != call || !s.lx_fn(call).is_some_and(|f| f.0 == call) { continue; }
+        let ins = body(s, call)?;
+        let view = |at: u64| {
+            let text = s.img.read(at, 96);
+            text.strip_prefix(b"discord_desktop_expression_picker_view::").and_then(|t| {
+                let k = t.windows(2).position(|w| w == b"::")?;
+                Some(t[..k].windows(5).any(|w| w == b"emoji") && t[k + 2..].starts_with(b"EmojiPickerView"))
+            }).unwrap_or(false)
+        };
+        if !ins.iter().filter(|x| x.mnemonic == "lea").filter_map(rip_target).any(view) { continue; }   // the sticker picker's
+        if compares(&ins, &EMOJI_IDS) && id_second(&ins) { out.insert(call); }
+    }
+    Ok(out)
+}
+
+/// Whether a function has each of these texts (up to eight bytes) as a number it compares with.
+fn compares(ins: &[Ins], texts: &[&[u8]]) -> bool {
+    let said: BTreeSet<i64> = ins.iter().filter(|x| matches!(x.mnemonic.as_str(), "movabs" | "cmp"))
+        .filter_map(|x| x.op_str.rsplit_once(", ").and_then(|v| parse_int(v.1))).collect();
+    texts.iter().all(|t| said.contains(&t.iter().rev().fold(0i64, |n, &b| n << 8 | b as i64)))
+}
+
+/// Whether the first thing a function calls gets its second argument: the clicked id, a SmolStr, to read its text.
+fn id_second(ins: &[Ins]) -> bool {
+    let first = ins.iter().position(|x| x.mnemonic == "call").unwrap_or(0);
+    ins[..first].iter().rposition(|x| x.op_str.starts_with("rdi, ")).is_some_and(|k| ins[k].mnemonic == "mov" && ins[k].op_str == "rdi, rsi")
+        && !ins[..first].iter().any(|x| x.op_str.starts_with("rsi, ") && x.mnemonic != "cmp")
+}
+
+/// Where the builder stores icons (u16): in a record where the constructor made it, and in the copy it pushes.
+fn record_icons(ins: &[Ins], item_new: u64) -> (BTreeSet<i64>, BTreeSet<i64>) {
+    let made: BTreeSet<i64> = ins.iter().enumerate().filter(|(_, x)| call_target(x) == Some(item_new)).filter_map(|(k, _)| reg_slot(ins, k, "rdi")).collect();
+    let (mut first, mut second) = (BTreeSet::new(), BTreeSet::new());
+    let mut slots: BTreeMap<String, i64> = BTreeMap::new();   // what the registers point at on the stack
+    for x in ins {
+        if x.mnemonic == "call" {
+            slots.retain(|r, _| matches!(r.as_str(), "rbx" | "rbp" | "r12" | "r13" | "r14" | "r15"));
+            continue;
+        }
+        let Some((dst, src)) = x.op_str.split_once(", ") else { continue };
+        if let Some(m) = rmatch(r"word ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", dst).filter(|_| x.mnemonic == "mov") {
+            if let Some(slot) = slots.get(&m[1]) {
+                let to = if made.contains(slot) { &mut first } else { &mut second };
+                to.insert(parse_int(&m[2]).unwrap());
+            }
+            continue;
+        }
+        if dst.contains('[') || matches!(x.mnemonic.as_str(), "cmp" | "test") { continue; }
+        match stack_slot(src).filter(|_| x.mnemonic == "lea") {
+            Some(d) => { slots.insert(dst.to_string(), d); }
+            None => { if let Some((r, _)) = layout::family(dst) { slots.remove(&r); } }
+        }
+    }
+    (first, second)
 }
 
 fn emoji_menu(s: &Scan) -> R<Emoji> {
@@ -926,5 +1135,47 @@ mod tests {
         assert!(chain_icon_2(&code(&build.replace("mov eax,", "call 0x100\nmov eax,")), 0x900).is_empty());
         let whole = build.replace("mov eax, 0xffff0162\nmov dword ptr [rdx + 0xc0], eax", "mov dword ptr [rdx + 0xc0], 0xffff0162");
         assert_eq!(chain_icon_2(&code(&whole), 0x900), BTreeSet::from([0x128]));
+    }
+
+    const PICKER: &str = "cmp qword ptr [rsp + 0x20], -1\nsetne dl\nlea rdi, [rsp + 0x70]\nlea rsi, [rsp + 0xa8]\ncall 0x900\n\
+        lea rdi, [rsp + 0x130]\nmov rsi, r14\ncall 0x100\njle 0x200\nmov rax, qword ptr [rsp + 0x80]\nlea rdx, [rsp + 0x130]\n\
+        mov qword ptr [rdx + 0x10], rax\nmovups xmm0, xmmword ptr [rsp + 0x70]\nmovaps xmmword ptr [rdx], xmm0\n\
+        mov rax, qword ptr [rsp + 0x30]\nmov qword ptr [rdx + 0x88], rax\nmovaps xmm0, xmmword ptr [rsp + 0x20]\n\
+        movups xmmword ptr [rdx + 0x78], xmm0\nlea rax, [rsp + 0x18]\nmov qword ptr [rdx + 0xf0], rax\n\
+        lea rdi, [rsp + 0x88]\nmov rsi, r13\ncall 0x800\nret";
+
+    #[test]
+    fn the_picker_hands_its_list_and_the_url_to_the_opener() {
+        let got = |t: &str| handed_args(&code(t), 4);
+        let args = got(PICKER).unwrap();
+        assert_eq!((args.to, args.list, args.url, args.complete()), (0x800, 0x70, 0x20, true));
+        assert!(!got(&PICKER.replace("[rdx + 0x78]", "[rdx + 0x90]")).unwrap().complete());
+        assert!(!got(&PICKER.replace("mov qword ptr [rdx + 0x88], rax\n", "")).unwrap().complete());
+        // another value than the one loaded from the list's slot
+        assert!(!got(&PICKER.replace("lea rdx, [rsp + 0x130]\n", "lea rdx, [rsp + 0x130]\nxor eax, eax\n")).unwrap().complete());
+        assert_eq!(got(&PICKER.replace("lea rax, [rsp + 0x18]", "je 0x200")), None);
+        assert_eq!(got(&PICKER.replace("setne dl", "setne cl")), None);
+        assert_eq!(got(&PICKER.replace("movaps xmmword ptr [rdx], xmm0\n", "")), None);
+    }
+
+    #[test]
+    fn the_emoji_menus_click_compares_its_ids() {
+        let click = "mov rbx, rdx\nmov r14, rdi\nmov rdi, rsi\ncall 0x100\nmovabs rcx, 0x657469726f766166\ncmp qword ptr [rax], rcx\n\
+            movabs rcx, 0x2d65646f6d766564\nmovabs rcx, 0x616d692d79706f63\ncmp dword ptr [rax], 0x79706f63\nmovabs rcx, 0x69726f7661666e75\nret";
+        assert!(compares(&code(click), &EMOJI_IDS) && id_second(&code(click)));
+        assert!(!compares(&code(&click.replace("0x79706f63", "0x79706f64")), &EMOJI_IDS));
+        assert!(!id_second(&code(&click.replace("rdi, rsi", "rdi, rdx"))));
+        assert!(!id_second(&code(&format!("lea rsi, [rdi + 0x10]\n{click}"))));
+    }
+
+    #[test]
+    fn a_records_icons_are_stored_in_it_and_in_its_copy() {
+        let build = "lea rdi, [rsp + 0x48]\ncall 0x900\nlea rsi, [rsp + 0x48]\nmov word ptr [rsi + 0x4de], 0x259\ncall 0x100\n\
+            lea r14, [rsp + 0x48]\nmov word ptr [r14 + 0x4de], r13w\nlea r15, [rsp + 0x548]\nmov rdi, r15\ncall 0x100\n\
+            mov word ptr [r15 + 0x4e2], r13w\nret";
+        assert_eq!(record_icons(&code(build), 0x900), (BTreeSet::from([0x4de]), BTreeSet::from([0x4e2])));
+        assert_eq!(record_icons(&code(build), 0x800).0, BTreeSet::new());
+        // a register that a call may have changed says nothing
+        assert_eq!(record_icons(&code("lea rdi, [rsp + 0x48]\ncall 0x900\nmov word ptr [rdi + 0x4de], 0x259"), 0x900).0, BTreeSet::new());
     }
 }

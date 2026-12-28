@@ -153,6 +153,8 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_chain_set_click", 12, false),
     ("menu_chain_push", 12, false),
     ("menu_chain_alloc", 12, false),
+    ("menu_emoji_open", 12, false),
+    ("menu_emoji_click", 12, false),
     ("menu_role_item", 12, false),
     ("menu_role_open", 12, false),
     ("menu_profile_actions_build", 12, false),

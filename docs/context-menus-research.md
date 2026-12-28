@@ -289,6 +289,9 @@ closure of our own.
 - **Cinder's items**: after the builder returns, `Item::new` + `.icon` + an RcBox of our own
   (`{1, 1, {magic, index, 0}}` from `0x64345c`) with our vtable (`drop` no-op, size 0x18, align 8,
   all three call slots dispatch by index) + `menu.item`. Phoenix frees the RcBox as its own.
+- **Since 2.0.101989 the picker shows another menu**, a list of the server menu's records. The picker builds it and
+  calls `menu_emoji_open(out, window, &args)`: the list at the start of `args`, the image URL at +0x78. A click goes to
+  `menu_emoji_click(&captures, &id, app)`. On Linux Cinder uses them since 2.0.102221.
 
 ## 9. The role menu (implemented, checked live)
 

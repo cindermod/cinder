@@ -23,6 +23,7 @@ static const Map kNew{
     {"menu_item_label", 0xf8}, {"menu_item_id", 0x110}, {"menu_item_icon", 0x240}, {"menu_item_icon_2", 0x246},
     {"menu_item_disabled", 0x251}, {"menu_item_danger", 0x25c},
     {"menu_record_label", 0x200}, {"menu_record_id", 0x1e8}, {"menu_record_disabled", 0x4ec},
+    {"menu_record_icon", 0x4de}, {"menu_record_icon_2", 0x4e2},
     {"menu_chain_item", 0x130}, {"menu_chain_slot", 0xd8}, {"menu_chain_menu", 0xb8}, {"menu_chain_icon_2", 0x128}};
 static const Map kNone;
 
@@ -62,10 +63,14 @@ static void records() {
     check(menu_record_layout(0x488, kNone).disabled == 0x476 && menu_record_layout(0x498, kNone).disabled == 0x486 && !menu_record_layout(0x498, kNone).icon,
           "the two before it");
     l = menu_record_layout(0x500, kNew);
-    check(l && l.label == 0x200 && l.id == 0x1e8 && l.disabled == 0x4ec && !l.icon, "a record from the fields");
+    check(l && l.label == 0x200 && l.id == 0x1e8 && l.disabled == 0x4ec && l.icon == 0x4de && l.icon_2 == 0x4e2, "a record from the fields");
     check(!menu_record_layout(0x500, kNone) && !menu_record_layout(0x500, kNew.without("menu_record_disabled")), "a record needs all three");
     check(!menu_record_layout(0x500, kNew.with("menu_record_disabled", 0x500)), "the flag lies in the record");
     check(!menu_record_layout(0x500, kNew.with("menu_record_label", 0)), "the label is not over the tag");
+    l = menu_record_layout(0x500, kNew.without("menu_record_icon").without("menu_record_icon_2"));
+    check(l && !l.icon && !l.icon_2, "a record can do without icons");
+    check(!menu_record_layout(0x500, kNew.with("menu_record_icon", 0x4ff)) && !menu_record_layout(0x500, kNew.with("menu_record_icon_2", 4)),
+          "but an icon lies in the record");
 }
 
 static void chains() {

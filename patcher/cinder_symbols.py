@@ -277,8 +277,8 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
-        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
-        ("menu_emoji_click", "w", ""),
+        ("menu_emoji_open", "wl", ""),                 # the emoji menu of server menu records (2.0.101989; Linux: since 2.0.102221)
+        ("menu_emoji_click", "wl", ""),
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
@@ -396,6 +396,8 @@ LINUX_RUST_ONLY = (
     "menu_chain_set_click",
     "menu_chain_push",
     "menu_chain_alloc",
+    "menu_emoji_open",
+    "menu_emoji_click",
     "toast_show",
     "ui_task_post",
     "app_update_end",
@@ -430,6 +432,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "menu_record_label",
     "menu_record_id",
     "menu_record_disabled",
+    "menu_record_icon",
+    "menu_record_icon_2",
     "menu_chain_item",
     "menu_chain_slot",
     "menu_chain_menu",

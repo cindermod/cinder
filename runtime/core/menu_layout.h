@@ -16,10 +16,11 @@ struct MenuItemLayout {
     explicit operator bool() const { return label != 0; }
 };
 
-// A record of the server menu (and of 2.0.101989's emoji menu).
+// A record of the server menu (and of the emoji menu, on Windows since 2.0.101989).
 struct MenuRecordLayout {
     size_t size = 0, label = 0, id = 0, disabled = 0;
-    size_t icon = 0;   // where the emoji menu made of records stores it
+    size_t icon = 0;     // where the emoji menu made of records stores it, 0 if not known
+    size_t icon_2 = 0;   // since 2.0.102221: a second one
     explicit operator bool() const { return label != 0; }
 };
 
@@ -66,8 +67,11 @@ MenuRecordLayout menu_record_layout(size_t size, Field&& field) {
         const int64_t v = field(name);
         return v >= 8 && size <= kMenuItemMax && (uint64_t)v + bytes <= size ? (size_t)v : 0;
     };
-    MenuRecordLayout l{size, at("menu_record_label", 24), at("menu_record_id", 24), at("menu_record_disabled", 1)};
-    return l.label && l.id && l.disabled && l.label % 8 == 0 && l.id % 8 == 0 ? l : MenuRecordLayout{};
+    MenuRecordLayout l{size, at("menu_record_label", 24), at("menu_record_id", 24), at("menu_record_disabled", 1),
+                       at("menu_record_icon", 2), at("menu_record_icon_2", 2)};
+    // The icons may be missing, but not wrong.
+    const bool icons = (l.icon || field("menu_record_icon") < 0) && (l.icon_2 || field("menu_record_icon_2") < 0);
+    return l.label && l.id && l.disabled && icons && l.label % 8 == 0 && l.id % 8 == 0 ? l : MenuRecordLayout{};
 }
 
 // `size` and `slot` as the runtime reads them from Phoenix's code; the fields must say the same.
