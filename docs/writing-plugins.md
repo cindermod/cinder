@@ -941,7 +941,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
   returns; other commands send what they want themselves (`sendMessage`), and
-  `sendBotMessage(channelId, { content })` shows a message only you see. An `ATTACHMENT` option is
+  `sendBotMessage(channelId, { content })` shows a message only you see. In Cinder, check
+  `if (!ctx.isCurrent?.()) return;` after awaiting a result and before using it. It stops a late
+  reply if the login changed, the command was replaced or the account became uncertain.
+  An `ATTACHMENT` option is
   named on its own (`/petpet image`, or `image:`): when the command runs, the system Open dialog asks
   for the file (one dialog per option; cancelling one cancels the command, and files over 25 MB
   are refused), and `execute` finds it as on Discord,
