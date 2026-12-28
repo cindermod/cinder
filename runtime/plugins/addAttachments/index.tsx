@@ -16,21 +16,20 @@
  */
 
 import { showNotification } from "@api/Notifications";
-import { addFilesToMessage, fetchMessage, openFile, uploadSession } from "@api/Upload";
+import { addFilesToMessage, MAX_ATTACHMENTS, openFile, uploadSession } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { ChannelStore, Menu, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("AddAttachments");
-const MAX = 10;
 
 function canAddAttachments(message: any) {
     if (!message?.id || !message.channel_id) return false;
     if (message.author?.id !== UserStore.getCurrentUser()?.id) return false;
     if (message.type != null && message.type !== 0 && message.type !== 19) return false;   // DEFAULT, REPLY
     if ((message.flags ?? 0) & (1 << 13)) return false;                                 // IS_VOICE_MESSAGE
-    if ((message.attachments?.length ?? 0) >= MAX) return false;
+    if ((message.attachments?.length ?? 0) >= MAX_ATTACHMENTS) return false;
     const channel = ChannelStore.getChannel(message.channel_id);
     return !channel?.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
 }
@@ -47,18 +46,16 @@ async function chooseAttachment(channelId: string, messageId: string, current: (
     }
     if (!current() || !file) return;
     try {
-        const msg = await fetchMessage(channelId, messageId);
-        if (!current() || msg?.author?.id !== UserStore.getCurrentUser()?.id) return;
-        if ((msg?.attachments?.length ?? 0) >= MAX) {
-            showNotification({ title: "Add Attachments", body: "You cannot add more attachments to this message." });
-            return;
-        }
         showNotification({ title: "Add Attachments", body: `Uploading ${file.name}, this can take a while...` });
         await addFilesToMessage(channelId, messageId, [file]);
         if (!current()) return;
         showNotification({ title: "Add Attachments", body: "Attachment added successfully!" });
     } catch (e: any) {
         if (!current()) return;
+        if (e instanceof RangeError) {
+            showNotification({ title: "Add Attachments", body: "You cannot add more attachments to this message." });
+            return;
+        }
         logger.error("adding the attachment failed:", e);
         showNotification({ title: "Add Attachments", body: `Could not add the attachment${e?.body?.message ? `: ${e.body.message}` : ""}` });
     }

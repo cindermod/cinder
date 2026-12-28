@@ -150,23 +150,53 @@ export async function fetchMessage(channelId, messageId) {
     return msg;
 }
 
+const edits = new Map();
+export const MAX_ATTACHMENTS = 10;
+
+async function attachmentsForEdit(channelId, messageId, count, current) {
+    checkSession(current);
+    const msg = await fetchMessage(channelId, messageId);
+    checkSession(current);
+    if (msg.author?.id !== currentLogin().id) throw new Error("This message belongs to another account.");
+    const { attachments } = msg;
+    if (!Array.isArray(attachments) || attachments.some(a => !a?.id))
+        throw new Error("Could not read the current attachments.");
+    if (attachments.length + count > MAX_ATTACHMENTS)
+        throw new RangeError("You cannot add more attachments to this message.");
+    return attachments.map(a => ({ id: a.id }));
+}
+
 /** Adds files to one of your own messages, keeping its current attachments. */
 export async function addFilesToMessage(channelId, messageId, files) {
     const current = uploadSession();
     try {
+        // Check ownership and capacity before sending any bytes.
+        await attachmentsForEdit(channelId, messageId, files.length, current);
         checkSession(current);
-        const msg = await fetchMessage(channelId, messageId);
-        checkSession(current);
-        if (msg.author?.id !== currentLogin().id) throw new Error("This message belongs to another account.");
         const added = await uploadFiles(channelId, files);
         checkSession(current);
-        const offset = (msg?.attachments?.length ?? 0) + 1;
-        const fresh = added.map((a, i) => ({ ...a, id: String(offset + i) }));
-        const { body } = await RestAPI.patch({
-            url: `/channels/${channelId}/messages/${messageId}`,
-            body: { attachments: [...(msg?.attachments ?? []).map(a => ({ id: a.id })), ...fresh] },
-        });
-        return body;
+
+        // A PATCH replaces the whole list. Uploads can overlap, but read the latest list
+        // and write it back in one turn per message, even if a previous edit failed.
+        const key = `${channelId}/${messageId}`;
+        const previous = edits.get(key);
+        let release;
+        const turn = new Promise(resolve => { release = resolve; });
+        edits.set(key, turn);
+        try {
+            if (previous) await previous;
+            const kept = await attachmentsForEdit(channelId, messageId, added.length, current);
+            checkSession(current);
+            const fresh = added.map((a, i) => ({ ...a, id: String(kept.length + 1 + i) }));
+            const { body } = await RestAPI.patch({
+                url: `/channels/${channelId}/messages/${messageId}`,
+                body: { attachments: [...kept, ...fresh] },
+            });
+            return body;
+        } finally {
+            if (edits.get(key) === turn) edits.delete(key);
+            release();
+        }
     } finally {
         checkSession(current);
     }
