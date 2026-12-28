@@ -47,7 +47,10 @@ PARTS = (("runtime/js/", "js"), ("runtime/plugins/", "js sh native"), ("runtime/
 PROSE = re.compile(r"\.(md|png|svg|txt|gif|ico)$|(^|/)(LICENSE|\.gitignore|\.gitattributes)$", re.I)
 # The site builds its catalogue and course from Cinder. Its other inputs are data, not Python imports:
 # e.g. website/test_changelog.py mentions tools/release.py in a comment without using it.
-WEBSITE = re.compile(r"""(website|runtime/plugins|runtime/js|runtime/tools|docs/releases)/
+# The site's course and MCP tests also run check-plugin/linux.mjs, which reads Linux feature data.
+WEBSITE = re.compile(r"""(website|runtime/plugins|runtime/js|docs/releases)/
+    |runtime/tools/(check-plugin/|.*\.[cm]?js$|package(-lock)?\.json$)
+    |(runtime/(build\.sh|platform/linux/os\.cpp|core/inline_icons\.cpp)|patcher/cinder_symbols\.py)$
     |(runtime/core/js\.cpp|runtime/ui/(native_page|themes)\.cpp|runtime/test/theme_cases\.json
     |AGENTS\.md|PROGRESS\.md|LICENSE|THIRD_PARTY_NOTICES\.md|docs/(writing-plugins|linux-plugins|patch-maps|install)\.md
     |install/(compat\.json|install\.sh)|patcher/linux\.py)$""", re.X)
@@ -281,7 +284,10 @@ def closure(test):
         mine = family(f)
         if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            for g in reaches(f, False):
+            # Paths in the selector describe other tests and their fixtures. A test that mentions the
+            # selector depends on its code and imports, not on all the files being classified.
+            dependencies = imports(f) if f == "tools/checks.py" else reaches(f, False)
+            for g in dependencies:
                 if f != test and kind_of(g) == "py" and g not in imports(f):
                     seen.add(g)
                 elif f in near or not g.endswith(".md"):
@@ -305,12 +311,27 @@ def changed(base):
     return sorted(now), sorted(gone)
 
 
+# In these Python tests a directory walk of "runtime" sees a temporary installation or native sources,
+# never the JavaScript or TypeScript of a plugin, the core or its tests. A direct reference still counts.
+NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
+    ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
+    ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
+                      "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
+                      "mapapply stale_maps symbol_decls"),
+    ("tools", "mapai mapneeds own_cinder release"),
+) for name in names.split()}
+
+
 def comes_past(test, path):
     """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
     top, said = path.split("/")[0], text(test)
     known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
-    return not known or test.startswith(top + "/") or bool(re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) or WALKS_ALL.search(said))
+    if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
+        return True
+    if test in NATIVE_OR_DATA and path.startswith(("runtime/plugins/", "runtime/js/", "runtime/test/")) and family(path) == "js":
+        return False
+    return re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) is not None
 
 
 @functools.lru_cache(None)

@@ -191,6 +191,35 @@ def test_who_goes_through_a_part_of_the_repository_still_does(file, tests):
     assert [t for t in tests if t not in picked(file)] == []
 
 
+def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkeypatch):
+    plugin = "runtime/plugins/messageLinkEmbeds/index.tsx"
+    test = "runtime/test/messagelinkembeds_test.mjs"
+    data = "patcher/tests/test_linux_discord.py"
+    assert test in picked(plugin)
+    near = picked(plugin, test)
+    assert test in near and data not in near and "launcher/tests/test_launcher.py" not in near
+    assert {"linux", "windows-native", "website"} <= planned(plugin, test)
+    assert data in picked(plugin, "patcher/linux.py")
+    assert checks.comes_past(data, "runtime/core/settings.cpp")
+    assert checks.comes_past("tools/test_checks.py", plugin)
+    assert checks.comes_past(test, plugin)
+    for reader in ("launcher/tests/test_uninstall_lists.py", "patcher/tests/test_symbol_decls.py", "tools/test_release.py", "tools/test_mapneeds.py"):
+        assert checks.comes_past(reader, "runtime/plugins/newPlugin/native.cpp"), reader
+    monkeypatch.setattr(checks, "text", lambda _: 'for folder in os.walk(REPO):')
+    assert checks.comes_past(data, plugin)
+    monkeypatch.setattr(checks, "text", lambda _: 'for name in os.listdir(ROOT / "runtime" / "plugins"):')
+    assert checks.comes_past("tools/test_new_reader.py", plugin)
+
+
+def test_the_website_uses_the_plugin_checkers_linux_inputs():
+    for path in ("runtime/build.sh", "patcher/cinder_symbols.py", "runtime/tools/check-plugin/child.cjs", "runtime/tools/build_plugins.mjs"):
+        assert "website" in planned(path), path
+    cpp = re.findall(r'\["([\w/]+\.cpp)",', checks.text("runtime/tools/check-plugin/linux.mjs"))
+    assert cpp and all("website" in planned("runtime/" + name) for name in cpp)
+    for path in ("runtime/tools/test_cl_build.py", "runtime/tools/build_linux_release.sh"):
+        assert "website" not in planned(path), path
+
+
 def test_who_goes_through_all_of_it_comes_past_everything(monkeypatch):
     said = {}
     monkeypatch.setattr(checks, "text", said.__getitem__)
@@ -203,7 +232,9 @@ def test_who_goes_through_all_of_it_comes_past_everything(monkeypatch):
 
 def test_a_list_with_the_names_of_tests_runs_none_of_them():
     assert "launcher/tests/test_uninstall_last.py" in checks.reaches("tools/checks.py", False)
-    assert "launcher/updater.py" not in checks.closure("runtime/test/sehlint_test.mjs")      # it names checks.py, which has that list
+    near = checks.closure("runtime/test/sehlint_test.mjs")
+    assert "tools/checks.py" in near
+    assert "launcher/updater.py" not in near and "launcher/cinder.py" not in near
 
 
 def test_a_deleted_text_picks_everything():
@@ -470,6 +501,7 @@ def test_the_dry_runs_of_the_installer(monkeypatch, tmp_path, capsys):
         work = checks.plan(picked(path), [path])
         assert work["linux_install"] and work["jobs"]["linux"] and work["jobs"]["windows-install"], path
     assert due("launcher/cinder.py") and not due("install/tests/run_sh.sh", "docs/install.md")
+    assert "launcher/inherited.py" in checks.fixture_modules("windows") - checks.fixture_modules("linux")
     assert checks.plan([], ["install/tests/own_home.sh"])["linux_install"]
     assert not checks.plan([], ["install/tests/run_windows.ps1"])["linux_install"]
     out = tmp_path / "out"
