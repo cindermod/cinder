@@ -11,7 +11,7 @@
 // isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
 import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
-import { ChannelStore, DraftStore, DraftType, PermissionsBits, PermissionStore, shownChannelId } from "cinder/stores";
+import { ChannelStore, DraftStore, DraftType, PermissionStore, shownChannelId } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
 
@@ -44,8 +44,7 @@ export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAux
 function chatProps() {
     const channel = ChannelStore.getChannel(shownChannelId());
     if (!channel) return null;
-    const dm = channel.type === 1 || channel.type === 3;
-    const disabled = !dm && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
+    const disabled = !PermissionStore.canSendMessages(channel);
     const type = {
         analyticsName: "normal",
         attachments: true,
