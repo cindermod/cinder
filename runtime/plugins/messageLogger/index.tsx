@@ -327,6 +327,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
                 key={TOGGLE_DELETE_STYLE_ID}
                 label="Toggle Deleted Highlight"
                 icon="Eye"
+                freshMessageAction
                 action={() => { Native.toggleHighlight(id); redraw(); }}
             />
         ));
@@ -339,6 +340,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             label="Clear Message History"
             icon="Clock"
             color="danger"
+            freshMessageAction
             action={() => { Native.clearHistory(id); redraw(); }}
         />
     ));

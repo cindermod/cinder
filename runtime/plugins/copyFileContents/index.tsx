@@ -84,6 +84,7 @@ export default definePlugin({
                             ? (tooLarge ? `${a.filename} (too large to copy)` : a.filename)
                             : (tooLarge ? "File too large to copy" : "Copy File Contents")}
                         icon={tooLarge ? "Deny" : "Copy"}
+                        freshMessageAction
                         action={() => copyFile(a, active)}
                     />
                 );

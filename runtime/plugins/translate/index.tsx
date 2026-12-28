@@ -382,6 +382,7 @@ export default definePlugin({
             if (!group) return;
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
+                    freshMessageAction
                     action={async () => {
                         const trans = await translate("received", content);
                         showTranslation(message.id, trans);

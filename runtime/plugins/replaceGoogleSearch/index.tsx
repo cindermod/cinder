@@ -64,12 +64,12 @@ function makeSearchItem(src: string) {
 
     if (hasValidReplacementEngine) {
         const name = replacementEngine === "custom" ? customEngineName! : replacementEngine;
-        return <Menu.MenuItem label={`Search with ${name}`} id="vc-search-custom-engine" icon="MagnifyingGlass" action={() => search(src, Engines[name])} />;
+        return <Menu.MenuItem label={`Search with ${name}`} id="vc-search-custom-engine" icon="MagnifyingGlass" freshMessageAction action={() => search(src, Engines[name])} />;
     }
     return (
         <Menu.MenuItem label="Search Text" id="vc-search-text">
             {Object.keys(Engines).map(engine => (
-                <Menu.MenuItem key={engine} id={"vc-search-" + engine} label={engine} icon="MagnifyingGlass" action={() => search(src, Engines[engine])} />
+                <Menu.MenuItem key={engine} id={"vc-search-" + engine} label={engine} icon="MagnifyingGlass" freshMessageAction action={() => search(src, Engines[engine])} />
             ))}
         </Menu.MenuItem>
     );

@@ -123,6 +123,7 @@ function addItem(children: any[], guildId?: string) {
             label="Pause Invites Indefinitely"
             icon="Pause"
             color="danger"
+            freshMessageAction
             action={() => ask(guildId)}
         />
     );
