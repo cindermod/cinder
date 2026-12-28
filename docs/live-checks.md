@@ -413,11 +413,13 @@ Linux. Everything here is checked against a pretend Discord only.
 3. In a plugin's settings, click a link to a channel or message (`https://discord.com/channels/...`): Discord goes
    there. A link to another site opens the browser.
 4. The same with the Friends page open, and with a direct message.
+5. KeepCurrentChannel on, Discord started in the background (`--start-minimized`): no window comes up by itself, and the
+   channel is there once you open Discord.
 
 **Profiles**
 1. The log says "menus: profiles open inside the client".
 2. ImplicitRelationships' settings, Profile on a row: Discord's full profile opens over the settings, with the right person.
-3. The same from the Friends page, so with no server and no channel open. Discord's own code allows it; nobody has seen it.
+3. The same from the Friends page, so with no server and no channel open.
 4. A plugin's author in its settings, "View Profile": that person's profile.
 5. AccountPanelServerProfile: your account panel, "...", "View Server Profile" in a server shows your profile there, with its roles.
 
