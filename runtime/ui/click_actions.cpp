@@ -37,6 +37,7 @@
 #include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/pane_list.h"
+#include "ui/tooltip.h"
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
@@ -807,6 +808,39 @@ bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, con
         return false;
     }
 }
+
+#ifdef __linux__
+// The rest of what tooltips need to know on Linux, where there is no message hook: listeners as the one
+// above for clicks, their release, the wheel and the mouse leaving the window. Which it is, is the data.
+namespace {
+void (*g_tip_input)(TipInput what, void* app) = nullptr;
+void tip_input(void* data, uint8_t*, uint8_t phase, void*, void*, void* app) {
+    if (g_tip_input && phase == kPhaseCapture) g_tip_input((TipInput)((uintptr_t)data - 1), app);
+}
+const void* const kTipInputVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&tip_input, (void*)&tip_input, (void*)&tip_input};
+}  // namespace
+
+// Right after click_actions_add_move, on the same Div. False: a list is unknown on this build.
+bool click_actions_add_input(uint8_t* div, void (*handler)(TipInput what, void* app)) {
+    static const struct { TipInput what; int64_t list; } kLists[] = {
+        {TipInput::Press, (int64_t)g_mouse_down_list},
+        {TipInput::Release, cinder_field_opt("listeners_mouse_up", kNoField)},
+        {TipInput::Wheel, cinder_field_opt("listeners_scroll", kNoField)},
+        {TipInput::Leave, cinder_field_opt("listeners_mouse_exit", kNoField)},
+    };
+    if (!g_push || !div) return false;
+    for (const auto& l : kLists) if (l.list <= 0 || l.list >= 0x1000) return false;
+    g_tip_input = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        for (const auto& l : kLists) g_push(inter + l.list, (void*)((uintptr_t)l.what + 1), kTipInputVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#endif
 
 // The window position of the last press on a plugin element (false before the first).
 bool click_actions_last_press(float* x, float* y) {

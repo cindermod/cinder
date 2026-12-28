@@ -37,6 +37,7 @@
 #include "ui/redraw_plan.h"
 #include "ui/refresh_gate.h"
 #include "ui/themes.h"
+#include "ui/tooltip.h"
 #ifndef _WIN32
 #include "platform/linux/ui_task.h"
 #include "ui/entity_slot.h"
@@ -622,7 +623,7 @@ int g_nfields = 0;
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
 // What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
-bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load(); }
+bool waits_for_frame() { return g_redraw.waiting() || g_work.load() || g_poll_owed.load() || tooltip_waits(); }
 void wake_ui() { ui_task_post(); }
 FrameWake& g_wake = *new FrameWake(&wake_ui, &waits_for_frame);
 
@@ -743,6 +744,7 @@ void run_waiting(uint64_t now) {
 // is asked for when something waits for it.
 void on_wake() {
     if (g_frame_diag) g_woken++;
+    tooltip_tick();
     if (g_work.load(std::memory_order_relaxed) || g_poll_owed.load(std::memory_order_relaxed)) run_waiting(GetTickCount64());
     if (g_redraw.waiting()) ask_frame();
 }
@@ -758,6 +760,7 @@ void frame_hook(void* self, void* opts) {
     void* shown = g_app.load(std::memory_order_relaxed);
     themes_look(shown ? shown : g_drew ? g_notify_app : nullptr);
     g_drew = true;
+    tooltip_tick();   // before the redraws: what it asks for is drawn from this frame on
     if (RedrawFrame f = g_redraw.next(); f.any()) {
         if (f.window && g_force_off >= 0 && opts) {
             ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
@@ -935,6 +938,10 @@ bool modal_refresh_soon() {
 #endif
 
 #ifndef _WIN32
+// For the timers of ui/tooltip.cpp: whether something runs between frames here, and a wake at a time (GetTickCount64's
+// clock) when no frame comes by then.
+bool modal_has_frames() { return g_frame_hooked; }
+void modal_wake_at(uint64_t at) { g_wake.look_at(at); }
 // native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;

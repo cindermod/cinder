@@ -275,6 +275,10 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
         Some(v) => out.push(("listeners_mouse_move".into(), v)),
         None => s.note("listeners_mouse_move", &format!("position listeners at {:x?}, mouse-down {:#x}", moves.keys().collect::<Vec<_>>(), offs[0])),
     }
+    match super::tips::fields(s, offs[0], h) {
+        Ok(f) => out.extend(f),
+        Err(e) => s.note("listeners_mouse_exit", e.msg()),
+    }
     Ok(out)
 }
 

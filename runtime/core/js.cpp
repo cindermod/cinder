@@ -39,6 +39,7 @@
 #include "ui/ui_inject.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
+#include "ui/tooltip.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
@@ -1155,6 +1156,7 @@ JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueCon
     if (!g_deco_asked.load()) return JS_UNDEFINED;
 #ifdef __linux__
     if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
+    tooltip_note_change();
 #else
     (void)ctx, (void)argc, (void)argv;
 #endif

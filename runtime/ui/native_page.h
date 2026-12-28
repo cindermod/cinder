@@ -43,8 +43,11 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
 // absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).
 // 1 done, 0 not ready (nothing built), -1 the marker's style can't be set (`any` untouched).
 int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
-// Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent.
+// Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent. On Linux
+// not in a window or in another layer: there they are drawn in their place (native_page.cpp, InLayer).
 bool native_page_layers();
+// The width of one of Phoenix's windows in logical pixels, 0: unknown (always on Windows).
+float native_page_window_width(const void* window);
 
 // Plugin element trees (ui/ui_inject.cpp, js/cinder/ui.js). On the UI thread, inside a render.
 // click(div, id) is called for every box with an onClick, to add its listener.
@@ -52,7 +55,7 @@ bool native_page_layers();
 // Inputs in element trees: the App and Window of the render that builds them (set before
 // native_tree_build), and who hears typing (id, text).
 void native_tree_set_context(void* app, void* window);
-// The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
+// The key of the plugin's window that is built next (null: none is), for its layers and the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));

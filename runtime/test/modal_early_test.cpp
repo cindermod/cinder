@@ -44,6 +44,8 @@ bool native_page_ready() { return false; }
 void native_tree_set_context(void*, void*) {}
 bool native_empty_element(void*) { return false; }
 bool native_tree_build(const nlohmann::json&, void*, void (*)(uint8_t*, uint64_t)) { return false; }
+void tooltip_tick() {}
+bool tooltip_waits() { return false; }
 static int g_first_frames = 0;
 void themes_first_frame(void*) { g_first_frames++; }
 void themes_look(void*) {}

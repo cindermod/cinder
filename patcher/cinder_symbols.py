@@ -107,7 +107,7 @@ GROUPS = [
         ("ui_child_switch", "wlm", ""),                # Windows, Linux: only where a build has no ui_switch_row
         ("ui_div_into_any", "wlm", ""),
         ("ui_select_into_any", "wlm", ""),
-        ("ui_deferred_into_any", "wm", ""),
+        ("ui_deferred_into_any", "wlm", ""),
         ("ui_switch_new", "wlm", ""),
         ("ui_switch_label", "w", ""),
         ("ui_switch_description", "w", ""),
@@ -418,11 +418,16 @@ LINUX_RUST_ONLY = (
     "deep_link_open",
     "user_profile_open",
     "context_menu_open",
+    "ui_deferred_into_any",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
     "listeners_mouse_move",
+    "listeners_mouse_up",
+    "listeners_mouse_exit",
+    "listeners_scroll",
+    "window_key_input",
     "row_message_id",
     "window_modifiers",
     "tokio_context",
