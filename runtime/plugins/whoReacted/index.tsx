@@ -155,7 +155,7 @@ const settings = definePluginSettings({
         component: () => Paragraph({ children: "Discord's new app has no room for avatars next to a reaction yet. Open a message's menu and choose Who Reacted: a window shows them." })
     },
     clickableAvatars: {
-        description: "While this is enabled, clicking a reacting user's avatar will open their profile instead of adding the reaction",
+        description: "Open a user's profile when you click their row in Who Reacted. When disabled, the row does nothing.",
         type: OptionType.BOOLEAN,
         default: true,
         restartNeeded: true
@@ -421,7 +421,7 @@ function openWhoReacted(message: any) {
 
 export default definePlugin({
     name: "WhoReacted",
-    description: "Renders the avatars of users who reacted to a message",
+    description: "Choose Who Reacted from the message menu to see names and avatars grouped by reaction.",
     tags: ["Reactions", "Chat", "Appearance"],
     authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     privacy: [],

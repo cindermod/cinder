@@ -112,7 +112,7 @@ function addItem(children: any[]) {
 
 export default definePlugin({
     name: "ReadAllNotificationsButton",
-    description: "Read all server notifications with a single button click!",
+    description: "Mark unread channels in all servers as read from the server menu. If server menus are unavailable, use a message menu.",
     tags: ["Notifications", "Shortcuts"],
     authors: [Devs.kemo],
     privacy: [],

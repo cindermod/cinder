@@ -56,7 +56,7 @@ const settings = definePluginSettings({
     },
     stickerCopyAndOpen: {
         type: OptionType.BOOLEAN,
-        description: 'Add "Copy Sticker Link" and "Open Sticker Link" options to the sticker context menu',
+        description: 'Add "Copy Sticker Link" and "Open Sticker Link" to the message menu for supported stickers',
         default: true
     },
 });
@@ -559,7 +559,7 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
 migratePluginSettings("ExpressionManager", "ExpressionCloner", "EmoteCloner");
 export default definePlugin({
     name: "ExpressionManager",
-    description: "Clone, edit and delete emojis and stickers, and copy sticker links",
+    description: "Manage emojis and stickers. Cloning an emoji uploads it to the selected server immediately. Cloning a sticker opens a server picker.",
     tags: ["Emotes", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan, Devs.Kyuuhachi],
     uses: ["image.paint"],

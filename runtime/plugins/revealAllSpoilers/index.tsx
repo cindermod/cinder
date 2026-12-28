@@ -58,7 +58,7 @@ const forget = () => { if (revealed.size) apply(new Set()); };
 
 export default definePlugin({
     name: "RevealAllSpoilers",
-    description: "Reveal all spoilers in a message by Ctrl-clicking it, or in the chat with Ctrl+Shift-click. On Cinder: spoilers in text, not images and files, on Windows with Discord 2.0.101989 or 2.0.102170.",
+    description: "Ctrl-click a message to reveal text spoilers. Ctrl+Shift-click includes cached messages in the channel. This does not reveal images or files. Available on Windows with Discord 2.0.101989 or 2.0.102170.",
     authors: [Devs.whqwert],
     privacy: [],
     security: [],

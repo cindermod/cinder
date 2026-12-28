@@ -58,7 +58,7 @@ function makeSearchItem(src: string) {
 
 export default definePlugin({
     name: "ReverseImageSearch",
-    description: "Adds ImageSearch to image context menus",
+    description: "Choose Search Image in a message menu to search for its first available image. Attachments take priority over embeds.",
     authors: [Devs.Ven, Devs.Nuckyz],
     privacy: [
         { text: "Sends the first available image address in the message to the engine you choose. Choosing All sends it to every listed engine.",
