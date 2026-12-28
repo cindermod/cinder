@@ -4,7 +4,9 @@ Where a plugin's file goes, how Cinder loads it and where to look when it doesn'
 
 ## A user plugin
 
-Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. You don't need Cinder's source for this.
+Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDATA%\Cinder\userplugins`. On Linux, the default is `~/.local/share/cinder/userplugins`.
+
+If you chose a different data folder, open `userplugins` there. You don't need Cinder's source for this.
 
 - `myPlugin.tsx` is a plugin in a single file.
 - `myPlugin\index.tsx` is a plugin in its own folder, for when it has several files.
@@ -12,7 +14,9 @@ Put your file in Cinder's `userplugins` folder. On Windows, that's `%LOCALAPPDAT
 
 If there is a folder and a zip with the same name, Cinder uses the folder.
 
-The file can end in `.tsx`, `.ts`, `.jsx` or `.js`. Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
+Use a lowercase file extension such as `.tsx`, `.ts`, `.jsx` or `.js`. A `.d.ts` file only provides types.
+
+Cinder translates TypeScript and JSX itself, so you build nothing. The source is the same as for a built-in plugin.
 
 ```ts myPlugin.ts
 import definePlugin from "@utils/types";
@@ -47,7 +51,7 @@ Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Wi
 
 - Its types aren't checked. Your editor does that.
 - `patches` for Discord's web app do nothing in Discord's new app. The plugin's page says so.
-- It can't contain C++. See [native C++](/docs-native).
+- On Windows 1.1.0 it can only contain C++ if it's a folder, and only after two switches and a question. See [native C++](/docs-native#who-can-use-it).
 - It can only have the name of a built-in plugin to [replace it](#replace-a-built-in-plugin).
 - `enabledByDefault`, `required` and `hidden` do nothing in it. Only the user can turn it on.
 - It can only import files that it names in quotes, such as `"./helper"`.
@@ -71,7 +75,7 @@ export default definePlugin({
 - When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.
 - Settings, Updater and NoTrack can't be replaced.
 - To get Cinder's own back, take your file out of the folder, then turn the plugin on.
-- If the built-in plugin has a part in C++, that part stays Cinder's.
+- If the built-in plugin has a part in C++, that part stays Cinder's, unless [yours has C++ too](/docs-native#who-can-use-it).
 
 ### Remove a plugin {since: 1.1.0}
 
@@ -88,11 +92,13 @@ To restore a plugin, check the copy in `userplugins-removed` and move it back in
 Turn it on under Cinder Settings. It's for people who make plugins:
 
 - **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
-- **New Plugin** makes a folder with a first plugin in it.
+- **New Plugin** makes a folder with a first plugin in it. In Windows 1.1.0 it also supplies missing TypeScript definitions, even if you have never opened the plugins folder. If a save fails, a retry uses the next free folder name and leaves the earlier folder alone.
 - When a plugin can't start, its page shows the lines around the error.
 - On Windows 1.1.0, **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.
 
-Live reload turns off after 14 days without a change, and when you turn off Development mode.
+Live reload turns off after 14 days without a change, and when you turn off Development mode. Turning Development mode back on requires fresh permission for live reload.
+
+For plugins with [their own C++](/docs-native#who-can-use-it), loaded C++ stays active until Discord closes. The JavaScript part can still run on its own.
 
 A `tsconfig.json` that you have changed stays as it is. The types are in `plugin-types`, beside the `userplugins` folder.
 
@@ -114,13 +120,15 @@ A built-in plugin can import a library from npm, and the build puts it inside. A
 
 For a user plugin, put the library's file beside `index.tsx`. Then `import … from "gifenc"` finds `gifenc.js` or `gifenc\index.js` in the plugin's own folder. The build looks there first too, so the code is the same in both places.
 
-It has to be the version with `import` and `export` (ES module). Its file name often ends in `.esm.js` or `.mjs`.
+Choose an ES module with `import` and `export`. For example, save the library's ES module as `gifenc.js` beside `index.tsx`. Cinder's user plugin loader does not resolve `.mjs` files.
 
 ## Reload while Discord runs
 
 ### Change a user plugin {since: 1.1.0}
 
-Cinder notices when a file in the `userplugins` folder is added, changed or removed. It asks about new and changed files, and you don't need to restart Discord. With [live reload](#development-mode) it doesn't ask.
+On Linux 1.1.0, restart Discord after editing the files and again after approving the changes.
+
+On Windows 1.1.0, Cinder notices when a file in the `userplugins` folder is added, changed or removed. It asks about new and changed files, and you don't need to restart Discord. With [live reload](#development-mode) it doesn't ask.
 
 The new version starts from the beginning. Cinder calls `stop()` of the one before, and removes its timers and listeners. What a plugin keeps in its variables is gone, so save what you need in the settings.
 

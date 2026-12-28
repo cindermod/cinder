@@ -33,5 +33,7 @@ private:
 };
 
 uint32_t crc32(const std::string& s);
+// Raw deflate, of a text whose size is known. False: it isn't that.
+bool inflate(const std::string& packed, size_t size, std::string& out);
 
 }  // namespace userplugins

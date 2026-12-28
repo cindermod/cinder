@@ -892,6 +892,17 @@ public:
         if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
         return out;
     }
+    // A name alone can refer to a different file by the time a user clicks.
+    // Reloaded items get a new position even when their name stays the same.
+    std::string removal_key(const std::string& name) const {
+        const auto it = by_name.find(name);
+        if (it == by_name.end() || items[it->second].gone || item_of(name).empty()) return "";
+        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name)});
+        // An older version may still be running while the new file awaits approval.
+        for (size_t i = 0; i < items.size(); ++i)
+            if (!items[i].gone && items[i].old == it->second) snapshot.push_back(i);
+        return snapshot.dump();
+    }
     // Where it was downloaded from, or "".
     std::string link_of(const std::string& name) const {
         auto it = by_name.find(name);
@@ -908,17 +919,6 @@ public:
         e["link"] = url;
         e.erase("live");
         save();
-    }
-    // A name alone can refer to a different file by the time a user clicks.
-    // Reloaded items get a new position even when their name stays the same.
-    std::string removal_key(const std::string& name) const {
-        const auto it = by_name.find(name);
-        if (it == by_name.end() || items[it->second].gone || item_of(name).empty()) return "";
-        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name)});
-        // An older version may still be running while the new file awaits approval.
-        for (size_t i = 0; i < items.size(); ++i)
-            if (!items[i].gone && items[i].old == it->second) snapshot.push_back(i);
-        return snapshot.dump();
     }
     bool can_live(const std::string& name) const {
         if (host.safe) return false;
