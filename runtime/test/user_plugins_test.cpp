@@ -59,6 +59,12 @@ int main() {
         disk["/p/pet/native.ts"] = "4";
         check("... which is asked about", collect("/p", "pet/index.tsx", files).hash != pet.hash);
         check("a single file has none", collect("/p", "one.js", files).native.empty() && collect("/p", "one.js", files).files.size() == 1);
+        disk["/p/other/index.ts"] = "import './native';";
+        disk["/p/other/native/index.ts"] = "export const x = 1;";
+        const Plugin other = collect("/p", "other/index.ts", files);
+        check("a nested native module is a normal import", other.native.empty() && other.files.count("/p/other/native/index.ts"));
+        disk["/p/other/index.ts"] = "export const y = 2;";
+        check("an unused native folder stays out of the plugin", collect("/p", "other/index.ts", files).files.size() == 1);
         check("what Node could do: said", library_missing("/p/pet", "child_process") == "This plugin wants to start programs. Cinder doesn't allow that." && library_missing("", "node:fs/promises").find("any file") != std::string::npos && library_missing("/p/pet", "gifenc").find("gifenc.js") != std::string::npos);
     }
     disk["/p/lib/unused.js"] = "changed";
@@ -456,6 +462,12 @@ int main() {
         // Which one wins: the user's or Cinder's of the same name.
         auto found = [](const char* src) { std::string s; for (const Written& w : written_plugins(src)) s += w.name + "=" + w.version + " "; return s; };
         check("name and version as plain text", found("export default definePlugin({ name: \"A\", version: '1.2.0', start() {} })") == "A=1.2.0 ");
+        check("a quote in a pattern before the declaration", found(R"(const quote = /'/; definePlugin({ name: "QuickMention", version: "2.0.0" });)") == "QuickMention=2.0.0 ");
+        check("patterns in the plugin's own fields", found(R"(definePlugin({ match: /[/'",}]/g, name: "A", test() { return /'\//; }, version: "2" }))") == "A=2 ");
+        check("a slash for division leaves the declaration alone", found(R"(const n = 6 / 2; definePlugin({ ratio: n / 2, name: 'A', version: '2' }))") == "A=2 ");
+        check("division after a non-null assertion", found(R"(const n = value! / 2; definePlugin({ name: 'A', version: '2' }))") == "A=2 ");
+        check("negation before a pattern", found(R"(const n = !/'/.test(text); definePlugin({ name: 'B', version: '3' }))") == "B=3 ");
+        check("a pattern does not declare a plugin", found(R"(const text = /definePlugin({ name: 'Other' })/;)").empty());
         check("... in any order, with comments and quoted names", found("definePlugin ( { // name: \"No\"\n \"version\": `2`, /* name: \"No\" */ start() { return { name: \"No\" }; }, 'name' : \"B\" } )") == "B=2 ");
         check("... not what stands inside something else", found("const x = { name: \"No\" }; definePlugin({ options: { name: \"No\", version: \"9\" }, commands: [{ name: \"No\" }], name: \"C\" })") == "C= ");
         check("... nor what is only part of a value", found("definePlugin({ name: \"C\" + x, version: \"1\" + y }); definePlugin({ name: x ? \"D\" : \"E\" }); definePlugin({ name, version: \"3\" }); definePlugin(p)").empty());

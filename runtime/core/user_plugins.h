@@ -204,8 +204,7 @@ struct Plugin {
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
 struct Written { std::string name, version; };
-// Goes through the object's own fields only: a name inside one of them is another thing's. Where it loses its way (a regular
-// expression with a quote in it, say), a field is not found, which costs a replacement and nothing else.
+// Goes through the object's own fields only. An expression used for the name or version isn't plain text.
 inline std::vector<Written> written_plugins(const std::string& src) {
     std::vector<Written> out;
     const size_t n = src.size();
@@ -224,30 +223,63 @@ inline std::vector<Written> written_plugins(const std::string& src) {
         while (i < n && src[i] != q) i += src[i] == '\\' ? 2 : 1;
         return std::min(i + 1, n);
     };
+    // At the start of an expression a slash can open a pattern. Skip its
+    // quotes, brackets and commas without swallowing division after a value.
+    bool operand = true;
+    auto before_value = [&](size_t i) {
+        if (src[i] == '!') return operand;   // prefix negation or a TypeScript non-null assertion
+        return strchr("=(:,;?[&|{", src[i]) || (src[i] == '>' && i && src[i - 1] == '=');
+    };
+    auto keyword = [&](size_t i, size_t end) {
+        return src.compare(i, end - i, "return") == 0 || src.compare(i, end - i, "throw") == 0 ||
+               src.compare(i, end - i, "case") == 0;
+    };
+    auto pattern = [&](size_t& i) {
+        if (!operand || src[i] != '/') return false;
+        bool in_class = false;
+        operand = false;
+        for (i++; i < n;) {
+            const char c = src[i++];
+            if (c == '\n' || c == '\r') break;
+            if (c == '\\') { if (i < n) i++; continue; }
+            if (c == '[') in_class = true;
+            if (c == ']') in_class = false;
+            if (c == '/' && !in_class) {
+                while (i < n && word(src[i])) i++;   // flags
+                break;
+            }
+        }
+        return true;
+    };
     static const std::string kCall = "definePlugin";
     for (size_t i = 0; i < n && out.size() < 100;) {
         i = skip(i);
         if (i >= n) break;
-        if (src[i] == '"' || src[i] == '\'' || src[i] == '`') { i = quoted(i); continue; }
-        if (!word(src[i])) { i++; continue; }
+        if (src[i] == '"' || src[i] == '\'' || src[i] == '`') { i = quoted(i); operand = false; continue; }
+        if (pattern(i)) continue;
+        if (!word(src[i])) { operand = before_value(i); i++; continue; }
         size_t e = i;
         while (e < n && word(src[e])) e++;
+        operand = keyword(i, e);
         const bool call = src.compare(i, e - i, kCall) == 0;
         i = e;
         if (!call || (e = skip(e)) >= n || src[e] != '(' || (e = skip(e + 1)) >= n || src[e] != '{') continue;
         Written w;
         std::string field;
         int depth = 1;
+        operand = true;
         for (i = e + 1; i < n && depth > 0;) {
             i = skip(i);
             if (i >= n) break;
+            if (pattern(i)) { if (depth == 1) field = "?"; continue; }
+            operand = before_value(i);
             const char c = src[i];
             if (c == '"' || c == '\'' || c == '`') {
                 const size_t end = quoted(i);
                 const std::string text = src.substr(i + 1, end - i - 2);
                 i = skip(end);
                 if (depth != 1) continue;
-                if (field.empty()) { if (i < n && src[i] == ':') { field = text; i++; } continue; }
+                if (field.empty()) { if (i < n && src[i] == ':') { field = text; i++; operand = true; } continue; }
                 if (i < n && (src[i] == ',' || src[i] == '}') && text.find_first_of("\\$\n") == std::string::npos) {
                     if (field == "name" && w.name.empty()) w.name = text;
                     if (field == "version" && w.version.empty()) w.version = text;
@@ -259,8 +291,9 @@ inline std::vector<Written> written_plugins(const std::string& src) {
                 size_t end = i;
                 while (end < n && word(src[end])) end++;
                 const std::string text = src.substr(i, end - i);
+                operand = keyword(i, end);
                 i = skip(end);
-                if (depth == 1 && field.empty() && i < n && src[i] == ':') { field = text; i++; }
+                if (depth == 1 && field.empty() && i < n && src[i] == ':') { field = text; i++; operand = true; }
                 else if (depth == 1) field = "?";
                 continue;
             }
@@ -270,6 +303,7 @@ inline std::vector<Written> written_plugins(const std::string& src) {
             else if (field.empty() || depth == 1) field = "?";
             i++;
         }
+        operand = false;
         if (!w.name.empty()) out.push_back(std::move(w));
     }
     return out;
@@ -315,7 +349,10 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     };
     is_file(p.entry);
     // Vencord's name for the part that index.tsx reaches with VencordNative.pluginHelpers: nothing has to import it.
-    if (const std::string own = own_folder(folder, p.entry); !own.empty()) p.native = resolve(own + "/native", is_file);
+    // A native/index.ts folder is an ordinary import, not a second entry.
+    if (const std::string own = own_folder(folder, p.entry); !own.empty())
+        for (const char* e : kEndings)
+            if (const auto path = own + "/native" + e; is_file(path)) { p.native = path; break; }
     size_t bytes = 0;
     while (!todo.empty()) {
         std::string path = todo.back();
