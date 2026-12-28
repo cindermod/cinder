@@ -97,9 +97,9 @@ function SeekBar() {
 function CopyContextMenu({ type, name, path }: { type: string; name: string; path: string; }) {
     return (
         <Menu.Menu navId="spotify-copy-menu" onClose={() => { }} aria-label={`Spotify ${type} Menu`}>
-            <Menu.MenuItem id="vc-spotify-copy-name" label={`Copy ${type} Name`} action={() => copyWithToast(name)} />
-            <Menu.MenuItem id="vc-spotify-copy-link" label={`Copy ${type} Link`} action={() => copyWithToast("https://open.spotify.com" + path)} />
-            <Menu.MenuItem id="vc-spotify-open" label={`Open ${type} in Spotify`} action={() => SpotifyStore.openExternal(path)} />
+            <Menu.MenuItem id="vc-spotify-copy-name" label={`Copy ${type} Name`} freshNavAction action={() => copyWithToast(name)} />
+            <Menu.MenuItem id="vc-spotify-copy-link" label={`Copy ${type} Link`} freshNavAction action={() => copyWithToast("https://open.spotify.com" + path)} />
+            <Menu.MenuItem id="vc-spotify-open" label={`Open ${type} in Spotify`} freshNavAction action={() => SpotifyStore.openExternal(path)} />
         </Menu.Menu>
     );
 }
@@ -107,10 +107,11 @@ function CopyContextMenu({ type, name, path }: { type: string; name: string; pat
 function AlbumContextMenu({ track }: { track: any; }) {
     return (
         <Menu.Menu navId="spotify-album-menu" onClose={() => { }} aria-label="Spotify Album Menu">
-            <Menu.MenuItem id="open-album" label="Open Album" action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
-            <Menu.MenuItem id="view-cover" label="View Album Cover" action={() => openImageModal(track.album.image)} />
+            <Menu.MenuItem id="open-album" label="Open Album" freshNavAction action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
+            <Menu.MenuItem id="view-cover" label="View Album Cover" freshNavAction action={() => openImageModal(track.album.image)} />
             <Menu.MenuControlItem
                 id="spotify-volume"
+                freshNavAction
                 key="spotify-volume"
                 label="Volume"
                 control={(props: any, ref: any) => (

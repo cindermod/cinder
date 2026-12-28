@@ -829,7 +829,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
             id="vc-rdb-user-reviews"
             label="View Reviews"
             icon="Quote"
-            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+            freshNavAction action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
         />
     );
 };
@@ -867,7 +867,7 @@ export default definePlugin({
                     id="vc-rdb-server-reviews"
                     label="View Reviews"
                     icon="Quote"
-                    action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
+                    freshNavAction action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
                 />
             );
         },

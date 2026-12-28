@@ -2043,7 +2043,7 @@
         const place = () => ({ $after: out.$after ?? "", $path: path });
         if (c.type === "MenuControlItem") {
             const s = p.id ? sliderOf(p) : null;
-            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, ...place(), $label: it.label.slice(prefix.length) })));
+            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, freshNavAction: p.freshNavAction, ...place(), $label: it.label.slice(prefix.length) })));
             return;
         }
         if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled, path); return; }
@@ -2083,8 +2083,8 @@
     };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it) and that plugin's start; a disabled item has none (its click never runs anything).
-    // Undefined marks an ordinary action. Null records a message menu opened before login.
-    const messageLogin = () => globalThis.__cinder.currentLogin?.() ?? null;
+    // Undefined marks an ordinary action. Null records a menu opened before login.
+    const menuLogin = () => globalThis.__cinder.currentLogin?.() ?? null;
     const setAction = (key, it, o, login) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o), login });
     // Whether what a plugin made for a menu still counts: it is on, and hasn't been off since. A menu that was
     // open meanwhile does nothing; the next one has the items of the new start.
@@ -2134,7 +2134,7 @@
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const reserved = added.some(it => it.freshMessageAction === true)
             ? new Set(added.map(it => cutId(String(it.id)))) : null;
-        const login = reserved ? messageLogin() : undefined;
+        const login = reserved ? menuLogin() : undefined;
         const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
@@ -2208,15 +2208,18 @@
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
-        openMenus.set(navId, { tree, owner, start: startOf(owner), recent: new Set() });
+        openMenus.set(navId, { tree, owner, start: startOf(owner), login: menuLogin(), held: !!N.changesHeld?.(), recent: new Set() });
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
-    // Role and search menus always need fresh actions. DM, server and plugin menus opt
-    // individual actions in so a delayed click cannot act on another chat.
-    const transientMenus = new Map(["search-result", "dev-context", "user-context", "gdm-context", "guild-context"].map(id => [id, new Set()]));
+    // Role and search menus always need fresh actions. Elsewhere a plugin opts a
+    // row in when its target can change between drawing the menu and the click.
+    const transientMenus = new Map([
+        "search-result", "dev-context", "user-context", "user-profile-actions", "channel-context",
+        "thread-context", "gdm-context", "guild-context", "expression-picker"
+    ].map(id => [id, new Set()]));
     let nextNavAction = 0;
     function retireNavActions(recent) {
         if (!recent?.size) return;
@@ -2224,22 +2227,29 @@
         recent.clear();
     }
     function navMenu(navId, a, b) {
-        const recent = transientMenus.get(navId) ?? openMenus.get(navId)?.recent;
+        const open = openMenus.get(navId);
+        const recent = transientMenus.get(navId) ?? open?.recent;
         retireNavActions(recent);
+        // A plugin can open its menu before the native side requests its rows.
+        const login = menuLogin();
+        const held = N.changesHeld?.() || (open && (open.held || open.login !== login));
         const out = [];
         function append(plugin, owner, added) {
             const all = navId === "search-result" || navId === "dev-context";
             const reserved = recent && !all && added.some(it => it.freshNavAction === true)
                 ? new Set(added.map(it => String(it.id))) : null;
-            for (const it of added) {
+            for (let it of added) {
                 const fresh = recent && (all || it.freshNavAction === true);
                 let id = String(it.id);
                 if (fresh) {
                     do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
                 }
                 const key = `${plugin}\0${navId}|${id}`;
-                if (fresh) recent.add(key);
-                setAction(key, it, owner);
+                if (fresh) {
+                    recent.add(key);
+                    if (held) it = { ...it, disabled: true };
+                }
+                setAction(key, it, owner, fresh ? login : undefined);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
                 out.push({ plugin, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
@@ -2247,7 +2257,6 @@
         }
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [];
-            const open = openMenus.get(navId);
             if (!current(open)) return "[]";   // switched off since it opened
             runAs(open.owner, collect, undefined, open.tree, stock, added);
             append("Cinder", open.owner, added);
@@ -2281,7 +2290,7 @@
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
-        if (a.login !== undefined && (a.login !== messageLogin() || N.changesHeld?.())) return;
+        if (a.login !== undefined && (a.login !== menuLogin() || N.changesHeld?.())) return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 

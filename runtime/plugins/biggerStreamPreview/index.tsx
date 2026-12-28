@@ -38,7 +38,7 @@ export const addViewStreamContext: NavContextMenuPatchCallback = (children, { us
             label="View Stream Preview"
             id="view-stream-preview"
             icon="ScreenStream"
-            action={() => stream && handleViewPreview(stream)}
+            freshNavAction action={() => stream && handleViewPreview(stream)}
             disabled={!stream}
         />
     );
