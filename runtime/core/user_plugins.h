@@ -809,7 +809,18 @@ public:
             }
             // (too big to be checked: it has no hash, and is asked about once)
             if (i != kNone && items[newer == kNone ? i : newer].files.hash == p.hash) continue;
-            if (newer != kNone) take_away(newer);
+            if (newer != kNone) {
+                // A failed live edit left the former code running. On an exact
+                // undo, keep the checksum of that already approved code, too.
+                const Item& edit = items[newer];
+                if (edit.live && !edit.ran && !edit.question.open && !edit.problem.empty() &&
+                    items[i].files.hash == p.hash && !p.hash.empty()) {
+                    auto& e = record.plugins[p.key];
+                    if (flag_of(e, "allowed") && !flag_of(e, "fresh") && text_of(e, "sha256") == edit.files.hash)
+                        e["sha256"] = p.hash;
+                }
+                take_away(newer);
+            }
             news = true;
             if (i != kNone && items[i].files.hash == p.hash) continue;   // as it was before
             p.number = number_for(p.key);
@@ -1222,8 +1233,16 @@ public:
         if (!on) return;
         if (u.what == Load::Off) {
             vp_log("js: user plugin %d: switched on, loading it", number(u));
-            if (run(u)) save();
+            // The stub can predate an edit made while the plugin was off.
+            // Replace it and refresh settings and subscriptions after this pass.
+            drop_card(it->second);
+            if (run(u)) {
+                save();
+                loaded_late.insert(u.defined.begin(), u.defined.end());
+            }
             idle();
+            refreshed = true;
+            wake();
         } else if (now_on) ask(u);
     }
 
@@ -1303,6 +1322,7 @@ public:
     }
 
     bool refreshed = false;   // page() has something new without a step()
+    std::set<std::string> loaded_late;   // loaded on first enable, check their host features again
 
 private:
     bool recovery_pending = false;
