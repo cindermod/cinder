@@ -11,6 +11,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from types import SimpleNamespace
 from typing import Optional
 
 import pytest
@@ -120,11 +121,63 @@ def test_the_plan_includes_builds_without_tests_and_only_runnable_shards():
     assert all(checks.plan(checks.tests(), [])["jobs"].values())
 
 
+def test_plan_and_workers_compare_a_pr_with_the_target_it_was_merged_into(monkeypatch):
+    assert "  PR_HEAD: ${{ github.event.pull_request.head.sha }}" in checks.text(".github/workflows/checks.yml")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+    monkeypatch.setenv("GITHUB_SHA", "merge")
+    monkeypatch.setenv("PR_HEAD", "topic")
+    monkeypatch.setenv("BASE", "old")
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        if args[0] == "rev-list":
+            return "merge target topic" if args[-1] == "HEAD" else ""
+        return {"merge-base": args[1], "ls-files": "", "diff": "M" + chr(0) + ".github/dependabot.yml" + chr(0), "log": ""}[args[0]]
+
+    monkeypatch.setattr(checks, "git", git)
+    assert checks.changed("old") == ([".github/dependabot.yml"], [], {".github/dependabot.yml"})
+    assert ("rev-list", "--max-count=1", "target..old") in calls
+    assert next(c for c in calls if c[0] == "diff")[-1] == "target"
+    assert next(c for c in calls if c[0] == "log")[-1] == "target..HEAD"
+    def lint_git(*args):
+        calls.append(args)
+        return SimpleNamespace(returncode=0, stdout="{}" if args[0] == "show" else "")
+
+    monkeypatch.setattr(lint, "git", lint_git)
+    lint.known_list("old")
+    assert ("show", "target:" + lint.KNOWN) in calls
+    monkeypatch.setenv("PR_HEAD", "wrong")
+    lint.known_list("old")
+    assert ("show", "old:" + lint.KNOWN) in calls
+    monkeypatch.setenv("PR_HEAD", "topic")
+    assert checks.pr_base("origin/main") == "origin/main"   # an explicit local comparison
+    monkeypatch.setenv("BASE", "target")
+    assert checks.pr_base("target") == "target"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("BASE", "old")
+    assert checks.pr_base("old") == "old"
+
+
+def test_an_unexpected_pr_checkout_never_reduces_the_test_set(monkeypatch):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/42/merge")
+    monkeypatch.setenv("GITHUB_SHA", "merge")
+    monkeypatch.setenv("PR_HEAD", "topic")
+    monkeypatch.setenv("BASE", "old")
+    for record in ("merge target", "merge target topic more", "stale target topic", "merge target other", "merge topic target", "merge target topic"):
+        monkeypatch.setattr(checks, "git", lambda *args: record if args[-1] == "HEAD" else "unrelated")
+        assert checks.changed("old") is None
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/topic")
+    assert checks.changed("old") is None
+
+
 def test_milestones_are_site_inputs_even_when_no_page_changed(monkeypatch):
     def git(*args):
         return {"merge-base": "base", "ls-files": "", "diff": "M\0.github/dependabot.yml\0", "log": "New feature\n"}[args[0]]
     monkeypatch.setattr(checks, "git", git)
-    assert checks.changed("base") == ([".github/dependabot.yml", "website/milestones.json"], [])
+    assert checks.changed("base") == ([".github/dependabot.yml", "website/milestones.json"], [], {".github/dependabot.yml"})
 
 
 def test_a_sentence_is_no_import(monkeypatch):
@@ -200,7 +253,7 @@ def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkey
     assert {"linux", "windows-native", "website"} <= planned(plugin, test)
     assert data in picked(plugin, "patcher/linux.py")
     assert checks.comes_past(data, "runtime/core/settings.cpp")
-    assert checks.comes_past("tools/test_checks.py", plugin)
+    assert not checks.comes_past("tools/test_checks.py", plugin)
     assert checks.comes_past(test, plugin)
     for reader in ("launcher/tests/test_uninstall_lists.py", "patcher/tests/test_symbol_decls.py", "tools/test_release.py", "tools/test_mapneeds.py"):
         assert checks.comes_past(reader, "runtime/plugins/newPlugin/native.cpp"), reader
@@ -208,6 +261,47 @@ def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkey
     assert checks.comes_past(data, plugin)
     monkeypatch.setattr(checks, "text", lambda _: 'for name in os.listdir(ROOT / "runtime" / "plugins"):')
     assert checks.comes_past("tools/test_new_reader.py", plugin)
+
+
+def test_planner_examples_do_not_count_as_executable_inputs():
+    assert planned("docs/writing-plugins.md") == {"website"}
+    assert "launcher/tests/test_uninstall_lists.py" in picked("runtime/core/js.cpp")
+    assert "patcher/tests/test_support_report.py" in picked("runtime/js/cinder.js")
+    assert "tools/test_version.py" in picked("tools/version.py")
+    assert "tools/test_checks.py" in picked("tools/checks_answer.py")
+    assert "tools/test_checks.py" in picked("runtime/tools/check-plugin/linux.mjs")
+    credits = "runtime/js/cinder/credits.js"
+    test = "runtime/test/userlook_test.mjs"
+    for files in ([credits], [credits, test]):
+        near, _ = checks.pick(files, [], set(files))
+        assert {test, checks.START, "website/test_site.py"} <= set(near)
+        assert not [t for t in near if checks.kind_of(t) == "py"]
+        plan = checks.plan(near, files)
+        assert plan["linux_build"] and plan["windows_build"]
+        assert {name for name, due in plan["jobs"].items() if due} == {"linux", "windows-native", "website", "lint"}
+    assert "tools/test_checks.py" in picked(test)    # addition or unknown status
+    assert "tools/test_checks.py" in picked("runtime/test/a_new_test.mjs")
+    assert "tools/test_checks.py" in picked("runtime/test/a_new_test.cmd")
+    assert "tools/test_checks.py" in checks.pick(["tools/test_version.py"], [], {"tools/test_version.py"})[0]
+    assert set(picked(credits, gone=[test])) == set(checks.tests())
+    assert planned(credits, "launcher/cinder.py") == planned(credits) | planned("launcher/cinder.py")
+
+
+def test_changed_script_still_checks_the_inventory_when_needed(monkeypatch):
+    selector = "tools/test_checks.py"
+    lint = "runtime/test/sehlint_test.mjs"
+    assert selector in checks.pick([lint], [], {lint})[0]   # this test is run directly by the selector's test
+    script = "runtime/test/userlook_test.mjs"
+    for status in ("M", "A"):
+        def git(*args):
+            return {"merge-base": "base", "ls-files": "", "diff": status + chr(0) + script + chr(0), "log": ""}[args[0]]
+
+        monkeypatch.setattr(checks, "git", git)
+        since = checks.changed("base")
+        assert since is not None
+        assert (selector in checks.pick(*since)[0]) == (status == "A")
+    monkeypatch.setattr(checks, "closure", lambda f: {"runtime/core/js.cpp"})
+    assert checks.comes_past(selector, script, {script})
 
 
 def test_the_website_uses_the_plugin_checkers_linux_inputs():

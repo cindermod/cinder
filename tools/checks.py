@@ -269,11 +269,18 @@ def closure(test):
     can import the reader for something else: release.py reads docs/install.md, and half of the tools import release.py.
     A Python test can take its helpers from another one that it imports, and stands on what that one uses too. A tool that only
     has the name of a test in a list doesn't run it."""
-    # test_checks.py names files only as examples; a test of the scanner's crate runs all of it
-    seen, followed, todo = {test}, {test}, [(f, None) for f in reaches(test, test != "tools/test_checks.py")]
+    # The selector classifies example paths. It does not run the files in its tables.
+    # A missing file still picks every test through the deletion rule in pick().
+    examples = test == "tools/test_checks.py"
+    roots = imports(test) if examples else reaches(test, True)
     if test in UNREAD:
         return frozenset(files())
-    near = {test, *reaches(test, test != "tools/test_checks.py")}
+    near = {test, *roots}
+    seen, followed, todo = {test}, {test}, [(f, None) for f in roots]
+    if test == "tools/test_checks.py":
+        # Actual inputs beyond imports and the workflows. This test also checks the test inventory.
+        seen.update(("tools/capstone_arm64.cmd", "runtime/tools/check-plugin/linux.mjs",
+                     "runtime/test/run_all.mjs", "runtime/test/sehlint_test.mjs"))
     if kind_of(test) == "cargo":
         seen.update(f for f in files() if f.startswith("scanner/"))
     while todo:
@@ -282,10 +289,12 @@ def closure(test):
         mine = family(f)
         if f not in followed and mine and by in (None, mine) and (mine == "py" or not kind_of(f)):
             followed.add(f)
-            # Paths in the selector describe other tests and their fixtures. A test that mentions the
-            # selector depends on its code and imports, not on all the files being classified.
             dependencies = imports(f) if f == "tools/checks.py" else reaches(f, False)
             for g in dependencies:
+                # A Python source check reads the C++ file. It does not execute the runtime's
+                # list of scripts. A script read directly by the test is still in roots.
+                if mine == "c" and kind_of(test) == "py" and family(g) == "js":
+                    continue
                 if f != test and kind_of(g) == "py" and g not in imports(f):
                     seen.add(g)
                 elif f in near or not g.endswith(".md"):
@@ -293,20 +302,43 @@ def closure(test):
     return frozenset(seen)
 
 
+def pr_base(base):
+    """The target in GitHub's test merge. Use the same immutable checkout for the plan and the workers."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or base != os.environ.get("BASE"):
+        return base
+    # The event base can be the commit the branch started at. Comparing the test merge with
+    # that commit would also attribute later changes on the target branch to this PR.
+    if not re.fullmatch(r"refs/pull/[0-9]+/merge", os.environ.get("GITHUB_REF", "")):
+        return None
+    parents = git("rev-list", "--parents", "-1", "HEAD").split()
+    if len(parents) != 3 or parents[0] != os.environ.get("GITHUB_SHA") or parents[2] != os.environ.get("PR_HEAD"):
+        return None
+    target = parents[1]
+    if base != target and git("rev-list", "--max-count=1", target + ".." + base).strip():
+        return None
+    return target
+
+
 def changed(base):
-    """([changed files], [deleted or renamed ones]) since the branch left base, with what isn't committed yet.
-    None: base is a commit that isn't here. GitHub says so (with zeros) at the first push of a branch."""
+    """([changed files], [deleted or renamed ones], {modified in place}) since the branch left base, with what isn't committed yet.
+    None: no reliable comparison. Run everything on a first push or if a PR checkout cannot be verified."""
     if re.fullmatch(r"[0-9a-f]{40}", base) and subprocess.run(["git", "-C", REPO, "cat-file", "-e", base + "^{commit}"], capture_output=True).returncode:
         return None
-    start = git("merge-base", base, "HEAD").strip()
+    target = pr_base(base)
+    if target is None:
+        return None
+    start = git("merge-base", target, "HEAD").strip()
     now, gone = set(git("ls-files", "-o", "--exclude-standard").splitlines()), set()
+    modified = set()
     fields = git("diff", "--no-renames", "--name-status", "-z", start).split("\0")
     for state, name in zip(fields[::2], fields[1::2]):
         (gone if state == "D" else now).add(name)
+        if state == "M":
+            modified.add(name)
     # website/milestones.py builds this page from both the file and the commit trailers.
     if git("log", "--no-show-signature", "--format=%(trailers:key=X-Milestone,valueonly)", start + "..HEAD").strip():
         now.add("website/milestones.json")
-    return sorted(now), sorted(gone)
+    return sorted(now), sorted(gone), modified
 
 
 # In these Python tests a directory walk of "runtime" sees a temporary installation or native sources,
@@ -320,11 +352,20 @@ NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
 ) for name in names.split()}
 
 
-def comes_past(test, path):
+def comes_past(test, path, modified=()):
     """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
     top, said = path.split("/")[0], text(test)
     known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
+    if test == "tools/test_checks.py":
+        # Its os.walk and git ls-files snippets exercise this heuristic. The real walk
+        # checks test names, platform markers and job coverage (including unknown test kinds).
+        # An existing JS test keeps its job, but the selector also checks that
+        # shared runtime changes still reach it. Run that check if either link is missing.
+        if path in modified and kind_of(path) == "js":
+            return not {"runtime/js/cinder.js", "runtime/core/js.cpp"} <= closure(path)
+        return (not known or path.startswith(("tools/", "runtime/tools/")) or bool(kind_of(path))
+                or bool(re.search(r"(^|/)(test_\w+|\w+_test)\.[^/]+$", path)))
     if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
         return True
     if test in NATIVE_OR_DATA and path.startswith(("runtime/plugins/", "runtime/js/", "runtime/test/")) and family(path) == "js":
@@ -338,7 +379,7 @@ def site_links():
     return set(re.findall(r"\[[^\]]+\]\((?!https?:)([^)#]+)", text("AGENTS.md")))
 
 
-def pick(now, gone):
+def pick(now, gone, modified=()):
     """({test: why}, [notes])"""
     every, notes, out = tests(), [], {}
     # Classify both sides of renames. A site or metadata change must never hide an unrelated deletion.
@@ -393,7 +434,7 @@ def pick(now, gone):
     if code:
         for t, k in every.items():
             if k in ("js", "py") and WALKS.search(text(t)) and re.search(r"__file__|import\.meta\.url|REPO|ROOT|root|harness", text(t)) and \
-                    any(comes_past(t, f) for f in code):
+                    any(comes_past(t, f, modified) for f in code):
                 out.setdefault(t, "goes through the sources by itself")
     return out, notes
 
@@ -626,10 +667,12 @@ def main(argv=None):
     if a.all:
         picked, notes, now = dict.fromkeys(tests(), "--all"), ["everything, as asked"], []
     else:
-        since = (sorted(f.replace(os.sep, "/") for f in a.files), []) if a.files else changed(a.base)
-        now, gone = since or ([], [])
-        picked, notes = pick(now, gone) if since else (dict.fromkeys(tests(), "nothing to compare with"),
-                                                      [f"everything: there is no commit {a.base} here to compare with"])
+        since = (sorted(f.replace(os.sep, "/") for f in a.files), [], set()) if a.files else changed(a.base)
+        now, gone, modified = since or ([], [], set())
+        if since:
+            picked, notes = pick(now, gone, modified)
+        else:
+            picked, notes = dict.fromkeys(tests(), "nothing to compare with"), [f"everything: no verified comparison with {a.base}"]
         now = now + gone
     only = set(a.only.split(","))
     if only - set(KINDS):
