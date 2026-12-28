@@ -59,6 +59,8 @@ THEMES = "runtime/test/theme_cases_test.sh"   # the C++ reader checks the websit
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
+# File types read by sources_in() in runtime/core/user_native.cpp, including nested headers.
+NATIVE_PLUGIN_INPUT = re.compile(r"runtime/plugins/[^/]+/.+\.(cpp|cc|cxx|h|hpp|hh|hxx|inl|ipp|inc)", re.I)
 # Both installers use make_fixtures.py and make_manifest.py, including the two scripts and Debian packaging.
 FIXTURES = re.compile(r"install/(install\.ps1|install\.sh|compat\.json|linux-pkg/.*|tests/make_fixtures\.py|make_manifest\.py|dl_page\.py)$|tools/version\.py$")
 INSTALL = {"linux": re.compile(r"install/tests/(run_sh|own_home|test_uninstall_keeps)\.sh$|patcher/[^/]+\.py$"),
@@ -274,7 +276,10 @@ def closure(test):
     # The two planners classify example paths. They do not run the files in their tables.
     # A missing file still picks every test through the deletion rule in pick().
     examples = test in ("tools/test_checks.py", "tools/test_update_levels.py")
-    roots = imports(test) if examples else reaches(test, True)
+    # This test bundles only the plugin definitions. Expanding a TypeScript import to the whole
+    # plugin folder would count the switch test as coverage for its native.cpp as well.
+    definitions = test == "runtime/test/native_controls_test.mjs"
+    roots = imports(test) if examples else reaches(test, not definitions)
     if test in UNREAD:
         return frozenset(files())
     near = {test, *roots}
@@ -434,6 +439,13 @@ def pick(now, gone, modified=()):
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
+    # user_native_test builds the bundled C++ examples it can use on each platform. A JS test
+    # reaching the same plugin can skip that build. Keep both drivers in addition to the fallback.
+    sample = next((f for f in now if NATIVE_PLUGIN_INPUT.fullmatch(f)), None)
+    if sample:
+        for t in ("runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"):
+            if t in every:
+                out.setdefault(t, sample)
     built = next((f for f in now if goes_into_build(f, "linux")), None)
     if built and START in every:
         out.setdefault(START, built)

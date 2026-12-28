@@ -42,6 +42,39 @@ def test_one_plugin_leaves_the_others_out():
     assert not [t for t in tests if checks.tests()[t] == "native"]
 
 
+def test_native_plugin_switches_use_their_own_definitions():
+    test = "runtime/test/native_controls_test.mjs"
+    sample = {"runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"}
+    for folder in ("betterUploadButton", "dontRoundMyTimestamps", "forceOwnerCrown"):
+        source = f"runtime/plugins/{folder}/index.ts"
+        selected, notes = checks.pick([source], [])
+        assert test in selected and not notes
+        assert not sample.intersection(selected)
+    all_runtime = {t for t, kind in checks.tests().items() if kind in ("js", "sh", "native")}
+    for folder in ("betterUploadButton", "dontRoundMyTimestamps"):
+        # The switch test reads TypeScript. It cannot cover a C++ implementation.
+        native = f"runtime/plugins/{folder}/native.cpp"
+        assert native not in checks.closure(test)
+        selected, notes = checks.pick([native], [])
+        assert notes and all_runtime | sample <= set(selected)
+    # No test reads this entry yet. Keep the broad fallback for it.
+    assert all_runtime <= set(picked("runtime/plugins/experiments/index.ts"))
+
+
+def test_native_plugin_sources_keep_the_sample_builds():
+    sample = {"runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"}
+    source = "runtime/plugins/volumeBooster/native.cpp"
+    assert sample <= set(picked(source))
+    mixed = picked("runtime/plugins/betterUploadButton/index.ts", source)
+    assert sample | {"runtime/test/native_controls_test.mjs"} <= set(mixed)
+    for suffix in ("cpp", "cc", "cxx", "h", "HPP", "hh", "hxx", "inl", "ipp", "inc"):
+        path = "runtime/plugins/example/sub/input." + suffix
+        assert checks.NATIVE_PLUGIN_INPUT.fullmatch(path)
+        selected, notes = checks.pick([path], [])
+        assert sample <= set(selected) and notes   # a sample build alone cannot count as full coverage
+    assert not sample.intersection(picked("website/build.py"))
+
+
 def test_the_core_of_the_plugins_picks_every_js_test():
     alone = {"runtime/test/" + n + "_test.mjs" for n in "url plugin_diagnostics progress_counts".split()}      # they start no Cinder
     js = {t for t, k in checks.tests().items() if k == "js"} - alone
