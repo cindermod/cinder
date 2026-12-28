@@ -358,7 +358,7 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
             label="Clear Message Log"
             icon="Clock"
             color="danger"
-            action={() => {
+            freshNavAction action={() => {
                 for (const id of Native.historyIds(channel.id)) Native.clearHistory(id);
                 redraw();
             }}

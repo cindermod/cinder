@@ -64,7 +64,7 @@ export default definePlugin({
                 <Menu.MenuItem
                     id="vc-copy-emoji-markdown"
                     label="Copy Emoji Markdown"
-                    action={() => {
+                    freshNavAction action={() => {
                         copyWithToast(
                             getEmojiMarkdown(target),
                             "Success! Copied emoji markdown."

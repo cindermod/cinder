@@ -38,7 +38,7 @@ export default definePlugin({
                     id="vc-server-info"
                     label="Server Info"
                     icon="CircleInformation"
-                    action={() => openGuildInfoModal(GuildStore.getGuild(guild.id) ?? guild)}
+                    freshNavAction action={() => openGuildInfoModal(GuildStore.getGuild(guild.id) ?? guild)}
                 />
             );
         },

@@ -142,17 +142,17 @@ export default definePlugin({
         "user-context"(children, { user, guildId }) {
             if (!user?.id || !guildId || !GuildStore.getGuild(guildId)) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldUser"
-                action={() => viewPermissions(guildId, MenuItemParentType.User, user.id)} />);
+                freshNavAction action={() => viewPermissions(guildId, MenuItemParentType.User, user.id)} />);
         },
         "channel-context"(children, { channel, guild }) {
             if (!channel?.id || !guild?.id) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="ShieldLock"
-                action={() => viewPermissions(guild.id, MenuItemParentType.Channel, channel.id)} />);
+                freshNavAction action={() => viewPermissions(guild.id, MenuItemParentType.Channel, channel.id)} />);
         },
         "guild-context"(children, { guild }) {
             if (!guild?.id) return;
             children.push(<Menu.MenuItem id="perm-viewer-permissions" label="View Permissions" icon="Shield"
-                action={() => viewPermissions(guild.id, MenuItemParentType.Guild)} />);
+                freshNavAction action={() => viewPermissions(guild.id, MenuItemParentType.Guild)} />);
         },
     },
 });

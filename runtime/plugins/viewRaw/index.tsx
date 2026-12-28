@@ -134,7 +134,7 @@ function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
 
         const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
         const group = devContainer ?? children;
-        const item = <Menu.MenuItem id={id} label="View Raw" freshMessageAction={isMessage} action={action} icon="AngleBrackets" />;
+        const item = <Menu.MenuItem id={id} label="View Raw" freshMessageAction={isMessage} freshNavAction={!isMessage} action={action} icon="AngleBrackets" />;
         if (group === children) group.splice(Math.max(0, group.length - 1), 0, item);
         else group.push(item);
 

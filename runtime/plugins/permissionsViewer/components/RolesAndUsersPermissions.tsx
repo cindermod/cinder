@@ -172,13 +172,13 @@ export default function openRolesAndUsersPermissionsModal(permissions: any[], gu
 function RoleContextMenu({ role, roleId }: { role: any; roleId: string; }) {
     return (
         <Menu.Menu navId="vc-permviewer-role-context-menu" onClose={() => { }} aria-label="Role Options">
-            {role?.colorString && <Menu.MenuItem id="vc-copy-role-color" label="Copy Role Color" action={() => copyToClipboard(role.colorString)} />}
+            {role?.colorString && <Menu.MenuItem id="vc-copy-role-color" label="Copy Role Color" freshNavAction action={() => copyToClipboard(role.colorString)} />}
             {role?.icon && (
-                <Menu.MenuItem id="vc-view-role-icon" label="View Role Icon" action={() => openImageModal({
+                <Menu.MenuItem id="vc-view-role-icon" label="View Role Icon" freshNavAction action={() => openImageModal({
                     url: `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.png`, height: 128, width: 128,
                 })} />
             )}
-            <Menu.MenuItem id="vc-permviewer-copy-role-id" label="Copy Role ID" action={() => copyToClipboard(roleId)} />
+            <Menu.MenuItem id="vc-permviewer-copy-role-id" label="Copy Role ID" freshNavAction action={() => copyToClipboard(roleId)} />
         </Menu.Menu>
     );
 }
@@ -186,7 +186,7 @@ function RoleContextMenu({ role, roleId }: { role: any; roleId: string; }) {
 function UserContextMenu({ userId }: { userId: string; }) {
     return (
         <Menu.Menu navId="vc-permviewer-user-context-menu" onClose={() => { }} aria-label="User Options">
-            <Menu.MenuItem id="vc-permviewer-copy-user-id" label="Copy User ID" action={() => copyToClipboard(userId)} />
+            <Menu.MenuItem id="vc-permviewer-copy-user-id" label="Copy User ID" freshNavAction action={() => copyToClipboard(userId)} />
         </Menu.Menu>
     );
 }

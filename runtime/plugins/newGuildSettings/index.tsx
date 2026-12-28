@@ -150,7 +150,7 @@ export default definePlugin({
             if (!guild?.id) return;
             children.push(
                 <Menu.MenuItem label="Apply NewGuildSettings" id="vc-newguildsettings-apply" icon="Settings"
-                    action={() => applyDefaultSettings(guild.id)} />
+                    freshNavAction action={() => applyDefaultSettings(guild.id)} />
             );
         },
     },

@@ -49,7 +49,7 @@ export default definePlugin({
     contextMenus: {
         "user-context"(children, { user }) {
             if (!user?.id) return;
-            children.push(<Menu.MenuItem id="vc-edit-user" label="Edit User" icon="Pencil" action={() => openUserEditModal(user)} />);
+            children.push(<Menu.MenuItem id="vc-edit-user" label="Edit User" icon="Pencil" freshNavAction action={() => openUserEditModal(user)} />);
         },
     },
 

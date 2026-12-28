@@ -176,7 +176,7 @@ export function FormatMenu() {
         <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
             {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
             {formats.map(f => (
-                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
             ))}
         </Menu.Menu>
     );

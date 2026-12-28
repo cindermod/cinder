@@ -124,7 +124,7 @@ function addItem(children: any[], guildId?: string) {
             icon="Pause"
             color="danger"
             freshMessageAction
-            action={() => ask(guildId)}
+            freshNavAction action={() => ask(guildId)}
         />
     );
 }

@@ -127,14 +127,14 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
             <Menu.MenuItem
                 id="view-avatar"
                 label="View Avatar"
-                action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
+                freshNavAction action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
                 icon="Image"
             />
             {memberAvatar && (
                 <Menu.MenuItem
                     id="view-server-avatar"
                     label="View Server Avatar"
-                    action={() => openAvatar(IconUtils.getGuildMemberAvatarURLSimple({
+                    freshNavAction action={() => openAvatar(IconUtils.getGuildMemberAvatarURLSimple({
                         userId: user.id,
                         avatar: memberAvatar,
                         guildId: guildId!,
@@ -147,7 +147,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
                 <Menu.MenuItem
                     id="view-avatar-decoration"
                     label="View Avatar Decoration"
-                    action={() => openAvatar(IconUtils.getAvatarDecorationURL({
+                    freshNavAction action={() => openAvatar(IconUtils.getAvatarDecorationURL({
                         avatarDecoration,
                         size: 1024,
                         canAnimate: true
@@ -190,10 +190,10 @@ const ProfileContext: NavContextMenuPatchCallback = (children, props: UserContex
     const banner = IconUtils.getUserBannerURL({ id: user.id, banner: known.user, canAnimate: true });
     const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: known.servers.get(guildId), canAnimate: true });
     if (banner) children.push(
-        <Menu.MenuItem id="view-user-banner" label="View Banner" action={() => openUserBanner(banner)} icon="Image" />
+        <Menu.MenuItem id="view-user-banner" label="View Banner" freshNavAction action={() => openUserBanner(banner)} icon="Image" />
     );
     if (serverBanner) children.push(
-        <Menu.MenuItem id="view-server-banner" label="View Server Banner" action={() => openUserBanner(serverBanner)} icon="Image" />
+        <Menu.MenuItem id="view-server-banner" label="View Server Banner" freshNavAction action={() => openUserBanner(serverBanner)} icon="Image" />
     );
 };
 
@@ -209,7 +209,7 @@ const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildCon
                 <Menu.MenuItem
                     id="view-icon"
                     label="View Icon"
-                    action={() =>
+                    freshNavAction action={() =>
                         openAvatar(IconUtils.getGuildIconURL({
                             id,
                             icon,
@@ -223,7 +223,7 @@ const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildCon
                 <Menu.MenuItem
                     id="view-banner"
                     label="View Banner"
-                    action={() =>
+                    freshNavAction action={() =>
                         openBanner(IconUtils.getGuildBannerURL(guild, true)!)
                     }
                     icon="Image"
@@ -241,7 +241,7 @@ const GroupDMContext: NavContextMenuPatchCallback = (children, { channel }: Grou
             <Menu.MenuItem
                 id="view-group-channel-icon"
                 label="View Icon"
-                action={() =>
+                freshNavAction action={() =>
                     openAvatar(IconUtils.getChannelIconURL(channel)!)
                 }
                 icon="Image"

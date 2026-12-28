@@ -265,7 +265,7 @@ function manageItems(kind: Kind, expression, guild, suffix = "", n = "") {
             label={`Edit ${kind}${suffix}`}
             icon="Pencil"
             freshMessageAction
-            action={() => openEdit(kind, expression, guild)}
+            freshNavAction action={() => openEdit(kind, expression, guild)}
         />,
         <Menu.MenuItem
             id={`vc-em-delete${n}`}
@@ -273,7 +273,7 @@ function manageItems(kind: Kind, expression, guild, suffix = "", n = "") {
             icon="Trash"
             color="danger"
             freshMessageAction
-            action={() => askDelete(kind, expression, guild)}
+            freshNavAction action={() => askDelete(kind, expression, guild)}
         />
     ];
 }
@@ -586,7 +586,7 @@ export default definePlugin({
                         id="vc-em-clone"
                         label={`Clone Emoji to ${selected.name}`}
                         icon="PlusLarge"
-                        action={() => cloneEmoji(id, own?.name ?? name, isAnimated, selected)}
+                        freshNavAction action={() => cloneEmoji(id, own?.name ?? name, isAnimated, selected)}
                     />
                 );
             }
