@@ -22,10 +22,13 @@
  *
  * Where Cinder can change the channel list's names (Windows), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
- * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
- * channel's context menu ("Hidden Channel Info", the only way for voice channels).
+ * Vencord's lock screen is in place of the chat, as there, where Cinder can put a page there
+ * (@api/ChatPages, Linux). Elsewhere, and for channels that don't open with a chat (forums, voice),
+ * it is a modal when you open a hidden channel. From the channel's context menu ("Hidden Channel
+ * Info", the only way for a voice channel you can't open) it is always the modal.
  */
 
+import { addChatPage, chatPagesSupported, removeChatPage } from "@api/ChatPages";
 import { sendBotMessage } from "@api/Commands";
 import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
@@ -439,14 +442,15 @@ function Header({ c }: { c: any; }) {
     const typeName = (TYPE_NAMES[c.type] ?? "Unknown").toLowerCase();
     const obfuscated = hasFlag(c, OBFUSCATED);
     const tags = obfuscated ? [] : channelTags(c);
+    // (as wide as the page: a long name or topic goes on in the next line then)
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "8px 0" }}>
             <PhoenixIcon name="Lock" size={48} color="var(--interactive-normal, #b5bac1)" />
-            <div style={{ fontSize: 22, fontWeight: 700, color: "var(--header-primary)", textAlign: "center" }}>
+            <div style={{ fontSize: 22, fontWeight: 700, color: "var(--header-primary)", textAlign: "center", width: "100%" }}>
                 {obfuscated ? `Hidden ${typeName} channel` : c.name}
             </div>
-            {!obfuscated && c.topic && <div style={{ color: "var(--text-normal)", textAlign: "center" }}>{c.topic}</div>}
-            <div style={{ color: "var(--text-muted)", textAlign: "center" }}>
+            {!obfuscated && c.topic && <div style={{ color: "var(--text-normal)", textAlign: "center", width: "100%" }}>{c.topic}</div>}
+            <div style={{ color: "var(--text-muted)", textAlign: "center", width: "100%" }}>
                 {obfuscated ? "You don't have access, so Discord hides its name and contents." : `You don't have access to this ${typeName} channel.`}
             </div>
             {tags.length > 0 && (
@@ -487,9 +491,21 @@ function Details({ c }: { c: any; }) {
             {channelDetails(c).map(([label, value]) => (
                 <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
                     <div style={{ width: 200, fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>{label}</div>
-                    <div style={{ fontWeight: 500, color: "var(--text-normal)" }}>{value}</div>
+                    <div style={{ fontWeight: 500, color: "var(--text-normal)", flex: 1, minWidth: 0 }}>{value}</div>
                 </div>
             ))}
+        </div>
+    );
+}
+
+// Drawn from the stores each time: who is connected stays current.
+function LockScreen({ channelId }: { channelId: string; }) {
+    const c = original(ChannelStore.getChannel(channelId) ?? { id: channelId });
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            <Header c={c} />
+            {isVocal(c) && <ConnectedUsers c={c} />}
+            <Details c={c} />
         </div>
     );
 }
@@ -500,19 +516,11 @@ export function openLockScreen(channelId: string) {
     const key = `shc-lock-${channelId}`;
     if (lockKey === key) return;   // already showing it
     if (lockKey) closeModal(lockKey);
-    lockKey = openModal(props => {
-        // Drawn from the stores each time: who is connected stays current.
-        const c = original(ChannelStore.getChannel(channelId) ?? { id: channelId });
-        return (
-            <Modal {...props} title="Hidden Channel" size="medium">
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                    <Header c={c} />
-                    {isVocal(c) && <ConnectedUsers c={c} />}
-                    <Details c={c} />
-                </div>
-            </Modal>
-        );
-    }, { modalKey: key, onCloseCallback: () => { if (lockKey === key) lockKey = undefined; } });
+    lockKey = openModal(props => (
+        <Modal {...props} title="Hidden Channel" size="medium">
+            <LockScreen channelId={channelId} />
+        </Modal>
+    ), { modalKey: key, onCloseCallback: () => { if (lockKey === key) lockKey = undefined; } });
 }
 
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
@@ -529,10 +537,44 @@ const guessed = new Map<string, string>();
 let selected = { id: null as string | null, guild: undefined as string | undefined, at: 0, opened: false };
 const seenIn = new Map<string, string>();   // server id -> its open channel, whose lock screen was shown
 
+// Whether a channel opens with its chat, so that the lock screen is in place of it (start). A forum has none, and a voice or
+// stage channel opens with the call: its chat, with the lock screen there, only beside that.
+const CHAT_TYPES = new Set([0, 5]);
+const hasPage = (id: string) => chatPagesSupported() && CHAT_TYPES.has(ChannelStore.getChannel(id)?.type);
+
 function showLockOnce(id: string) {
     selected.opened = true;
+    if (hasPage(id)) return;
     if (selected.guild) seenIn.set(selected.guild, id);
     openLockScreen(id);
+}
+
+// Whether you can see a hidden channel now: a role you got, or one that changed.
+function visibleNow(c: any) {
+    const me = UserStore.getCurrentUser()?.id, guild = GuildStore.getGuild(c.guild_id);
+    return !!me && !!guild && canView(c, guildInfo(guild), me, rolesFromStore(c.guild_id, me));
+}
+
+// The lock screen in place of a chat. Drawn at every event, so this is where a new role is noticed.
+function chatPage({ id }: { id: string; }) {
+    const c = hidden.get(id);
+    if (!c) return null;
+    if (visibleNow(c)) setTimeout(() => {
+        if (hidden.get(id) !== c || !running) return;
+        hidden.delete(id);
+        queue([c], true);
+        loadChat(id);
+    }, 0);
+    return <LockScreen channelId={id} />;
+}
+
+// The open channel isn't hidden any more. Phoenix still waits for the messages that were blocked, and would for ever: opened
+// once more, it asks for them again. That may bring Discord's window to the front, so not while you are in another one.
+// Only inside Discord: the system could open a link with another program.
+function loadChat(id: string) {
+    if (SelectedChannelStore.getChannelId() !== id || hidden.has(id) || !hasPage(id)) return;
+    if (globalThis.__native?.appFocused?.() === false) setTimeout(() => loadChat(id), 1000);
+    else globalThis.__native?.navigate?.(`/channels/${ChannelStore.getChannel(id).guild_id}/${id}`, true);
 }
 
 export default definePlugin({
@@ -550,6 +592,7 @@ export default definePlugin({
         const old = { all: ChannelFilter.All, voice: ChannelFilter.VoiceChannels, voiceWithUsers: ChannelFilter.VoiceChannelsWithUsers }[savedValue("ShowHiddenChannels", "channelFilter") as string];
         if (old !== undefined) settings.store.channelFilter = old;
         running = true;
+        addChatPage("ShowHiddenChannels", chatPage);
         selected = { id: null, guild: undefined, at: 0, opened: false };
         seenIn.clear();
         reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
@@ -562,6 +605,7 @@ export default definePlugin({
 
     stop() {
         running = false;
+        removeChatPage("ShowHiddenChannels");
         if (lockKey) closeModal(lockKey);
         restoreAll(true);
     },
@@ -678,7 +722,9 @@ export default definePlugin({
         const g = d?.guild_id && GuildStore.getGuild(d.guild_id);
         if (!me || !g) return;
         const info = { id: g.id, ownerId: g.owner_id, roles: g.roles ?? {} };
-        return reveal(d, info, me, rolesFromStore(g.id, me), storeHasUsers(g.id)) ? d : undefined;
+        const was = hidden.has(d.id);
+        if (reveal(d, info, me, rolesFromStore(g.id, me), storeHasUsers(g.id))) return d;
+        if (was) setTimeout(() => loadChat(d.id), BATCH_MS);   // once Phoenix has it
     },
 
     // Vencord shows the lock screen in place of the chat, with no message box; Phoenix keeps its box,

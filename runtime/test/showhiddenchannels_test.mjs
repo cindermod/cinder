@@ -26,7 +26,7 @@ const C = bootCinder({
     iconMarker: (path, svg) => `[${path || "svg"}]`,
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
-});
+}, { without: ["chatPages"] });   // where Cinder can't put a page in place of a chat (with it: showhiddenchannels_page_test.mjs)
 const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher, PermissionStore, VoiceStateStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
