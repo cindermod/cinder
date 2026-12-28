@@ -129,3 +129,65 @@ def test_withdrawal_alone_checks_fallback_without_requesting_a_missing_file():
     assert report["checks"] == ["verify fallback for withdrawn maps"]
     assert levels.plan(["manifest.json"], indexes=(old, new))["checks"] == [
         "signed release list", "verify fallback for withdrawn maps"]
+
+
+def test_reconnect_changes_keep_focused_regressions_even_in_a_full_release():
+    files = ["runtime/js/cinder/stores.js", "runtime/core/js_memory.h", "runtime/js/cinder/lookups.js",
+             "runtime/js/cinder/credits.js", "launcher/updater.py"]
+    plan = levels.plan(files)
+    assert plan == levels.plan(reversed(files))
+    assert plan["level"] == "L3" and "L3" in plan["test_files"]
+    selected = plan["test_files"]["L2"]
+    assert len(set(selected)) == len(selected)
+    assert all((levels.ROOT / path).is_file() for path in selected)
+    assert "runtime/test/stores_memory_test.sh" in selected
+    assert "runtime/test/js_memory_test.sh" in selected
+    assert "runtime/test/credit_arrival_test.mjs" in selected
+    assert any("ten large synthetic sign-ins" in item for item in plan["checks"])
+    for path in levels.STORE_SOURCES:
+        assert levels.plan([path])["test_files"]["L2"] == selected
+
+
+def test_a_credit_change_keeps_account_checks_without_extra_memory_runs():
+    for path in levels.LOOKUP_SOURCES | levels.SESSION_SOURCES:
+        plan = levels.plan([path], urgent=True)
+        assert plan["level"] == "L2"
+        selected = plan["test_files"]["L2"]
+        assert "runtime/test/accountswitch_test.mjs" in selected
+        assert "runtime/test/lookups_test.mjs" in selected
+        assert "runtime/test/stores_memory_test.sh" not in selected
+    assert levels.plan(["runtime/ui/themes.cpp"])["test_files"]["L2"] == list(levels.TEST_FILES["L2"])
+    assert levels.plan(["runtime/test/session_stores_test.mjs"])["test_files"] == {}
+
+
+def test_interaction_checks_match_plugin_directories_and_shared_dispatchers():
+    def focused(*paths):
+        return levels.plan(paths)["test_files"]["L2"][len(levels.TEST_FILES["L2"]):]
+
+    units = focused("runtime/plugins/unitConverter/converter.ts")
+    assert "runtime/test/unitconverter_test.mjs" in units
+    assert "runtime/test/message_menus_test.mjs" in units
+    assert "runtime/test/whoreacted_test.mjs" not in units
+    assert not focused("runtime/plugins/unitConverterExtra/index.tsx")
+    assert set(units) < set(focused("runtime/js/@api/ContextMenu.js"))
+    sends = focused("runtime/js/@api/MessageEvents.js")
+    assert sends == focused("runtime/plugins/silentMessageToggle/index.tsx")
+    assert "runtime/test/desktopcancel_test.mjs" in sends
+    assert "runtime/test/later_test.mjs" in sends
+    assert "runtime/test/pindms_test.mjs" not in sends
+
+
+def test_combined_interactions_keep_the_baseline_and_each_test_once():
+    plugins = [f"runtime/plugins/{name}/index.tsx" for name in levels.PLUGIN_CHECKS]
+    files = plugins + ["runtime/js/cinder/ui.js", "runtime/js/cinder.js", "launcher/updater.py"]
+    plan = levels.plan(files)
+    assert plan == levels.plan(reversed(files + plugins))
+    assert plan["level"] == "L3" and "L3" in plan["test_files"]
+    selected = plan["test_files"]["L2"]
+    assert len(set(selected)) == len(selected)
+    assert set(levels.TEST_FILES["L2"]) < set(selected)
+    assert all((levels.ROOT / path).is_file() for path in selected)
+    assert levels.interaction_checks(set(plugins)) == levels.interaction_checks({"runtime/js/cinder/ui.js"})
+    for plugin in plugins:
+        assert levels.interaction_checks({plugin})
+        assert set(levels.interaction_checks({plugin})) <= set(selected)

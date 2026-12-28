@@ -140,9 +140,24 @@ function pick(hex: string) {
     settings.store.color = c;
 }
 
+// Reset and the picker occupy separate settings slots. Replace the native field too,
+// including when a partial draft did not change the stored color.
+let inputRevision = 0;
+function replaceColor(hex: string) {
+    inputRevision++;
+    pick(hex);
+}
+
 function ThemeSettings() {
-    const [text, setText] = useState(settings.store.color);
     const color = settings.store.color;
+    const revision = inputRevision;
+    const [draft, setDraft] = useState({ revision, text: color });
+    const text = draft.revision === revision ? draft.text : color;
+    function edit(value: string) {
+        if (revision !== inputRevision) return;
+        setDraft({ revision, text: value });
+        pick(value);
+    }
     const poorContrast = contrastWarning(color, currentTheme());
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -151,12 +166,12 @@ function ThemeSettings() {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <div style={{ width: 32, height: 32, borderRadius: 4, background: `#${color}` }} />
                 <div style={{ width: 120 }}>
-                    <TextInput value={text} placeholder="313338" onChange={(v: string) => { setText(v); pick(v); }} />
+                    <TextInput id="theme-color" inputRevision={revision} value={text} placeholder="313338" onChange={edit} />
                 </div>
             </div>
             <div style={{ display: "flex", flexDirection: "row", gap: 4 }}>
                 {colorPresets.map(p => (
-                    <div key={p} style={{ width: 20, height: 20, borderRadius: 4, background: p }} onClick={() => { setText(p.slice(1).toLowerCase()); pick(p); }} />
+                    <div key={p} style={{ width: 20, height: 20, borderRadius: 4, background: p }} onClick={() => replaceColor(p)} />
                 ))}
             </div>
             {poorContrast && (
@@ -183,7 +198,7 @@ export const settings = definePluginSettings({
     },
     resetColor: {
         type: OptionType.COMPONENT,
-        component: () => <Button onClick={() => pick(DEFAULT)}>Reset Theme Color</Button>
+        component: () => <Button onClick={() => replaceColor(DEFAULT)}>Reset Theme Color</Button>
     },
 });
 

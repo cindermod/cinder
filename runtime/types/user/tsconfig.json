@@ -15,6 +15,7 @@
         "jsxFragmentFactory": "__cinder.Fragment",
         "paths": {
             "cinder/*": ["../plugin-types/cinder/*"],
+            "electron": ["../plugin-types/cinder/electron"],
             "@api/*": ["../plugin-types/@api/*"],
             "@components/*": ["../plugin-types/@components/*"],
             "@utils/*": ["../plugin-types/@utils/*"],

@@ -18,6 +18,8 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
+import { graphemes } from "cinder/graphemes";
+import { currentLogin, accountCertain } from "cinder/stores";
 import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
 const FORMATS = [
@@ -80,7 +82,7 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
     }
     returnText = returnText.replace(new RegExp(`([^]{${begin}})${escape(wrapper)}([^]*)${escape(wrapper)}([^]{${len - end - 1}})`), (_match, before, middle, after) => {
         let letterNum = 0;
-        middle = middle.replace(/./g, (letter: string) => {
+        const convert = (letter: string) => {
             const index = replaceList.indexOf(letter);
             letterNum += 1;
             if (wrapper === s.fullwidthWrapper) {
@@ -108,9 +110,13 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
                 return letter.toLowerCase();
             }
             return letter;
-        });
-        if (wrapper === s.upsidedownWrapper && s.reorderUpsidedown) return before + middle.split("").reverse().join("") + after;
-        return before + middle + after;
+        };
+        if (wrapper === s.upsidedownWrapper) {
+            const parts = graphemes(middle).map(convert);
+            if (s.reorderUpsidedown) parts.reverse();
+            return before + parts.join("") + after;
+        }
+        return before + middle.replace(/./g, convert) + after;
     });
     return returnText;
 }
@@ -153,22 +159,24 @@ export const activeFormats = (s: Record<string, any> = settings.store) =>
 
 // Writes the wrapped message into the box; where this build can't write it, copies it instead.
 export function applyFormat(wrapper: string, channelId = SelectedChannelStore.getShownChannelIds()[0]) {
+    if (!accountCertain() || !channelId || channelId !== SelectedChannelStore.getShownChannelIds()[0]) return;
     const draft = DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "";
     const next = toggleWrap(draft, wrapper);
     if (next === draft) return;
-    if ((globalThis as any).__native.replaceDraftText?.(draft, next)) return;
+    const result = (globalThis as any).__native.replaceDraftText?.(draft, next, channelId);
+    if (result === null || result) return; // a stale destination must not copy the draft
     copyWithToast(next, "Copied to clipboard (paste it into the message box)");
 }
 
 export function FormatMenu() {
-    const channelId = SelectedChannelStore.getShownChannelIds()[0];
+    const channelId = SelectedChannelStore.getShownChannelIds()[0], login = currentLogin();
     const empty = !(DraftStore.getDraft(channelId, DraftType.ChannelMessage) ?? "").trim();
     const formats = activeFormats();
     return (
         <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
             {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
             {formats.map(f => (
-                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} action={() => applyFormat(f.wrapper, channelId)} />
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
             ))}
         </Menu.Menu>
     );

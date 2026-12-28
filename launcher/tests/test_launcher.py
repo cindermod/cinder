@@ -771,6 +771,7 @@ def test_failed_build_after_yes_starts_stock_without_asking_again(tmp_path):
     assert e.started == [stock] * 3 and len(e.patcher_calls) == 1
     # the question once, then one short note that Discord started without Cinder (once a session)
     assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1] and "try again" in e.boxes[1]
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
 
 
 def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
@@ -843,6 +844,7 @@ def test_no_to_the_previous_build_is_discord_without_cinder_and_cancel_is_nothin
     e.run()
     assert e.started == [e.stock] * 2 and "used before" in e.boxes[1]
     assert len(e.boxes) == 3 and "started without Cinder" in e.boxes[2]    # not asked again, a note once
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
 
 
 def test_a_failure_without_a_record_offers_the_previous_build_each_time(tmp_path):
@@ -1011,6 +1013,7 @@ def test_two_crashes_at_start_fall_back_to_stock_and_stay_there(tmp_path):
     e.run()
     assert e.started[-1] == stock and e.last.started is None      # no question again
     assert len(e.boxes) == 2 and "without Cinder" in e.boxes[1]   # a note, once this session
+    assert all("No Access" in box and box.count("discord.com/app") == 1 for box in e.boxes)
     e.run("--retry")
     assert e.started[-1] == os.path.join(e.build, "Discord.exe") and e.state_now()["crashes"] == {}
 
@@ -1286,6 +1289,7 @@ def test_launch_offers_stock_when_lock_is_unwritable_with_or_without_logging(tmp
             assert os.path.join(cinder.CINDER_HOME, "launcher.lock") in e.boxes[0]
             assert "read only" in e.boxes[0] and "settings and plugins" in e.boxes[0]
             assert "open Cinder again" in e.boxes[0] and "without Cinder this time?" in e.boxes[0]
+            assert "discord.com/app" in e.boxes[0]
 
 
 def test_a_storage_failure_opens_no_second_discord(tmp_path):
@@ -2007,6 +2011,7 @@ def test_paused_build_starts_stock_without_patching(tmp_path):
     e.configure(paused="2.0.7")
     assert e.run() == 0
     assert e.patcher_calls == [] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+    assert len(e.boxes) == 1 and "discord.com/app" in e.boxes[0]
 
 
 def test_pause_for_another_build_does_not_apply(tmp_path):
@@ -2135,6 +2140,7 @@ def test_a_discord_that_turns_out_bad_is_paused(tmp_path):
                 t.join(5)
     assert read() == {"check_update": script, "allowed": {}, "paused": "2.0.7"}
     assert len(said) == 1 and "2.0.7 does not work with Cinder yet" in said[0]
+    assert "discord.com/app" in said[0]
 
 
 def test_the_list_is_read_every_few_hours(tmp_path):
@@ -2158,6 +2164,7 @@ def test_opening_discord_before_the_check(tmp_path):
     e = Env(tmp_path)
     e.configure(check_update=script)
     assert e.run() == 0 and e.patcher_calls == [] and e.started == stock(e) and "has not checked yet" in e.boxes[0]
+    assert "discord.com/app" in e.boxes[0]
     assert e.run("--build-only") == 0 and e.patcher_calls == [] and len(e.started) == 1
     checks = []
     for watcher, args, count in ((True, (), 0), (False, ("--stock",), 0), (False, ("--build-only",), 0), (False, (), 1)):
@@ -2750,7 +2757,7 @@ def _decoder(tmp_path, programs, then, extra_path=""):
         (folder / name).write_text(text)
     source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
     parts = [re.search(rf"^function {n}\b.*?^\}}\n", source, re.S | re.M)[0]
-             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Expand-Brotli", "Wait-Process-Ticking")]
+             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Invoke-Decoder", "Expand-Brotli", "Wait-Process-Ticking")]
     script = tmp_path / "decoder.ps1"
     script.write_text("Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'\n$script:Decoder = $null; $DryRun = $false\nfunction Log($t) { [Console]::Out.WriteLine(\"log: $t\") }\nfunction Tick($t) { }\n"
                       "function Human($n) { \"$n\" }\n" + "".join(parts) + then, encoding="utf-8-sig")
@@ -2810,11 +2817,39 @@ def test_the_installer_unpacks_although_pwsh_does_not_start(tmp_path):
     raw = os.urandom(100000) + b"files/Discord.exe" * 5000
     packed = sp.run([node, "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"],
                     input=raw, capture_output=True, check=True, timeout=120).stdout
-    (tmp_path / "p.distro").write_bytes(packed)
+    (tmp_path / "input file.distro").write_bytes(packed)
+    late = ("$wait = ${function:Wait-Process-Ticking}\n"
+            "function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }\n")
     out, log = _decoder(tmp_path, {"pwsh.exe": "not a program"},
-                        f"Expand-Brotli '{tmp_path / 'p.distro'}' '{tmp_path / 'p.tar'}'\n", os.path.dirname(node))
-    assert (tmp_path / "p.tar").read_bytes() == raw and len(log) == 2, (out, log)
+                        late + f"Expand-Brotli '{tmp_path / 'input file.distro'}' '{tmp_path / 'output file.tar'}'\n", os.path.dirname(node))
+    assert (tmp_path / "output file.tar").read_bytes() == raw and len(log) == 2, (out, log)
     assert "does not start" in log[0] and "with pwsh" not in log[1], log
+
+
+def test_pwsh_unpacks_paths_with_spaces_and_apostrophes(tmp_path):
+    import shutil
+    _windows_only()
+    pwsh, brotli = shutil.which("pwsh"), _brotli()
+    if not pwsh or brotli is None:
+        raise unittest.SkipTest("needs pwsh and the brotli module")
+    source, target = tmp_path / "today's input.distro", tmp_path / "today's output.tar"
+    raw = b"round trip" * 100
+    source.write_bytes(brotli.compress(raw, quality=1))
+    first, last = (str(p).replace("'", "''") for p in (source, target))
+    out, log = _decoder(tmp_path, {}, f"Expand-Brotli '{first}' '{last}'\n", os.path.dirname(pwsh))
+    assert target.read_bytes() == raw and log == [f"unpack {source} with pwsh"], (out, log)
+
+
+def test_an_external_decoder_keeps_a_quick_failure_code(tmp_path):
+    _windows_only()
+    script = r"""
+$wait = ${function:Wait-Process-Ticking}
+function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }
+try { Invoke-Decoder "$env:SystemRoot\System32\cmd.exe" @('/d', '/c', 'exit', '23') 'unpacking (test)' '' }
+catch { $_.Exception.Message }
+"""
+    out, log = _decoder(tmp_path, {}, script)
+    assert out == ["unpacking (test) failed (exit 23)"] and not log, (out, log)
 
 
 def log_cases():

@@ -542,13 +542,28 @@ R20 __fastcall finish_a_hook(ARGS20) {
 std::mutex g_guild_mu;
 struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
+constexpr size_t kGuildActionLimit = 512;
+using GuildRows = std::vector<std::pair<std::string, GuildAction>>;
+
+// Expire older menus between batches. Doing it halfway through a long menu
+// would discard the first few actions that the user is about to click.
+void publish_guild_actions(GuildRows& rows) {
+    std::lock_guard<std::mutex> lk(g_guild_mu);
+    if (g_guild_actions.size() + rows.size() > kGuildActionLimit) g_guild_actions.clear();
+    for (auto& row : rows) {
+        if (row.second.nav.empty()) g_guild_actions.erase(row.first);   // disabled
+        else g_guild_actions[std::move(row.first)] = std::move(row.second);
+    }
+}
 
 void append_b(void* vec, const Ctx& c) {
     if (!plausible_vec(vec)) { vp_log("menus: %s: unexpected item list, no plugin items", c.nav); return; }
     const std::vector<Item>& items = items_for(c);
     size_t n = 0;
     const bool emoji = strcmp(c.nav, "expression-picker") == 0;
+    GuildRows rows;
     for (const Item& it : items) {
+        if (rows.size() == kGuildActionLimit) break;
         std::string id = std::string(kGuildPrefix) + (emoji ? "e" : "") + std::to_string(n++) + ":" + it.plugin + ":" + it.id;
         uint8_t label[24] = {};
         label[0] = 24;   // SmolStr: &'static str
@@ -562,18 +577,15 @@ void append_b(void* vec, const Ctx& c) {
         if (*(u64*)buf != ~0ull || buf[g_b.label] != 24 || (g_check && *(const char**)(buf + g_b.label + 8) != text)) {
             g_failed_b = true;
             vp_log("menus: unexpected server menu record, plugin items made of them off");
-            return;
+            break;
         }
         // A phoenixAction isn't run from this menu (Cinder has no click arguments for it here): greyed out.
         if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
             buf[g_b.disabled] = 1;
-            std::lock_guard<std::mutex> lk(g_guild_mu);
-            g_guild_actions.erase(id);   // it may have run something in a menu before
+            rows.emplace_back(std::move(id), GuildAction{});
         } else {
-            std::lock_guard<std::mutex> lk(g_guild_mu);
-            if (g_guild_actions.size() > 512) g_guild_actions.clear();
-            g_guild_actions[id] = {c.nav, it.plugin, it.id, it.native};
+            rows.emplace_back(std::move(id), GuildAction{c.nav, it.plugin, it.id, it.native});
         }
         if (size_t ki = emoji && !it.icon.empty() ? g_b.icon : 0) {
             int icon = phoenix_icon(it.icon);
@@ -582,6 +594,7 @@ void append_b(void* vec, const Ctx& c) {
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
+    publish_guild_actions(rows);
 }
 
 R20 __fastcall guild_finish_hook(ARGS20) {

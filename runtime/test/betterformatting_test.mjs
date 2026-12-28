@@ -11,13 +11,22 @@ const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     draftText: () => draft,
-    replaceDraftText: (expected, text) => { if (!canWrite) return false; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
+    replaceDraftText: (expected, text, id) => { check("current destination", id, "200"); if (!canWrite) return canWrite; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
     copy: t => { copied.push(t); return true; },
     toast: t => { toasts.push(t); return true; },
     contextMenuOpen: id => { opened.push(id); return true; },
 });
+// Run this fixture with the desktop fallback. UpsideDownText exercises the same helper with Intl.
+const segmenter = globalThis.Intl?.Segmenter;
+if (segmenter) Intl.Segmenter = undefined;
 const M = await bundle("plugins/betterFormatting/index.tsx");
+if (segmenter) Intl.Segmenter = segmenter;
 C.sync();
+C.flux("READY", JSON.stringify({ d: {
+    user: { id: "1", username: "test" },
+    private_channels: [{ id: "200", type: 1, recipient_ids: ["8"] }],
+} }));
+C.paneChannel("200");
 
 const { toggleWrap, activeFormats, applyFormat, FormatMenu, format } = M;
 check("wrap", toggleWrap("hello", "^^"), "^^hello^^");
@@ -28,6 +37,11 @@ check("empty stays empty", toggleWrap("   ", "^^"), "   ");
 check("a bare wrapper is wrapped, not unwrapped", toggleWrap("^^", "^^"), "^^^^^^");
 check("another format's wrapper is wrapped around", toggleWrap("##a##", "^^"), "^^##a##^^");
 check("wrapped text formats on send as before", format(toggleWrap("hi", "^^")), "ʰᶦ");
+
+check("emoji between two letters", format("&&A😀B&&"), "ᗺ😀∀");
+check("joined emoji, flags and accents", format("x &&a\u0301👩🏽‍💻🇸🇪&& y"), "x 🇸🇪👩🏽‍💻a\u0301 y");
+check("keycap and line break", format("&&a\r\n1️⃣b&&"), "q1️⃣\r\nɐ");
+check("upside down without reordering", format("&&a😀b&&", { ...M.default.settings.store, reorderUpsidedown: false }), "ɐ😀q");
 
 check("default active formats", activeFormats().map(f => f.wrapper), ["^^", "%%", "##", "&&", "=="]);
 check("custom wrapper and an extra format", activeFormats({ ...Object.fromEntries(activeFormats().map(f => [f.id + "Format", true])),
@@ -51,9 +65,26 @@ C.openContextMenu(undefined, () => FormatMenu());
 C.menuAction("Cinder", `${opened.at(-1)}|${items().find(i => i.label.startsWith("Smallcaps")).id}`);
 check("Smallcaps again takes it off", draft, "good morning");
 
+canWrite = null;
+applyFormat("^^");
+check("changed destination: neither edit nor copy", [copied.length, toasts.length, draft], [0, 0, "good morning"]);
 canWrite = false;
 applyFormat("^^");
 check("box can't be written: copied, with a toast", [copied, toasts.length, draft], [["^^good morning^^"], 1, "good morning"]);
+
+canWrite = true;
+C.openContextMenu(undefined, () => FormatMenu());
+const pending = `${opened.at(-1)}|${items()[0].id}`;
+C.flux("READY", JSON.stringify({ d: {
+    user: { id: "2", username: "other" },
+    private_channels: [{ id: "200", type: 1, recipient_ids: ["8"] }],
+} }));
+C.paneChannel("200");
+C.menuAction("Cinder", pending);
+check("old format menu cannot edit the same chat after login", [draft, copied.length], ["good morning", 1]);
+C.openContextMenu(undefined, () => FormatMenu());
+C.menuAction("Cinder", `${opened.at(-1)}|${items()[0].id}`);
+check("a new format menu works", draft, "^^good morning^^");
 
 stored.set("BetterFormatting.superscriptFormat", false);
 stored.set("BetterFormatting.smallcapsFormat", false);

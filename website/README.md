@@ -245,6 +245,10 @@ The Linux steps are written already. To see them, add `"linux"` to `systems` in
 your copy, and a number as `linuxVersion`. `test_site.py` checks that their
 commands and options exist in `install.sh` and `cinder`. They also link the
 package next to `install.sh`, `/dl/linux/cinder-setup_<linuxVersion>_all.deb`.
+When the site offers Linux, the Website workflow also checks the published
+`v<linuxVersion>-linux` manifest. Run `python3 website/release_day.py --check-linux path/to/linux/manifest.json`
+to compare the version, x86_64 bundle and install script entries locally.
+This checks metadata only. Verify the signed files and Debian package separately.
 Upload the `/dl` or `/dl/linux` tree first, then merge the change and publish
 the site.
 On Windows the home page and /install ask first whether people have Discord's new app, because the installer needs it and

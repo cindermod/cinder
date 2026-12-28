@@ -162,7 +162,7 @@ const searchResponse = (body: any) => {
 
 export default definePlugin({
     name: "BlurNSFW",
-    description: "Blur attachments in NSFW channels until hovered",
+    description: "Use Discord's spoiler blur for attachments in age-restricted channels. Click to reveal them unless your spoiler settings already show them.",
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
     privacy: [],

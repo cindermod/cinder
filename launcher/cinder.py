@@ -59,7 +59,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
+import argparse, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
 from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -895,6 +895,7 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=Non
     else:
         bar.start(20)
     if stock:
+        tk.Label(root, text=STOCK_HELP, wraplength=360, padx=16, pady=6).pack()
         tk.Button(root, text=STOCK_BUTTON, command=lambda: (asked.append(1), root.destroy())).pack(pady=(0, 12))
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()
@@ -928,6 +929,7 @@ def with_progress(title, text, fn, stock=None, opened=None, quiet=None, then=Non
 
 
 STOCK_BUTTON = "Open Discord without Cinder now"
+STOCK_HELP = 'If Discord shows "No Access", open discord.com/app in your browser.'
 WAIT_TITLE = "Cinder: one moment"     # the one waiting window (wait_for_turn)
 
 
@@ -1011,10 +1013,13 @@ def wait_window(text, button, look):
     root.protocol("WM_DELETE_WINDOW", lambda: end("closed"))
     tk.Label(root, text=text, justify="left", padx=16, pady=12).pack()
     if button:
+        tk.Label(root, text=STOCK_HELP, wraplength=360, padx=16, pady=6).pack()
         tk.Button(root, text=STOCK_BUTTON, command=lambda: end("stock")).pack(pady=(0, 12))
     root.update_idletasks()
     w, h = root.winfo_reqwidth(), root.winfo_reqheight()   # below the centre, where the other window is
-    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{root.winfo_screenheight() // 2 + h}")
+    screen = root.winfo_screenheight()
+    y = max(0, min(screen // 2 + h, screen - h - 64))
+    root.geometry(f"+{(root.winfo_screenwidth() - w) // 2}+{y}")
     root.after(100, poll)
     root.mainloop()
     return done[0]
@@ -1093,7 +1098,7 @@ def wait_here(a, src, take):
         what = look() or wait_window(text, bool(src), look)
         gc.collect()   # Tcl aborts the process when a window's remains are freed on the patcher's thread
         if what is None:
-            if src and message_box(f"{text}\n\nOpen Discord without Cinder now? (No: keep waiting)",
+            if src and message_box(f"{text}\n\nOpen Discord without Cinder now? (No: keep waiting)\n\n{STOCK_HELP}",
                                    MB_YESNO | MB_ICONINFORMATION) == IDYES:
                 what = "stock"
             end = time.monotonic() + 900
@@ -1899,7 +1904,7 @@ def start_stock(src, a, why, tell=False, retry=False):
         if update_state(due):
             again = "\n\nTo try again, open the Start menu and select Cinder (try again)." if retry else ""
             notes = getattr(a, "notes", None)
-            text = f"Discord started without Cinder: {why}.{again}{a.log_details}"
+            text = f"Discord started without Cinder: {why}.{again}\n\n{STOCK_HELP}{a.log_details}"
             if notes is None:
                 message_box(text, MB_OK | MB_ICONINFORMATION)
             else:
@@ -2119,7 +2124,7 @@ def launch(a):
             ans = message_box(
                 f"Cinder could not prepare Discord {ver} to run with plugins.\n\n{why}\n\n"
                 f"Start Discord without Cinder using the original (stock) app?\n"
-                f"{later}{a.log_details}", MB_YESNO | MB_ICONWARNING)
+                f"{later}\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONWARNING)
             if ans == IDYES:
                 if known:
                     update_state(lambda st: st["failed"].__setitem__(dst, {"key": known["key"], "stock": True, "at": stamp()}))
@@ -2159,7 +2164,7 @@ def ask_previous(a, ver, why, known):
         f"Yes: open Discord with the Cinder you used before\n"
         f"No: open Discord without Cinder (no plugins or themes)\n"
         f"Cancel: don't open Discord\n\n"
-        f"{later}{a.log_details}", MB_YESNOCANCEL | MB_ICONWARNING)
+        f"{later}\n\n{STOCK_HELP}{a.log_details}", MB_YESNOCANCEL | MB_ICONWARNING)
 
 
 def undo_update():
@@ -2193,7 +2198,7 @@ def ask_crash_fallback(a, ver, count):
         f"Discord {ver} closed {count} times right after starting with Cinder.\n\n"
         f"Start Discord without Cinder?\n\n"
         f"Choose Yes to leave Cinder off until either app updates. To retry sooner, open the Start menu and select Cinder (try again).\n"
-        f"Choose No to try again with Cinder now.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
+        f"Choose No to try again with Cinder now.\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
 def wait_with_links(proc, secs) -> int:
@@ -2342,7 +2347,7 @@ def stop_when_bad(a, cfg, name, now=None):
     if bad:
         log.warning("watch: Discord %s doesn't work with Cinder yet: paused", ver)
         text = (f"Discord {ver} does not work with Cinder yet, so Cinder is paused for it.\n\nFrom its next start, Discord "
-                "opens without Cinder. Cinder turns back on once it works with your version of Discord.")
+                f"opens without Cinder. Cinder turns back on once it works with your version of Discord.\n\n{STOCK_HELP}")
         threading.Thread(target=message_box, args=(text, MB_OK | MB_ICONINFORMATION), name="bad-version", daemon=True).start()
     return bad
 
@@ -2451,6 +2456,7 @@ def signed_at(exe, downloaded):
             table = f.read(size)
         # signingTime (1.2.840.113549.1.9.5): a set with one UTCTime, YYMMDDhhmmssZ
         found = re.findall(rb"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d([0-9]{12})Z", table)
+        import calendar  # only when the signing date is missing from launcher state
         times = [calendar.timegm(time.strptime("20" + t.decode(), "%Y%m%d%H%M%S")) for t in found]
     except (OSError, ValueError, OverflowError):
         return 0
@@ -2648,7 +2654,7 @@ def ask_too_old(a, now=None):
         text = TOO_OLD.get(no_newer(st), TOO_OLD[""]) + "\n\nOpen Discord without Cinder for now? Cinder comes back by itself."
         if aged.end and now - aged.end > 30 * 86400:
             text += CLOCK_WRONG
-        stock = ask_window("Cinder", text, "Open without Cinder", "Open it anyway")
+        stock = ask_window("Cinder", f"{text}\n\n{STOCK_HELP}", "Open without Cinder", "Open it anyway")
         gc.collect()   # (that window's remains, as in wait_here)
 
     def answered(s):
@@ -3298,7 +3304,7 @@ def installing_now(a):
         open_discord(a, app_exe_path(stock_folder(a, os.path.join(a.source, name))))
     # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
-                "Wait a minute, then quit and reopen Discord to use Cinder.", MB_OK | MB_ICONINFORMATION, timeout=5)
+                f"Wait a minute, then quit and reopen Discord to use Cinder.\n\n{STOCK_HELP}", MB_OK | MB_ICONINFORMATION, timeout=5)
     return True
 
 
@@ -3822,7 +3828,7 @@ def storage_failure(a, path, error):
         text = (f"Cinder can't start right now. It couldn't open this file for writing.\n"
                 f"{error.filename or path}\n{reason}\n\n"
                 "Your settings and plugins are still there. Once the file is writable, "
-                "open Cinder again.\n\nOpen Discord without Cinder this time?")
+                f"open Cinder again.\n\nOpen Discord without Cinder this time?\n\n{STOCK_HELP}")
         if message_box(text, MB_YESNO | MB_ICONWARNING) != IDYES:
             return 1
     try:
@@ -3960,7 +3966,7 @@ def main(argv=None):
         else:
             # Never no Discord: offer it without Cinder.
             if message_box(f"Cinder ran into a problem while opening Discord.\n\n{type(e).__name__}: {e}\n\n"
-                           f"Start Discord without Cinder?{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
+                           f"Start Discord without Cinder?\n\n{STOCK_HELP}{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
                 try:
                     name = buildinfo.pick_version(a.source)
                     if not name:

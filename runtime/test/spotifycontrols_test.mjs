@@ -134,6 +134,25 @@ const showA = async () => {
     await answer(fetches[0], 200, song("Song A"));
 };
 
+// Re-enable on the same account while the old request is still in flight.
+await showA();
+const oldPoll = S.poll(true);
+await flush();
+const previous = fetches[0];
+S.setVolumeSoon(80);
+S.stop();
+S.setVolumeSoon(75);   // a late callback from the previous control
+S.start();
+await flush();
+check("restart starts a fresh poll immediately", polls(), 2);
+await answer(previous, 200, song("Old"));
+await oldPoll;
+check("the earlier answer cannot bring back the old track", shown(), NOTHING);
+await after(2000);
+check("the old completion cannot unlock the new poll or send a delayed command", fetches.map(f => f.method), ["GET"]);
+await answer(fetches[0], 200, song("Current"));
+check("the fresh poll still updates the player", shown(), ["Current", "d1", true]);
+
 await showA();
 check("account A: its player, with its token", [shown(), fetches.length], [["Song A", "d1", true], 0]);
 asked.length = 0;
@@ -199,6 +218,14 @@ S.setVolumeSoon(70);
 S.setVolumeSoon(80);
 await after(1000);
 check("without a switch: sent once", fetches.filter(f => f.method === "PUT").map(f => /volume_percent=(\d+)/.exec(f.url)[1]), ["80"]);
+
+// A cached connection and a queued volume change must also wait for a confirmed login.
+await showA();
+S.setVolumeSoon(80);
+C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
+S.next();
+await after(2500);
+check("no delayed volume, command or poll during sign-in", fetches.length, 0);
 
 // B signs in, its READY isn't there yet: Discord already answers for B.
 await showA();

@@ -33,7 +33,7 @@ export const UserRow = ({ id }: { id: string; guildId: string; }) => {
                 <span style={{ color }}>●</span>
                 <div style={{ display: "flex", flexDirection: "column" }}>
                     <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
-                        <span style={{ color: "var(--header-primary, #f2f3f5)", fontWeight: 600 }}>{user.globalName ?? user.global_name ?? user.username}</span>
+                        <span style={{ color: "var(--header-primary, #f2f3f5)", fontWeight: 600 }}>{user.globalName ?? user.global_name ?? user.username ?? "Unknown user"}</span>
                         <span style={{ color: "var(--text-muted)" }}>{user.username}</span>
                     </div>
                     {custom && <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{custom}</span>}
