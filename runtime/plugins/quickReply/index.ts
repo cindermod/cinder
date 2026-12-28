@@ -40,7 +40,7 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { MessageFlags } from "@vencord/discord-types/enums";
-import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionsBits, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
 import { PRIMARY_KEY, primaryKey } from "cinder/keys";
 import { accountCertain } from "cinder/stores";
@@ -236,7 +236,7 @@ function canSend() {
     }
     const currChannel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
     if (!currChannel) return false;
-    return !currChannel.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, currChannel);
+    return !currChannel.guild_id || PermissionStore.canSendMessages(currChannel);
 }
 
 // handle next/prev reply

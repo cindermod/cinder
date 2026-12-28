@@ -35,7 +35,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, Menu, MessageActions, MessageStore, PermissionsBits, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, Menu, MessageActions, MessageStore, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 enum GreetMode {
     Greet = "Greet",
@@ -173,7 +173,7 @@ function canGreet(message: any, channel: any) {
     if (message?.type !== USER_JOIN || message.deleted) return false;
     // An unknown author may be you: Discord shows no Wave button on your own join.
     if (!message.author?.id || message.author.id === UserStore.getCurrentUser()?.id) return false;
-    if (channel?.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return false;
+    if (channel?.guild_id && !PermissionStore.canSendMessages(channel)) return false;
     return true;
 }
 
