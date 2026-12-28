@@ -539,7 +539,10 @@ remembered). What a start that ended leads to is one table, `decide` in `patcher
   written to the settings. A start in safe mode that lasts leaves the count one below the limit.
 - a crash in safe mode: `linux.py` writes `runtime/stock` (the stamp and why), which
   the script reads without Python: Discord starts without Cinder, with one notification a day
-  (`runtime/told`), until the stamp changes or `cinder --retry` deletes both.
+  (`runtime/told`), until the stamp changes or `cinder --retry` deletes both. A new Discord that crashes at its start with no
+  way back (`"crashed"` in `discord.json`) may not open without Cinder either. So the script stays there and looks: after
+  10 seconds it says that Discord started without Cinder, and after an error `linux.py --exited-without` says that this Discord
+  doesn't work, and the look for another one begins at once.
 - 2 crashes in a row while something new is on trial (`launcher-state.json` "trial"): it is undone
   instead, once. That is a Cinder release (`linux_update.take_back`, below) or a patch map that came in
   without an update (`linux_maps.drop`, [patch-maps.md](patch-maps.md#stale-maps)). The trial ends with the first start, plugins and

@@ -1344,6 +1344,27 @@ def test_one_that_crashes_is_replaced_by_a_tested_one_also_an_older_one():
         assert h.state["state"] == LD.TRIAL and h.here() == "2.0.150"
 
 
+def test_when_none_opens_nothing_says_that_discord_started():
+    """The third crash has plugins off. What comes next is a start without Cinder, and the shell launcher says how that went."""
+    with crashing(crashes=2) as h:
+        said, slept = [], []
+        say = lambda *a: said.append(a)  # noqa: E731
+        assert linux.exited(h.root, "k", 139, 2, say, safe=True) == linux.EXIT_STOCK and said == []
+        assert linux.read_stock(h.root) and not os.path.exists(os.path.join(h.root, "runtime", "told"))
+        assert LD.no_better(h.root, linux, 143, say) is False and said == []            # (a logout)
+        assert LD.no_better(h.root, linux, 139, say) is True
+        title, body = said.pop()
+        assert title == "This Discord doesn't work" and NEW in body and "also without Cinder. Cinder looks for another one" in body, body
+        h.server.offer(NEWER, fresh(NEWER))
+        with mock.patch.object(LD, "LET_START", 60), mock.patch.object(LD.time, "sleep", slept.append):
+            h.look()                                                # no Discord runs that a download could slow down
+        assert slept == [] and h.state["state"] == LD.READY
+        h.mode("off")
+        assert LD.no_better(h.root, linux, 139, say) is False and "--update in a terminal" in said.pop()[1]
+    with home(mode="auto") as h:                                    # one that nothing is known about
+        assert LD.no_better(h.root, linux, 139, lambda *a: said.append(a)) is False and said == []
+
+
 def test_plugins_may_be_at_fault_after_two_crashes():
     with crashing(crashes=2) as h:
         assert "crashed" not in h.state and not due(h)

@@ -956,7 +956,7 @@ def _refresh(root, lx, opener, now, say, question):
         if not _wanted(root, lx, offer, end, now, bad, say, question, off):
             return 0
         say("Downloading a new Discord", "This takes a few minutes. You can go on using Discord meanwhile.")
-    elif left > 0:
+    elif left > 0 and (not broken or in_use(folder)):   # (else no Discord opens that it could slow down)
         time.sleep(max(0, LET_START - running_for(folder)))
     with lock(root, timeout=60):   # (a yes isn't lost to another look, which takes a moment)
         st = load(root)
@@ -1229,6 +1229,26 @@ def settle(root, st, folder, say):
     st.pop("trial", None)
     st["state"] = ""
     _log("the new Discord runs: the old one is deleted")
+
+
+def closes_at_start(root, lx):
+    """The version of the Discord that Cinder starts, when that closes right after its start and none was there to go back to. Else ""."""
+    folder = own_folder(root, lx, lx.load_conf(root).get("phoenix"))
+    here = (marker(folder) or ("",))[0] if folder else ""
+    return here if here and load(root).get("crashed") == here else ""
+
+
+def no_better(root, lx, rc, say=None):
+    """linux.py --exited-without: a broken Discord closed right after its start without Cinder too, so none opens. True: look for
+    another one now."""
+    here = closes_at_start(root, lx)
+    if not here or lx.exit_kind(rc) == "killed":
+        return False
+    looks = LU.mode_now(LU.config(U.Paths(root))) != "off"
+    _log(f"Discord {here} closed right after its start without Cinder too")
+    (say or tell)("This Discord doesn't work", f"Discord {here} closes right after its start, also without Cinder. "
+                  + (f"Cinder {WAITS}." if looks else f"To get another one, run {LU.command(root, lx)} --update in a terminal."))
+    return looks
 
 
 def _way_back(st, trial, folder, patcher, now):
