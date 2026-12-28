@@ -273,6 +273,16 @@ C.flux("USER_UPDATE", JSON.stringify({ op: 0, t: "USER_UPDATE", d: { id: SHARED,
 renderAll();
 check("a removed display name falls back to the username", cardNames(), ["Alice", "bob", "Carol", "Erin"]);
 check("only that decoration disappears", layers(), [2, 1, 2, 2]);
+const signedIn = C.accountCertain;
+C.accountCertain = () => false;
+C.accountsChanged();
+renderAll(true);
+check("a populated store cannot keep old credit slots during a switch", credit(), []);
+C.accountCertain = signedIn;
+C.uiSchedule(true, "RESUMED");
+renderAll(true);
+check("resume restores all four cards from the same account", [cardNames(), layers()],
+    [["Alice", "bob", "Carol", "Erin"], [2, 1, 2, 2]]);
 C.prepareCredits("");
 check("no cards requested: release all slots", credit(), []);
 await settle();

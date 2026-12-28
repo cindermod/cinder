@@ -1,7 +1,8 @@
 // The credit window reads these slots synchronously on its first frame. Keep the four
 // cards warm between visits. Use the same account checks, cache and queue as UserUtils.
 import { UserAvatar, StyledName } from "@components/UserLook";
-import { UserStore } from "cinder/stores";
+import { onAccountsChange } from "cinder/accounts";
+import { UserStore, onLoginLost } from "cinder/stores";
 import { fetchUser } from "cinder/userLook";
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 
@@ -53,7 +54,8 @@ function creditUser(id) {
     const current = UserStore.getUser(id);
     const certain = C.accountCertain();
     const local = remember(id, current, certain);
-    if (!certain) return current;
+    // A logout leaves the old user store populated until the next READY.
+    if (!certain) return;
     if (local?.deleted) return;
     if (local?.username && local.globalName !== undefined && local.avatar !== undefined &&
         local.avatarDecorationData !== undefined && local.displayNameStyles !== undefined) return local;
@@ -104,12 +106,23 @@ const cards = C.unowned(() => {
     return slots;
 });
 
+let unsubscribe;
+const refresh = C.unowned(() => C.uiSchedule(true, "CREDIT_READY"));
+
 C.prepareCredits = ids => {
     if (people === ids) return;
-    if (people) removeSlotProvider(cards);
+    if (people) {
+        unsubscribe();
+        unsubscribe = undefined;
+        removeSlotProvider(cards);
+    }
     people = ids;
     seen.clear();
     answers = new Map();
     // The regular one-second pass also picks up new images and people seen in chat.
-    if (people) addSlotProvider(cards, type => type === "READY" || type === "USER_UPDATE" || type === "CREDIT_READY");
+    if (people) {
+        const lost = onLoginLost(refresh), changed = onAccountsChange(refresh);
+        unsubscribe = () => { lost(); changed(); };
+        addSlotProvider(cards, type => type === "READY" || type === "RESUMED" || type === "USER_UPDATE" || type === "CREDIT_READY");
+    }
 };
