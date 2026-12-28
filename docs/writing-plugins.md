@@ -53,8 +53,8 @@ These are the steps behind those commands and how to try the result in Discord.
    undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
-A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
-(see the table below).
+To use your own plugin without building Cinder, put a JavaScript file in the user plugins folder.
+See [user plugins in 1.1.0](#user-plugins-in-110) for TypeScript, JSX, ZIP files and platform support.
 
 ## Add a message menu action
 
