@@ -12,10 +12,10 @@ const C = bootCinder({
     settingGet: (name, key) => values.get(name + "." + key),
     settingSet: (name, key, value) => { values.set(name + "." + key, value); generation++; },
 });
-const [{ default: Counts }, { default: Emoji }, { planImport }] = await bundle([
+const [{ default: Counts }, { default: Emoji }, { planImport }, , , { default: Replies }] = await bundle([
     "plugins/memberCount/index.tsx", "plugins/copyEmojiMarkdown/index.tsx",
     "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx",
-    "plugins/noReplyMention/index.tsx", "plugins/copyFileContents/index.tsx", "plugins/dearrow/index.tsx"
+    "plugins/noReplyMention/index.tsx", "plugins/copyFileContents/index.tsx", "plugins/dearrow/index.tsx", "plugins/messageClickActions/index.ts"
 ]);
 C.sync();
 const options = name => JSON.parse(C.describe()).find(p => p.name === name).options;
@@ -26,7 +26,7 @@ check("only menu controls for counts", options("MemberCount").map(o => o.key), [
 const unicode = options("CopyEmojiMarkdown").find(o => o.key === "copyUnicode");
 check("the picker cannot identify standard emoji", [unicode.unavailable, unicode.default, states.get("CopyEmojiMarkdown").disabled], [true, false, ["copyUnicode"]]);
 const shift = options("NoReplyMention").find(o => o.key === "inverseShiftReply");
-check("Phoenix cannot read Shift on a reply", [shift.unavailable, shift.default, states.get("NoReplyMention").disabled], [true, false, ["inverseShiftReply"]]);
+check("only double-click replies expose Shift", [!!shift.unavailable, shift.description.includes("MessageClickActions")], [false, true]);
 check("keep the imported Shift choice", values.get("NoReplyMention.inverseShiftReply"), "true");
 const copy = JSON.parse(C.describe()).find(p => p.name === "CopyFileContents");
 check("attachment copy is a menu item", copy.description.includes("message menu"), true);
@@ -41,7 +41,21 @@ const emoji = id => {
 check("custom emoji alone offer the copy action", [emoji(""), emoji("77")], [[], ["Copy Emoji Markdown"]]);
 
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
-flux("READY", { user: { id: "1", username: "test" }, guilds: [{ id: "100", channels: [{ id: "200", type: 0 }] }] });
+flux("READY", { user: { id: "1", username: "test" }, guilds: [{ id: "100", channels: [{ id: "200", type: 0 }] }],
+    private_channels: [{ id: "dm", type: 1, recipient_ids: ["2"] }] });
+const target = { id: "11", channel_id: "dm", type: 0, content: "x", flags: 0, author: { id: "2", username: "other" } };
+flux("MESSAGE_CREATE", target);
+const suggested = () => JSON.parse(C.messageClick(JSON.stringify(target), "2", JSON.stringify({ shift: true }))).cmds[0].mention;
+check("saved Shift preference changes the double-click draft", suggested(), true);
+Replies.settings.store.inverseShiftReply = false;
+check("the default suppresses the suggested mention with Shift", suggested(), false);
+Replies.settings.store.inverseShiftReply = true;
+const send = { messageReference: { messageId: "11" }, allowedMentions: { repliedUser: true } };
+Replies.onBeforeMessageSend("dm", {}, send);
+check("the outgoing list still filters the draft mention", send.allowedMentions.repliedUser, false);
+Replies.settings.store.userList = "2";
+Replies.onBeforeMessageSend("dm", {}, send);
+check("the list cannot restore an explicit no-ping", send.allowedMentions.repliedUser, false);
 flux("GUILD_MEMBER_LIST_UPDATE", { guild_id: "100", member_count: 1234, online_count: 12 });
 const menu = () => {
     const children = [];

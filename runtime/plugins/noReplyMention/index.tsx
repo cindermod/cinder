@@ -53,8 +53,7 @@ const settings = definePluginSettings({
         ],
     },
     inverseShiftReply: {
-        description: "Invert the Shift key's effect on reply mentions.",
-        unavailable: "Cinder sees the reply after Discord has handled the key press.",
+        description: "Let Shift invert the suggested mention in a double-click reply when MessageClickActions does not require a modifier. Your lists still apply when sending.",
         type: OptionType.BOOLEAN,
         default: false,
     }
