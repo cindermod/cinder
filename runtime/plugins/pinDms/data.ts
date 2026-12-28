@@ -21,7 +21,10 @@ export let currentUserCategories: Category[] = [];
 
 export async function init() {
     const userId = UserStore.getCurrentUser()?.id;
-    if (userId == null) return;
+    if (userId == null) {
+        currentUserCategories = [];
+        return;
+    }
 
     settings.store.userBasedCategoryList[userId] ??= [];
     currentUserCategories = settings.store.userBasedCategoryList[userId];   // the saving object, not the [] assigned
@@ -49,7 +52,7 @@ export function addChannelToCategory(channelId: string, categoryId: string) {
     const category = currentUserCategories.find(c => c.id === categoryId);
     if (category == null) return;
 
-    if (category.channels.includes(channelId)) return;
+    if (isPinned(channelId)) return;
 
     category.channels.push(channelId);
 }

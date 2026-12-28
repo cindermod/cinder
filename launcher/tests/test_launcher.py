@@ -2757,7 +2757,7 @@ def _decoder(tmp_path, programs, then, extra_path=""):
         (folder / name).write_text(text)
     source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
     parts = [re.search(rf"^function {n}\b.*?^\}}\n", source, re.S | re.M)[0]
-             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Expand-Brotli", "Wait-Process-Ticking")]
+             for n in ("Brotli-Decoder", "Find-Decoder", "Pwsh-Starts", "Invoke-Decoder", "Expand-Brotli", "Wait-Process-Ticking")]
     script = tmp_path / "decoder.ps1"
     script.write_text("Set-StrictMode -Version 2; $ErrorActionPreference = 'Stop'\n$script:Decoder = $null; $DryRun = $false\nfunction Log($t) { [Console]::Out.WriteLine(\"log: $t\") }\nfunction Tick($t) { }\n"
                       "function Human($n) { \"$n\" }\n" + "".join(parts) + then, encoding="utf-8-sig")
@@ -2817,11 +2817,39 @@ def test_the_installer_unpacks_although_pwsh_does_not_start(tmp_path):
     raw = os.urandom(100000) + b"files/Discord.exe" * 5000
     packed = sp.run([node, "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"],
                     input=raw, capture_output=True, check=True, timeout=120).stdout
-    (tmp_path / "p.distro").write_bytes(packed)
+    (tmp_path / "input file.distro").write_bytes(packed)
+    late = ("$wait = ${function:Wait-Process-Ticking}\n"
+            "function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }\n")
     out, log = _decoder(tmp_path, {"pwsh.exe": "not a program"},
-                        f"Expand-Brotli '{tmp_path / 'p.distro'}' '{tmp_path / 'p.tar'}'\n", os.path.dirname(node))
-    assert (tmp_path / "p.tar").read_bytes() == raw and len(log) == 2, (out, log)
+                        late + f"Expand-Brotli '{tmp_path / 'input file.distro'}' '{tmp_path / 'output file.tar'}'\n", os.path.dirname(node))
+    assert (tmp_path / "output file.tar").read_bytes() == raw and len(log) == 2, (out, log)
     assert "does not start" in log[0] and "with pwsh" not in log[1], log
+
+
+def test_pwsh_unpacks_paths_with_spaces_and_apostrophes(tmp_path):
+    import shutil
+    _windows_only()
+    pwsh, brotli = shutil.which("pwsh"), _brotli()
+    if not pwsh or brotli is None:
+        raise unittest.SkipTest("needs pwsh and the brotli module")
+    source, target = tmp_path / "today's input.distro", tmp_path / "today's output.tar"
+    raw = b"round trip" * 100
+    source.write_bytes(brotli.compress(raw, quality=1))
+    first, last = (str(p).replace("'", "''") for p in (source, target))
+    out, log = _decoder(tmp_path, {}, f"Expand-Brotli '{first}' '{last}'\n", os.path.dirname(pwsh))
+    assert target.read_bytes() == raw and log == [f"unpack {source} with pwsh"], (out, log)
+
+
+def test_an_external_decoder_keeps_a_quick_failure_code(tmp_path):
+    _windows_only()
+    script = r"""
+$wait = ${function:Wait-Process-Ticking}
+function Wait-Process-Ticking { Start-Sleep -Milliseconds 500; & $wait @args }
+try { Invoke-Decoder "$env:SystemRoot\System32\cmd.exe" @('/d', '/c', 'exit', '23') 'unpacking (test)' '' }
+catch { $_.Exception.Message }
+"""
+    out, log = _decoder(tmp_path, {}, script)
+    assert out == ["unpacking (test) failed (exit 23)"] and not log, (out, log)
 
 
 def log_cases():

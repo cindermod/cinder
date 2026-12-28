@@ -304,12 +304,32 @@ def closure(test):
     return frozenset(seen)
 
 
+def pr_base(base):
+    """The target in GitHub's test merge. Use the same immutable checkout for the plan and the workers."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request" or base != os.environ.get("BASE"):
+        return base
+    # The event base can be the commit the branch started at. Comparing the test merge with
+    # that commit would also attribute later changes on the target branch to this PR.
+    if not re.fullmatch(r"refs/pull/[0-9]+/merge", os.environ.get("GITHUB_REF", "")):
+        return None
+    parents = git("rev-list", "--parents", "-1", "HEAD").split()
+    if len(parents) != 3 or parents[0] != os.environ.get("GITHUB_SHA") or parents[2] != os.environ.get("PR_HEAD"):
+        return None
+    target = parents[1]
+    if base != target and git("rev-list", "--max-count=1", target + ".." + base).strip():
+        return None
+    return target
+
+
 def changed(base):
     """([changed files], [deleted or renamed ones], {modified in place}) since the branch left base, with what isn't committed yet.
-    None: base is a commit that isn't here. GitHub says so (with zeros) at the first push of a branch."""
+    None: no reliable comparison. Run everything on a first push or if a PR checkout cannot be verified."""
     if re.fullmatch(r"[0-9a-f]{40}", base) and subprocess.run(["git", "-C", REPO, "cat-file", "-e", base + "^{commit}"], capture_output=True).returncode:
         return None
-    start = git("merge-base", base, "HEAD").strip()
+    target = pr_base(base)
+    if target is None:
+        return None
+    start = git("merge-base", target, "HEAD").strip()
     now, gone = set(git("ls-files", "-o", "--exclude-standard").splitlines()), set()
     modified = set()
     fields = git("diff", "--no-renames", "--name-status", "-z", start).split("\0")
@@ -667,7 +687,7 @@ def main(argv=None):
         if since:
             picked, notes = pick(now, gone, modified)
         else:
-            picked, notes = dict.fromkeys(tests(), "nothing to compare with"), [f"everything: there is no commit {a.base} here to compare with"]
+            picked, notes = dict.fromkeys(tests(), "nothing to compare with"), [f"everything: no verified comparison with {a.base}"]
         now = now + gone
     only = set(a.only.split(","))
     if only - set(KINDS):

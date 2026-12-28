@@ -463,8 +463,13 @@
     let nativeLoad = 0;
     let declaredNative = new Set();
     function sideFor(plugin, load) {
-        if (nativeOfFile && load === nativeLoad && declaredNative.has(plugin) &&
-            (!byName.has(plugin) || olds.has(plugin) || replaces.has(plugin))) return nativeOfFile;
+        // Only objects requested by the incoming file can see its exports. endUser clears staged
+        // before stopping the previous version, which may look up a helper again in stop().
+        if (staged && load === nativeLoad) {
+            const replacing = olds.has(plugin) || replaces.has(plugin);
+            if (nativeOfFile && declaredNative.has(plugin) && (!byName.has(plugin) || replacing)) return nativeOfFile;
+            if (!nativeOfFile && replacing) return undefined;   // the new index may cache the compiled helpers instead
+        }
         return nativeSides.get(plugin);
     }
     // A saved function follows a reload without keeping the old module alive.
@@ -475,16 +480,16 @@
             done(runAs(plugin, side[name], undefined, {}, ...args));
         });
     }
-    const nativeFns = plugin => new Proxy({}, { get(_, name) {
-        const now = sideFor(plugin, nativeLoad);
+    const nativeFns = (plugin, load) => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, load);
         if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
-        return nativeCall(plugin, name, nativeLoad);
+        return nativeCall(plugin, name, load);
     } });
     function pluginHelpers(plugin) {
-        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
+        if (sideFor(plugin, nativeLoad)) return nativeFns(plugin, nativeLoad);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
-        if (!names.length) return nativeFns(plugin);
+        if (!names.length) return nativeFns(plugin, nativeLoad);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -2190,41 +2195,59 @@
     const openMenus = new Map();   // "cinder-open:<n>" -> { tree, owner, start }: rendered menu, who opened it, and in which start
     let openSeq = 0;
     function openContextMenu(event, render) {
+        // Opening another menu also retires opt-in clicks in a different slot of the ring.
+        for (const open of openMenus.values()) retireNavActions(open.recent);
         const navId = `cinder-open:${openSeq++ % 8}`;
         for (const k of actions.keys()) if (k.startsWith(`Cinder\0${navId}|`)) actions.delete(k);
         let tree;
         try { tree = typeof render === "function" ? render({ onClose() {}, config: { context: "APP" }, context: "APP", target: event?.currentTarget ?? null }) : render; }
         catch (e) { report("openContextMenu", e); return; }
-        openMenus.set(navId, { tree, owner, start: startOf(owner) });
+        openMenus.set(navId, { tree, owner, start: startOf(owner), recent: new Set() });
         event?.preventDefault?.();
         event?.stopPropagation?.();
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
-    // Delayed clicks belong to the result or role that opened the menu.
-    const transientMenus = new Map([["search-result", new Set()], ["dev-context", new Set()]]);
+    // Role and search menus always need fresh actions. DM and plugin menus opt
+    // individual actions in so a delayed click cannot act on another chat.
+    const transientMenus = new Map(["search-result", "dev-context", "user-context", "gdm-context"].map(id => [id, new Set()]));
     let nextNavAction = 0;
+    function retireNavActions(recent) {
+        if (!recent?.size) return;
+        for (const key of recent) actions.delete(key);
+        recent.clear();
+    }
     function navMenu(navId, a, b) {
-        const recent = transientMenus.get(navId);
-        if (recent) {
-            for (const key of recent) actions.delete(key);
-            recent.clear();
-        }
-        if (navId.startsWith("cinder-open:")) {
-            const stock = new Set(), added = [], out = [];
-            const open = openMenus.get(navId);
-            if (!current(open)) return "[]";   // switched off since it opened
-            runAs(open?.owner, collect, undefined, open?.tree, stock, added);
+        const recent = transientMenus.get(navId) ?? openMenus.get(navId)?.recent;
+        retireNavActions(recent);
+        const out = [];
+        function append(plugin, owner, added) {
+            const all = navId === "search-result" || navId === "dev-context";
+            const reserved = recent && !all && added.some(it => it.freshNavAction === true)
+                ? new Set(added.map(it => String(it.id))) : null;
             for (const it of added) {
-                setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
+                const fresh = recent && (all || it.freshNavAction === true);
+                let id = String(it.id);
+                if (fresh) {
+                    do { id = "nav-" + (++nextNavAction).toString(36); } while (reserved?.has(id));
+                }
+                const key = `${plugin}\0${navId}|${id}`;
+                if (fresh) recent.add(key);
+                setAction(key, it, owner);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(open?.owner, rowOf, undefined, it) });
+                out.push({ plugin, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(owner, rowOf, undefined, it) });
             }
+        }
+        if (navId.startsWith("cinder-open:")) {
+            const stock = new Set(), added = [];
+            const open = openMenus.get(navId);
+            if (!current(open)) return "[]";   // switched off since it opened
+            runAs(open.owner, collect, undefined, open.tree, stock, added);
+            append("Cinder", open.owner, added);
             return JSON.stringify(out);
         }
         const base = globalThis.__cinder.navMenuProps?.(navId, a, b) ?? {};
-        const out = [];
         for (const p of plugins) {
             if (!p.started) continue;
             const entries = [...(menuPatches.get(navId) ?? [])].filter(e => e.plugin === p.name);
@@ -2243,15 +2266,7 @@
                     }
                     collect(children, stock, added);
                 });
-                for (const it of added) {
-                    const id = recent ? "nav-" + (++nextNavAction).toString(36) : String(it.id);
-                    const key = `${p.name}\0${navId}|${id}`;
-                    recent?.add(key);
-                    setAction(key, it, p.name);
-                    const icon = iconName(it.icon);
-                    const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                    out.push({ plugin: p.name, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
-                }
+                append(p.name, p.name, added);
             } catch (e) { report(`${p.name} context menu`, e); }
         }
         return JSON.stringify(out);
