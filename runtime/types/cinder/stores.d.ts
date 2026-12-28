@@ -177,10 +177,10 @@ export const RelationshipStore: FluxStore & {
     getMutableRelationships(): Map<string, RelationshipType>;
 };
 
-/** Requests to join a server. Always empty: Cinder can't see them. */
+/** Own pending applications observed since sign-in. A missing initial list is not fetched separately. */
 export const UserGuildJoinRequestStore: FluxStore & {
     computeGuildIds(): string[];
-    getRequest(guildId?: string): undefined;
+    getRequest(guildId?: string): { guildId: string } | undefined;
 };
 
 /** Who is online, and what they do. */

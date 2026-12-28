@@ -8,6 +8,7 @@ const N = globalThis.__native;
 
 const users = new Map();         // id -> User, the one heard of last at the end (forgetPeople)
 const guilds = new Map();        // id -> Guild
+const pendingJoins = new Set();  // guild ids only
 const unavailableGuilds = new Set();   // ids of the servers you are in that Discord can't reach now (an outage)
 const channels = new Map();      // id -> Channel
 // The same channels by server (guildId -> Map(id -> Channel)), and the DMs and group DMs: an account
@@ -358,6 +359,7 @@ function* putGuildSteps(g) {
     }
     giveMethods(guild, guildMethods);
     guilds.set(g.id, guild);
+    if (pendingJoins.delete(g.id)) UserGuildJoinRequestStore.emitChange();
     // (what the server has now: the lists can come in its properties too, or not at all)
     fileItems(emojis, guild, oldEmojis, guild.emojis);
     fileItems(stickers, guild, oldStickers, guild.stickers);
@@ -966,6 +968,8 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        const hadJoins = pendingJoins.size > 0;
+        pendingJoins.clear();
         privateListComplete = guildListComplete = friendListComplete = false;
         closedDMs = null;
         if (!sentAhead.size) newConnection();
@@ -976,6 +980,7 @@ const handlers = {
         login = d.user?.id ? { id: String(d.user.id) } : null;
         const session = login;
         resuming = null;
+        if (Array.isArray(d.guild_join_requests)) for (const r of d.guild_join_requests) noteJoinRequest(r, false, true);
         if (login && mySessionId) {
             if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);
             sessionUsers.set(mySessionId, login.id);
@@ -1024,6 +1029,7 @@ const handlers = {
         if (!session || session !== login) return;
         guildListComplete = wholeReady;
         friendListComplete = allFriends === true;
+        if (hadJoins || pendingJoins.size) UserGuildJoinRequestStore.emitChange();
         N.log("info", `stores: READY: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     // Soon after READY, which doesn't say who is in voice: each server's list, the members in it, and presences.
@@ -1088,6 +1094,9 @@ const handlers = {
         if (g?.id) sentAhead.set(g.id, g);
         yield* putGuildSteps(g);
     },
+    GUILD_JOIN_REQUEST_CREATE(d) { noteJoinRequest(d); },
+    GUILD_JOIN_REQUEST_UPDATE(d) { noteJoinRequest(d); },
+    GUILD_JOIN_REQUEST_DELETE(d) { noteJoinRequest(d, true); },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -1100,6 +1109,7 @@ const handlers = {
         noteAvailability(d);
         if (d.unavailable) return;
         sentAhead.delete(d.id);
+        if (pendingJoins.delete(d.id)) UserGuildJoinRequestStore.emitChange();
         forgetGuild(d.id);
     },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
@@ -1171,6 +1181,8 @@ const handlers = {
         C.dropLoginKeys?.();
         if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
+        if (!accountCertain()) pendingJoins.clear();
+        else if (pendingJoins.size) UserGuildJoinRequestStore.emitChange();
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
@@ -1560,8 +1572,32 @@ export const RelationshipStore = {
     getMutableRelationships: () => new Map(relationships),
 };
 
-// Pending server join requests (applications to join). Phoenix keeps none Cinder can see.
-export const UserGuildJoinRequestStore = { ...listeners(), computeGuildIds: () => [], getRequest: () => undefined };
+// Pending applications the signed-in account has actually seen. A READY can omit
+// guild_join_requests. There is no separate fetch and no saved list from an earlier login.
+function noteJoinRequest(d, removed = false, initial = false) {
+    // A resume can replay missed changes before RESUMED. Accept only the
+    // known session of this account. Readers still see nothing until confirmation.
+    const replay = !login && !!resuming?.id && resuming.id === accountId && N.changesHeld?.() !== true;
+    if (!d || (!replay && !accountCertain())) return;
+    const r = d.request ?? d;
+    const id = r.guild_id ?? d.guild_id ?? d.guildId;
+    if (typeof id !== "string" || !/^[1-9]\d{0,19}$/.test(id)) return;
+    if ([r.guildId, d.guild_id, d.guildId].some(g => g != null && g !== id)) return;
+    // A reviewer can also see other people's requests for the same server.
+    const owners = [r.user_id, r.user?.id, r.userId, d.user_id, d.user?.id, d.userId].filter(u => u != null);
+    if (!owners.length || owners.some(u => u !== accountId)) return;
+    const status = r.status ?? d.status;
+    if (!removed && d.status != null && status !== d.status) return;
+    const was = pendingJoins.has(id);
+    if (removed || status === "APPROVED" || status === "REJECTED" || status === "WITHDRAWN") pendingJoins.delete(id);
+    else if (status === "PENDING" && (initial || !guilds.has(id))) pendingJoins.add(id);
+    if (!initial && !replay && was !== pendingJoins.has(id)) UserGuildJoinRequestStore.emitChange();
+}
+export const UserGuildJoinRequestStore = {
+    ...listeners(),
+    computeGuildIds: () => accountCertain() ? [...pendingJoins].filter(id => !guilds.has(id)) : [],
+    getRequest: guildId => accountCertain() && pendingJoins.has(guildId) && !guilds.has(guildId) ? { guildId } : undefined,
+};
 
 export const PresenceStore = {
     ...listeners(),
@@ -1826,6 +1862,11 @@ const leaveLogin = next => {
     login = null;
     C.dropLoginKeys?.();
     resuming = next;
+    if (pendingJoins.size) {
+        if (!next?.id || next.id !== accountId) pendingJoins.clear();
+        UserGuildJoinRequestStore.emitChange();
+        C.uiSchedule?.();
+    }
     if (signedIn) lostLogin.emitChange();
 };
 watchGatewayDispatch("send:2", () => { leaveLogin(null); identifying = true; });
