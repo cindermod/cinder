@@ -150,6 +150,7 @@ function dropFromGuild(guildId, id) {
     if (own?.delete(id) && !own.size) guildChannels.delete(guildId);
 }
 function dropChannel({ id }) {
+    if (typing.delete(id)) typingChanged();
     const ch = channels.get(id);
     if (!ch) return;
     channels.delete(id);
@@ -917,8 +918,11 @@ const handlers = {
         if (d.member?.user) putUser(d.member.user);
         if (d.guild_id && d.member) putMember(d.guild_id, { ...d.member, user: d.member.user ?? { id: d.user_id } });
         if (!typing.has(d.channel_id)) typing.set(d.channel_id, new Map());
-        const isNew = !typing.get(d.channel_id).has(d.user_id);
-        typing.get(d.channel_id).set(d.user_id, N.now() + 9000);
+        // The row may already have hidden an expired indicator before the
+        // once-a-second sweep. A fresh event must redraw it in that gap too.
+        const now = N.now(), users = typing.get(d.channel_id);
+        const isNew = (users.get(d.user_id) ?? 0) <= now;
+        users.set(d.user_id, now + 9000);
         typingTimer ??= setInterval(expireTyping, 1000);
         if (isNew) typingChanged();
     },
@@ -930,6 +934,7 @@ const handlers = {
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        C.dropLoginKeys?.();
         login = d.user?.id ? { id: String(d.user.id) } : null;
         const session = login;
         resuming = null;
@@ -1092,6 +1097,7 @@ const handlers = {
     RESUMED() {
         // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
         // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
+        C.dropLoginKeys?.();
         if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
@@ -1120,10 +1126,15 @@ const handlers = {
         }
     },
     MESSAGE_ACK(d) { if (d?.channel_id && d.message_id) readStates.set(d.channel_id, d.message_id); },
-    MESSAGE_UPDATE(d) { if (messages.get(d.channel_id)?.has(d.id)) putMessage(d); },
-    MESSAGE_DELETE(d) { const m = messages.get(d.channel_id)?.get(d.id); if (m) m.deleted = true; },
+    MESSAGE_UPDATE(d) {
+        if (messages.get(d.channel_id)?.has(d.id)) putMessage(d);
+        if (d.content !== undefined) searchChanged(d.id);
+        const result = searchResults.get(d.id);
+        if (result && result.channel_id === d.channel_id) searchResults.set(d.id, { ...result, ...d });
+    },
+    MESSAGE_DELETE(d) { markDeleted(d.channel_id, d.id); },
     MESSAGE_DELETE_BULK(d) {
-        for (const id of Array.isArray(d?.ids) ? d.ids : []) { const m = messages.get(d.channel_id)?.get(id); if (m) m.deleted = true; }
+        for (const id of Array.isArray(d?.ids) ? d.ids : []) markDeleted(d.channel_id, id);
     },
     MESSAGE_REACTION_ADD(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, 1); },
     MESSAGE_REACTION_REMOVE(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, -1); },
@@ -1245,11 +1256,14 @@ setTimeout(function preloadFavorites() {
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
 
+C.removed?.add(name => { for (const set of [typingListeners, favoriteListeners]) for (const fn of [...set]) if (C.isOf(fn, name)) set.delete(fn); });
+
 // ---- Vencord-shaped store objects ----------------------------------------------------------------
 // A change listener runs under the owner that added it (js/cinder.js "owners"): one plugin's
 // change must not run another plugin's listener as the first plugin's code.
 const listeners = () => {
     const set = new Set();
+    C.removed?.add(name => { for (const fn of [...set]) if (C.isOf(fn, name)) set.delete(fn); });
     return {
         addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
         emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); } },
@@ -1722,7 +1736,20 @@ C.currentLogin = currentLogin;
 // left (twoAccounts(), cinder/accounts.js). For answers that are kept.
 export const accountCertain = () => N.changesHeld?.() !== true && !!login?.id && login.id === accountId;
 C.accountCertain = accountCertain;
-const leaveLogin = next => { login = null; resuming = next; };
+// An editor may be open before the next account is known. Invalidate its
+// actions immediately, without passing any account details to listeners.
+const lostLogin = listeners();
+export function onLoginLost(fn) {
+    lostLogin.addChangeListener(fn);
+    return () => lostLogin.removeChangeListener(fn);
+}
+const leaveLogin = next => {
+    const signedIn = !!login;
+    login = null;
+    C.dropLoginKeys?.();
+    resuming = next;
+    if (signedIn) lostLogin.emitChange();
+};
 watchGatewayDispatch("send:2", () => { leaveLogin(null); sentAhead.clear(); });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
@@ -1793,19 +1820,58 @@ export const UserAffinitiesStore = {
     },
 };
 
+function markDeleted(channel, id) {
+    const m = messages.get(channel)?.get(id);
+    if (m) m.deleted = true;
+    searchChanged(id);
+    searchResults.delete(id);
+}
+
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
-for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"])
-    addHttpInterceptor("response", route, (body, { status }) => {
+// A response has no request ID. Group overlapping searches by channel or
+// server, without retaining query text. When logins overlap, trust neither
+// response. An abandoned request expires after two minutes.
+const searches = new Map(), searchLifetime = 120000;
+let searchOverflowUntil = -Infinity;
+function searchChanged(id) {
+    for (const batch of searches.values()) {
+        if (!batch.login) continue;
+        if (batch.changed.size >= 500) batch.login = null;
+        else batch.changed.add(id);
+    }
+}
+for (const route of ["GET /guilds/:id/messages/search", "GET /channels/:id/messages/search"]) {
+    addHttpInterceptor("request", route, (_, { path }) => {
+        const key = path.split("?", 1)[0], now = N.now();
+        for (const [k, old] of searches) if (now >= old.until) searches.delete(k);
+        const batch = searches.get(key);
+        if (batch) {
+            batch.pending++;
+            batch.until = now + searchLifetime;
+            if (!accountCertain() || batch.login !== login) batch.login = null;
+        } else if (searches.size >= 32 || now < searchOverflowUntil) {
+            // A reply we cannot attribute must not be used by a later login.
+            searchOverflowUntil = now + searchLifetime;
+        } else if (key.length <= 100) {
+            searches.set(key, { login: accountCertain() ? login : null, pending: 1, until: now + searchLifetime, changed: new Set() });
+        }
+    });
+    addHttpInterceptor("response", route, (body, { path, status }) => {
+        const key = path.split("?", 1)[0], batch = searches.get(key);
+        if (!batch) return;
+        if (--batch.pending === 0) searches.delete(key);
+        if (!accountCertain() || batch.login !== login || N.now() >= batch.until) return;
         if (status !== 200 || !Array.isArray(body?.messages)) return;
         for (const group of body.messages) for (const m of Array.isArray(group) ? group : [group]) {
-            if (!m?.id) continue;
+            if (!m?.id || batch.changed.has(m.id)) continue;
             searchResults.delete(m.id);
             searchResults.set(m.id, m);
             if (searchResults.size > 500) searchResults.delete(searchResults.keys().next().value);
         }
     });
+}
 
 // The channel open in Phoenix. Phoenix does not tell Cinder, so it is taken from what Phoenix itself
 // sends: guild subscriptions (op 14 / op 37, sent when a guild channel is viewed) and, for any
@@ -1865,7 +1931,7 @@ C.wantMessage = id => {
 // (a request, a lookup) can check it when it completes and drop what is no longer for the account
 // in. A READY of the same account (a reconnect) drops only what its lists don't have any more (allListed, above).
 // Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
-// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// (message history) still goes into the stores, as the HTTP hook can't tell which request an
 // answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
 let accountId = null;
 let accountGen = 0;
@@ -1878,6 +1944,7 @@ function switchAccount(id) {
     accountId = id;
     accountGen++;
     closedDMs = null;
+    C.discardPreparedSends?.();
     for (const m of [guilds, unavailableGuilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt, openedGuilds]) m.clear();
     messageCount = 0;

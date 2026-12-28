@@ -110,6 +110,9 @@ patcher or bundle change is L3. Changes to the Windows installer download alone 
 Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
 
 Use `test_files` to find the focused tests for each changed level in isolated CI. The list is additive.
+For account and profile changes it includes the session and credit regressions. For changes to the stores
+or JavaScript runtime, compare peak memory and memory still in use after each of ten large synthetic
+sign-ins. Check plugin recovery after a long desktop session on each affected platform.
 The planner does not run tests, replace regular CI or certify a release.
 Pass `--map-indexes OLD NEW` to get a `map_checks` row for each affected build. Check the signature
 and record one live start for each new or changed map. For a withdrawn map check the index and

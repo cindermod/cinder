@@ -94,8 +94,9 @@ def needs_future_glibc(so):
 
 
 def bundle(source, target, build, key_source, broken):
-    """The bundle with this build's VERSION and the made-up key."""
-    replaced = {"VERSION": (build + "\n").encode(), "patcher/updater.py": key_source}
+    """The bundle with this build's VERSION, the made-up key and a file of its own: Cinder doesn't offer a release that differs
+    from the installed one in VERSION alone."""
+    replaced = {"VERSION": (build + "\n").encode(), "patcher/updater.py": key_source + f"\n# {build}\n".encode()}
     with tarfile.open(source, "r:gz") as old, tarfile.open(target, "w:gz", compresslevel=1) as new:
         for member in old.getmembers():
             file = old.extractfile(member) if member.isfile() else None

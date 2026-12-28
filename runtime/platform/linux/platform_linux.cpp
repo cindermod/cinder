@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <pthread.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -185,4 +186,36 @@ static bool thread_started(size_t stack, std::function<void()> fn) {
 }
 
 void start_thread(size_t stack, std::function<void()> fn) { thread_started(stack, std::move(fn)); }
+
+// inotify watches one folder, not what is below it: so each folder there gets a watch, and new ones after a change.
+void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
+    const bool started = thread_started(256 << 10, [folder, changed] {
+        const int in = inotify_init1(IN_CLOEXEC);
+        constexpr uint32_t kWhat = IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR | IN_EXCL_UNLINK;
+        constexpr int kMost = 2000;   // (node_modules of somebody's; the system has a limit for all programs together)
+        auto watch_all = [&] {
+            if (inotify_add_watch(in, folder.c_str(), kWhat) < 0) return false;
+            std::error_code ec;
+            int n = 1;
+            fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+            for (; !ec && it != end && n < kMost; it.increment(ec)) {
+                std::error_code kind;
+                if (it->is_directory(kind) && !it->is_symlink(kind) && inotify_add_watch(in, it->path().c_str(), kWhat) >= 0) n++;
+            }
+            return true;
+        };
+        alignas(inotify_event) char events[16 << 10];
+        while (in >= 0 && watch_all()) {
+            const ssize_t n = read(in, events, sizeof events);
+            if (n < 0 && errno == EINTR) continue;
+            std::error_code ec;
+            if (n <= 0 || !fs::is_directory(folder, ec)) break;
+            changed(false);
+            usleep(100 * 1000);
+        }
+        if (in >= 0) close(in);
+        changed(true);
+    });
+    if (!started) changed(true);
+}
 }  // namespace plat

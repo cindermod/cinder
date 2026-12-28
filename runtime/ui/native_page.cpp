@@ -266,9 +266,9 @@ const std::string& intern(const std::string& s) {
 // once the widget is dropped, so it comes from alloc_or_oom.
 //
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
-// stable (the registry only grows at startup), so a click on an old frame's widget still lands.
+// stable (a plugin keeps its place in the registry), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -293,6 +293,9 @@ int notif_style() {
     for (int i = 0; i < 3; i++) if (v == kNotifStyles[i]) return i;
     return 0;
 }
+const char* g_remove_ask = nullptr;   // UI thread, stable identity from the displayed PluginDef
+uint64_t g_remove_since = 0;
+std::pair<size_t, uint64_t> g_live_ask{(size_t)-1, 0};   // UI thread: the plugin whose page asks about live reload, and since when
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
@@ -322,7 +325,7 @@ void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint6
 
 const PluginDef* plugin_at(size_t i) {
     const auto& ps = cinder_plugins();
-    return i < ps.size() ? &ps[i] : nullptr;
+    return i < ps.size() && !ps[i].gone ? &ps[i] : nullptr;
 }
 const PluginOption* option_at(const PluginDef* p, size_t i) {
     return p && i < p->options.size() ? &p->options[i] : nullptr;
@@ -364,6 +367,10 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_DEV_MODE) {
         cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
+        if (!checked) {
+            g_live_ask = {(size_t)-1, 0};
+            cinder_end_live_reload();
+        }
         redraw_after_change(app);
         return;
     }
@@ -384,8 +391,11 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->file_name ? "a user plugin" : p->name, (int)checked, ok ? "" : " (not saved)");
+    } else if (kind_of(a) == K_LIVE && p) {
+        if (checked) g_live_ask = {plugin_of(a), plat::now_ms()};   // the question stands below the switch now
+        else cinder_user_plugin_live(p->name, false), g_live_ask = {(size_t)-1, 0};
     } else if (kind_of(a) == K_BOOL && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p, opt_of(a)); o && o->type == OptionType::Boolean) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
             option_changed(p, o);
         }
@@ -1002,6 +1012,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     }
     size_t pi = plugin_of(a);
     const PluginDef* p = plugin_at(pi);
+    if (kind_of(a) == K_LIVE) {   // the question below that switch. opt 1: yes
+        if (!p || g_live_ask.first != pi) return;
+        if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.second < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
+        g_live_ask = {(size_t)-1, 0};
+        if (opt_of(a) == 1) cinder_user_plugin_live(p->name, true);
+        native_page_request_redraw();
+        return;
+    }
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
@@ -1012,9 +1030,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
         const bool types = opt_of(a) == 1 && cinder_dev_mode();
-        plat::start_thread(256 << 10, [dir, folder, types] {
+        const bool plugins = opt_of(a) == 1;
+        plat::start_thread(256 << 10, [dir, folder, types, plugins] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
             if (types) cinder_dev_files(false);
+            if (plugins) cinder_watch_user_plugins();
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
@@ -1035,10 +1055,26 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         plat::start_thread(256 << 10, [] {
             const std::string name = cinder_new_plugin();
             if (name.empty()) return tell_user("Couldn't make a new plugin. Check if your disk is full.");
-            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it the next time you open Discord.";
+            cinder_watch_user_plugins();
+            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it now.";
             if (toast_available()) toast_show(text, 1);
             else cinder_notify("Cinder", text, nullptr);
         });
+        return;
+    }
+    if (kind_of(a) == K_REMOVE) {
+        if (!p || !p->removal || p->gone) return;
+        if (opt_of(a) == 0) {
+            g_remove_ask = p->removal;
+            g_remove_since = plat::now_ms();
+        } else {
+            if (g_remove_ask != p->removal) return;
+            if (opt_of(a) == 1 && plat::now_ms() - g_remove_since < (uint64_t)userplugins::kReadMs)
+                return tell_user("Read the list of affected files first, then choose Move Files again.");
+            g_remove_ask = nullptr;
+            if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, p->removal);
+        }
+        native_page_request_redraw();
         return;
     }
     if (kind_of(a) == K_EXPAND) {
@@ -2100,7 +2136,7 @@ void build_core_settings(DivBuf& root) {
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
-                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it.",
+                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it. When you turn this off, live reload stops.",
                     action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
@@ -2619,12 +2655,39 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
     }
+    if (p.live >= 0)
+        add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
+                   "Live reload: every change in its folder runs without asking, right after you save it.", action(K_LIVE, i));
+    if (p.live == 0 && g_live_ask.first == i) {
+        DivBuf ask;
+        card(ask, 16, 8);
+        st_border(ask, g_look.warn_line);
+        add_label(ask, pooled(std::string("Working on ") + p.name + "?"), 16, 600, g_look.text);
+        add_label(ask, "Every change in this folder runs without asking. Only do this with a plugin that you write yourself: whatever a program or another person puts into the folder runs too, and can read your messages and act as you.", 14, 0, g_look.text);
+        add_label(ask, "It switches itself off after 14 days without a change.", 14, 0, g_look.text);
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, pooled(std::string("cinder-live-no-") + p.name), "Keep Asking", action(K_LIVE, i, 0), {});
+        add_button(row, pooled(std::string("cinder-live-yes-") + p.name), "Run Every Change", action(K_LIVE, i, 1), {BV_SECONDARY});
+        add_div(ask, row);
+        add_div(c, ask);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
         add_label(a, "Authors", 16, 600, g_look.text);
+        if (p.unchecked && std::none_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }))
+            add_label(a, "The plugin says this itself. Cinder hasn't checked it.", 13, 0, g_look.muted);   // (with profiles plugin_authors says it)
         plugin_authors(a, p, i);
         add_div(c, a);
+    }
+    if (p.unchecked) {
+        DivBuf can;
+        stack(can, 4);
+        add_label(can, "What it can do", 16, 600, g_look.text);
+        for (const char* t : plugin_notes::kPowers) add_label(can, t, 14, 0, g_look.muted);
+        if (p.authors.empty()) add_label(can, "It doesn't say who made it.", 14, 0, g_look.muted);
+        add_div(c, can);
     }
     if (!p.options.empty() || !p.components.empty()) {
         DivBuf box;
@@ -2640,6 +2703,26 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
             if (!st.hidden.count(p.options[k].key)) add_option(box, p, i, p.options[k], k, st.disabled.count(p.options[k].key) > 0);
         for (const char* key : p.components)
             if (!st.hidden.count(key)) add_component(box, p, key);
+        add_div(c, box);
+    }
+    if (p.file) {
+        DivBuf box, row;
+        stack(box, 8);
+        add_label(box, "File", 16, 600, g_look.text);
+        add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
+        hrow(row, 0);
+        add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
+        add_div(box, row);
+        if (p.removal && p.removal == g_remove_ask) {
+            add_label(box, pooled(std::string("Move ") + p.file + " to userplugins-removed?"), 16, 600, g_look.text);
+            if (p.siblings) add_label(box, pooled(std::string("This also removes ") + p.siblings + "."), 14, 0, g_look.text);
+            add_label(box, "Your settings stay. Erasing Cinder data during uninstall deletes removed plugins and their settings.", 14, 0, g_look.text);
+            DivBuf choices;
+            hrow(choices, 8);
+            add_button(choices, pooled(std::string("cinder-keep-") + p.name), "Keep It", action(K_REMOVE, i, 2), {});
+            add_button(choices, pooled(std::string("cinder-move-") + p.name), "Move Files", action(K_REMOVE, i, 1), {BV_SECONDARY});
+            add_div(box, choices);
+        }
         add_div(c, box);
     }
 }
@@ -2718,8 +2801,8 @@ void user_questions(DivBuf& root) {
 
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
-    std::vector<size_t> order(ps.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < ps.size(); i++) if (!ps[i].gone) order.push_back(i);
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return _stricmp(ps[a].name, ps[b].name) < 0; });
     int filter = g_filter;
     bool icons = g_btn_icon > 0;
@@ -3559,7 +3642,7 @@ bool build_modal(const std::string& key, void* out) {
     if (key.compare(0, 7, "plugin:") != 0) return false;
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
-        if (key.compare(7, std::string::npos, ps[i].name) != 0) continue;
+        if (ps[i].gone || key.compare(7, std::string::npos, ps[i].name) != 0) continue;
         read_look(g_app);
         DivBuf root;
         plugin_modal(root, ps[i], i);
@@ -3850,7 +3933,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text.
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
@@ -3867,12 +3950,24 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
         return;
     }
-    TreeInput*& f = g_tree_inputs[id];
-    if (!f) {
+    // A controlled input can keep one field across profiles. Its listener
+    // changes on each switch, so pending edits belong to the previous form.
+    const std::string field = has_v ? n.value("field", std::string()) : std::string();
+    TreeInput*& f = g_tree_inputs[field.empty() ? id : field];
+    const bool created = !f;
+    if (created) {
         f = new TreeInput{};
         fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
         WATCH_FIELD(f->entity);
-        if (!v.empty()) entity_field_set(app, f->entity, v);
+    }
+    if (created || (!field.empty() && f->listener != id)) {
+        f->sent.clear();
+        if ((!created || !v.empty()) && !entity_field_set(app, f->entity, v) && !field.empty()) {
+            // Never bind the previous profile's text to a new listener.
+            if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
+            return;
+        }
+        if (!field.empty()) f->listener = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;

@@ -35,6 +35,8 @@ export interface MenuItemProps {
     /** Your own name for it, at most 23 letters, the same each time. */
     id: string;
     label: ReactNode;
+    /** Message menu only. Give this action a new click ID that expires on the next message menu. */
+    freshMessageAction?: boolean;
     /** Runs when the line is clicked. */
     action?(event?: any): unknown;
     /** A component, or the name of one of Discord's icons. */

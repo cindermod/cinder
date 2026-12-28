@@ -28,6 +28,8 @@ import { fetchMessage } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin, onLoginLost } from "cinder/stores";
 
 const messageLinkRegex = /(?<!<)https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(?:\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})/g;
 const tenorRegex = /^https:\/\/(?:www\.)?tenor\.com\//;
@@ -84,7 +86,7 @@ export const messageCache = new Map<string, any>();
 // grows. Switching the plugin off and on changes nothing about that: a request that is under way still
 // counts, and so does the time Discord asked for.
 const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
-interface Wanted { key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
+interface Wanted { session: object, key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
 let queue: Wanted[] = [];
 let asking: Wanted | undefined;             // the request that is under way
 let pause = PAUSE, next = 0;                // next: when the next request may go out
@@ -92,7 +94,30 @@ let timer: any, running = false;
 const deleted = new Set<string>();          // ids of messages deleted lately: the store may have dropped them before
 const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
 
-const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
+const redraw = (soon = false) => (globalThis as any).__cinder.uiSchedule?.(soon);
+
+let session = {};
+let owner: ReturnType<typeof currentLogin> = null;
+let unsubscribe: (() => void) | undefined;
+
+function reset() {
+    owner = accountCertain() ? currentLogin() : null;
+    session = {};
+    shown.clear();
+    deleted.clear();
+    messageCache.clear();
+    queue = [];
+    asking?.sources.clear();
+    clearTimeout(timer);
+    timer = undefined;
+    // Keep an outstanding request and its cooldown, even across sign-ins.
+}
+
+function active() {
+    if (!running) return false;
+    if (owner !== (accountCertain() ? currentLogin() : null)) reset();
+    return !!owner;
+}
 
 function remember(key: string, message: any) {
     messageCache.delete(key);
@@ -131,6 +156,7 @@ function schedule() {
 }
 
 async function ask() {
+    if (!active()) return;
     // In a chat that the user has left, its links are wanted again when it is next open.
     const chats = SelectedChannelStore.getShownChannelIds();
     let w: Wanted | undefined;
@@ -149,6 +175,7 @@ async function ask() {
     pause = again ? Math.min(pause * 2, LONGEST) : PAUSE;
     next = now() + Math.max(pause, (again && failed.body?.retry_after || 0) * 1000);
     if (!running) return;   // switched off meanwhile
+    if (!active() || w.session !== session) return schedule();
     if (again) queue.push(w);
     else if (known(w.key, w.channelId, w.messageId)) redraw();
     else if (links(w)) {
@@ -163,9 +190,9 @@ function linkedMessage(channelId: string, messageId: string, source: any) {
     const message = known(key, channelId, messageId);
     if (message || messageCache.has(key)) return message;
     if (deleted.has(source.id) || current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
-    const w = asking?.key === key ? asking : queue.find(w => w.key === key);
+    const w = asking?.key === key && asking.session === session ? asking : queue.find(w => w.key === key);
     if (w) w.sources.set(source.id, source);        // also while it is under way: the first one can be deleted meanwhile
-    else queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
+    else queue.unshift({ session, key, channelId, messageId, sources: new Map([[source.id, source]]) });
     schedule();
     return null;
 }
@@ -244,10 +271,16 @@ function fit(width: number, height: number) {
 function Picture({ url, width, height, spoiler }: { url: string, width: number, height: number, spoiler: boolean; }) {
     const size = fit(width, height);
     if (!spoiler || shown.has(url)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
+    const opened = session;
     // The address isn't even loaded before the click.
     return (
         <div
-            onClick={() => { if (shown.size > LIMIT) shown.clear(); shown.add(url); redraw(); }}
+            onClick={() => {
+                if (!active() || opened !== session) return;
+                if (shown.size > LIMIT) shown.clear();
+                shown.add(url);
+                redraw();
+            }}
             style={{
                 ...size, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4,
                 background: "var(--background-modifier-accent)", color: "var(--text-muted)", fontSize: 13, cursor: "pointer",
@@ -370,21 +403,30 @@ export default definePlugin({
     settings,
 
     flux: {
+        READY() { active(); },
+        RESUMED() { active(); },
         MESSAGE_DELETE({ id }: any) { messagesDeleted([id]); },
         MESSAGE_DELETE_BULK({ ids }: any) { if (Array.isArray(ids)) messagesDeleted(ids); },
     },
 
-    renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
+    renderMessageAccessory: props => props.isMessageSnapshot || !active() ? null : <Accessory message={props.message} />,
 
     start() {
+        if (running) return;
         running = true;
+        active();
+        const lost = onLoginLost(() => { reset(); redraw(true); });
+        const accounts = onAccountsChange(() => { active(); redraw(true); });
+        unsubscribe = () => { lost(); accounts(); };
     },
 
     stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
         shown.clear();
         running = false;
         queue = [];
-        asking?.sources.clear();   // whether they are deleted while it is off, nobody tells: drawn again, they are back
+        asking?.sources.clear();   // the same login can reattach sources when switched back on
         clearTimeout(timer);
         timer = undefined;
     },

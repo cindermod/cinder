@@ -31,14 +31,15 @@ const settle = async () => { for (let i = 0; i < 3; i++) await wait(1000); };
 const G = "100000000000000001", GEN = "100000000000000010", SECRET = "100000000000000011", DM = "100000000000000012";
 const ME = "200000000000000001", ALICE = "200000000000000002", BOB = "200000000000000003";
 const P = b => String(b.reduce((a, x) => a | (1n << BigInt(x)), 0n));
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
-    user: { id: ME, username: "me" },
+const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+    user: { id, username: "me" },
     users: [{ id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, { id: BOB, username: "bob" }],
     guilds: [{ id: G, name: "Forge", icon: "gi", owner_id: BOB, roles: [{ id: G, permissions: P([10, 11]) }, { id: "300000000000000001", name: "mods", permissions: "0" }],
         channels: [{ id: GEN, type: 0, name: "general" }, { id: SECRET, type: 0, name: "secret", permission_overwrites: [{ id: G, type: 0, allow: "0", deny: P([10]) }] }] }],
-    merged_members: [[{ user_id: ME, roles: [] }]],
+    merged_members: [[{ user_id: id, roles: [] }]],
     private_channels: [{ id: DM, type: 1, recipient_ids: [ALICE] }],
 } }));
+ready(ME);
 C.setSelected(GEN);
 const msg = (id, channel_id, content, extra = {}) => ({ id, channel_id, guild_id: channel_id === DM ? undefined : G, author: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" },
     content, timestamp: "2026-12-01T10:00:00.000Z", attachments: [], embeds: [], ...extra });
@@ -303,6 +304,32 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     await reply();
     check("off and on before the answer: it is shown", draw(), 2);
 
+    hold = false;
+    for (let i = 0; i < 50 && answers.length; i++) await reply();
+    await fresh();
+    hold = true;
+    view(links[48]); await wait(0);
+    ready(BOB);
+    C.setSelected(GEN);
+    view(links[48]);
+    await reply();
+    check("same link for the next account: discard the old answer", messageCache.size, 0);
+    await wait(1499);
+    check("the old pause still counts", asked().length, 1);
+    await wait(1);
+    check("the new account asks once for itself", asked().length, 2);
+    await reply();
+    check("the new answer is displayed", view(links[48])?.text.includes("linked"), true);
+    const previousSchedule = C.uiSchedule;
+    let urgent = false;
+    C.uiSchedule = soon => { urgent ||= !!soon; };
+    C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+    C.uiSchedule = previousSchedule;
+    check("logout hides a visible preview immediately", [urgent, view(links[48]), messageCache.size], [true, null, 0]);
+    ready(ME);
+    C.setSelected(GEN);
+    check("a changed login clears the cache before rendering", [view(links[48]), messageCache.size], [null, 0]);
+
     // ---- what changed between wanting and asking, and between asking and the answer ----
     const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
     let [a, b, c] = links;
@@ -458,5 +485,10 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
     gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
     check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
+    ready(BOB);
+    C.setSelected(GEN);
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
+    click(el);
+    check("a revealed spoiler and an old click both stay with the previous login", [pics(shows("11")), cover(shows("11"))], [[], 1]);
 }
 done();
