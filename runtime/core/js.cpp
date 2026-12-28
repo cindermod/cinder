@@ -79,6 +79,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_questions.h"
 #include <fstream>
 #include "core/user_zips.h"
+#include "core/user_remove.h"
 #include "core/dev_files.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
@@ -1858,6 +1859,8 @@ JSValue n_user_plugin_cut(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, argc >= 2 && g_user_plugins.cut(arg_str(ctx, argv[0]), arg_str(ctx, argv[1])));
 }
 
+std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new
+
 #if defined(_M_ARM64)
 // A plugin of describe() that can't run here (unusable): why, from its notes; else nullptr.
 const char* arm64_off_of(const json& p) {
@@ -1965,11 +1968,24 @@ void list_plugins(bool start) {
         const std::string name = p.value("name", "?");
         there.insert(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live);
+        const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file;
+        const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
+        all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
+        if (!removal.empty()) {
+            d.file = keep(plugin_notes::short_name(file));
+            d.removal = keep(removal);
+            std::string siblings;
+            for (const auto& other : g_user_plugins.beside(name)) {
+                if (!siblings.empty()) siblings += ", ";
+                siblings += plugin_notes::short_name(other);
+            }
+            if (!siblings.empty()) d.siblings = keep(siblings);
+        }
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
         const bool user = p.value("user", true);
         ShownAuthors authors = read_authors(p, user);
@@ -2146,7 +2162,6 @@ void dev_reload() {
 }
 
 // ---- the plugins folder changes while Discord runs ---------------------------------------------------
-std::atomic<uint64_t> g_folder_changed{0};   // when it last did, 0: nothing new
 std::atomic<bool> g_folder_watched{false};
 constexpr uint64_t kFolderQuietMs = 500;     // whoever saves, copies or unpacks something is done then
 
@@ -2363,6 +2378,18 @@ void cinder_watch_user_plugins() {
     // (what came between the start's look at the folder and now)
     g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
 }
+void cinder_user_plugin_remove(const std::string& name, const std::string& expected) {
+    post([name, expected] {
+        if (g_folder_changed.load() || expected.empty() || expected != g_user_plugins.removal_key(name))
+            return tell_user("The plugin list changed. Check the file and choose Remove again.");
+        const auto item = g_user_plugins.item_of(name);
+        if (!user_remove::move_away(g_user_dir.parent_path(), item))
+            return tell_user("The files couldn't be moved. Close programs using them and try again.");
+        g_folder_changed = std::max<uint64_t>(plat::now_ms(), 1);
+        user_plugins_work();
+        tell_user("Moved the files to userplugins-removed. Your settings are unchanged.");
+    });
+}
 void cinder_end_live_reload() {
     // Post every off event, even if the user switches it back on immediately.
     ++g_live_stops;
@@ -2443,7 +2470,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/userplugins\"; import \"cinder/fallbackNames\"; import \"cinder/offNotice\"; import \"cinder/safeMode\"; import \"cinder/vencordImport\"; import \"cinder/credits\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
