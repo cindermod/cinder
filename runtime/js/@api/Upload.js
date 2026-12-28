@@ -8,6 +8,23 @@
 //   await addFilesToMessage(channelId, messageId, [file]);      // your own message
 // A file is { name, data: ArrayBuffer | Uint8Array | Blob | string, contentType? }, or a File.
 import { RestAPI } from "cinder/rest";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin } from "cinder/stores";
+
+// A second account can connect and leave again while the file dialog is open.
+let connection = {};
+onAccountsChange(() => { if (!accountCertain()) connection = {}; });
+
+export function uploadSession() {
+    const login = currentLogin(), started = connection;
+    const valid = accountCertain();
+    return () => valid && login === currentLogin() && started === connection && accountCertain();
+}
+
+// Check on both success and failure. Neither messages nor errors belong to a later login.
+function checkSession(current) {
+    if (!current()) throw new Error("The upload stopped because the signed-in account changed or is uncertain.");
+}
 
 const N = globalThis.__native;
 const picks = new Map();
@@ -17,6 +34,7 @@ globalThis.__cinderFileDone = (id, name, error, bytes) => {
     const p = picks.get(id);
     if (!p) return;
     picks.delete(id);
+    if (!p.current()) return p.resolve(null);
     if (error) p.reject(new Error(error));
     else p.resolve(name ? { name, data: bytes } : null);
 };
@@ -25,7 +43,9 @@ globalThis.__cinderFileDone = (id, name, error, bytes) => {
 export function openFile({ title = "Choose a file" } = {}) {
     return new Promise((resolve, reject) => {
         const id = String(++seq);
-        picks.set(id, { resolve, reject });
+        const current = uploadSession();
+        if (!current()) return resolve(null);
+        picks.set(id, { resolve, reject, current });
         N.openFile(id, String(title));
     });
 }
@@ -66,44 +86,57 @@ function bytesOf(data) {
 
 /** Uploads files to a channel's storage. Returns the message attachment entries for them. */
 export async function uploadFiles(channelId, files) {
-    const list = files.map((f, i) => {
-        if (f instanceof File) f = { name: f.name, data: f, contentType: f.type || undefined };
-        return { f, bytes: bytesOf(f.data), id: String(i) };
-    });
-    const { body } = await RestAPI.post({
-        url: `/channels/${channelId}/attachments`,
-        body: { files: list.map(x => ({ id: x.id, filename: x.f.name, file_size: x.bytes.byteLength, is_clip: false })) },
-    });
-    const slots = body?.attachments ?? [];
-    if (slots.length !== list.length) throw new Error("Discord gave no upload slot for every file");
-    await Promise.all(list.map(async (x, i) => {
-        const ext = String(x.f.name).split(".").pop().toLowerCase();
-        const r = await fetch(slots[i].upload_url, {
-            method: "PUT",
-            headers: { "content-type": x.f.contentType ?? TYPES[ext] ?? "application/octet-stream" },
-            body: x.bytes,
+    const current = uploadSession();
+    try {
+        checkSession(current);
+        const list = files.map((f, i) => {
+            if (f instanceof File) f = { name: f.name, data: f, contentType: f.type || undefined };
+            return { f, bytes: bytesOf(f.data), id: String(i) };
         });
-        if (!r.ok) throw new Error(`upload of ${x.f.name} failed (${r.status})`);
-    }));
-    return list.map((x, i) => ({
-        id: x.id,
-        filename: x.f.name,
-        uploaded_filename: slots[i].upload_filename,
-        ...(x.f.description ? { description: x.f.description } : {}),
-        ...(x.f.extra ?? {}),
-    }));
+        const { body } = await RestAPI.post({
+            url: `/channels/${channelId}/attachments`,
+            body: { files: list.map(x => ({ id: x.id, filename: x.f.name, file_size: x.bytes.byteLength, is_clip: false })) },
+        });
+        checkSession(current);
+        const slots = body?.attachments ?? [];
+        if (slots.length !== list.length) throw new Error("Discord gave no upload slot for every file");
+        await Promise.all(list.map(async (x, i) => {
+            const ext = String(x.f.name).split(".").pop().toLowerCase();
+            const r = await fetch(slots[i].upload_url, {
+                method: "PUT",
+                headers: { "content-type": x.f.contentType ?? TYPES[ext] ?? "application/octet-stream" },
+                body: x.bytes,
+            });
+            if (!r.ok) throw new Error(`upload of ${x.f.name} failed (${r.status})`);
+        }));
+        return list.map((x, i) => ({
+            id: x.id,
+            filename: x.f.name,
+            uploaded_filename: slots[i].upload_filename,
+            ...(x.f.description ? { description: x.f.description } : {}),
+            ...(x.f.extra ?? {}),
+        }));
+    } finally {
+        checkSession(current);
+    }
 }
 
 const nonce = () => String((BigInt(Date.now() - 1420070400000) << 22n));
 
 /** Sends a message with files. `extra` is merged into the message body (e.g. { flags }). */
 export async function sendFiles(channelId, files, content = "", extra = {}) {
-    const attachments = await uploadFiles(channelId, files);
-    const { body } = await RestAPI.post({
-        url: `/channels/${channelId}/messages`,
-        body: { content, nonce: nonce(), attachments, ...extra },
-    });
-    return body;
+    const current = uploadSession();
+    try {
+        const attachments = await uploadFiles(channelId, files);
+        checkSession(current);
+        const { body } = await RestAPI.post({
+            url: `/channels/${channelId}/messages`,
+            body: { content, nonce: nonce(), attachments, ...extra },
+        });
+        return body;
+    } finally {
+        checkSession(current);
+    }
 }
 
 /**
@@ -119,13 +152,22 @@ export async function fetchMessage(channelId, messageId) {
 
 /** Adds files to one of your own messages, keeping its current attachments. */
 export async function addFilesToMessage(channelId, messageId, files) {
-    const msg = await fetchMessage(channelId, messageId);
-    const added = await uploadFiles(channelId, files);
-    const offset = (msg?.attachments?.length ?? 0) + 1;
-    const fresh = added.map((a, i) => ({ ...a, id: String(offset + i) }));
-    const { body } = await RestAPI.patch({
-        url: `/channels/${channelId}/messages/${messageId}`,
-        body: { attachments: [...(msg?.attachments ?? []).map(a => ({ id: a.id })), ...fresh] },
-    });
-    return body;
+    const current = uploadSession();
+    try {
+        checkSession(current);
+        const msg = await fetchMessage(channelId, messageId);
+        checkSession(current);
+        if (msg.author?.id !== currentLogin().id) throw new Error("This message belongs to another account.");
+        const added = await uploadFiles(channelId, files);
+        checkSession(current);
+        const offset = (msg?.attachments?.length ?? 0) + 1;
+        const fresh = added.map((a, i) => ({ ...a, id: String(offset + i) }));
+        const { body } = await RestAPI.patch({
+            url: `/channels/${channelId}/messages/${messageId}`,
+            body: { attachments: [...(msg?.attachments ?? []).map(a => ({ id: a.id })), ...fresh] },
+        });
+        return body;
+    } finally {
+        checkSession(current);
+    }
 }
