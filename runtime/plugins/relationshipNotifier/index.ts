@@ -18,6 +18,7 @@
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { loadingReady } from "cinder/stores";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
@@ -44,7 +45,7 @@ export default definePlugin({
     },
 
     flux: {
-        GUILD_CREATE: syncGuilds,
+        GUILD_CREATE: () => syncGuilds(),
         GUILD_DELETE: onGuildDelete,
         CHANNEL_CREATE: syncNewGroup,
         CHANNEL_DELETE: onChannelDelete,
@@ -52,7 +53,7 @@ export default definePlugin({
         RELATIONSHIP_UPDATE: () => syncFriends(),
         RELATIONSHIP_REMOVE(e) {
             onRelationshipRemove(e);
-            syncFriends();
+            syncFriends(undefined, e.relationship.id);
         },
         CONNECTION_OPEN() {
             setGroupsComing(true);
@@ -67,6 +68,9 @@ export default definePlugin({
     async start() {
         setGroupsComing(false);
         setTimeout(() => {
+            // A slow READY already knows the login but may still be filling both
+            // lists. CONNECTION_OPEN runs the checks when they are complete.
+            if (loadingReady()) return;
             syncAndRunChecks();
             syncAndCheckGroups();
         }, 5000);

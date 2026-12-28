@@ -240,6 +240,7 @@ function trackMyVoice(uid, channelId, sessionId) {
 // (READY_SUPPLEMENTAL, a server sent again, a passive update) doesn't say who left and came back meanwhile, so
 // it makes the time unknown: null.
 const otherSession = (a, b) => !!a && !!b && a !== b;
+let identifying = false;   // saw the start of this sign-in, even if READY omits the guild
 const sentAhead = new Map();   // id -> the INITIAL_GUILD of the connection that is starting (one, as far as is known), until its READY has come
 function* forgetJoinTimes() {
     let k = 0;
@@ -308,11 +309,19 @@ const STEP = 256;
 // says so only when it is a whole one: not when Discord leaves out what it thinks the client has cached (`partial`, or
 // a server's data_mode "partial" with only what changed), and a server in an outage has no lists at all.
 const allChannels = g => !g.unavailable && Array.isArray(g.channels) && (g.data_mode === undefined ? g.channels.length > 0 : g.data_mode === "full");
+const readyEntries = list => Array.isArray(list) ? list : Array.isArray(list?.entries) ? list.entries : [];
 const allListed = d => !!login && !d.partial && !d.read_state?.partial && Array.isArray(d.guilds)
-    && !d.guilds.some(g => g?.data_mode === "partial" && !sentAhead.has(g.id));
+    && !d.guilds.some(g => !g?.id || g.data_mode === "partial" && !sentAhead.has(g.id));
 function newConnection() { connection++; oldPeopleGo = false; }
 // The DMs and groups READY didn't name. READY_SUPPLEMENTAL can still bring some (lazy_private_channels), so they go after it.
 let closedDMs = null;
+let privateListComplete = false, guildListComplete = false, friendListComplete = false;
+// Publish each list separately. An omitted or partial list can never prove a loss,
+// even on a fresh start where this account has no records in memory yet.
+export const guildsComplete = () => guildListComplete && accountCertain();
+export const relationshipsComplete = () => friendListComplete && accountCertain();
+// A partial sign-in can add groups but cannot prove that the others are gone.
+export const privateChannelsComplete = () => privateListComplete && accountCertain();
 let wholeReady = false;   // the last READY was a whole one (allListed)
 function* forgetGuildsBut(d, session) {
     const named = new Set(d.guilds.map(g => g?.id));
@@ -464,11 +473,11 @@ function dropFarthest(list) {
 }
 // Where a channel is being read: a message that was drawn, or the middle of the page of history that was loaded last.
 const readAt = new WeakMap();   // the channel's Map -> a message id
-function putPage(page) {
+function putPage(page, move = true) {
     const middle = page[page.length >> 1], here = () => { const list = messages.get(middle?.channel_id); if (list) readAt.set(list, String(middle.id)); };
-    here();   // before they are put in, or the first ones could go for the next
+    if (move) here();   // before they are put in, or the first ones could go for the next
     for (const m of page) putMessage(m);
-    here();   // (the channel had none before)
+    if (move) here();   // (the channel had none before)
 }
 
 // ---- how much is kept ----------------------------------------------------------------------------
@@ -633,11 +642,12 @@ function forgetRelationship(id) {
 function* refreshRelationships(d, session) {
     if (!session || session !== login || !Array.isArray(d.relationships)) return;
     const previous = relationships.size || ignored.size || nicknames.size;
-    let seen = previous && !d.partial && !d.relationships_partial ? new Set() : null;
+    let complete = !d.partial && !d.relationships_partial;
+    let seen = previous && complete ? new Set() : null;
     let k = 0;
     for (const r of d.relationships) {
         const id = r && relationshipId(r);
-        if (!id || r.type == null) seen = null;
+        if (!id || r.type == null) { seen = null; complete = false; }
         if (id) {
             if (r.user) putUser(r.user);
             setRelationship(r);
@@ -648,7 +658,7 @@ function* refreshRelationships(d, session) {
             if (session !== login) return;
         }
     }
-    if (!seen) return;
+    if (!seen) return complete;
     // A partial update may have supplied only a nickname or ignored flag.
     for (const store of [relationships, ignored, nicknames]) {
         for (const id of store.keys()) {
@@ -659,6 +669,7 @@ function* refreshRelationships(d, session) {
             }
         }
     }
+    return complete;
 }
 
 const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -955,6 +966,8 @@ const handlers = {
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
     // this READY's users in the stores and its guilds not yet.
     *READY(d) {
+        privateListComplete = guildListComplete = friendListComplete = false;
+        closedDMs = null;
         if (!sentAhead.size) newConnection();
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
@@ -968,12 +981,18 @@ const handlers = {
             sessionUsers.set(mySessionId, login.id);
         }
         if (switched) accountSwitched();
-        // (what came ahead of READY is this account's, and went with the old one's)
-        if (switched) for (const g of d.guilds ?? []) if (sentAhead.has(g?.id)) yield* putGuildSteps(sentAhead.get(g.id));
+        // Account switches clear all guilds. Only restore an unlisted guild when we saw
+        // it arrive between this sign-in and READY. Without that boundary require the id in READY.
+        const observed = identifying;
+        identifying = false;
+        if (switched) for (const g of sentAhead.values()) {
+            if (session !== login) return;
+            if (observed || d.guilds?.some(item => item?.id === g.id)) yield* putGuildSteps(g);
+        }
         if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
         yield* forgetJoinTimes();
         heardInVoice = new Set();
-        for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
+        for (const e of readyEntries(d.user_guild_settings)) putGuildSettings(e);
         putSessions(d.sessions);
         unavailableGuilds.clear();
         for (const g of d.guilds ?? []) noteAvailability(g);
@@ -984,11 +1003,15 @@ const handlers = {
         sentAhead.clear();
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
-        for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
-        yield* refreshRelationships(d, session);
+        if (Array.isArray(d.private_channels)) for (const c of d.private_channels) {
+            if (!c?.id) closedDMs = null;
+            else putChannel(c);
+            if (++k % STEP === 0) yield;
+        }
+        const allFriends = yield* refreshRelationships(d, session);
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
-        for (const e of d.read_state?.entries ?? d.read_state ?? []) {
+        for (const e of readyEntries(d.read_state)) {
             if (e?.id && e.last_message_id && !e.read_state_type) readStates.set(e.id, String(e.last_message_id));
             if (++k % STEP === 0) yield;
         }
@@ -998,6 +1021,9 @@ const handlers = {
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
             if (++k % STEP === 0) yield;
         }
+        if (!session || session !== login) return;
+        guildListComplete = wholeReady;
+        friendListComplete = allFriends === true;
         N.log("info", `stores: READY: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     // Soon after READY, which doesn't say who is in voice: each server's list, the members in it, and presences.
@@ -1032,9 +1058,26 @@ const handlers = {
             if (p[HEARD] !== connection && uid !== me?.id) { presences.delete(uid); changed = true; }
             if (++k % STEP === 0) yield;
         }
-        if (login) for (const c of d.lazy_private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
-        if (login) for (const id of closedDMs ?? []) { forgetChannel(id); if (++k % STEP === 0) yield; }
-        closedDMs = null;
+        // A supplemental update can contain only guilds. Only a complete list,
+        // including an explicit empty one, settles which DMs have gone.
+        const lazy = d.lazy_private_channels;
+        if (login && Array.isArray(lazy)) {
+            const session = login;
+            let complete = !d.partial;
+            for (const c of lazy) {
+                if (!c?.id) complete = false;
+                else putChannel(c);
+                if (++k % STEP === 0) { yield; if (session !== login) return; }
+            }
+            if (closedDMs && complete) {
+                for (const id of closedDMs) {
+                    forgetChannel(id);
+                    if (++k % STEP === 0) { yield; if (session !== login) return; }
+                }
+                privateListComplete = true;
+                closedDMs = null;
+            }
+        }
         if (login && wholeReady) { oldPeopleGo = true; lookAtPeople(); }
         if (changed) presencesChanged();   // lists that are drawn already show it too
     },
@@ -1056,6 +1099,7 @@ const handlers = {
     GUILD_DELETE(d) {
         noteAvailability(d);
         if (d.unavailable) return;
+        sentAhead.delete(d.id);
         forgetGuild(d.id);
     },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
@@ -1120,6 +1164,8 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     RESUMED() {
+        sentAhead.clear();
+        identifying = false;
         // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
         // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
         C.dropLoginKeys?.();
@@ -1774,13 +1820,15 @@ export function onLoginLost(fn) {
     return () => lostLogin.removeChangeListener(fn);
 }
 const leaveLogin = next => {
+    sentAhead.clear();
+    identifying = false;
     const signedIn = !!login;
     login = null;
     C.dropLoginKeys?.();
     resuming = next;
     if (signedIn) lostLogin.emitChange();
 };
-watchGatewayDispatch("send:2", () => { leaveLogin(null); sentAhead.clear(); });
+watchGatewayDispatch("send:2", () => { leaveLogin(null); identifying = true; });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
@@ -1937,28 +1985,38 @@ C.wantMessage = id => {
     if (!ch || !accountCertain() || !/^\d+$/.test(String(id)) || notThere.has(inVain(ch, id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     // Keep one timer. Switching channels while it waits must not lose the new channel's first lookup.
-    if (wanted) {
-        if (wanted.ch !== ch || wanted.session !== login) wanted = { ch, session: login, id };
-        return;
-    }
-    wanted = { ch, session: login, id };
+    if (wanted?.ch === ch && wanted.session === login) return;
+    const waiting = !!wanted;
+    wanted = { ch, session: login, id: String(id), at: readAt.get(messages.get(ch)) };
+    if (waiting) return;
     const gen = accountGen;
     setTimeout(() => {
         if (gen !== accountGen || !wanted) return;
-        const { ch, session, id } = wanted;
+        const { ch, session, id, at } = wanted;
         wanted = null;
         const sameLogin = () => session === login && accountCertain();
         if (!sameLogin() || shownChannelId() !== ch) return;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
             .then(r => {
-                if (gen !== accountGen || !sameLogin()) return;
-                if (Array.isArray(r?.body)) putPage(r.body);
-                // (when you have left the channel meanwhile, only its newest are kept)
-                if (shownChannelId() === ch && !messages.get(ch)?.has(String(id))) giveUp(ch, id);
+                if (gen !== accountGen || !sameLogin() || r?.status !== 200 || !Array.isArray(r.body)) return;
+                // Only a page for this channel can tell us that a message really is missing.
+                const validId = value => typeof value === "string" && /^[0-9]+$/.test(value);
+                if (r.body.some(m => !validId(m?.id) || m.channel_id !== ch
+                    || (m.mentions != null && (!Array.isArray(m.mentions) || m.mentions.some(u => !validId(u?.id ?? u)))))) return;
+                // Keep a newer reading position, but still fill gaps in view.
+                // Even drawing a cached row after the missing one advances readAt.
+                const now = readAt.get(messages.get(ch));
+                putPage(r.body, now === at || now === undefined);
+                // An empty page or one cut short on one side cannot establish a
+                // deletion. Only remember a gap between messages on both sides.
+                if (shownChannelId() === ch && !messages.get(ch)?.has(id) && !r.body.some(m => m.id === id)
+                    && r.body.some(m => idOrder(m.id, id) < 0) && r.body.some(m => idOrder(m.id, id) > 0)) giveUp(ch, id);
                 N.requestRedraw?.();
             }, e => {   // (Discord doesn't give this channel's history out: not every 30 seconds)
-                if (e?.status >= 400 && e.status < 500 && e.status !== 429 && gen === accountGen) fetchedAt.set(ch, Date.now() + 10 * 60_000);
+                if (gen !== accountGen || !sameLogin()) return;
+                if (e?.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429)
+                    fetchedAt.set(ch, Date.now() + 10 * 60_000);
             });
     }, 300);
 };

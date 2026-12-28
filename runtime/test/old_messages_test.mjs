@@ -8,7 +8,7 @@ Date.now = () => clock;
 const asked = [];
 const C = bootCinder({
     now: () => clock, pluginEnabled: name => name === "Beside",
-    rest: (id, method, url) => { asked.push(url); const { status = 200, body } = answer(url); queueMicrotask(() => globalThis.__cinderRestDone(id, String(status), JSON.stringify(body ?? []), status === 200 ? "" : `HTTP ${status}`)); return true; },
+    rest: (id, method, url) => { asked.push(url); const { status = 200, body, hold } = answer(url); (hold ?? queueMicrotask)(() => globalThis.__cinderRestDone(id, String(status), JSON.stringify(body ?? []), status === 200 ? "" : `HTTP ${status}`)); return true; },
 });
 const { MessageStore } = await bundle("cinder/stores");
 await bundle({ ts: `
@@ -97,4 +97,79 @@ C.paneChannel("12");
 drawn();
 await wait(500);
 check("... and found when that one is open", [asked.length, drawn()], [2, "by carol"]);
+// The login can change without the account changing. Do not penalize the new one for an old reply.
+C.paneChannel("11");
+let finish;
+for (const [n, reply] of [[101, { status: 403 }], [201, { body: [message(201)] }]]) {
+    asked.length = 0;
+    finish = undefined;
+    answer = () => ({ ...reply, hold: resolve => { finish = resolve; } });
+    await wait(31_000);
+    draw(n, n);
+    await wait(500);
+    C.intercept("send:6", JSON.stringify({ op: 6, d: { session_id: "s" } }));
+    flux("RESUMED", {});
+    finish();
+    await settle();
+    check("the old login cannot supply history " + n, has(n, n), 0);
+    answer = around;
+    await wait(31_000);
+    draw(n, n);
+    await wait(500);
+    check("the new login can still ask " + n, [asked.length, has(n, n)], [2, 1]);
+}
+
+for (const [n, reply] of [
+    [301, { status: 408 }],
+    [401, { body: {} }],
+    [501, { body: [message(501, "12")] }],
+    [801, { body: [{ ...message(801), id: Number(idOf(801)) }] }],
+    [4010, { body: [message(4010), { ...message(4011), mentions: {} }] }],
+    [4110, { body: [{ ...message(4110), mentions: [null] }] }],
+    [4210, { body: [] }],
+    [4310, { body: history(4311, 4315) }],
+    [4410, { body: history(4404, 4409) }],
+]) {
+    asked.length = 0;
+    answer = () => reply;
+    await wait(31_000);
+    draw(n, n);
+    await wait(500);
+    answer = around;
+    draw(n, n);
+    await wait(500);
+    check("the normal wait still applies " + n, [asked.length, has(n, n)], [1, 0]);
+    await wait(31_000);
+    draw(n, n);
+    await wait(500);
+    check("a timeout or invalid page is retried " + n, [asked.length, has(n, n)], [2, 1]);
+}
+// Keep a lookup in flight while we move to another page in the same channel.
+asked.length = 0;
+finish = undefined;
+answer = url => ({ ...around(url), hold: resolve => { finish = resolve; } });
+await wait(31_000);
+draw(5510, 5510);
+await wait(500);
+page(9901, 10000);
+for (let top = 2951; top >= 1; top -= 50) page(top, top + 49);
+check("before the late answer", [size(), draw(1, 48)], [500, []]);
+finish();
+await settle();
+check("a late answer cannot move the visible page", [size(), has(1, 48), has(5510, 5510)], [500, 48, 0]);
+answer = around;
+await wait(31_000);
+draw(5510, 5510);
+await wait(500);
+check("returning there can still fetch it", [asked.length, draw(5510, 5510)], [2, []]);
+// One missing row among many cached ones. The bottom of the same view
+// is beyond the lookup page. It must not cause the answer to be discarded.
+asked.length = 0;
+for (let top = 8651; top >= 8051; top -= 50) page(top, top + 49);
+page(8003, 8050);
+page(8001, 8001);
+await wait(31_000);
+check("one uncached message in an otherwise visible page", draw(8001, 8048), [8002]);
+await wait(500);
+check("drawing past the gap still permits a nearby answer", [asked.length, draw(8001, 8048), size()], [1, [], 500]);
 done();

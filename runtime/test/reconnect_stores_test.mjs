@@ -164,4 +164,26 @@ check("then only who was heard of since, and who is needed, is left", [people() 
 ahead({ channels: [text("11"), text("12")] });
 await signIn(rest(), { user: user("9", "erin") });
 check("another account's own server ahead of READY stays through the switch", [UserStore.getCurrentUser().username, servers(), rooms("10"), Object.keys(GuildStore.getRoles("10"))], ["erin", ["10", "20"], ["11", "12"], ["10", "17"]]);
+
+const identify = () => C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
+identify();
+ahead({ channels: [text("19")] });
+await signIn([library()], { user: user("8", "ria") });
+check("a new login can omit its own initial server", [servers(), rooms("10")], [["10", "20"], ["19"]]);
+
+identify();
+ahead({ channels: [text("18")] });
+identify();
+await signIn([library()], { user: user("7", "lee") });
+check("nothing carries over from an abandoned login", servers(), ["20"]);
+
+ahead({ channels: [text("17")] });
+await signIn([library()], { user: user("6", "pat") });
+check("without a sign-in boundary an unlisted server is not carried across accounts", servers(), ["20"]);
+
+identify();
+ahead();
+flux("GUILD_DELETE", { id: "10" });
+await signIn([library()], { user: user("5", "kim") });
+check("a server removed before READY stays gone", servers(), ["20"]);
 done();
