@@ -1,6 +1,7 @@
 // core/dev_files.h: what development mode writes for the editor of a plugin's author, and what it leaves alone.
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
+#include "core/starter_click.h"
 #include "core/user_remove.h"
 #include "core/plugin_data.h"
 #include "core/user_add.h"
@@ -28,6 +29,25 @@ static bool save(const fs::path& p, const std::string& s) {
 static std::string at(const fs::path& p) { std::string s; return read(p, s) ? s : "(none)"; }
 
 int main() {
+    {
+        StarterClick action;
+        auto first = action.begin(0);
+        auto worker = first;
+        check("one pending starter", first && !action.failed(first) && !action.begin(600));
+        worker->store(true);
+        worker.reset();
+        check("a quick worker completed", !action.failed(first));
+        first.reset();
+        auto second = action.begin(700);
+        check("a failed thread allows a retry", second && action.failed(second));
+        second.reset();
+        auto retry = action.begin(700);
+        check("retry started", !!retry);
+        retry->store(true);
+        retry.reset();
+        check("ignore the second click after a quick save", !action.begin(701) && !action.begin(1199));
+        check("a separate click can start a new project", !!action.begin(1200));
+    }
     std::random_device random;
     const fs::path dir = fs::temp_directory_path() / ("cinder-dev-files-" + std::to_string(random()) + std::to_string(random()));
     std::error_code ec;
@@ -74,9 +94,51 @@ int main() {
     for (const char* n : {"../x.d.ts", "/x.d.ts", "a/../../x.d.ts", "x.ts", "C:x.d.ts", "a\\x.d.ts", ".d.ts", ""}) check("no name of a types file", !types_name(n));
     check("a name of one", types_name("@vencord/discord-types/index.d.ts"));
 
+    {
+        const auto first = dir / "FirstUse";
+        fs::create_directory(first, ec);
+        check("New Plugin supplies missing types before opening the folder", supply_types(first, files, save) &&
+              at(first / "plugin-types" / "@api" / "A.d.ts") == files[0].text && !fs::exists(first / "userplugins"));
+        const auto inventory = first / "plugin-types" / "files.json";
+        check("a later refresh knows which definitions were supplied", json_file(at(inventory)).size() == files.size());
+        auto changed = files;
+        changed[0].text = "different";
+        written = 0;
+        check("New Plugin leaves existing definitions alone", supply_types(first, changed, save) && written == 0);
+        changed.push_back({"new.d.ts", "new"});
+        check("adding a definition preserves the earlier inventory", supply_types(first, changed, save) &&
+              json_file(at(inventory)).size() == files.size() + 1 && at(first / "plugin-types" / "@api" / "A.d.ts") == files[0].text);
+        bool tried_index = false;
+        const auto result = new_plugin(first, "x", config, [&](const fs::path& p, const std::string&) {
+            if (p.filename() == "index.tsx") tried_index = true;
+            return false;
+        });
+        check("no source if the editor configuration could not be written", result.empty() && !tried_index);
+        check("retry leaves the incomplete folder alone", new_plugin(first, "x", config, save) == "MyPlugin2" &&
+              !fs::exists(first / "userplugins" / "MyPlugin" / "index.tsx"));
+    }
     check("a new plugin", new_plugin(cinder, "name: \"NEW_PLUGIN\"", config, save) == "MyPlugin" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"" && still_ours(at(plugins / "MyPlugin" / "tsconfig.json")));
     save(plugins / "MyPlugin2.zip", "z");
     check("... another one: a name that is free", new_plugin(cinder, "NEW_PLUGIN", config, save) == "MyPlugin3" && at(plugins / "MyPlugin" / "index.tsx") == "name: \"MyPlugin\"");
+    std::vector<dev_files::File> with = files;
+    with.push_back({"native/core/plugins.h", "// h"});
+    check("C++ of no plugin: no files for it", write_all(cinder, with, config, save, false) && at(types / "native" / "core" / "plugins.h") == "// h" && !fs::exists(plugins / ".vscode"));
+    const auto nested = dir / "Nested";
+    fs::create_directories(nested / "node_modules", ec);
+    fs::create_directories(nested / ".cache", ec);
+    save(nested / "node_modules" / "hidden.cpp", "a");
+    save(nested / ".cache" / "hidden.cc", "a");
+    check("editor setup skips dependencies and hidden folders", !has_cpp(nested));
+    fs::create_directories(nested / "src", ec);
+    save(nested / "src" / "Helpers.CXX", "a");
+    check("editor setup finds nested C++ with uppercase extensions", has_cpp(nested));
+    save(plugins / "own" / "native.cpp", "x");
+    check("a plugin with C++: the editor finds Cinder's headers from both folders", write_all(cinder, with, config, save, false) &&
+        at(plugins / "own" / ".vscode" / "c_cpp_properties.json").find("/../../plugin-types/native\"") != std::string::npos && still_ours(at(plugins / ".vscode" / "c_cpp_properties.json")) &&
+        at(plugins / "own" / "compile_flags.txt").find("-I../../plugin-types/native\n") != std::string::npos && at(plugins / "compile_flags.txt").find("-I../plugin-types/native\n") != std::string::npos &&
+        !fs::exists(plugins / "mine" / "compile_flags.txt"));
+    save(plugins / "own" / "compile_flags.txt", "-Wall\n"); save(plugins / "own" / ".vscode" / "c_cpp_properties.json", "{}");
+    check("... and the user's own stay", write_all(cinder, with, config, save, false) && at(plugins / "own" / "compile_flags.txt") == "-Wall\n" && at(plugins / "own" / ".vscode" / "c_cpp_properties.json") == "{}");
     full = true;
     check("the disk is full: said", new_plugin(cinder, "x", config, save).empty() && !write_all(cinder, {{"new.d.ts", "n"}}, config, save, false));
     full = false;
@@ -98,6 +160,22 @@ int main() {
         const fs::path me = dir / "Remove", from = me / "userplugins", to = me / "userplugins-removed";
         fs::create_directories(from / "foo" / "ui", ec);
         save(from / "foo" / "index.tsx", "1"); save(from / "foo" / "ui" / "a.ts", "a"); save(from / "one.js", "one"); save(from / "stays.js", "s"); save(me / "settings.json", "{}");
+        int requests = 0;
+        auto unavailable = [&] { ++requests; return false; };
+        check("a native approval failure keeps the folder", !move_away(me, "foo", nullptr, unavailable) &&
+              requests == 1 && fs::exists(from / "foo"));
+        for (const char* name : {"only.js", "only.zip"}) {
+            save(from / name, "data");
+            check("standalone files need no native approval record", move_away(me, name, nullptr, unavailable) && requests == 1);
+        }
+        fs::create_directory(from / "busy", ec);
+        bool revoked = false;
+        const bool moved = move_away(me, "busy", nullptr, [&] {
+            revoked = true;
+            fs::rename(from / "busy", from / "renamed", ec);
+            return true;
+        });
+        check("a move can fail after approval is cleared", revoked && !moved && fs::exists(from / "renamed"));
         check("a folder moves with all that is in it", move_away(me, "foo") && !fs::exists(from / "foo") && at(to / "foo" / "ui" / "a.ts") == "a");
         fs::create_directory(from / "foo", ec);
         save(from / "foo" / "index.tsx", "2");
