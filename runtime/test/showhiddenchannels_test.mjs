@@ -80,6 +80,11 @@ await advance(50);
 check("...those passed on as they came handed over once READY is through (not the one revealed in it)", injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, mine(f.d)?.allow]), [["291", VIEW], ["901", VIEW]]);
 check("...and marked", C.channelListName("901", "mods"), "[icons/Lock.svg] mods");
 check("the login's account is kept for the next start", settings.store.lastUser, ME);
+// The connection was lost, and Discord starts a new session: the same again, with the account known.
+gw("INITIAL_GUILD", viewed("19", [{ user: { id: ME, username: "u" }, roles: [] }]));
+gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), { id: "19", name: "viewed", owner_id: "7", roles: [{ id: "19", permissions: VIEW }] }], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+check("a new session after a lost connection: the open server's stay marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
+check("...and nothing goes to Discord for them", C.http("block:POST /channels/:id/typing", "/api/v9/channels/191/typing", 0, ""), "BLOCK");
 for (const id of ["9", "19", "29"]) gw("GUILD_DELETE", { id });
 injected.length = 0;
 
