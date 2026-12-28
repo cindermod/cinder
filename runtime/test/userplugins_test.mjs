@@ -256,6 +256,64 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.modalClosed("cinder-plugin-link");
 }
 
+// The index can cache its helper object before definePlugin. Its stop() must still see that version during a swap.
+{
+    const calls = [], name = "Palette", list = JSON.stringify([name]);
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => true,
+        nativeHelpers: p => p === name ? '["colour"]' : "[]",
+        nativeCall: (p, fn) => JSON.stringify(p === name && fn === "colour" ? "compiled" : "unexpected"),
+    });
+    const helpers = globalThis.VencordNative.pluginHelpers;
+    const side = version => ({ cleanup: () => calls.push(version), colour: () => version });
+    const index = version => {
+        const cached = helpers.Palette;
+        C.definePlugin({ name, version, authors: [], start() {}, stop() {
+            cached.cleanup?.();
+            helpers.Palette.cleanup?.();
+        } });
+        return cached;
+    };
+    C.ourNative(name, side("built-in"));
+    const original = index("1.0.0");
+    C.syncOne(name);
+    C.beginUser('{"Palette":"2.0.0"}', "[]", list);
+    C.userNative(side("two"));
+    const two = index("2.0.0");
+    check("the index sees its own functions while replacing a built-in", await two.colour(), "two");
+    check("the old object stays with the running version until commit", await original.colour(), "built-in");
+    C.endUser();
+    check("the built-in stops with its own cached and fresh helpers", calls.splice(0), ["built-in", "built-in"]);
+    C.syncOne(name);
+    C.beginUser("{}", list, list);
+    C.userNative(side("failed"));
+    index("3.0.0");
+    C.endUser("");
+    check("failed reload leaves the current helpers alone", [await two.colour(), calls.length], ["two", 0]);
+    C.beginUser("{}", list, list);
+    C.userNative(side("three"));
+    const three = index("3.0.0");
+    check("old and new objects stay separate until the swap", [await two.colour(), await three.colour()], ["two", "three"]);
+    C.endUser();
+    check("stop runs the previous cleanup twice, never the incoming one", calls.splice(0), ["two", "two"]);
+    check("a saved object follows a successful swap", await two.colour(), "three");
+    C.syncOne(name);
+    C.beginUser("{}", list, list);
+    C.userNative({ colour: () => "four" });
+    index("4.0.0");
+    C.endUser();
+    check("stop can still call a function the new version removed", calls.splice(0), ["three", "three"]);
+    C.syncOne(name);
+    C.beginUser("{}", list, "[]");
+    const compiled = index("5.0.0");
+    check("without native.ts the index sees the compiled helper immediately", compiled.colour?.(), "compiled");
+    C.endUser();
+    C.syncOne(name);
+    check("the same object keeps the synchronous compiled helper", compiled.colour?.(), "compiled");
+    C.removeUsers(list);
+    check("removing the replacement restores the built-in helpers", await helpers.Palette.colour(), "built-in");
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
