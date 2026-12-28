@@ -103,11 +103,10 @@ struct Engine {
         check("the boot modules run", module("js/boot.js", "import 'cinder/collate'; import 'cinder/url'; import 'cinder/stores'; import 'cinder/ui'; import '@api/MessageEvents'; import '@api/MessageAccessories'; import '@api/ChatButtons';").empty());
         // What a plugin gave definePlugin, as text. Functions only as "fn": the build turns async ones into others.
         eval(R"JS((() => {
-            const seen = globalThis.__shapes = {}, define = __cinder.definePlugin;
             const shape = (v, d) => typeof v === "function" ? "fn" : typeof v === "bigint" ? v + "n" : v === null || typeof v !== "object" ? String(v) + ":" + typeof v :
                 d > 6 ? "..." : v instanceof RegExp ? String(v) : Array.isArray(v) ? "[" + v.map(x => shape(x, d + 1)).join() + "]" :
                 v instanceof Map || v instanceof Set ? v.constructor.name + v.size : "{" + Object.keys(v).sort().map(k => { try { return k + "=" + shape(v[k], d + 1); } catch (e) { return k + "!" + e.name; } }).join() + "}";
-            globalThis.__shape = p => { seen[p.name] = shape(p, 0); };
+            globalThis.__shape = p => shape(p, 0);
         })();)JS");
     }
     ~Engine() {}   // (never freed: qjs_smoke.cpp says why)
@@ -201,18 +200,27 @@ int main(int argc, char** argv) {
     double spent = 0;
     size_t lines = 0;
     int files = 0, same = 0;
-    for (Engine* e : {&built, &user}) e->eval("__cinder.beginUser()");
+    // definePlugin stages the new definitions. Only endUser puts them in plugins.
+    // Finish each entry separately, as the real loader does, before comparing it.
+    auto finish = [](Engine& e) {
+        return e.eval(R"JS((() => {
+            const page = JSON.parse(__cinder.endUser());
+            const added = __cinder.plugins.slice(__n);
+            if (!added.length || page.length !== added.length || added.some((p, i) => page[i].name !== p.name))
+                throw Error("missing definition or description");
+            if (added.some((p, i) => page[i].description !== String(p.description ?? "")))
+                throw Error("unreadable plugin description");
+            return JSON.stringify(added.map((p, i) => [p.name, __shape(p), page[i]]))
+                .replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "uuid");
+        })())JS");
+    };
     for (const std::string& entry : modules.plugins()) {
         const std::string key = entry.substr(dir.size() + 1), name = key.substr(0, key.find('/'));
         std::string src;
         if (!read_file(root + "out/gen/plugins/" + name + "/index.js", src)) { check(name + ": the build made it", false); continue; }
-        auto before = [](Engine& e) { return e.eval("globalThis.__n = __cinder.plugins.length"); };
-        auto shapes = [](Engine& e) { return e.eval("__cinder.plugins.slice(__n).forEach(__shape); JSON.stringify(__cinder.plugins.slice(__n).map(p => [p.name, __shapes[p.name]])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')"); };
-        before(built); before(user);
-        std::string err = built.module("plugins/" + name + "/index.js", src);
-        check(name + ": the built one loads", err.empty(), err);
         const userplugins::Plugin p = userplugins::collect(dir, key, read);
         bool ok = !p.hash.empty();
+        check(name + ": the copy was collected", ok);
         for (const auto& [path, text] : p.files) {
             files++;
             lines += std::count(text.begin(), text.end(), '\n');
@@ -225,15 +233,23 @@ int main(int argc, char** argv) {
             user_files[path] = r.code;
         }
         if (!ok) continue;
-        err = user.module(modules.name(entry), user_files[entry]);
-        check(name + ": the copy loads", err.empty(), modules.readable(err));
-        if (!err.empty()) continue;
-        const std::string a = shapes(built), b = shapes(user);
+        for (Engine* e : {&built, &user})
+            e->eval("globalThis.__n = __cinder.plugins.length; __cinder.beginUser()");
+        const std::string err = built.module("plugins/" + name + "/index.js", src);
+        const std::string other = user.module(modules.name(entry), user_files[entry]);
+        check(name + ": the built one loads", err.empty(), err);
+        check(name + ": the copy loads", other.empty(), modules.readable(other));
+        if (!err.empty() || !other.empty()) {
+            for (Engine* e : {&built, &user}) e->eval("__cinder.endUser('')");
+            continue;
+        }
+        const std::string a = finish(built), b = finish(user);
+        const bool valid = a.starts_with("[[") && b.starts_with("[[");
         size_t at = 0;
         while (at < a.size() && at < b.size() && a[at] == b[at]) at++;
         at = at > 60 ? at - 60 : 0;
-        check(name + ": the copy defines the same", a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
-        same += a == b;
+        check(name + ": the copy defines the same", valid && a == b, "built " + a.substr(at, 200) + "\n     copy  " + b.substr(at, 200));
+        same += valid && a == b;
     }
     {
         // ... and without that file
@@ -243,14 +259,9 @@ int main(int argc, char** argv) {
         const std::string err = e.module(modules.name(petpet), user_files[petpet]);
         check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
     }
-    const char* described = "JSON.stringify(JSON.parse(__cinder.endUser()).map(p => [p.name, p])).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'uuid')";   // (a new id is made each time)
-    nlohmann::json a = nlohmann::json::parse(built.eval(described), nullptr, false), b = nlohmann::json::parse(user.eval(described), nullptr, false);
-    check("both can be described", a.is_array() && b.is_array() && a.size() > 100);
-    std::map<std::string, nlohmann::json> theirs;
-    if (b.is_array()) for (const auto& p : b) theirs[p[0]] = p[1];
-    if (a.is_array()) for (const auto& p : a) if (theirs.count(p[0])) check(p[0].get<std::string>() + ": the same on the Plugins page", theirs[p[0]] == p[1], theirs[p[0]].dump() + "\n  " + p[1].dump());
+    check("compared every plugin", size_t(same) == names.size());
     printf("%zu plugins, %d define the same; %d files, %zu lines, translated in %.0f ms (%.1f ms per 1,000 lines)\n", names.size(), same, files, lines, spent, lines ? spent * 1000 / lines : 0);
-    printf("%d/%d passed\n", all - bad, all);
+    printf("%d/%d passed, %d/%zu plugins match\n", all - bad, all, same, names.size());
     fflush(stdout);
     std::_Exit(bad ? 1 : 0);
 }
