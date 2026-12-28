@@ -2299,8 +2299,10 @@ uint32_t user_plugins_turn() {
         news = g_user_plugins.refresh(std::move(s), d);
         native_plugins::look(native_wants(false));
     }
-    bool fresh = false;   // a plugin with other code runs
-    if (g_user_work.exchange(false)) news = true;
+    bool fresh = !g_user_plugins.loaded_late.empty();
+    for (const auto& name : g_user_plugins.loaded_late) g_user_lacks.erase(name);
+    g_user_plugins.loaded_late.clear();
+    if (g_user_work.exchange(false) || fresh) news = true;
     for (int i = 0; i < 1000; i++) {   // (each has its turn once)
         translate_ahead([] { return g_user_plugins.waits(); });
         userplugins::Loader::Step s;

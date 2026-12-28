@@ -627,6 +627,34 @@ int main() {
                   q.l.questions().empty() && q.changed > changed && q.l.waits());
         }
 
+        // Editing a disabled file keeps its stub until the first enable.
+        {
+            Machine d;
+            d.dev = true;
+            const char* entry = "lazy/index.ts";
+            d.defines = {{entry, {"Lazy"}}};
+            d.files = {{"/u/lazy/index.ts", "1"}};
+            d.start(); d.say(entry, true); d.l.step();
+            check("live reload while working on a plugin", d.l.set_live("Lazy", true));
+            d.flip("Lazy", false);
+            d.defines[entry] = {"Lazy", "Extra"};
+            check("the edit waits while switched off", d.change({{"/u/lazy/index.ts", "2"}}) &&
+                  !d.l.waits() && !d.ran(entry) && !d.stub("Lazy").is_null());
+            int wakes = 0;
+            d.l.host.work = [&] { wakes++; };
+            d.flip("Lazy", true);
+            check("first enable wakes the page refresh and registers both names", d.ran(entry) && wakes == 1 &&
+                  d.l.refreshed && d.l.stubs.empty() && d.l.loaded_late == std::set<std::string>{"Extra", "Lazy"});
+            const auto page = d.l.page(json::array(), json::array({
+                {{"name", "Lazy"}, {"flux", {"NEW_EVENT"}}, {"options", {{{"key", "changed"}, {"type", 3}}}}},
+                {{"name", "Extra"}}
+            }));
+            check("a changed setting and event replace the remembered ones", page.size() == 2 && page[0]["loaded"] == true &&
+                  page[0]["flux"] == json::array({"NEW_EVENT"}) && page[0]["options"][0]["key"] == "changed");
+            d.l.sync("Lazy");
+            check("the second pass has no more work", wakes == 1);
+        }
+
         // Live reload.
         Machine v; v.dev = true;
         const char* key = "my/index.js";
@@ -639,7 +667,14 @@ int main() {
         check("a change runs without a question", v.l.questions().empty() && v.l.waits() && (s = v.l.step()).ok && s.live && s.name == "My" && v.logged() == "run my/index.js" && v.now["My"]);
         v.cut = {key}; v.change(now("3")); s = v.l.step();
         check("... with an error: the one before keeps running", !s.ok && s.live && s.kept && !s.problem.empty() && v.l.live("My"));
-        v.cut.clear(); v.change(now("4")); v.l.step();
+        v.cut.clear();
+        check("undo the failed live edit without running it again", v.change(now("2")) && !v.l.waits() &&
+              v.logged().empty() && v.l.questions().empty() && v.l.page_note("My").empty());
+        check("switch live reload off after Undo", v.l.set_live("My", false));
+        v.end(); v.start();
+        check("the running version is still allowed after restart", v.ran(key) && !v.asks(key) && !v.l.live("My"));
+        check("resume live edits", v.l.set_live("My", true));
+        v.change(now("4")); v.l.step();
         v.clock += 13 * 86400; check("13 days later it is still on", v.l.live("My"));
         v.change(now("5")); v.l.step(); v.clock += 13 * 86400;
         check("... and a change counts anew", v.l.live("My"));
