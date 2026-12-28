@@ -31,6 +31,16 @@ check("a host that puts nothing in: the whole text", ask(name, second, 1 << 20, 
 check("another plugin gives back everything: the whole text, with both", ask(name, d => ({ ...d, list: [] })), { ...whole, list: [] });
 check("...in the other order too", ask(d => ({ ...d, list: [] }), name), { ...whole, list: [] });
 check("a place that isn't there: the whole text", ask(name, () => onlyChanged([["nothing", 1]])), { ...whole, list: [{ a: 1 }, { a: 2 }] });
+// (the core finds a place that a plugin added nowhere in Discord's text, and asks for the whole one)
+let runs = 0;
+const add = d => { runs++; d.list.push({ a: 9 }); d.added = 1; return onlyChanged([["list", 2], ["added"]]); };
+check("a new member and a new entry are named", ask(name, add), [["d", "user"], { id: "1", name: "Bob" }, ["d", "list", 2], { a: 9 }, ["d", "added"], 1]);
+const all = JSON.parse(C.partsDone(""));
+check("...not to be put in: the whole text with everybody's changes", [all.t, { ...all.d, long: "" }], ["BIG", { ...whole, list: [{ a: 1 }, { a: 2 }, { a: 9 }], added: 1 }]);
+check("...without asking the plugins again, and once", [runs, C.partsDone("")], [1, ""]);
+check("...nor when the places were put in", [ask(name, add).length, C.partsDone("1"), C.partsDone("")], [6, "", ""]);
+ask(name, add);
+check("...nor after the next event", [ask(undefined, undefined, 5), C.partsDone("")], ["", ""]);
 check("no place at all: the whole text", ask(d => { d.list = []; return onlyChanged([]); }), { ...whole, user: { id: "1", name: "Alice" }, list: [] });
 check("the one before failed: only what came after", ask(d => { d.list = 3; throw new Error("boom"); }, name), [["d", "user"], { id: "1", name: "Bob" }]);
 check("the one after failed: as it came", ask(name, () => { throw new Error("boom"); }), "");

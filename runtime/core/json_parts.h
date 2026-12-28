@@ -106,7 +106,7 @@ inline bool all_found(const Node& node) {
 }
 }  // namespace detail
 
-// `text` with the values of `parts` put in. False when a part has no place in it, or one of the two isn't clear.
+// `text` with the values of `parts` put in. False, and nothing in *out, when a part has no place in it or one of the two isn't clear.
 inline bool put(std::string_view text, std::string_view parts, std::string* out) {
     using namespace detail;
     Node root;
@@ -115,7 +115,7 @@ inline bool put(std::string_view text, std::string_view parts, std::string* out)
     out->reserve(text.size() + parts.size() / 8);
     Writer w{text, out};
     const size_t end = w.value(space(text, 0), root);
-    if (end == npos || space(text, end) != text.size() || !all_found(root)) return false;
+    if (end == npos || space(text, end) != text.size() || !all_found(root)) { out->clear(); return false; }
     out->append(text.substr(w.copied));
     return true;
 }

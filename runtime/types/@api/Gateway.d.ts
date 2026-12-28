@@ -9,7 +9,8 @@ export type GatewayInterceptor = (data: any) => any;
 export function addGatewayInterceptor(type: string, change: GatewayInterceptor): () => void;
 /**
  * What a handler of a big event (READY) gives back when it changed only some places of the data. Cinder then writes only those
- * anew, which is much faster than giving back all of it. A change that isn't named here can get lost.
+ * anew, which is much faster than giving back all of it. A change that isn't named here can get lost: when entries of a list go or
+ * move, name the list.
  * @param places the way to each place, for example [["user"], ["guilds", 3, "name"]]
  */
 export function onlyChanged(places: (string | number)[][]): object;

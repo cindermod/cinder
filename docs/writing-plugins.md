@@ -735,8 +735,9 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   there it can catch up from the stores (ShowHiddenChannels does).
   Writing all of `READY` anew takes longer than anything else about it. So a handler that changes only
   some places of `d` returns those: `onlyChanged([["user"], ["guilds", 3, "channels", 7]])` from
-  `@api/Gateway` instead of `d`. A change it doesn't name can get lost. When a handler gives back the
-  whole `d`, all of it is written anew, for everyone.
+  `@api/Gateway` instead of `d`. A change it doesn't name can get lost; when entries of a list go or
+  move, name the list. When a handler gives back the whole `d`, or names a place that Discord's `READY`
+  doesn't have, all of it is written anew, for everyone.
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be

@@ -9,7 +9,7 @@ static int bad = 0;
 static void check(const char* what, bool pass) { std::printf("%s %s\n", pass ? "ok  " : "FAIL", what); bad += !pass; }
 static std::string put(std::string_view text, std::string_view parts) {
     std::string out;
-    return json_parts::put(text, parts, &out) ? out : "(no)";
+    return json_parts::put(text, parts, &out) ? out : out.empty() ? "(no)" : "(no, but it left " + out + ")";
 }
 
 int main() {

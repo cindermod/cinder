@@ -3202,20 +3202,22 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     {
         // runs on Phoenix's gateway task: keep it short
         bool cut = false;
+        auto ask = [&](const char* fn) {
+            res = call_cinder(fn, {type, text}, &cut);
+            if (res.rfind(kPartsAnswer, 0) != 0) return;
+            std::string whole;   // only what changed in a big one: put into its text, or all of it anew when that has no place for it
+            const bool put = json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole);
+            res = call_cinder("partsDone", {put ? "1" : ""}, &cut);
+            if (put) res = std::move(whole);
+        };
         {
             JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-            res = call_cinder("interceptParts", {type, text}, &cut);
+            ask("interceptParts");
         }
-        if (cut && ready && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
+        if (cut && ready && res.empty() && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
             JsScope js(kGatewayReadyAgainMs);
-            res = call_cinder("interceptAgain", {type, text});
+            ask("interceptAgain");
         }
-    }
-    if (res.rfind(kPartsAnswer, 0) == 0) {   // only what changed in a big one
-        std::string whole;
-        if (!json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole))
-            vp_log("js: %s: what plugins changed has no clear place in it", type.c_str());
-        res = std::move(whole);
     }
     res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};

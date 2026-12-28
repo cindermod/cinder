@@ -83,8 +83,10 @@ export default definePlugin({ name: "Busy", description: "d", authors: [], enabl
     gatewaySend: { VOICE_STATE_UPDATE: work } });
 )";
     // (its name comes after Busy's: cut off, Busy must not take what this one does to a READY with it)
-    std::ofstream(dir / "userplugins" / "Later.js") << R"(import definePlugin from "@utils/types";
-export default definePlugin({ name: "Later", description: "d", authors: [], enabledByDefault: true, gateway: { READY: d => d.a === 3 ? undefined : { ...d, later: true } } });
+    std::ofstream(dir / "userplugins" / "Later.js") << R"(import { onlyChanged } from "@api/Gateway";
+import definePlugin from "@utils/types";
+export default definePlugin({ name: "Later", description: "d", authors: [], enabledByDefault: true, gateway: { READY: d => d.a !== 3 ? { ...d, later: true }
+    : d.add === 1 ? (d.added = 7, onlyChanged([["added"]])) : d.add === 2 ? (d.list.push("new"), onlyChanged([["list", 1]])) : undefined } });
 )";
     // (a protecting plugin comes before the others, and what it left is sent when one of them is cut off)
     std::ofstream(dir / "userplugins" / "Guard.js") << R"(import definePlugin from "@utils/types";
@@ -126,6 +128,14 @@ export default definePlugin({ name: "Guard", description: "d", authors: [], enab
     const std::string before = named("Alice");
     w = run(0, [&] { std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)before.data(), before.size(), &shown); });
     check(w.text == named("Bob"), "in a big READY only what a plugin says it changed is written anew");
+    // A place that a plugin added isn't in Discord's text: then the whole one is written, with everybody's changes.
+    for (const char* add : {R"("add":1})", R"("add":2,"list":["old"]})"}) {
+        std::string f = before;
+        f.replace(f.size() - 2, 1, std::string(",") + add);
+        w = run(0, [&] { std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)f.data(), f.size(), &shown); });
+        const std::string end = add[6] == '1' ? R"("user":{"name":"Bob"},"add":1,"added":7}})" : R"("user":{"name":"Bob"},"add":2,"list":["old","new"]}})";
+        check(w.text.size() > (1 << 20) && w.text.ends_with(end), add[6] == '1' ? "a new member of READY: no plugin's change is lost" : "a new entry in one of its lists: the same");
+    }
     w = run(0, [] { const std::string f = R"({"op":0,"s":2,"t":"READY","d":{"a":2}})"; std::string shown; return cinder_js_gateway_rewrite("READY", (const uint8_t*)f.data(), f.size(), &shown); });
     check(!changed(w) && w.text.find("\"later\":true") != std::string::npos && w.ms >= 1900, "one that never ends is cut off, and READY keeps what the others changed");
     std::printf("%d failed\n", g_fail);

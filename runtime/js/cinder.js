@@ -1523,6 +1523,7 @@
     let heldTold = false;
     const BIG_FRAME = 1 << 19;   // characters
     let cutHandler = null;   // the plugin that ran when a call was cut off, until the next frame (interceptAgain)
+    let wholeAnswer = null;   // the whole text of the answer given as "PARTS", until partsDone
     // A handler that changed little of a big event can say what: onlyChanged([["user"], ["guilds", 3, "name"]]) as its answer
     // stands for d with these places changed. Writing a whole READY anew is the longest part of its rewrite.
     const changesOf = new WeakMap();   // that answer -> its places
@@ -1532,6 +1533,7 @@
         return answer;
     }
     // These places with what is there now: "PARTS[place,value,place,value,...]" (core/json_parts.h). "" when one isn't there.
+    // One that a plugin added isn't in Discord's text: the core says so then (partsDone).
     function partsText(d, places) {
         const list = new Map();
         for (const place of places) {
@@ -3032,7 +3034,7 @@
         // out with the real token in its place, whatever token the handlers returned.
         // parts: the caller takes "PARTS" (partsText) in place of a big frame's whole text. without: this plugin isn't asked.
         intercept(type, frameText, parts = false, without = undefined) {
-            cutHandler = null;
+            cutHandler = wholeAnswer = null;
             const fns = [];
             const outgoing = type.startsWith("send:");
             for (const p of plugins) {
@@ -3103,11 +3105,21 @@
                 const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
                 return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
             };
-            let out = "";
-            try { out = parts && !keeps && !outgoing && places && partsText(frame.d, places) || whole(); } catch (e) { undo(...by, e); out = changed ? whole() : ""; }
+            const answer = few => {
+                try { return few && partsText(frame.d, places) || whole(); } catch (e) { undo(...by, e); return changed ? whole() : ""; }
+            };
+            const out = answer(parts && !keeps && !outgoing && places);
+            if (out.startsWith("PARTS")) wholeAnswer = answer;
             return held ? "HOLD" + out : out;
         },
         interceptParts(type, frameText) { return globalThis.__cinder.intercept(type, frameText, true); },
+        // What the core did with a "PARTS" answer: put into Discord's text ("1"), or not, as one of the places isn't in it ("").
+        // Then it gets the whole text of that answer; no handler runs again.
+        partsDone(put) {
+            const answer = wholeAnswer;
+            wholeAnswer = null;   // (it holds all of READY)
+            return put ? "" : answer?.() ?? "";
+        },
         // interceptParts was cut off by its time budget (core/js.cpp, for READY): again without the plugin that ran then, so
         // that the others' changes aren't lost for the whole session. "" when no plugin did.
         interceptAgain(type, frameText) {

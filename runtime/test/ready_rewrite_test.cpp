@@ -135,8 +135,10 @@ globalThis.__native = new Proxy({
 
     auto call = [&](const char* fn, const std::string& text) {   // core/js.cpp call_cinder: a text goes in and one comes out
         JSValue gl = JS_GetGlobalObject(ctx), c = JS_GetPropertyStr(ctx, gl, "__cinder"), f = JS_GetPropertyStr(ctx, c, fn);
-        JSValue args[2] = {JS_NewString(ctx, "READY"), JS_NewStringLen(ctx, text.data(), text.size())};
-        std::string out = text_of(ctx, JS_Call(ctx, f, c, 2, args));
+        JSValue args[2] = {JS_NewStringLen(ctx, text.data(), text.size()), JS_NewString(ctx, "READY")};
+        const bool typed = std::string_view(fn) != "partsDone";
+        if (typed) std::swap(args[0], args[1]);
+        std::string out = text_of(ctx, JS_Call(ctx, f, c, typed ? 2 : 1, args));
         JS_FreeValue(ctx, args[0]); JS_FreeValue(ctx, args[1]); JS_FreeValue(ctx, f); JS_FreeValue(ctx, c); JS_FreeValue(ctx, gl);
         return out;
     };
@@ -147,7 +149,9 @@ globalThis.__native = new Proxy({
         std::string answer = call(has_parts ? "interceptParts" : "intercept", text), whole;
         if (answer.rfind("PARTS", 0) != 0) return answer;
         in_parts++;
-        return json_parts::put(text, std::string_view(answer).substr(5), &whole) ? whole : "(no clear place)";
+        const bool put = json_parts::put(text, std::string_view(answer).substr(5), &whole);
+        call("partsDone", put ? "1" : "");
+        return put ? whole : "(no clear place)";
     };
     struct Took { double all = 1e9, parse = 0, hidden = 0, stringify = 0; std::string text; };
     auto rewrite = [&](const std::string& which) {
@@ -169,13 +173,12 @@ globalThis.__native = new Proxy({
         printf("     %-52s %7.1f ms (%s)\n", which.c_str(), best.all, split.c_str());
         return best;
     };
-    const std::string three = "[\"Experiments\", \"FakeNitro\", \"ShowHiddenChannels\"]", every = "__cinder.plugins.filter(p => p.gateway?.READY).map(p => p.name)";
+    const std::string three = "[\"Experiments\", \"FakeNitro\", \"ShowHiddenChannels\"]";   // (those with a gateway handler for READY)
     printf("     READY of %.1f MB, the best of 5, this thread's time\n", frame.size() / 1e6);
     rewrite("[\"FakeNitro\"]");
     rewrite("[\"ShowHiddenChannels\"]");
     const Took t = rewrite(three);
     check("written anew it is the same READY", t.text.size() > frame.size() && t.text == call("intercept", frame));
-    rewrite(every);
     eval(ctx, "on.clear(); __cinder.sync(); 0");
     call("flux", frame);
     puts("     signing in again, with this account in the stores");
