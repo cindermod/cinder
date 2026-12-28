@@ -274,7 +274,7 @@ void run_phoenix_action(const std::string& plugin, const std::string& json) {
     if (type == "openUserProfile") {
         if (!phoenix_action_ready(j)) return;
         u64 user = menu_json_id(j, "userId"), guild = menu_json_id(j, "guildId"), channel = menu_json_id(j, "channelId");
-        vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
+        vp_log("menus: %s opens a profile%s", plugin.c_str(), guild ? " in a server" : "");
 #if defined(__linux__)
         nav_open_user_profile(user, guild, channel);
 #else
