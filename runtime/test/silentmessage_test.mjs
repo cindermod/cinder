@@ -16,7 +16,7 @@ const C = bootCinder({
     composerAtEnter: () => true, pluginEnabled: n => !off.has(n),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-const [SilentModule, NoReplyModule] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
+const [SilentModule, NoReplyModule, SilentTypingModule] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
     "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
 const Silent = SilentModule.default;
 C.sync();
@@ -205,6 +205,12 @@ check("a listed role cannot re-enable a ping", pings(post(body("quiet role", qui
 
 // SilentTyping: the typing request itself is blocked, whatever is sent.
 check("SilentTyping: blocked", C.http("block:POST /channels/:id/typing", "/channels/6/typing", 0, ""), "BLOCK");
+const typing = SilentTypingModule.default.settings.store;
+const typingBlocked = id => C.http("block:POST /channels/:id/typing", `/channels/${id}/typing`, 0, "");
+typing.showTypingIn = "8800000000000000012,  880000000000000003  ,";
+check("SilentTyping: no partial match", typingBlocked("880000000000000001"), "BLOCK");
+check("SilentTyping: both whole IDs pass despite spaces", [typingBlocked("8800000000000000012"), typingBlocked("880000000000000003")], ["", ""]);
+typing.showTypingIn = "";
 const signIn = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
 signIn("1");
 const oldClick = button("55").props.onClick;
