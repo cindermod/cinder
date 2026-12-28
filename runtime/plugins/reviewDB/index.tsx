@@ -836,7 +836,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
 
 export default definePlugin({
     name: "ReviewDB",
-    description: "Review other users (Adds a new settings to profiles)",
+    description: "Choose View Reviews from a user or server menu. Sign in to ReviewDB to write a review.",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     privacy: [

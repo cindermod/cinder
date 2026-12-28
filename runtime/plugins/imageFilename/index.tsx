@@ -57,7 +57,7 @@ export default definePlugin({
     authors: [Devs.Ven],
     privacy: [],
     security: [],
-    description: "Display the file name of images & GIFs under them",
+    description: "Show image and GIF file names or links below messages.",
     tags: ["Media", "Utility"],
     settings,
 
