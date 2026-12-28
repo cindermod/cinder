@@ -51,7 +51,7 @@ function getMutualGDMCountText(count: number) {
 
 export default definePlugin({
     name: "MutualGroupDMs",
-    description: "Shows mutual group dms in profiles",
+    description: "See which group DMs you share with the author in the message menu.",
     tags: ["Friends", "Appearance"],
     authors: [Devs.amia],
     privacy: [],

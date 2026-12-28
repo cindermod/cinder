@@ -9,7 +9,7 @@
  *
  * Phoenix has no slot above the member list or in the server tooltip, so the counts are shown as
  * a message menu item on messages in a server: "12 online · 1,234 members · 3 in voice". The item
- * shows while "memberList" or "toolTip" is on; "voiceActivity" adds the voice count as in Vencord.
+ * has one switch. Older installations used either of two switches to show the same item.
  * Total members come from the guild (READY, kept current by member joins/leaves and the member
  * list). Online members come from the member list Phoenix receives (as Vencord's
  * OnlineMemberCountStore); until Phoenix has loaded one for the server, Cinder asks Discord for the
@@ -17,27 +17,27 @@
  * member list) and shows "?" meanwhile. Voice counts members in voice channels you can see.
  */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, savedValue } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { accountCertain, currentLogin } from "cinder/stores";
 import { ChannelStore, GuildMemberCountStore, Menu, PermissionsBits, PermissionStore, RestAPI, VoiceStateStore } from "@webpack/common";
 
 export const settings = definePluginSettings({
-    toolTip: {
+    // Keep the old keys available for imports. Until the menu choice is set,
+    // a user who disabled both old locations still sees no counts.
+    toolTip: { type: OptionType.BOOLEAN, description: "Legacy tooltip choice", hidden: true, default: true },
+    memberList: { type: OptionType.BOOLEAN, description: "Legacy member list choice", hidden: true, default: true },
+    showInMenu: {
         type: OptionType.BOOLEAN,
-        description: "Show member count on the server tooltip",
-        default: true,
-        restartNeeded: true
-    },
-    memberList: {
-        type: OptionType.BOOLEAN,
-        description: "Show member count in the member list",
-        default: true,
-        restartNeeded: true
+        description: "Show member counts in the message menu",
+        get default(): boolean {
+            return savedValue("MemberCount", "memberList") !== false || savedValue("MemberCount", "toolTip") !== false;
+        }
     },
     voiceActivity: {
         type: OptionType.BOOLEAN,
-        description: "Show voice activity with member count in the member list",
+        description: "Include members in visible voice channels when counts are shown",
         default: true
     }
 });
@@ -46,6 +46,7 @@ export const settings = definePluginSettings({
 export const numberFormat = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 // Approximate counts fetched when Phoenix has no member list for the guild (Vencord: ensureCount).
+let owner: ReturnType<typeof currentLogin> = null;
 const approx = new Map<string, { at: number; online?: number; total?: number; }>();
 function ensureCount(guildId: string) {
     const hit = approx.get(guildId);
@@ -72,7 +73,7 @@ function voiceActivityCount(guildId: string) {
 
 export default definePlugin({
     name: "MemberCount",
-    description: "Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip.",
+    description: "See online, total and voice counts in the menu on a server message.",
     tags: ["Servers", "Utility"],
     authors: [Devs.Ven, Devs.Commandtechno, Devs.Apexo],
     privacy: [],
@@ -80,12 +81,17 @@ export default definePlugin({
     settings,
 
     stop() {
+        owner = null;
         approx.clear();
     },
 
     contextMenus: {
         message(children, { message }) {
-            if (!settings.store.memberList && !settings.store.toolTip) return;
+            if (!settings.store.showInMenu || !accountCertain()) return;
+            if (owner !== currentLogin()) {
+                owner = currentLogin();
+                approx.clear();
+            }
             const guildId = message?.channel_id && ChannelStore.getChannel(message.channel_id)?.guild_id;
             if (!guildId) return;
 
