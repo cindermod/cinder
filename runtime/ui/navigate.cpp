@@ -8,19 +8,23 @@
 // link is borrowed: Phoenix copies what it keeps. It runs on the UI thread between frames, like modal
 // open and close (modal_run_ui_or). core/js.cpp checks and builds the link; this only hands it over.
 // False when the symbol or the UI hand-off is missing: the caller then gives the link to the OS, which
-// reaches the running Phoenix through its launcher. So does a link that waited too long for Phoenix's
-// first frames (KeepCurrentChannel's at a slow start).
+// reaches the running Phoenix through its launcher. On Linux so does a link that waited too long for Phoenix's
+// window (KeepCurrentChannel's at a slow start, or at one in the background: the window stays closed and has the
+// channel when it is opened). Elsewhere such a link is lost, as whether it would open a window isn't known there.
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 #include "core/log.h"
 #include "core/symbols.h"
 
 extern uint8_t* cinder_exe_base();
 bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)> fn, std::function<void()> late);   // ui/modal.cpp
+#if defined(__linux__)
 void open_link_later(const std::string& url);   // core/js.cpp
+#endif
 
 namespace {
 #ifdef _WIN32
@@ -47,6 +51,11 @@ bool ui_open_deep_link(const std::string& url) {
 #endif
     auto fn = (open_fn)cinder_symbol_opt("deep_link_open");
     if (!fn) return false;   // said at start (navigate_log)
+#if defined(__linux__)
+    std::function<void()> late = [url] { open_link_later(url); };
+#else
+    std::function<void()> late;
+#endif
     return modal_run_ui_or([fn, url](const void*, void* app, void*) {
         static bool told = false;
         if (!told) {
@@ -54,5 +63,5 @@ bool ui_open_deep_link(const std::string& url) {
             vp_log("navigate: deep link handler +%#llx", (unsigned long long)((uint8_t*)fn - cinder_exe_base()));
         }
         fn(url.data(), url.size(), app);
-    }, [url] { open_link_later(url); });
+    }, std::move(late));
 }
