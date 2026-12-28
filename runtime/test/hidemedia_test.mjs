@@ -30,7 +30,7 @@ const gw = (t, d) => {
 };
 const media = { attachments: [{ id: "a1", filename: "cat.png", url: "https://cdn.discordapp.com/a/cat.png" }], embeds: [{ type: "image", url: "https://x.test/i.png" }], sticker_items: [{ id: "s1", name: "wave", format_type: 1 }], components: [{ type: 1, components: [] }] };
 const msg = (id, extra = {}) => ({ id, channel_id: "c1", content: "look", author: { id: "8", username: "u" }, timestamp: "2026-12-18T09:00:00Z", attachments: [], embeds: [], sticker_items: [], components: [], ...extra });
-const items = m => (JSON.parse(C.messageMenu("HideMedia", JSON.stringify(m)) ?? "null")?.add ?? []).filter(i => i.id === "vc-hide-media");
+const items = m => (JSON.parse(C.messageMenu("HideMedia", JSON.stringify(m)) ?? "null")?.add ?? []).filter(i => i.label === "Hide Media" || i.label === "Show Media");
 const label = m => items(m).map(i => i.label);
 const click = async m => { C.menuAction("HideMedia", items(m)[0].id); await settle(); };
 const mediaFields = m => ({ attachments: m.attachments, embeds: m.embeds, sticker_items: m.sticker_items, components: m.components });

@@ -135,6 +135,7 @@ export default definePlugin({
                     id="vc-hide-media"
                     label={isHidden ? "Show Media" : "Hide Media"}
                     icon={isHidden ? "Eye" : "EyeSlash"}
+                    freshMessageAction
                     action={() => toggleHide(message.channel_id, message.id)}
                 />
             );

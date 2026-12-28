@@ -77,6 +77,7 @@ export default definePlugin({
                     id="vc-add-attachments"
                     label="Add Attachments"
                     icon="Upload"
+                    freshMessageAction
                     action={() => chooseAttachment(message.channel_id, message.id, current)}
                 />
             );

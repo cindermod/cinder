@@ -264,6 +264,7 @@ function manageItems(kind: Kind, expression, guild, suffix = "", n = "") {
             id={`vc-em-edit${n}`}
             label={`Edit ${kind}${suffix}`}
             icon="Pencil"
+            freshMessageAction
             action={() => openEdit(kind, expression, guild)}
         />,
         <Menu.MenuItem
@@ -271,6 +272,7 @@ function manageItems(kind: Kind, expression, guild, suffix = "", n = "") {
             label={`Delete ${kind}${suffix}`}
             icon="Trash"
             color="danger"
+            freshMessageAction
             action={() => askDelete(kind, expression, guild)}
         />
     ];
@@ -497,6 +499,7 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                     id={`vc-em-clone-${items.length}`}
                     label={`Clone :${name}: to ${selected.name}`}
                     icon="PlusLarge"
+                    freshMessageAction
                     action={() => cloneEmoji(id, name, animated, selected)}
                 />
             );
@@ -507,6 +510,7 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                     id={`vc-em-upload-${items.length}`}
                     label={`Upload ${a.filename} as Emoji`}
                     icon="PlusLarge"
+                    freshMessageAction
                     action={() => uploadAsEmoji(a, selected)}
                 />
             );
@@ -521,6 +525,7 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
                 id={`vc-em-clone-sticker-${items.length}`}
                 label={cloneable.length > 1 ? `Clone Sticker (${sticker.name})` : "Clone Sticker"}
                 icon="PlusLarge"
+                freshMessageAction
                 action={() => openCloneStickerModal(sticker)}
             />
         );
@@ -533,8 +538,10 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
             const url = formatStickerURL(sticker, 512);
             items.push(
                 <Menu.MenuItem id={`vc-copy-sticker-${items.length}`} label={`Copy Sticker Link${suffix}`} icon="Link"
+                    freshMessageAction
                     action={() => copyWithToast(url, "Link copied!")} />,
                 <Menu.MenuItem id={`vc-open-sticker-${items.length}`} label={`Open Sticker Link${suffix}`} icon="Link"
+                    freshMessageAction
                     action={() => open(url)} />
             );
         }

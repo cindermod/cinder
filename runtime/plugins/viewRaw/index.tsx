@@ -134,13 +134,13 @@ function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
 
         const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
         const group = devContainer ?? children;
-        const item = <Menu.MenuItem id={id} label="View Raw" action={action} icon="AngleBrackets" />;
+        const item = <Menu.MenuItem id={id} label="View Raw" freshMessageAction={isMessage} action={action} icon="AngleBrackets" />;
         if (group === children) group.splice(Math.max(0, group.length - 1), 0, item);
         else group.push(item);
 
         // The popover button's other click (Copy Raw), while Phoenix has no message popover.
         if (isMessage && typeof value.content === "string")
-            group.push(<Menu.MenuItem id="vc-copy-raw-content" label="Copy Raw" icon="Copy" action={() => copyMessage(value)} />);
+            group.push(<Menu.MenuItem id="vc-copy-raw-content" label="Copy Raw" icon="Copy" freshMessageAction action={() => copyMessage(value)} />);
     };
 }
 

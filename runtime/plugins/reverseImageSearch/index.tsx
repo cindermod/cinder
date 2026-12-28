@@ -44,9 +44,11 @@ function makeSearchItem(src: string) {
         <Menu.MenuItem label="Search Image" key="search-image" id="search-image">
             {Object.keys(Engines).map(engine => (
                 <Menu.MenuItem key={"search-image-" + engine} id={"search-image-" + engine} label={engine} icon="MagnifyingGlass"
+                    freshMessageAction
                     action={() => search(src, Engines[engine])} />
             ))}
             <Menu.MenuItem key="search-image-all" id="search-image-all" label="All"
+                freshMessageAction
                 action={() => Object.values(Engines).forEach(e => search(src, e))} />
         </Menu.MenuItem>
     );

@@ -125,6 +125,7 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
                     key={sticker.id}
                     id={"gsp-" + sticker.id}
                     label={sticker.description.split(" ")[0]}
+                    freshMessageAction
                     action={() => greet(channel, message, [sticker.id])}
                 />
             ))}
@@ -158,6 +159,7 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
                 <Menu.MenuItem
                     id="gsp-multi-send"
                     label="Send Greets"
+                    freshMessageAction
                     action={() => greet(channel, message, multiGreetChoices.slice(0, 3))}
                     disabled={multiGreetChoices.length === 0}
                 />

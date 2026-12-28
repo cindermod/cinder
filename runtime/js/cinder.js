@@ -2083,7 +2083,9 @@
     };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it) and that plugin's start; a disabled item has none (its click never runs anything).
-    const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o) });
+    // Undefined marks an ordinary action. Null records a message menu opened before login.
+    const messageLogin = () => globalThis.__cinder.currentLogin?.() ?? null;
+    const setAction = (key, it, o, login) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o, start: startOf(o), login });
     // Whether what a plugin made for a menu still counts: it is on, and hasn't been off since. A menu that was
     // open meanwhile does nothing; the next one has the items of the new start.
     const current = m => !!m && startOf(m.owner) !== 0 && startOf(m.owner) === m.start;
@@ -2132,6 +2134,8 @@
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const reserved = added.some(it => it.freshMessageAction === true)
             ? new Set(added.map(it => cutId(String(it.id)))) : null;
+        const login = reserved ? messageLogin() : undefined;
+        const held = reserved && N.changesHeld?.();
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const transient = it.freshMessageAction === true;
@@ -2144,7 +2148,9 @@
                 if (!shortLivedActions.has(p)) shortLivedActions.set(p, new Set());
                 shortLivedActions.get(p).add(key);
             }
-            setAction(key, it, pluginName);
+            // Disable the row itself while the host has more than one account connected.
+            if (transient && held) it = { ...it, disabled: true };
+            setAction(key, it, pluginName, transient ? login : undefined);
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
@@ -2275,6 +2281,7 @@
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
+        if (a.login !== undefined && (a.login !== messageLogin() || N.changesHeld?.())) return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
