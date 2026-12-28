@@ -113,6 +113,9 @@ Use `test_files` to find the focused tests for each changed level in isolated CI
 For account and profile changes it includes the session and credit regressions. For changes to the stores
 or JavaScript runtime, compare peak memory and memory still in use after each of ten large synthetic
 sign-ins. Check plugin recovery after a long desktop session on each affected platform.
+The list includes user plugin tests for approval and reload, file imports, editor setup or native code,
+depending on the changed files. For a shared plugin host change, run all four groups. Use each desktop
+test on its isolated runner. Chat button changes include the thread permission cases.
 The planner does not run tests, replace regular CI or certify a release.
 Pass `--map-indexes OLD NEW` to get a `map_checks` row for each affected build. Check the signature
 and record one live start for each new or changed map. For a withdrawn map check the index and
