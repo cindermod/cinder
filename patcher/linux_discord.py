@@ -350,21 +350,34 @@ def clear(root, folder, path):
     return kept
 
 
-def _clear_old(root, folder, path, say):
+def _clear_old(root, folder, path, say, what="the old Discord's folder"):
     kept = clear(root, folder, path)
     if kept:
-        _log(f"kept {kept}: not everything in the old Discord's folder was Cinder's")
-        say("Cinder kept files from the old Discord's folder", f"Cinder did not put them there, or they were changed: {kept}. Look "
+        _log(f"kept {kept}: not everything in {what} was Cinder's")
+        say(f"Cinder kept files from {what}", f"Cinder did not put them there, or they were changed: {kept}. Look "
             "through it, then move or delete it yourself.")
 
 
-def clear_failed(root, folder, say):
-    """What is left of apps that crashed goes, but for the person's files. What can't be moved now waits for the next look."""
-    for path in sorted(glob.glob(glob.escape(next(failed(folder))) + "*")):
+def clear_failed(root, st, folder, say, again=False):
+    """What is left of apps that crashed goes, but for the person's files. What can't be moved now waits for the next look.
+    again: this is that look, so what still can't be moved is said, once ("stuck" in the state)."""
+    first, said = next(failed(folder)), st.get("stuck") if isinstance(st.get("stuck"), list) else []
+    stuck = []
+    for path in sorted(glob.glob(glob.escape(first) + "*")):
+        if not re.fullmatch(r"(-\d+)?", path[len(first):]) or in_use(path):   # (else another app's, called <folder>.cinder-failed)
+            continue
         try:
-            _clear_old(root, folder, path, say)
+            _clear_old(root, folder, path, say, "the folder of the Discord that crashed")
         except OSError as e:
             _log(f"{path} is still there: {e}")
+            if again and path not in said:
+                say("Files from the Discord that crashed are still there", f"Cinder could not clear this folder: {path}. If you put files "
+                    "into Discord's folder, they are in it. Look through it, then move or delete it yourself.")
+            if again or path in said:
+                stuck.append(path)
+    st.pop("stuck", None)
+    if stuck:
+        st["stuck"] = stuck
 
 
 def package_path(folder, offer):
@@ -910,7 +923,7 @@ def _refresh(root, lx, opener, now, say, question):
         info, mode = release_info(root), LU.mode_now(LU.config(U.Paths(root)))
         owned = lx.install_conf(root).get("phoenix_owned")
         if owned and os.path.isabs(owned):
-            clear_failed(root, owned, say)
+            clear_failed(root, st, owned, say, again=True)
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
             settle(root, st, folder, say)
@@ -1312,7 +1325,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
             st.update(state="", error=f"Discord {t['version']} {WONT_DO} ({CRASHED})")
             save(root, st)
             write_end(root, t.get("old_end"))
-            clear_failed(root, folder, say or tell)
+            clear_failed(root, st, folder, say or tell)
             drop(folder)
             _log(f"Discord {t['version']} closed {t['crashes']} times right after its start: Discord {t['from']} is back")
             (say or tell)("The old Discord is back", f"Discord {t['version']} closed right after it started, so Cinder put Discord {t['from']} back.")

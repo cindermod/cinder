@@ -261,10 +261,11 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    for how in "" --purge --keep-phoenix; do
       case="uninstall $how with what is left of a Discord that crashed"; home_with failed; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2/mine"
       for f in "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2"; do : >"$f/.cinder-phoenix"; : >"$f/.cinder-phoenix-files"; done
+      mkdir "$h/opt/.app.cinder-failed-old" "$h/opt/.app.cinder-failed-3"; : >"$h/opt/.app.cinder-failed-old/.cinder-phoenix"   # (another app's; not Cinder's)
       echo mine >"$h/opt/.app.cinder-failed-2/mine/notes"; echo "phoenix_owned=$app" >>"$d/install.conf"
       # shellcheck disable=SC2086
       env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
-      [ $? = 0 ] && [ "$(ls -A "$h/opt" | tr '\n' ' ')" = "app app.kept " ] && [ "$(cat "$h/opt/app.kept/mine/notes")" = mine ]; ok $? "$case: it goes, but for the user's files"
+      [ $? = 0 ] && [ "$(cd "$h/opt" && printf '%s ' .app* *)" = ".app.cinder-failed-3 .app.cinder-failed-old app app.kept " ] && [ "$(cat "$h/opt/app.kept/mine/notes")" = mine ]; ok $? "$case: it goes, but for the user's files"
       says "app.kept"
       rm -rf "$h"
    done

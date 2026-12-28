@@ -1364,7 +1364,8 @@ clear_old() {
       co_rc=0; take_phoenix "$1" || co_rc=$?
       if [ "$co_rc" = 2 ]; then
          co_n=$(basename "$1") co_n=${co_n#.} co_i=1
-         co_n=${co_n%.cinder-old} co_to=$(dirname "$1")/${co_n%.cinder-failed*}.kept co_n=$co_to
+         case $co_n in *.cinder-old) co_n=${co_n%.cinder-old} ;; *) co_n=${co_n%.cinder-failed*} ;; esac
+         co_to=$(dirname "$1")/$co_n.kept co_n=$co_to
          while there "$co_to"; do co_i=$((co_i + 1)); co_to=$co_n-$co_i; done
          mv "$1" "$co_to" && kept_phoenix "$co_to"
       fi
@@ -4626,10 +4627,15 @@ remove_phoenix_spares() {
    cinders_phoenix "$1" || return 0
    ro_near=$(dirname "$1")/.$(basename "$1").cinder-next ro_failed=$(dirname "$1")/.$(basename "$1").cinder-failed
    if [ -n "$dry_run" ]; then act rm -rf "$(phoenix_aside "$1")" "$ro_near"; return 0; fi
-   for ro_s in "$(phoenix_aside "$1")" "$ro_failed" "$ro_failed"-*; do clear_old "$ro_s" || return 1; done
-   for ro_s in "$ro_near" "$ro_near".*; do
-      if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || return 1; else rm -f "$ro_s"; fi
+   ro_rest=; clear_old "$(phoenix_aside "$1")" || ro_rest=1
+   for ro_s in "$ro_failed" "$ro_failed"-*; do
+      case ${ro_s#"$ro_failed"} in -*[!0-9]*) continue ;; esac   # (another app's)
+      ! cinders_phoenix "$ro_s" || clear_old "$ro_s" || ro_rest=1
    done
+   for ro_s in "$ro_near" "$ro_near".*; do
+      if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || ro_rest=1; else rm -f "$ro_s"; fi
+   done
+   [ -z "$ro_rest" ]
 }
 
 phoenix_deletable() {

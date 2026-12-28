@@ -1188,6 +1188,26 @@ def test_a_persons_files_in_the_new_app_are_kept_also_when_they_can_not_be_moved
             assert [n for n in h.beside() if "failed" in n] == [] and all(k in str(h.said) for k in kept), (later, h.said)
 
 
+def test_files_that_can_never_be_moved_are_named_once():
+    with home(mode="auto") as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), mock.patch.object(LD.time, "time", lambda: h.now):
+        swapped(h)
+        h.put("opt/cinder-phoenix/mine/notes", "mine")
+        h.put("opt/.cinder-phoenix.cinder-failed.cinder-old/.cinder-phoenix", "of another app\n")
+        stays, clear = os.path.join(os.path.dirname(h.folder), ".cinder-phoenix.cinder-failed"), LD.clear
+        with mock.patch.object(LD, "clear", mock.Mock(side_effect=OSError("made up"))):
+            assert [linux.exited(h.root, "k", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and stays not in str(h.said)
+            for _ in range(3):
+                h.now += LD.CHECK_EVERY
+                h.look()
+                assert str(h.said).count(stays) == 1 and h.state["stuck"] == [stays], h.said
+        with mock.patch.object(LD, "in_use", lambda *f: stays in f):
+            h.look()
+            assert os.path.isdir(stays)
+        h.look()
+        assert LD.clear is clear and not os.path.exists(stays) and "stuck" not in h.state, h.beside()
+        assert h.beside() == [".cinder-phoenix.cinder-failed.cinder-old", "cinder-phoenix.kept"]
+
+
 def test_after_the_way_back_nobody_is_sent_to_the_one_that_crashed():
     """`cinder --update` would find only that one, so neither --status nor the warning names it."""
     waits = "looks for another one and tells you"
