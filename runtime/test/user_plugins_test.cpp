@@ -654,6 +654,8 @@ int main() {
     m.files["/u/a.js"] += " ";
     m.start();
     check("... its page says so", m.l.page_note("A").find("have changed since you allowed them") != std::string::npos);
+    m.l.set_link("a.js", "https://example.com/a.js");
+    check("... where it came from, which stays when it is allowed", m.l.link_of("A") == "https://example.com/a.js" && m.l.live("A") == false && parse(dump(m.l.record)).plugins["a.js"]["link"] == "https://example.com/a.js");
     check("... and which file it is", m.l.item_of("A") == "a.js" && m.l.beside("A").empty() && m.l.item_of("Nobody").empty());
     {
         const std::string shown = m.l.removal_key("A");

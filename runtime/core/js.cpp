@@ -81,6 +81,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/user_link.h"
 #include "core/dev_files.h"
 #include "core/features.h"
 #include "core/plugin_notes.h"
@@ -1313,6 +1314,9 @@ JSValue n_open_file(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) 
 JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);   // below, with the plugins
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_review(JSContext*, JSValueConst, int, JSValueConst*);
 void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
@@ -1336,7 +1340,7 @@ void install_native() {
         {"settingsBackup", n_settings_backup, 1},
         {"settingsFlush", n_settings_flush, 1},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginCut", n_user_plugin_cut, 2},
+        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -1970,13 +1974,15 @@ void list_plugins(bool start) {
         there.insert(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
         const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file;
+        const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
+        if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
             d.removal = keep(removal);
@@ -2417,7 +2423,7 @@ static void tell_added(const user_add::Added& a, const std::string& name) {
     vp_log("js: a plugin was added by the user: %s", !a.ok ? "no" : a.replaced ? "yes, in place of another version" : a.text.empty() ? "yes" : "it was there");
     if (a.ok) cinder_watch_user_plugins();
     if (a.ok) folder_changed();
-    const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " is updated. The version from before is in userplugins-removed.";
+    const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " was saved. The previous file is in userplugins-removed. Check Plugins for its status.";
     if (text.empty()) return;   // (the question comes by itself)
     if (toast_available()) toast_show(text, a.ok ? 1 : 2);
     else cinder_notify("Cinder", text, nullptr);
@@ -2427,8 +2433,107 @@ void cinder_add_plugin() {
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
-            tell_added(!error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, kDevWrite), name);
+            const auto added = !error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, kDevWrite);
+            post([added, name] {
+                if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
+                tell_added(added, name);
+            });
         });
+    });
+}
+
+// ... from a link. Under the JS lock: what was downloaded last and is on the screen now.
+static user_link::Got g_link;
+static uint64_t g_link_turn = 0;   // (an answer that comes after the window was closed or asked again is dropped)
+namespace {
+JSValue new_str(JSContext* ctx, const std::string& s) { return JS_NewStringLen(ctx, s.data(), s.size()); }
+// userPluginFetch(url, name): downloads it, and then __cinder.linkDone(json). name: the plugin whose update it is, or "".
+// Why not, or "". url "" forgets what was downloaded.
+JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    const std::string plugin = argc > 1 ? arg_str(ctx, argv[1]) : "";
+    std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
+    const uint64_t turn = ++g_link_turn;
+    g_link = {};
+    if (url.empty()) return new_str(ctx, plugin.empty() ? "" : "Cinder doesn't know where this plugin came from.");
+    if (const std::string why = user_link::bad_address(url); !why.empty()) return new_str(ctx, why);
+    const std::string name = plugin.empty() ? user_link::file_name(url) : g_user_plugins.item_of(plugin);
+    if (name.empty()) return new_str(ctx, "The address has to end with the file's name: .tsx, .ts, .jsx, .js or .zip.");
+    cinder_fetch_limited(url, user_link::kMost, [url, name, turn, update = !plugin.empty()](FetchResult r) {
+        cinder_no_throw("js: a plugin from a link", [&] {
+            user_link::Got got = user_link::take(url, name, r);
+            json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", false}, {"files", json::array()}};
+            for (const auto& [path, source] : got.files)
+                said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
+            if (update && got.problem.empty()) {
+                if (!user_add::read_current(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), user_link::kMost, got.previous) || got.previous.empty())
+                    said["problem"] = got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
+                else said["same"] = got.previous == got.bytes;
+            }
+            const bool usable = got.problem.empty();   // (never what is wrong: it can have the address in it)
+            vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");
+            post([got = std::move(got), turn, said = said.dump(-1, ' ', false, json::error_handler_t::replace)] {
+                if (turn != g_link_turn) return;
+                g_link = got;
+                call_cinder("linkDone", {said});
+            });
+        });
+    });
+    return new_str(ctx, "");
+}
+// userPluginText(path, from): 200 lines of a downloaded file, {text, more}.
+JSValue n_user_plugin_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t from = 0;
+    if (argc > 1) JS_ToInt32(ctx, &from, argv[1]);
+    const auto it = g_link.files.find(argc ? arg_str(ctx, argv[0]) : "");
+    if (it == g_link.files.end() || from < 0) return new_str(ctx, "{}");
+    const user_link::Part p = user_link::part(it->second, (size_t)from);
+    return new_str(ctx, json{{"text", p.text}, {"more", p.more}}.dump(-1, ' ', false, json::error_handler_t::replace));
+}
+// A script can request review. Only the native Plugins page can save the
+// exact download held here. Closing the preview clears the independent g_link.
+std::mutex g_download_mu;
+PluginDownload g_download;
+user_link::Pending g_review_bytes;   // JS thread only
+uint32_t g_review_id = 0;
+JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    {
+        std::lock_guard<std::mutex> lk(g_download_mu);
+        if (g_download.id) return JS_FALSE;
+        if (++g_review_id == 0) ++g_review_id;
+        PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name),
+                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty()};
+        if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
+        g_download = std::move(notice);
+    }
+    native_page_request_redraw();
+    return JS_TRUE;
+}
+}  // namespace
+PluginDownload cinder_download_review() {
+    std::lock_guard<std::mutex> lk(g_download_mu);
+    return g_download;
+}
+void cinder_download_answer(uint32_t id, bool save) {
+    post([id, save] {
+        {
+            std::lock_guard<std::mutex> lk(g_download_mu);
+            if (!id || id != g_download.id) return;
+            g_download = {};
+        }
+        const user_link::Got got = g_review_bytes.answer(id, save);
+        native_page_request_redraw();
+        if (!save || got.bytes.empty() || !got.problem.empty()) return;
+        const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, kDevWrite,
+                                          got.previous.empty() ? nullptr : &got.previous);
+        if (added.ok && !added.key.empty()) g_user_plugins.set_link(got.key(), got.url);
+        g_user_plugins.refreshed = true;
+        tell_added(added, got.name);
+    });
+}
+void cinder_add_plugin_link(const std::string& name) {
+    post([name] {
+        if (cinder_download_review().id) return tell_user("Review or cancel the pending download at the top of Plugins first.");
+        call_cinder("askLink", {name, name.empty() ? "" : plugin_notes::short_name(name)});
     });
 }
 
