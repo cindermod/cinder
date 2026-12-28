@@ -65,7 +65,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | Plugin | What is missing |
 |---|---|
 | AccountPanelServerProfile | Elements above the account panel |
-| BetterFormatting | Read, add to and replace the text in the message box; a menu that a plugin’s own element opens |
+| BetterFormatting | Read, add to and replace the text in the message box |
 | BetterRoleContext | Pictures in what Cinder shows: avatars, icons and previews |
 | BiggerStreamPreview | Pictures in what Cinder shows: avatars, icons and previews |
 | CallTimer | What it changes inside Discord |
@@ -79,7 +79,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ImplicitRelationships | Pictures in what Cinder shows: avatars, icons and previews |
 | InRole | Slash commands: run them when sent, and list them while typing |
 | MessageLinkEmbeds | Pictures in what Cinder shows: avatars, icons and previews |
-| PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
+| PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews |
 | QuickMention | Read, add to and replace the text in the message box |
 | RelationshipNotifier | The bar across the top, with a button |
 | ReviewDB | Pictures in what Cinder shows: avatars, icons and previews; the bar across the top, with a button |

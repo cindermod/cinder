@@ -15,6 +15,7 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod opens;
 pub mod panics;
 pub mod pictures;
 pub mod rail;
@@ -177,6 +178,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("deep_link_open", "opens", opens::symbol),
+    ("user_profile_open", "opens", opens::symbol),
+    ("context_menu_open", "opens", opens::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -553,11 +557,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_140() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 140);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 140);
     }
 }

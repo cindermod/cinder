@@ -50,6 +50,10 @@
 #include "core/hook_batch.h"
 void* modal_key_new();   // ui/modal.cpp
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
+bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)> fn, std::function<void()> late);   // ui/modal.cpp
+bool modal_ready();   // ui/modal.cpp
+void open_link_later(const std::string& url);   // core/js.cpp
+bool nav_open_user_profile(uint64_t user, uint64_t guild, uint64_t channel);   // below
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
@@ -209,12 +213,18 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
 // Option<GuildId>, Option<ChannelId>, the analytics location as a &'static [&str] (the member
 // list's is ["member list", "guild channel user menu", "context menu"]), the user, a flag.
 // Phoenix's request is an enum of 0x68 bytes, `rest` being what only its larger kinds use. Kind 2 is the same on
-// 2.0.101321, 101652, 101989, 102086 and 102113; the patcher checks it (_check_profile_request).
+// 2.0.101321, 101652, 101989, 102086 and 102113; the patcher checks it (_check_profile_request, for
+// Linux scanner/src/finders/opens.rs: the same on 2.0.101686, 2.0.101989 and 2.0.102204).
 struct RustStr { const char* ptr; size_t len; };
 struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; u64 rest[4]; };
 static_assert(offsetof(ProfileRequest, user) == 0x38 && offsetof(ProfileRequest, rest) == 0x48 && sizeof(ProfileRequest) == 0x68);
 const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
 const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
+// guild and channel: 0 for none. from_menu: whether Phoenix's name for its own profile menu goes along;
+// else no location at all (an empty slice), as from Phoenix's callers that have none.
+ProfileRequest profile_request(u64 user, u64 guild, u64 channel, bool from_menu) {
+    return {2, guild != 0, guild, channel != 0, channel, from_menu ? kProfileFrom : (const RustStr*)alignof(RustStr), from_menu, user, 0, {}, {}};
+}
 
 // How many bytes of the request user_profile_open copies: `mov ecx, N` + `rep movsq` (N qwords), or
 // `push N; pop rcx` + `rep movsb` (2.0.101321). -1: not found.
@@ -248,8 +258,8 @@ bool profile_request_fits() {
                n, (int)sizeof(ProfileRequest));
     return fits == 1;
 }
-// Whether a phoenixAction can do something here; its item is greyed out otherwise. A profile needs a server and
-// a channel in it: what Phoenix wants to have in a request without them isn't known for certain.
+// Whether a phoenixAction can do something here; its item is greyed out otherwise. On Windows a profile needs a
+// server and a channel in it: what Phoenix wants to have in a request without them isn't known for certain there.
 bool phoenix_action_ready(const nlohmann::json& j) {
     return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
@@ -257,14 +267,20 @@ bool phoenix_action_ready(const nlohmann::json& j) {
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = menu_json_str(j, "type");
+#if !defined(__linux__)
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
+#endif
     if (type == "openUserProfile") {
         if (!phoenix_action_ready(j)) return;
         u64 user = menu_json_id(j, "userId"), guild = menu_json_id(j, "guildId"), channel = menu_json_id(j, "channelId");
-        ProfileRequest req{2, 1, guild, 1, channel, kProfileFrom, 1, user, 0, {}, {}};
         vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
+#if defined(__linux__)
+        nav_open_user_profile(user, guild, channel);
+#else
+        ProfileRequest req = profile_request(user, guild, channel, true);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
+#endif
         return;
     }
     vp_log("menus: %s: unknown phoenixAction %s", plugin.c_str(), type.c_str());
@@ -373,37 +389,60 @@ void append_a(void* vec, const Ctx& c) {
 // plugin's menu (nav "cinder-open:<n>", which the JS side serves); it runs on the UI thread between
 // frames. The opener is the same code on 2.0.101321 and 2.0.101652 (items from the 5th argument,
 // App from the 6th); off the baseline it is taken from the symbol map only, and only if it starts so.
+// Linux (2.0.101686, 2.0.101989, 2.0.102204): the same slot's function (cinder-scan proves it through the role
+// menu), its arguments in the SysV order: open(rdi ws, rsi key, rdx items, rcx App*, xmm0 x, xmm1 y).
+#if defined(__linux__)
+// sub rsp, 0x48; lea r8, [rsp+8]; movss [r8], xmm0; movss [r8+4], xmm1; mov r9, [rsi+0x10]
+constexpr uint8_t kOpenCtxHead[] = {0x48, 0x83, 0xec, 0x48, 0x4c, 0x8d, 0x44, 0x24, 0x08, 0xf3, 0x41, 0x0f, 0x11, 0x00,
+                                    0xf3, 0x41, 0x0f, 0x11, 0x48, 0x04, 0x4c, 0x8b, 0x4e, 0x10};
+void open_ctx(void* fn, const void* ws, void* key, float x, float y, void* items, void* app) {
+    ((void (*)(const void*, void*, void*, void*, float, float))fn)(ws, key, items, app, x, y);
+}
+#else
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenCtxSlot = 0x6c8, kOpenCtxRva = 0x649b810;
 // sub rsp, 0x68; mov rax, [rsp+0x98]; mov r9, [rsp+0x90]
 constexpr uint8_t kOpenCtxHead[] = {0x48, 0x83, 0xec, 0x68, 0x48, 0x8b, 0x84, 0x24, 0x98, 0x00, 0x00, 0x00,
                                     0x4c, 0x8b, 0x8c, 0x24, 0x90, 0x00, 0x00, 0x00};
-using open_ctx_t = void(__fastcall*)(const void* ws, void* key, float x, float y, void* items, void* app);
+void open_ctx(void* fn, const void* ws, void* key, float x, float y, void* items, void* app) {
+    ((void(__fastcall*)(const void*, void*, float, float, void*, void*))fn)(ws, key, x, y, items, app);
+}
+#endif
 using smol_new_t = void(__fastcall*)(void* out, const char* p, size_t n);
+
+// The opener on this build, from the symbol map and (off the baseline) only if it starts as known;
+// nullptr, said once, when there is none.
+void* find_open_ctx() {
+    uint8_t* exe = cinder_exe_base();
+    void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table
+    uint8_t head[sizeof kOpenCtxHead];
+    if (fn && !cinder_is_baseline() && (!read_bytes(fn, head, sizeof head) || memcmp(head, kOpenCtxHead, sizeof head) != 0)) {
+        vp_log("menus: the context menu opener does not start as on the known builds, openContextMenu off");
+        return nullptr;
+    }
+    if (fn) { vp_log("menus: plugins' own menus: ready (opener +%#llx)", (unsigned long long)((uint8_t*)fn - exe)); return fn; }
+#if !defined(__linux__)
+    if (cinder_is_baseline()) {
+        fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
+        if (fn == exe + kOpenCtxRva) return fn;
+        vp_log("menus: the context menu opener is not as expected, openContextMenu off");
+        return nullptr;
+    }
+#endif
+    vp_log("menus: no context menu opener on this build, openContextMenu off");
+    return nullptr;
+}
+void* open_ctx_fn() {
+    static void* const fn = find_open_ctx();
+    return fn;
+}
 
 }  // namespace
 
 bool nav_menu_open(const std::string& nav, float x, float y) {
     // The same items as the user menu's, so whatever makes and pushes those (the wrapper and push
     // function on 2.0.101321; the constructor and Cinder's push on 2.0.101652, each item read back).
-    if (!g_ok_a || g_failed_a) return false;
-#if defined(__linux__)
-    if (!cinder_symbol_opt("context_menu_open")) return false;   // not found on Linux yet: said here, so the caller can do without
-#endif
+    if (!g_ok_a || g_failed_a || !open_ctx_fn()) return false;
     return modal_run_ui([nav, x, y](const void* ws, void* app, void*) {
-        uint8_t* exe = cinder_exe_base();
-        void* fn = cinder_symbol_opt("context_menu_open");   // pattern, confirmed in the hook table
-        static bool told = false;
-        if (fn && !told) { told = true; vp_log("menus: context menu opener from the symbol map (+%#llx)", (unsigned long long)((uint8_t*)fn - exe)); }
-        uint8_t head[sizeof kOpenCtxHead];
-        if (fn && !cinder_is_baseline() && (!read_bytes(fn, head, sizeof head) || memcmp(head, kOpenCtxHead, sizeof head) != 0)) {
-            vp_log("menus: the context menu opener does not start as on the known builds, openContextMenu off");
-            return;
-        }
-        if (!fn) {
-            if (!cinder_is_baseline()) { vp_log("menus: no context menu opener on this build, openContextMenu off"); return; }
-            fn = *(void**)(exe + kHooksRva + kOpenCtxSlot);
-            if (fn != exe + kOpenCtxRva) { vp_log("menus: the context menu opener is not as expected, openContextMenu off"); return; }
-        }
         if (g_failed_a) { vp_log("menus: user menu items are off, openContextMenu off"); return; }
         alignas(8) u64 items[3] = {0, 0x10, 0};   // an empty Vec (dangling pointer; push allocates)
         append_a(items, Ctx{intern(nav), 0, 0});
@@ -413,7 +452,7 @@ bool nav_menu_open(const std::string& nav, float x, float y) {
         alignas(8) uint8_t key[0x18];
         std::string k = "cinder-" + nav;
         smol_new(key, k.data(), k.size());
-        ((open_ctx_t)fn)(ws, key, x, y, items, app);
+        open_ctx(open_ctx_fn(), ws, key, x, y, items, app);
     });
 }
 
@@ -1039,15 +1078,39 @@ bool nav_menus_install() {
     }
     if (a && g_fn[PROFILE_ACTIONS] && hook(PROFILE_ACTIONS, (void*)&profile_actions_hook)) menus++;
     if (a && g_fn[SEARCH_BUILD] && hook(SEARCH_BUILD, (void*)&search_build_hook)) menus++;
+#if defined(__linux__)
+    if (a) open_ctx_fn();   // says whether plugins can open menus of their own
+    vp_log(profile_request_fits() ? "menus: profiles open inside the client" : "menus: no profile opener on this build, profiles open in the browser");
+#endif
     vp_log("menus: %d of 8 menus take plugin items (%d of %d functions found)", menus, found, (int)kFns);
     return menus > 0;
 }
 
-// Phoenix's full profile of a user from a click handler of Cinder's own (a settings page button). Not possible
-// yet: such a click gets the App, not the Context a menu item's click gets, and a stand-in for it faulted on
-// 2.0.101652; and there is no server or channel to open it in (phoenix_action_ready).
-bool nav_user_profile_ready() { return false; }
-bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }
+// Phoenix's full profile of a user, from anywhere (a settings page's button, a plugin's openUserProfile):
+// user_profile_open(&WeakEntity<Workspace>, &request, window, &Context), of whose Context it takes only
+// the App it begins with. guild and channel may be 0: Phoenix then takes the open channel's server, or
+// none (read in the Linux code: its own callers leave them out too). Runs on the UI thread between
+// frames. Not on Windows: a stand-in for the Context faulted there on 2.0.101652.
+bool nav_user_profile_ready() {
+#if defined(__linux__)
+    return profile_request_fits() && modal_ready();
+#else
+    return false;
+#endif
+}
+bool nav_open_user_profile(uint64_t user, uint64_t guild, uint64_t channel) {
+#if defined(__linux__)
+    if (!user || !nav_user_profile_ready()) return false;
+    return modal_run_ui_or([user, guild, channel](const void* ws, void* app, void* window) {
+        ProfileRequest req = profile_request(user, guild, channel, false);
+        void* cx[4] = {app};
+        ((void (*)(const void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(ws, &req, window, cx);
+    }, [user] { open_link_later("https://discord.com/users/" + std::to_string(user)); });
+#else
+    (void)user, (void)guild, (void)channel;
+    return false;
+#endif
+}
 
 // Whether a menu takes plugin items here (js/cinder.js's features "menu.<menu>"), and else the functions it lacks. After
 // the start's hooks were written.
@@ -1063,6 +1126,10 @@ bool nav_menus_has(const char* menu) {
     if (m == "guild") return built(GUILD_BUILD);
     if (m == "role") return in(ROLE_OPEN, g_role_open_orig != nullptr);
     if (m == "expression") return g_emoji_on;
+#if defined(__linux__)
+    if (m == "element") return g_ok_a && cinder_symbol_unchecked("context_menu_open") && open_ctx_fn();
+#else
     if (m == "element") return g_ok_a && (cinder_is_baseline() || cinder_symbol_unchecked("context_menu_open"));
+#endif
     return false;
 }

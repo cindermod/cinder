@@ -10,6 +10,6 @@ out=${TMPDIR:-/tmp}/cinder-nav-menu-open-test.$$
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Ithird_party/minhook/include -Iplatform/linux/include \
     test/nav_menu_open_test.cpp platform/linux/win32.cpp -ldl -o "$out"
-if "$out"; then rc=0; else rc=$?; fi
+if "$out" without && "$out" with; then rc=0; else rc=$?; fi
 rm -f "$out"
 exit $rc

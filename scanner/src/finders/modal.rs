@@ -12,6 +12,9 @@ pub struct Modal {
     pub workspace_lookup: u64,
     pub smol_str_new: u64,
     pub window_request_frame: u64,
+    /// The hook table: what returns it for an App, and the functions its builder puts into it.
+    pub getter: u64,
+    pub hooks: std::collections::HashMap<u64, u64>,
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -115,5 +118,5 @@ fn search(s: &Scan) -> R<Modal> {
     }
     let smol = one(common.unwrap_or_default(), "smol_str_new (openers without options)")?;
     let frame = one(s.funcs_referencing("frame duration")?.into_iter().map(|f| f.0), "window_request_frame")?;
-    Ok(Modal { modal_open: open, modal_close: close, modal_opts_vtable_lea: vt_lea, workspace_lookup: lookup, smol_str_new: smol, window_request_frame: frame })
+    Ok(Modal { modal_open: open, modal_close: close, modal_opts_vtable_lea: vt_lea, workspace_lookup: lookup, smol_str_new: smol, window_request_frame: frame, getter, hooks })
 }

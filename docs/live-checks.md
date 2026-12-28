@@ -278,7 +278,7 @@ Needs an account that talks to people it isn't friends with (a new one likely ha
 4. More than 25: "Show more" adds the next 25.
 5. Message on someone you have a DM with opens it; on someone you have none with, a DM opens
    empty (nothing is sent) and shows in the DM list.
-6. Profile opens discord.com/users/<id> in the browser.
+6. Profile opens discord.com/users/<id> in the browser; on Linux the profile opens inside Discord.
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
@@ -402,3 +402,28 @@ Windows and Linux, 2.0.101989, with the alt in a server only the test accounts r
    "1 attachment deleted" under the message, as for a file on both.
    Clear Message History takes the second one away.
 6. Dismiss a bot's "Only you can see this" answer: it goes.
+
+## What plugins open (Linux)
+
+Linux. Everything here is checked against a pretend Discord only.
+
+**Links**
+1. The log says "navigate: links open inside the client".
+2. KeepCurrentChannel on, a server channel open, restart Discord: that channel opens again, and no browser window.
+3. In a plugin's settings, click a link to a channel or message (`https://discord.com/channels/...`): Discord goes
+   there. A link to another site opens the browser.
+4. The same with the Friends page open, and with a direct message.
+
+**Profiles**
+1. The log says "menus: profiles open inside the client".
+2. ImplicitRelationships' settings, Profile on a row: Discord's full profile opens over the settings, with the right person.
+3. The same from the Friends page, so with no server and no channel open. Discord's own code allows it; nobody has seen it.
+4. A plugin's author in its settings, "View Profile": that person's profile.
+5. AccountPanelServerProfile: your account panel, "...", "View Server Profile" in a server shows your profile there, with its roles.
+
+**Plugins' own menus**
+1. The log says "menus: plugins' own menus: ready".
+2. PermissionsViewer, a role in its window: right-click opens the role menu at the mouse, and Copy Role ID works. Esc, a click
+   elsewhere and an item close it. Ten times in a row, also with a menu of Discord's open just before.
+3. Right after a start, before opening anything else: it opens too.
+4. The same with a plugin of your own that calls `openContextMenu` from an element in the server list.

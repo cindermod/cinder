@@ -35,7 +35,7 @@ def hooks(*names):
 # {platform: {feature: (what must be there, what says it is off)}}, pieces of the runtime's own lines. A "hook ..."
 # and a piece that ends with a space must be followed by MH_OK in their line. a|b: one of them.
 # The features are those of mapneeds.py; test_mapneeds.py checks that, and that the runtime still writes these lines.
-# "emojimenu", "voicerows", "wake" and "parts" are only here: a map without them can still be signed, but a test should see that they're off.
+# "emojimenu", "voicerows", "wake", "parts" and "opens" are only here: a map without them can still be signed, but a test should see that they're off.
 LINES = {
     "win": {
         "hooks": (tuple(f"hooks: batch {b}: " for b in BATCHES), ("MH_Initialize failed", "no symbol map beside", "no data folder")),
@@ -71,6 +71,8 @@ LINES = {
         "wake": (("ui task: ready",), ("what waits for a frame can come late",)),
         # what core/features.h says of every part, also of those that no line above is about
         "parts": (("features: every part that Cinder has for this platform is in",), ("features: not in this version of Discord: ",)),
+        "opens": (("navigate: links open inside the client", "menus: profiles open inside the client", "menus: plugins' own menus: ready"),
+                  ("links go to the OS", "profiles open in the browser", "openContextMenu off")),
     },
     "osx": {
         "settings": (ENTRY + ("settings entry: pages ",), ("no Cinder category",)),
@@ -90,7 +92,7 @@ NAMES = {"hooks": "Cinder's hooks", "plugincode": "Plugins' code", "gateway": "D
          "modals": "Cinder's windows (plugin settings)", "toasts": "Toasts", "notices": "Notice bar",
          "requests": "Cinder's own web requests", "emojimenu": "Plugin entries in the emoji menu",
          "voicerows": "Plugin names on voice channels", "wake": "Toasts and changes at once while Discord is idle",
-         "parts": "Everything else that plugins use"}
+         "parts": "Everything else that plugins use", "opens": "Links, profiles and menus that plugins open"}
 # Hooks a feature can't do without that have no "hook ..." line of their own, or not for every build: only their group's
 # line says that they didn't go in.
 IN_GROUPS = {"win": {

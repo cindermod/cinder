@@ -8,6 +8,7 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), uiSlots = new Map(), toasts = [];
 const restCalls = [], navigated = [], opened = [];
+let profiles = false;   // whether this Discord opens profiles itself (Linux)
 let affinityAnswer = null;   // what GET /users/@me/affinities/v2/users answers: [status, body]
 let dmId = "dm6";            // what POST /users/@me/channels answers with
 const hold = new Set();      // URLs whose answers wait in `held` until the test releases them
@@ -19,7 +20,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     imageMarker: src => `[img:${src}]`,
-    navigate: p => { navigated.push(p); return true; },
+    navigate: p => { navigated.push(p); return p.startsWith("/channels/") || profiles; },
     openUrl: u => { opened.push(u); return true; },
     rest: (id, method, url, body) => {
         restCalls.push([method, url, body ? JSON.parse(body) : null]);
@@ -128,7 +129,10 @@ await click("Message", 0);
 check("Message without one: created as Discord's button does, then opened",
     [restCalls.filter(c => c[0] === "POST").map(c => [c[1], c[2]]), navigated.at(-1)], [[["/users/@me/channels", { recipients: ["6"] }]], "/channels/@me/dm6"]);
 await click("Profile", 0);
-check("Profile opens the user's page", opened.at(-1), "https://discord.com/users/6");
+check("Profile opens the user's page", opened, ["https://discord.com/users/6"]);
+profiles = true;
+await click("Profile", 0);
+check("... in Discord where that can be", [navigated.at(-1), opened.length], ["/users/6", 1]);
 Plugin.settings.store.sortByAffinity = false;
 await settle();
 check("sort by name instead", rows(), ["bob#4", "Eve#3", "frank#2", "Unknown user#5"]);

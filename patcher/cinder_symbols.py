@@ -189,7 +189,7 @@ GROUPS = [
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -282,9 +282,9 @@ GROUPS = [
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
-        ("user_profile_open", "w", ""),
+        ("user_profile_open", "wl", ""),
         ("menu_search_result_build", "wlm", ""),
-        ("context_menu_open", "w", ""),
+        ("context_menu_open", "wl", ""),
     ]),
     ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
@@ -415,6 +415,9 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "deep_link_open",
+    "user_profile_open",
+    "context_menu_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
