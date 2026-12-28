@@ -20,6 +20,8 @@ export const twoAccounts = () => N.changesHeld?.() === true;
 // Whether account `id` is connected, as far as Cinder knows (yes when it doesn't know).
 export const isConnected = id => N.accountConnected?.(String(id)) !== false;
 
+C.removed?.add(name => { for (const fn of [...listeners]) if (C.isOf(fn, name)) listeners.delete(fn); });
+
 // fn() runs, under the plugin that added it, each time that changes. Returns the function that removes it.
 export function onAccountsChange(fn) {
     C.claim(fn);
