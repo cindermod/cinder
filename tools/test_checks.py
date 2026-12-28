@@ -263,6 +263,32 @@ def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkey
     assert checks.comes_past("tools/test_new_reader.py", plugin)
 
 
+def test_native_test_body_keeps_its_scripts_and_actual_readers(monkeypatch):
+    tests = ["runtime/test/translate_test.cpp", "runtime/test/user_native_test.cpp"]
+    launcher, inventory = "launcher/tests/test_uninstall_lists.py", "tools/test_checks.py"
+    for files in ([tests[0]], [tests[1]], tests):
+        chosen, _ = checks.pick(files, [], set(files))
+        for source in files:
+            assert {source[:-4] + ".cmd", source[:-4] + ".sh"} <= set(chosen)
+        assert not {launcher, inventory, "launcher/tests/test_updater.py"} & set(chosen)
+        assert "tools/test_mapai.py" in chosen
+        assert {"linux", "windows-native"} <= {k for k, due in checks.plan(chosen, files)["jobs"].items() if due}
+    plan = checks.plan(chosen, tests)
+    assert plan["linux_build"] and plan["windows_build"] and not plan["jobs"]["windows-launcher"]
+    assert {launcher, inventory} <= set(picked(*tests))   # addition or unknown status
+    assert set(picked(gone=tests)) == set(checks.tests())
+    assert checks.comes_past(launcher, "runtime/test/unknown_test.cpp", {"runtime/test/unknown_test.cpp"})
+    mixed = [*tests, "launcher/cinder.py"]
+    assert checks.plan(checks.pick(mixed, [], set(mixed))[0], mixed)["jobs"]["windows-launcher"]
+    original = checks.closure
+    monkeypatch.setattr(checks, "closure", lambda f: original(f) | {tests[0]} if f == launcher else original(f))
+    assert launcher in checks.pick(tests, [], set(tests))[0]
+    monkeypatch.setattr(checks, "text", lambda _: 'for path in os.listdir(ROOT / "runtime" / "test"):')
+    assert checks.comes_past("tools/test_new_reader.py", tests[0], set(tests))
+    monkeypatch.setattr(checks, "text", lambda _: "for folder in os.walk(REPO):")
+    assert checks.comes_past(launcher, tests[0], set(tests))
+
+
 def test_planner_examples_do_not_count_as_executable_inputs():
     assert planned("docs/writing-plugins.md") == {"website"}
     assert "launcher/tests/test_uninstall_lists.py" in picked("runtime/core/js.cpp")
@@ -620,6 +646,21 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
     bad, not_run = checks.run(["tools/test_version.py"], 1)
     assert bool(bad) == red and not not_run
     capsys.readouterr()
+
+
+def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
+    for name, result in (("translate_test", "738/738 passed, 136/136 plugins match, 172 files, 26544 lines, 83.0 ms/1k lines, first file 20 ms"),
+                         ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total")):
+        path = "runtime/test/" + name + ".cmd"
+        log = f"green      {name:<28}   20.0 s  {result}\n1 green\n"
+        assert checks.plugin_counts(path, log) == result
+        assert not checks.plugin_counts(path, log.replace("1 green", "1 RED"))
+        assert not checks.plugin_counts(path, log.replace(name, "other_test"))
+        assert not checks.plugin_counts("runtime/test/other_test.cmd", log)
+        monkeypatch.setattr(checks, "why_not", lambda *args: None)
+        monkeypatch.setattr(checks, "start", lambda *args, log=log: (0, log))
+        assert checks.run([path], 1) == ([], [])
+        assert result in capsys.readouterr().out
 
 
 def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):

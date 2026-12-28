@@ -359,7 +359,13 @@ def comes_past(test, path, modified=()):
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
     top, said = path.split("/")[0], text(test)
     known = "/" in path and any(p.startswith(top + "/") for p, _ in PARTS)
+    # A change in place keeps the script and inventory entry. Its .cmd and .sh tests,
+    # and any reader that names the source, were already selected by their dependencies.
+    native_test = (path in modified and re.fullmatch(r"runtime/test/\w+_test\.cpp", path) and
+                   any(script in tests() and path in closure(script) for script in (path[:-4] + ".cmd", path[:-4] + ".sh")))
     if test == "tools/test_checks.py":
+        if native_test:
+            return False
         # Its os.walk and git ls-files snippets exercise this heuristic. The real walk
         # checks test names, platform markers and job coverage (including unknown test kinds).
         # An existing JS test keeps its job, but the selector also checks that
@@ -370,6 +376,10 @@ def comes_past(test, path, modified=()):
                 or bool(re.search(r"(^|/)(test_\w+|\w+_test)\.[^/]+$", path)))
     if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
         return True
+    # The installation fixtures and production source walks above do not inspect
+    # native test bodies. Keep the one that searches the entire runtime tree.
+    if native_test and test in NATIVE_OR_DATA and test != "tools/test_mapai.py":
+        return False
     if test in NATIVE_OR_DATA and path.startswith(("runtime/plugins/", "runtime/js/", "runtime/test/")) and family(path) == "js":
         return False
     return re.search(r"""["'`/\\]""" + re.escape(top) + r"""["'`/\\]""", said) is not None
@@ -612,6 +622,18 @@ def cargo_counts(said):
     return "{} passed, {} failed, {} ignored".format(*(sum(map(int, c)) for c in zip(*counts))) if counts else ""
 
 
+def plugin_counts(what, said):
+    """The Windows native runner puts its single test's numbers one line above '1 green'."""
+    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd"):
+        return ""
+    lines = said.strip().splitlines()
+    if len(lines) < 2 or lines[-1] != "1 green":
+        return ""
+    name = re.escape(os.path.basename(what)[:-4])
+    match = re.fullmatch(rf"green\s+{name}\s+\d+\.\d+ s\s+(\d+/\d+ (?:checks )?passed, [A-Za-z0-9., /]+)", lines[-2])
+    return match[1] if match else ""
+
+
 def limit(what, minutes):
     """Minutes for this command."""
     return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
@@ -646,7 +668,10 @@ def run(picked, minutes, within=None):
                     end = began
             # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
             result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
-            last = (cargo_counts(said) if kind == "cargo" else "") or (result or said.strip().splitlines() or [""])[-1][:120]
+            detail = cargo_counts(said) if kind == "cargo" else ""
+            if kind == "native" and code == 0:
+                detail = plugin_counts(what, said)
+            last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
             print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
