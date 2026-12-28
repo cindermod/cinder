@@ -127,6 +127,7 @@ if (file && current()) await sendFiles(channelId, [file], "Look at this");
 
 - `uploadSession()` {since: 1.1.0}: gives you a function to call after a wait. It returns `false` if the account changed or became uncertain.
 - `openFile`: lets the user choose a file. You get `null` if they close the window.
+- `saveFile({ name, data })` {since: 1.1.0}: lets the user choose where to save a file. You get `false` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
 - `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages.
 - `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.
