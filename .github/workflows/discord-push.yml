@@ -141,6 +141,9 @@ jobs:
 
           def subject(value, limit):
               first = " ".join(value.splitlines()[:1])
+              # Do not echo links or email addresses from individual commit subjects.
+              first = " ".join(word for word in first.split()
+                               if "@" not in word and "://" not in word and not word.lower().startswith("www."))
               clean = re.sub("[^a-zA-Z0-9 ./():+#,'-]", " ", first.replace("[skip ci]", ""))
               clean = " ".join(clean.split()) or "Branch updated"
               return clean if len(clean) <= limit else clean[:limit-1] + "…"
@@ -182,7 +185,9 @@ jobs:
               except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
                   print("Commit preview unavailable. Linking to the PR commits.")
               embed["description"] += chr(10) * 2 + chr(10).join(lines)
-          elif not closed:
+          elif closed:
+              embed["timestamp"] = (commit["commit"].get("committer") or {}).get("date") or timestamp
+          else:
               embed["timestamp"] = head.get("timestamp") or timestamp
           payload = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}})
           hook = os.environ["DISCORD_PUSH_WEBHOOK"]
