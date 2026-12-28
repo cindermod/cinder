@@ -68,7 +68,7 @@ export default definePlugin({
         if (!isDeletePressed) {
             if (event.detail < 2) return;
             if (settings.store.requireModifier && !primaryKey(event) && !event.shiftKey) return;
-            if (channel.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return;
+            if (channel.guild_id && !PermissionStore.canSendMessages(channel)) return;
             if (msg.deleted === true) return;
 
             if (isMe) {

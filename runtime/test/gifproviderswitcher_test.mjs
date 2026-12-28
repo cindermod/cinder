@@ -158,6 +158,12 @@ const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("moda
 const tiles = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img:"));
 const run = async line => { const ran = C.runCommand(line, "77"); await settle(); return ran; };
 
+reset(); s.provider = "klipy";
+globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => ({ results: [] }) }; };
+await run("/tenor cat");
+check("/tenor: Klipy stays in the picker and the command uses Tenor", [s.provider, new URL(requests[0]).hostname, toasts.at(-1), tree()],
+    ["klipy", "api.tenor.com", "Tenor found no GIFs", null]);
+
 reset(); s.provider = "tenor";
 globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => url.includes("/search?") ? { results: [tenorItem("1"), tenorItem("2")] } : {} }; };
 check("/tenor: a command of Cinder's", await run("/tenor happy cat"), true);

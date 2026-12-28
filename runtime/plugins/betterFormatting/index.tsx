@@ -18,6 +18,7 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
+import { graphemes } from "cinder/graphemes";
 import { currentLogin, accountCertain } from "cinder/stores";
 import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
@@ -81,7 +82,7 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
     }
     returnText = returnText.replace(new RegExp(`([^]{${begin}})${escape(wrapper)}([^]*)${escape(wrapper)}([^]{${len - end - 1}})`), (_match, before, middle, after) => {
         let letterNum = 0;
-        middle = middle.replace(/./g, (letter: string) => {
+        const convert = (letter: string) => {
             const index = replaceList.indexOf(letter);
             letterNum += 1;
             if (wrapper === s.fullwidthWrapper) {
@@ -109,9 +110,13 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
                 return letter.toLowerCase();
             }
             return letter;
-        });
-        if (wrapper === s.upsidedownWrapper && s.reorderUpsidedown) return before + middle.split("").reverse().join("") + after;
-        return before + middle + after;
+        };
+        if (wrapper === s.upsidedownWrapper) {
+            const parts = graphemes(middle).map(convert);
+            if (s.reorderUpsidedown) parts.reverse();
+            return before + parts.join("") + after;
+        }
+        return before + middle.replace(/./g, convert) + after;
     });
     return returnText;
 }
@@ -171,7 +176,7 @@ export function FormatMenu() {
         <Menu.Menu navId="vc-better-formatting" onClose={() => { }}>
             {formats.length === 0 ? <Menu.MenuItem id="vc-bf-none" label="No formats are active" disabled action={() => { }} /> : null}
             {formats.map(f => (
-                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
+                <Menu.MenuItem key={f.id} id={"vc-bf-" + f.id} label={`${f.name}   ${f.wrapper}text${f.wrapper}`} disabled={empty} freshNavAction action={() => { if (login === currentLogin()) applyFormat(f.wrapper, channelId); }} />
             ))}
         </Menu.Menu>
     );

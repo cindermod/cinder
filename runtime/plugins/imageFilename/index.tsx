@@ -20,7 +20,7 @@ const DiscordCdnRegex = /^(cdn|media)\.discordapp\.(com|net)$/i;
 
 const settings = definePluginSettings({
     showFullUrl: {
-        description: "Show the full URL of the image instead of just the file name. Always enabled for GIFs because they usually have no meaningful file name",
+        description: "Show image links instead of file names. Tenor, Giphy and Imgur always show links.",
         type: OptionType.BOOLEAN,
         default: false,
     },
@@ -57,7 +57,7 @@ export default definePlugin({
     authors: [Devs.Ven],
     privacy: [],
     security: [],
-    description: "Display the file name of images & GIFs under them",
+    description: "Show image and GIF file names or links below messages.",
     tags: ["Media", "Utility"],
     settings,
 

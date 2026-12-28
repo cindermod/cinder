@@ -10,6 +10,7 @@
 #include <sstream>
 #include <thread>
 #include "core/dev_files.h"
+#include "core/plugin_start_notes.h"
 #include "core/js_bundle.h"
 #include "core/native_plugins.h"
 #include "core/platform.h"
@@ -19,7 +20,12 @@ using namespace native_plugins;
 namespace fs = std::filesystem;
 
 static std::string g_log;
-void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); static std::mutex m; std::lock_guard<std::mutex> lk(m); g_log += s; g_log += '\n'; }
+static std::mutex g_log_mu;
+static std::string log_snapshot() {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    return g_log;
+}
+void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); std::lock_guard<std::mutex> lk(g_log_mu); g_log += s; g_log += '\n'; }
 #ifndef _WIN32
 void cinder_exception_stopped(const void*) noexcept {}
 #endif
@@ -93,7 +99,8 @@ int main(int argc, char** argv) {
     const std::vector<Plugin> mine = {{"Mine", {"MinePlugin"}, true}};
     if (turn == "1") {
         save(file, code);
-        init(plugins, false, [] {});
+        static std::atomic<bool> editor{false};
+        init(plugins, false, [] {}, [] { if (!editor_tool().empty()) editor = true; });
         start(mine);
         look(mine);
         ask("Mine");
@@ -101,7 +108,10 @@ int main(int argc, char** argv) {
         g_dev = true;
         ask("Mine");
         check("the second switch is off: said", says("turn on \"Native code (C++)\"") && !answer("Mine", true));
+        check("a checked compiler alone leaves editor files alone", wait([] { return !checks().running; }) && checks().ready && !editor);
         g_native = true;
+        look(mine);
+        check("switching on prepares the editor before a build", wait([] { return editor.load(); }));
         check("both on: it can be built", says("isn't built yet") && view("Mine").button == "Build" && !view("Mine").asking);
         check("a yes that nobody asked for: nothing", !answer("Mine", true) && view("Mine").button == "Build");
         ask("Mine");
@@ -112,7 +122,8 @@ int main(int argc, char** argv) {
         save(file, code + "int x = nothing;\n");
         look(mine);
         check("changed while it asks: the question is gone, and a yes to it is none", wait([] { return !view("Mine").asking; }) && !answer("Mine", true));
-        check("nothing was built before the yes", g_log.find("is built") == std::string::npos && g_log.find("can't be built") == std::string::npos, g_log);
+        const auto before = log_snapshot();
+        check("nothing was built before the yes", before.find("is built") == std::string::npos && before.find("can't be built") == std::string::npos, before);
         ask("Mine");
         check("yes: it is built, and the page has the error", answer("Mine", true) && wait([] { return view("Mine").button == "Try Again"; }) && view("Mine").bad && view("Mine").text.find("nothing") != std::string::npos, view("Mine").text);
         save(file, code);
@@ -120,7 +131,7 @@ int main(int argc, char** argv) {
         check("another file: asked again", says("has changed"));
         ask("Mine");
         check("... yes", view("Mine").asking && answer("Mine", true));
-        check("... built: runs from the next start", says("when you restart Discord"), view("Mine").text + g_log);
+        check("... built: runs from the next start", says("when you restart Discord"), view("Mine").text + log_snapshot());
         check("nothing runs before that", cinder_native_helper("MinePlugin", "two") == nullptr);
         check("the switch says what is there", checks().ready && !checks().running);
     } else {
@@ -132,9 +143,11 @@ int main(int argc, char** argv) {
         auto asked = mine;
         asked[0].on = turn != "unused";
         start(asked);
+        check("a manual relaunch waits only while the native startup note is present",
+              plugin_start_notes().try_relaunch().owns_lock() == !fs::exists(note));
         const bool runs = cinder_native_helper("MinePlugin", "two") != nullptr;
         if (turn == "run" || turn == "crash") {
-            check("loaded", runs, g_log);
+            check("loaded", runs, log_snapshot());
             check("the note for a crash is there", fs::exists(note));
             look(mine);
             check("... and the page says it runs", says("code runs."), view("Mine").text);
@@ -145,7 +158,7 @@ int main(int argc, char** argv) {
             g_native = true;
             if (turn == "crash") { printf("%d/%d checks passed\n", all - bad, all); fflush(stdout); std::_Exit(bad); }
         } else {
-            check(("not loaded: " + turn).c_str(), !runs, g_log);
+            check(("not loaded: " + turn).c_str(), !runs, log_snapshot());
             check("... and no note for a crash", !fs::exists(note));
             look(mine);
             if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build", view("Mine").text);

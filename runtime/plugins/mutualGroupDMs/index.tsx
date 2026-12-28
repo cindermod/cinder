@@ -21,12 +21,14 @@ import { ChannelStore, Menu, RelationshipStore, UserStore } from "@webpack/commo
 const logger = new Logger("MutualGroupDMs");
 
 function getGroupDMName(channel: any) {
-    return channel.name ||
-        (channel.recipients ?? [])
-            .map((id: string) => UserStore.getUser(id))
-            .filter((u: any) => u != null)
-            .map((c: any) => RelationshipStore.getNickname(c.id) || c.globalName || c.username)
-            .join(", ");
+    if (channel.name?.trim()) return channel.name;
+    return (channel.recipients ?? [])
+        .map((id: string) => {
+            const user = UserStore.getUser(id);
+            return RelationshipStore.getNickname(id) || user?.globalName || user?.username;
+        })
+        .filter((name?: string) => name?.trim())
+        .join(", ") || "Unnamed Group";
 }
 
 const getMutualGroupDms = (userId: string) =>
@@ -51,7 +53,7 @@ function getMutualGDMCountText(count: number) {
 
 export default definePlugin({
     name: "MutualGroupDMs",
-    description: "Shows mutual group dms in profiles",
+    description: "See which group DMs you share with the author in the message menu.",
     tags: ["Friends", "Appearance"],
     authors: [Devs.amia],
     privacy: [],

@@ -256,6 +256,113 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.modalClosed("cinder-plugin-link");
 }
 
+// The index can cache its helper object before definePlugin. Its stop() must still see that version during a swap.
+{
+    const calls = [], name = "Palette", list = JSON.stringify([name]);
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => true,
+        nativeHelpers: p => p === name ? '["colour"]' : "[]",
+        nativeCall: (p, fn) => JSON.stringify(p === name && fn === "colour" ? "compiled" : "unexpected"),
+    });
+    const helpers = globalThis.VencordNative.pluginHelpers;
+    const side = version => ({ cleanup: () => calls.push(version), colour: () => version });
+    const index = version => {
+        const cached = helpers.Palette;
+        C.definePlugin({ name, version, authors: [], start() {}, stop() {
+            cached.cleanup?.();
+            helpers.Palette.cleanup?.();
+        } });
+        return cached;
+    };
+    C.ourNative(name, side("built-in"));
+    const original = index("1.0.0");
+    C.syncOne(name);
+    C.beginUser('{"Palette":"2.0.0"}', "[]", list);
+    C.userNative(side("two"));
+    const two = index("2.0.0");
+    check("the index sees its own functions while replacing a built-in", await two.colour(), "two");
+    check("the old object stays with the running version until commit", await original.colour(), "built-in");
+    C.endUser();
+    check("the built-in stops with its own cached and fresh helpers", calls.splice(0), ["built-in", "built-in"]);
+    C.syncOne(name);
+    C.beginUser("{}", list, list);
+    C.userNative(side("failed"));
+    index("3.0.0");
+    C.endUser("");
+    check("failed reload leaves the current helpers alone", [await two.colour(), calls.length], ["two", 0]);
+    C.beginUser("{}", list, list);
+    C.userNative(side("three"));
+    const three = index("3.0.0");
+    check("old and new objects stay separate until the swap", [await two.colour(), await three.colour()], ["two", "three"]);
+    C.endUser();
+    check("stop runs the previous cleanup twice, never the incoming one", calls.splice(0), ["two", "two"]);
+    check("a saved object follows a successful swap", await two.colour(), "three");
+    C.syncOne(name);
+    C.beginUser("{}", list, list);
+    C.userNative({ colour: () => "four" });
+    index("4.0.0");
+    C.endUser();
+    check("stop can still call a function the new version removed", calls.splice(0), ["three", "three"]);
+    C.syncOne(name);
+    C.beginUser("{}", list, "[]");
+    const compiled = index("5.0.0");
+    check("without native.ts the index sees the compiled helper immediately", compiled.colour?.(), "compiled");
+    C.endUser();
+    C.syncOne(name);
+    check("the same object keeps the synchronous compiled helper", compiled.colour?.(), "compiled");
+    C.removeUsers(list);
+    check("removing the replacement restores the built-in helpers", await helpers.Palette.colour(), "built-in");
+}
+
+// A folder can define several plugins. A new copy can drop one of them and later remove native.ts entirely.
+{
+    const C = bootCinder({ now: () => 1000 });
+    const helpers = globalThis.VencordNative.pluginHelpers;
+    const define = name => C.definePlugin({ name, authors: [] });
+    const names = '["Oak","Leaf"]', renamed = '["Leaf","Tree"]';
+    C.beginUser("{}", "[]", names);
+    C.userNative({ a: (e, x) => x * 2, b: () => 1 });
+    const oak = helpers.Oak, leaf = helpers.Leaf, first = oak.a;
+    define("Oak"); define("Leaf"); C.endUser();
+    check("both names have the first version", [await oak.a(3), await leaf.a(6), await first(4)], [6, 12, 8]);
+    C.beginUser("{}", names, renamed);
+    C.userNative({ a: (e, x) => x * 3 });
+    const tree = helpers.Tree, second = helpers.Leaf.a;
+    check("incoming file and running file", [await first(1), await leaf.a(2), await second(2), await tree.a(1)], [2, 4, 6, 3]);
+    define("Leaf"); define("Tree"); C.endUser();
+    check("removed name loses its exports", [typeof oak.a, await first(4).catch(() => "gone")], ["undefined", "gone"]);
+    check("the other names share the new exports", [await leaf.a(4), await tree.a(4), await second(4), typeof helpers.Leaf.b], [12, 12, 12, "undefined"]);
+    C.beginUser("{}", renamed, "[]");
+    check("no native.ts in the new index", [typeof helpers.Leaf.a, typeof helpers.Tree.a, await tree.a(1), await leaf.a(2)], ["undefined", "undefined", 3, 6]);
+    define("Tree"); define("Leaf"); C.endUser("");
+    check("failed reload restores both names", [await helpers.Tree.a(1), await tree.a(1), await leaf.a(2)], [3, 3, 6]);
+    C.beginUser("{}", renamed, "[]");
+    define("Tree"); define("Leaf"); C.endUser();
+    check("no stale exports without native.ts", [typeof helpers.Tree.a, typeof tree.a, typeof leaf.a, await second(1).catch(() => "gone")],
+        ["undefined", "undefined", "undefined", "gone"]);
+    C.removeUsers(renamed);
+}
+
+// A file can ask for a save from stop(). Unloading it retires the file's
+// timers, but the next save belongs to the whole store.
+{
+    const saves = [];
+    const { C } = await session({ has: { dataLoad: () => "{}", dataSave: data => { saves.push(JSON.parse(data)); return true; } } });
+    const data = await bundle("@api/DataStore");
+    settings.set("Saver.enabled", true);
+    C.beginUser();
+    C.definePlugin({ name: "Saver", authors: [], start() {}, stop() { void data.set("last", 1); } });
+    C.endUser();
+    C.syncOne("Saver");
+    C.removeUsers('["Saver"]');
+    clock += 300; C.tick();
+    check("removal keeps the save from stop", saves.at(-1)?.VencordStore?.last, 1);
+    await data.set("other", 2);
+    clock += 300; C.tick();
+    check("another plugin can still save", saves.at(-1)?.VencordStore, { last: 1, other: 2 });
+    settings.delete("Saver.enabled");
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
@@ -322,6 +429,10 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     ok("... the core finds the place of the plugin's name, once", fs.readFileSync(path.join(R, "js/cinder/native.js"), "utf8").split('"this plugin"').length === 2);
     check("... a full folder is an error", await native.writeFile("full", "x").catch(e => e.message), "full: all files of a plugin can have up to 50 MB");
     check("... deleted", [await native.deleteFile("a.json"), await native.deleteFile("a.json")], [true, false]);
+    const changes = await Promise.all([native.writeFile("draft", "one"), native.deleteFile("draft")]);
+    check("a pending write cannot undo a delete", [changes[1], await native.readText("draft")], [true, null]);
+    await Promise.all([native.writeFile("draft", "one"), native.deleteFile("draft"), native.writeFile("draft", "two")]);
+    check("a later write wins", await native.readText("draft"), "two");
     check("saved where the user wants, or not", [await native.saveFile({ name: "a.txt", data: "x" }), await native.saveFile({ name: "no", data: "x" }), await native.saveFile({ name: "bad", data: "x" }).catch(e => e.message)], [true, false, "could not write the file"]);
     await electron.shell.openExternal("https://example.com/");
     electron.clipboard.writeText("hi");

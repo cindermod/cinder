@@ -53,6 +53,21 @@ const fields = object => new Map(split(object, ",").map(row => {
     return [key(row[0]), row.slice(row[1] === ":" ? 2 : 1)];
 }));
 
+// A built-in plugin's native.ts can be made available before the entry runs
+// only when the entry says plainly which plugin it belongs to.
+export function literalPluginName(source, loader) {
+    const [top = []] = groups(source, loader, transformSync);
+    let name = "";
+    for (let i = 0; i < top.length; i++) {
+        const args = top[i + 1];
+        if (top[i] !== "definePlugin" || args?.open !== "(" || args[0]?.open !== "{") continue;
+        const plugin = fields(args[0]), value = plugin.get("name");
+        if (name || plugin.has("...") || value?.length !== 1 || !quoted(value[0]) || value[0].includes("\\")) return "";
+        name = key(value[0]);
+    }
+    return name;
+}
+
 // Named and namespace imports, including aliases. A local helper called openFile needn't be
 // Cinder's picker, and a perfectly ordinary @webpack/common import is not a webpack patch.
 function bindings(top) {

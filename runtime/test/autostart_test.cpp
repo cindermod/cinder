@@ -1,5 +1,6 @@
 // platform/linux/autostart.cpp's test: the entries that open Discord at login. This program is the Phoenix of Discord's
 // own package; autostart_test.sh puts it and the package's launcher into the folder $MARK_DIR. Run: test/autostart_test.sh
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -11,7 +12,7 @@
 
 int autostart_settle(const std::string& dir, const std::string& launcher);
 void autostart_install();
-static int g_logged = 0;
+static std::atomic<int> g_logged{0};
 void vp_log(const char*, ...) { g_logged++; }
 
 static int g_checks = 0, g_failed = 0;
@@ -155,7 +156,10 @@ int main() {
     write(settings + ".tmp", "distribution = \"app\"\n");
     rename((settings + ".tmp").c_str(), settings.c_str());
     CHECK(becomes(theirs));
-    CHECK(g_logged >= 3);
+    // The worker publishes the file before it logs the change. Seeing the last
+    // file does not yet mean the test's log counter has been incremented.
+    for (int i = 0; i < 1000 && g_logged.load() < 3; i++) usleep(20 * 1000);
+    CHECK(g_logged.load() >= 3);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     fflush(stdout);
     _exit(g_failed ? 1 : 0);   // (the thread waits for the next change)

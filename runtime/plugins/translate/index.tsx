@@ -76,7 +76,7 @@ const settings = definePluginSettings({
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
+        description: "Automatically translate your messages before sending. Right-click the Translate button to turn this on or off.",
         default: false,
     },
     manageTranslateSettings: {
@@ -382,6 +382,7 @@ export default definePlugin({
             if (!group) return;
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
+                    freshMessageAction
                     action={async () => {
                         const trans = await translate("received", content);
                         showTranslation(message.id, trans);

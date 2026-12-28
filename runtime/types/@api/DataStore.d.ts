@@ -35,8 +35,8 @@ export function delMany(keys: Key[], store?: UseStore): Promise<void>;
 /** Deletes everything in the store. */
 export function clear(store?: UseStore): Promise<void>;
 /** All keys. */
-export function keys<K extends Key = string>(store?: UseStore): Promise<K[]>;
+export function keys<K extends Key = Key>(store?: UseStore): Promise<K[]>;
 /** All values. */
 export function values<T = any>(store?: UseStore): Promise<T[]>;
 /** All keys with their values. */
-export function entries<K extends Key = string, T = any>(store?: UseStore): Promise<[K, T][]>;
+export function entries<K extends Key = Key, T = any>(store?: UseStore): Promise<[K, T][]>;

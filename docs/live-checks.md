@@ -39,8 +39,9 @@ Phoenix's command picker does not list these: type them in full and send.
 ## NoProfileThemes
 1. Find a Nitro user with a profile theme (colours behind the profile) and open their profile with
    the plugin off: the theme shows.
-2. Turn the plugin on and open it again: no theme colours, and it is not themed from the avatar's
-   colours either. Their server profile in a server where they set one: the same.
+2. Turn the plugin on. A profile Discord has cached may still show the old colours. Once Discord
+   fetches the profile again, check that neither the theme nor colours from the avatar appear.
+   Repeat with a freshly loaded server profile where the person has set a server theme.
 3. Your own profile, if you have a theme: unchanged.
 
 ## NewGuildSettings (show all channels)
@@ -221,7 +222,9 @@ write down what each one did.
    Discord has fetched it). Its messages' header reads "2:41 PM  ·  they/them".
 2. Set different pronouns on the other account's server profile in one server. In that server the header
    shows the server ones; in other servers and DMs, the user ones.
-3. A user without pronouns: no separator, just the time.
+3. For a user without pronouns, check that only the time appears.
+4. Keep a server selected and check a header from a different server or DM, then reverse the selection.
+   Each header should keep the pronouns for its own conversation.
 
 ## ViewIcons
 Clicking avatars and banners is not ported; these are menu items.

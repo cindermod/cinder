@@ -31,7 +31,7 @@ let hiddenMessages = new Set<string>();
 // native message cache, which after a restart only has the copy without media from the history
 // fetch (a MESSAGE_UPDATE Cinder hands Phoenix doesn't reach it), so this is how it knows there is
 // media to hide again.
-const originals = new Map<string, { channelId: string; media: any; }>();
+const originals = new Map<string, { channelId: string; media: any; restored?: boolean; }>();
 
 async function getHiddenMessages() {
     hiddenMessages = await get(KEY) ?? new Set();
@@ -63,16 +63,21 @@ const emptied = (msg: any) => Object.fromEntries(MEDIA.filter(k => k in (msg ?? 
 // The message's media fields as Discord sent them, newest first (an edit or a late link preview
 // of a hidden message replaces what it carries).
 function remember(msg: any) {
-    if (!hasMedia(msg)) return;
-    const media = JSON.parse(JSON.stringify({ ...mediaOf(msg), ...(msg.message_snapshots ? { message_snapshots: msg.message_snapshots } : {}) }));
+    const fields = mediaOf(msg);
+    if ("message_snapshots" in msg) fields.message_snapshots = msg.message_snapshots;
+    if (!Object.keys(fields).length) return;
+    const media = JSON.parse(JSON.stringify(fields));
     const old = originals.get(msg.id);
     originals.set(msg.id, { channelId: msg.channel_id ?? old?.channelId, media: { ...old?.media, ...media } });
 }
 
 // `msg` without media, when it is hidden (changed in place). True if it changed.
 export function strip(msg: any) {
-    if (!msg?.id || !hiddenMessages.has(msg.id) || !hasMedia(msg)) return false;
-    remember(msg);
+    if (!msg?.id || !hiddenMessages.has(msg.id)) return false;
+    // On the wire an empty array removes the old field. An omitted one leaves it alone.
+    const present = hasMedia(msg);
+    if (present || originals.has(msg.id)) remember(msg);
+    if (!present) return false;
     Object.assign(msg, emptied(msg));
     for (const s of msg.message_snapshots ?? []) if (s?.message) Object.assign(s.message, emptied(s.message));
     return true;
@@ -82,9 +87,11 @@ export function strip(msg: any) {
 function hideNow(channelId: string, messageId: string) {
     const raw = MessageStore.getRawMessage(channelId, messageId);
     if (!raw) return;
-    remember(raw);
     const shown = { ...raw };
-    strip(shown);
+    // A cached copy may be empty because we stripped it ourselves.
+    if (hasMedia(shown)) strip(shown);
+    // After stop restored a stored message, a later empty copy is a real edit.
+    else if (originals.get(messageId)?.restored) remember(shown);
     updateMessage(channelId, messageId, { ...emptied(raw), ...(shown.message_snapshots ? { message_snapshots: shown.message_snapshots } : {}) });
 }
 
@@ -104,7 +111,7 @@ async function toggleHide(channelId: string, messageId: string) {
 
 export default definePlugin({
     name: "HideMedia",
-    description: "Hide attachments and embeds for individual messages via hover button",
+    description: "Choose Hide Media or Show Media in a message menu to hide or reveal attachments and embeds.",
     tags: ["Chat", "Appearance"],
     authors: [Devs.Ven, Devs.c0nnorgg],
     privacy: [
@@ -115,13 +122,20 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            if (!message?.id || !hasMedia(message) && !originals.has(message.id)) return;
+            if (!message?.id) return;
             const isHidden = hiddenMessages.has(message.id);
+            if (!isHidden && !hasMedia(message)) {
+                // A stripped menu copy can be older than Show Media. Trust a later edit
+                // in the store over our saved copy if it has since cleared the media.
+                const kept = originals.get(message.id);
+                if (!kept || !hasMedia(MessageStore.getMessage(kept.channelId, message.id) ?? kept.media)) return;
+            }
             children.push(
                 <Menu.MenuItem
                     id="vc-hide-media"
                     label={isHidden ? "Show Media" : "Hide Media"}
                     icon={isHidden ? "Eye" : "EyeSlash"}
+                    freshMessageAction
                     action={() => toggleHide(message.channel_id, message.id)}
                 />
             );
@@ -138,7 +152,7 @@ export default definePlugin({
     },
 
     renderMessageAccessory({ message }: any) {
-        if (!message?.id || !hiddenMessages.has(message.id) || !originals.has(message.id)) return null;
+        if (!message?.id || !hiddenMessages.has(message.id) || !hasMedia(originals.get(message.id)?.media)) return null;
         return (
             <span style={{ color: "var(--text-muted)", fontStyle: "italic", fontWeight: 400, marginTop: message.content ? 8 : 0 }}>
                 Media Hidden
@@ -157,7 +171,11 @@ export default definePlugin({
     // `originals` stays: the message menu's copy of a message may have no media (see above), so it
     // is how Hide Media is still offered once the plugin is on again.
     stop() {
-        for (const [id, { channelId, media }] of originals) if (hiddenMessages.has(id)) updateMessage(channelId, id, media);
+        for (const [id, kept] of originals) {
+            if (!hiddenMessages.has(id) || !MessageStore.getMessage(kept.channelId, id)) continue;
+            updateMessage(kept.channelId, id, kept.media);
+            kept.restored = true;
+        }
         hiddenMessages.clear();
         hook();
     },

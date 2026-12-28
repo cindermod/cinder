@@ -96,11 +96,24 @@ def tsc():
     with tempfile.TemporaryDirectory() as d:
         types, plugins = os.path.join(folder, "types"), os.path.join(d, "userplugins")
         shutil.copytree(types, os.path.join(d, "plugin-types"), ignore=shutil.ignore_patterns("user"))
-        names = [n for n in sorted(os.listdir(os.path.join(folder, "plugins"))) if os.path.isfile(os.path.join(folder, "plugins", n, "index.tsx"))][:COPIED]
-        for n in names:
-            shutil.copytree(os.path.join(folder, "plugins", n), os.path.join(plugins, n))
-        os.mkdir(os.path.join(plugins, "typo"))
-        with open(os.path.join(plugins, "typo", "index.tsx"), "w", encoding="utf-8") as f:
+        # Use the same entry points as runtime/tools/build_plugins.mjs. A normal repository
+        # type check can fall back to js/ for imports that an author's editor cannot resolve.
+        source = os.path.join(folder, "plugins")
+        entries = ("index.tsx", "index.ts", "index.jsx", "index.js")
+        os.mkdir(plugins)
+        copied = 0
+        for name in sorted(os.listdir(source)):
+            base = os.path.join(source, name)
+            if any(os.path.isfile(os.path.join(base, entry)) for entry in entries):
+                shutil.copytree(base, os.path.join(plugins, name),
+                                ignore=shutil.ignore_patterns("*.cpp", "*.h", "*.cmd", "*.sh", "node_modules"))
+                copied += 1
+        if not copied:
+            raise NotRun("no bundled plugin entry points found for the editor type check")
+        # No reserved plugin names, including 'typo' and 'all'.
+        typo = tempfile.mkdtemp(prefix="typo-", dir=plugins)
+        typo_file = os.path.join(typo, "index.tsx")
+        with open(typo_file, "w", encoding="utf-8") as f:
             f.write('import { x } from "@utils/nothingLikeThis";\nexport const y = x;\n')
         shutil.copy(os.path.join(types, "user", "newPlugin.tsx"), plugins)
         with open(os.path.join(types, "user", "tsconfig.json"), encoding="utf-8") as f:
@@ -109,20 +122,25 @@ def tsc():
             f.write(own)
         # as for_folder() there, but for all of the folders at once
         deeper = own.replace('"../plugin-types/', '"../../plugin-types/').replace('"*.', '"../*/**/*.')
-        os.mkdir(os.path.join(plugins, "all"))
-        with open(os.path.join(plugins, "all", "tsconfig.json"), "w", encoding="utf-8") as f:
+        group = tempfile.mkdtemp(prefix="all-", dir=plugins)
+        with open(os.path.join(group, "tsconfig.json"), "w", encoding="utf-8") as f:
             f.write(deeper)
-        for project in ("tsconfig.json", "all/tsconfig.json"):
+
+        def expected_typo(m):
+            name = os.path.abspath(os.path.join(plugins, m[1]))
+            return m[3] == "TS2307" and os.path.normcase(name) == os.path.normcase(os.path.abspath(typo_file))
+
+        for project in ("tsconfig.json", os.path.join(os.path.basename(group), "tsconfig.json")):
             said = start(node("typescript/bin/tsc", "-p", project, "--pretty", "false"), plugins, (0, 1, 2))
             found = [m for m in map(TSC.match, said.splitlines()) if m]
-            wrong = [m for m in found if "nothingLikeThis" not in m[4]]
-            if (said.strip() and not found) or (project != "tsconfig.json" and len(found) == len(wrong)):
+            wrong = [m for m in found if not expected_typo(m)]
+            expected = 0 if project == "tsconfig.json" else 1
+            if (said.strip() and not found) or len(found) - len(wrong) != expected:
                 raise NotRun(f"tsc for a user's folder, {project}: " + said.strip()[:400])
             out.update({("a user's copy of " + m[1], int(m[2]), m[3], m[4]): None for m in wrong})
     return list(out)
 
 
-COPIED = 40     # of our plugins, for the check of a user's folder
 TOOLS = {"ruff": ruff, "pyright": pyright, "eslint": eslint, "tsc": tsc}
 
 
@@ -165,6 +183,10 @@ def known_list(base):
         base = "origin/main"
     if git("rev-parse", "--verify", "--quiet", base + "^{commit}").returncode:
         raise NotRun(f"there is no {base} here to compare with (git fetch)")
+    # Keep the event baseline if a test merge cannot be verified. Never use the PR's own limits.
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and base == os.environ.get("BASE"):
+        from checks import pr_base
+        base = pr_base(base) or base
     p = git("show", f"{base}:{KNOWN}")
     if p.returncode:        # the change that brings this check in
         print(f"note: {base} has no {KNOWN} yet, so the one of this change counts")

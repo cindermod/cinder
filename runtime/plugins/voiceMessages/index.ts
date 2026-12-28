@@ -94,8 +94,8 @@ export function readOggOpus(bytes: Uint8Array) {
 
 export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
     const ogg = readOggOpus(bytes);
-    if (!ogg) return null;
-    if (!ogg.audio.length || ogg.duration <= 0) return { ...EMPTY_META, duration: Math.max(ogg.duration, EMPTY_META.duration) };
+    if (!ogg || !ogg.audio.some(p => packetMs(p) > 0)) return null;
+    if (ogg.duration <= 0) return { ...EMPTY_META };
 
     const levels = celtTimeline(ogg.audio, ogg.preSkip);
     if (levels) return {
@@ -178,7 +178,7 @@ export default definePlugin({
             const data = new Uint8Array(file.data);
             const meta = estimateMeta(data);
             if (!meta)
-                return sendBotMessage(channel.id, { content: "Voice messages have to be OggOpus to be playable on iOS. This file is not, so it was not sent." });
+                return sendBotMessage(channel.id, { content: "Choose an Ogg Opus recording that contains audio. This file was not sent." });
             await sendAudio(channel.id, data, meta, current);
         },
     }],

@@ -4,9 +4,9 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), uiSlots = new Map(), asked = [], held = [], opened = [];
-let enabled = true, uncertain = false, failing = false, now = 1000;
+let enabled = true, filter = true, uncertain = false, failing = false, now = 1000;
 const C = bootCinder({
-    changesHeld: () => uncertain, now: () => now, pluginEnabled: name => (name === "WhoReacted" && enabled) || name === "NoBlockedMessages", log() { },
+    changesHeld: () => uncertain, now: () => now, pluginEnabled: name => (name === "WhoReacted" && enabled) || (name === "NoBlockedMessages" && filter), log() { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, modalClose: key => C.modalClosed(key),
     imageReady: () => true, imageMarker: src => `[img:${src}]`, openUrl: u => { opened.push(u); return true; },
@@ -55,11 +55,12 @@ const items = id => {
     return children.map(c => c.props);
 };
 const open = async id => { C.runAs("WhoReacted", items(id)[0].action); await wait(1); };
-const click = async label => {
+const clickId = label => {
     const at = nodes(windows()[0]).filter(x => x.click && text(x).includes(label)).pop();
     if (!at) throw new Error(`no "${label}" to click in ${shown()}`);
-    C.uiClick(at.click, 0); await settle();
+    return at.click;
 };
+const click = async label => { C.uiClick(clickId(label), 0); await settle(); };
 const event = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d: { channel_id: "30", message_id: "50", emoji: { id: null, name: "👍" }, burst: false, ...d } }));
 
 check("the menu has one entry, nothing is asked for", [items("50").map(i => i.label), asked], [["Who Reacted"], []]);
@@ -98,9 +99,22 @@ Plugin.settings.store.clickableAvatars = true;
 event("MESSAGE_REACTION_ADD", { user_id: "77" });
 await settle();
 check("somebody reacts meanwhile, known by id only", names(), ["Fay", "Dan", "Ann", "Cat", "Unknown user", "Cat"]);
+const oldPerson = clickId("Ann"), oldLast = clickId("p1049");
+await settle();
+check("a redraw alone keeps a profile action", clickId("Ann"), oldPerson);
+const beforeRemoval = [opened.length, asked.length];
 event("MESSAGE_REACTION_REMOVE", { user_id: "5" });
+C.uiClick(oldPerson, 0);
 await settle();
 check("somebody takes it back", names(), ["Fay", "Dan", "Cat", "Unknown user", "Cat"]);
+C.uiClick(oldPerson, 0);
+await settle();
+C.uiClick(oldLast, 0);
+await settle();
+check("a displaced last row cannot turn into Show more", rows(), 50);
+check("a queued click opens neither the removed person nor a different row", [opened.length, asked.length], beforeRemoval);
+await click("Dan");
+check("a current click still opens the chosen person", opened.at(-1), "https://discord.com/users/3");
 await click("✕");
 await open("50");
 check("opened again: there at once, no new request", [names().length, asked.length], [5, 3]);
@@ -225,7 +239,47 @@ Plugin.settings.store.reactionLimit = 1;
 check("reactionLimit", [items("50").length, items("54").length], [0, 1]);
 Plugin.settings.store.reactionLimit = 8;
 Plugin.settings.store.reactorLimit = 4;
-check("reactorLimit: a group with more people isn't there", [items("54").length, items("50").length], [0, 1]);
+asked.length = 0;
+filter = false;
+C.sync();
+check("no filtering: a group over the limit stays hidden", [items("54").length, items("50").length], [0, 1]);
+filter = true;
+C.sync();
+check("one blocked user can bring five down to four without asking on menu open", [items("54").length, asked.length], [1, 0]);
+await open("54");
+await answer();
+check("five total, four visible", [names(), asked.length], [["Fay", "Dan", "Ann", "Cat"], 1]);
+await click("✕");
+await open("54");
+check("the cached list agrees", [names(), asked.length], [["Fay", "Dan", "Ann", "Cat"], 1]);
+await click("✕");
+Plugin.settings.store.reactorLimit = 3;
+check("the filtered list still respects a lower limit", items("54").length, 0);
+Plugin.settings.store.reactorLimit = 4;
+Plugin.flux.CONNECTION_OPEN();
+const blocking = C.plugins.find(p => p.name === "NoBlockedMessages");
+event("RELATIONSHIP_UPDATE", { id: "4", type: 0, user_ignored: true });
+blocking.settings.store.applyToIgnoredUsers = false;
+check("ignoring disabled: the group is over the limit", items("54").length, 0);
+blocking.settings.store.applyToIgnoredUsers = true;
+blocking.settings.store.ignoreMessages = false;
+check("ignoring enabled independently of incoming messages", items("54").length, 1);
+await open("54");
+await answer();
+check("four are shown after ignoring one", names(), ["Fay", "Dan", "Ann", "Cat"]);
+await click("✕");
+blocking.settings.store.ignoreMessages = true;
+event("RELATIONSHIP_UPDATE", { id: "4", type: 0, user_ignored: false });
+event("RELATIONSHIP_ADD", { id: "77", type: 2 });
+Plugin.flux.CONNECTION_OPEN();
+asked.length = 0;
+await open("54");
+await answer();
+check("the blocked user did not react, so five are too many", [asked.length, shown().includes("There are no reactions to show.")], [1, true]);
+await click("✕");
+check("a known over-limit group stays hidden", [items("54").length, asked.length], [0, 1]);
+event("RELATIONSHIP_REMOVE", { id: "77", type: 0 });
+event("RELATIONSHIP_UPDATE", { id: "4", type: 2, user_ignored: false });
 Plugin.settings.store.reactorLimit = 0;
 
 for (const id of ["2", "4"]) C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id, type: 0 } }));
