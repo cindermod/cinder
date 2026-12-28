@@ -23,7 +23,7 @@ export function uploadSession() {
 
 // Check on both success and failure. Neither messages nor errors belong to a later login.
 function checkSession(current) {
-    if (!current()) throw new Error("The upload stopped because the signed-in account changed or is uncertain.");
+    if (!current()) throw new Error("The upload stopped because the account changed, the login is uncertain or the edit was cancelled.");
 }
 
 const N = globalThis.__native;
@@ -86,7 +86,10 @@ function bytesOf(data) {
 
 /** Uploads files to a channel's storage. Returns the message attachment entries for them. */
 export async function uploadFiles(channelId, files) {
-    const current = uploadSession();
+    return uploadFilesWhile(channelId, files, uploadSession());
+}
+
+async function uploadFilesWhile(channelId, files, current) {
     try {
         checkSession(current);
         const list = files.map((f, i) => {
@@ -167,13 +170,14 @@ async function attachmentsForEdit(channelId, messageId, count, current) {
 }
 
 /** Adds files to one of your own messages, keeping its current attachments. */
-export async function addFilesToMessage(channelId, messageId, files) {
-    const current = uploadSession();
+export async function addFilesToMessage(channelId, messageId, files, canEdit) {
+    const session = uploadSession();
+    const current = () => session() && (!canEdit || canEdit());
     try {
         // Check ownership and capacity before sending any bytes.
         await attachmentsForEdit(channelId, messageId, files.length, current);
         checkSession(current);
-        const added = await uploadFiles(channelId, files);
+        const added = await uploadFilesWhile(channelId, files, current);
         checkSession(current);
 
         // A PATCH replaces the whole list. Uploads can overlap, but read the latest list

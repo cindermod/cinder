@@ -1543,6 +1543,15 @@ export const PermissionStore = {
     computePermissions,
     can: (permission, channelOrGuild, guildId, overwrites, userId) =>
         (computePermissions(channelOrGuild, guildId, overwrites, userId) & BigInt(permission)) === BigInt(permission),
+    // Threads inherit the parent overwrites, but posting uses a separate permission.
+    canSendMessages(channel) {
+        if (!channel) return false;
+        if (channelMethods.isPrivate.call(channel)) return true;
+        if (!channel.guild_id) return false;
+        if (!channelMethods.isThread.call(channel)) return PermissionStore.can(PermissionsBits.VIEW_CHANNEL | PermissionsBits.SEND_MESSAGES, channel);
+        if (!channel.parent_id || channels.get(channel.parent_id)?.guild_id !== channel.guild_id) return false;
+        return PermissionStore.can(PermissionsBits.VIEW_CHANNEL | PermissionsBits.SEND_MESSAGES_IN_THREADS, channel);
+    },
     getChannelPermissions: channel => computePermissions(channel),
     getGuildPermissions: guild => computePermissions(guilds.get(guild?.id ?? guild)),
     // Discord's canManageUser: you have the permission and outrank them (the owner outranks all

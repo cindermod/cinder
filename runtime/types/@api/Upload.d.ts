@@ -33,5 +33,5 @@ export function sendFiles(channelId: string, files: (UploadFile | File)[], conte
 export function fetchMessage(channelId: string, messageId: string): Promise<any>;
 /** Maximum number of attachments after editing a message. */
 export const MAX_ATTACHMENTS: 10;
-/** Adds files to a message of yours that was sent already. */
-export function addFilesToMessage(channelId: string, messageId: string, files: (UploadFile | File)[]): Promise<any>;
+/** Adds files to your own message. Return false from canEdit to stop before the next request. */
+export function addFilesToMessage(channelId: string, messageId: string, files: (UploadFile | File)[], canEdit?: () => boolean): Promise<any>;
