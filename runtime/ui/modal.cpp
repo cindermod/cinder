@@ -942,6 +942,11 @@ bool modal_refresh_soon() {
 // clock) when no frame comes by then.
 bool modal_has_frames() { return g_frame_hooked; }
 void modal_wake_at(uint64_t at) { g_wake.look_at(at); }
+// UI thread: Phoenix's window was closed and none was drawn since (Discord lives on in the tray).
+bool modal_window_closed() {
+    if (g_ws_ok) ensure_ws();   // notices it
+    return g_app.load() && !g_window.load();
+}
 // native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
 void modal_redraw_request() {
     if (!g_frame_hooked) return;

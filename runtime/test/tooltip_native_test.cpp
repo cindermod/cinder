@@ -47,6 +47,8 @@ static ULONGLONG g_wake_at = 0;   // ui/frame_wake.h keeps the earliest
 void modal_wake_at(uint64_t at) { if (!g_wake_at || at < g_wake_at) g_wake_at = at; }
 bool themes_colour(const std::string&, uint32_t*) { return false; }
 void* modal_app() { return &g_test_app; }
+static bool g_closed = false;
+bool modal_window_closed() { return g_closed; }
 bool native_page_ready() { return true; }
 bool native_page_layers() { return true; }
 static float g_window_width = 0;   // 0: unknown
@@ -306,6 +308,27 @@ static void inputs() {
     wait(61000);
     check(!tooltip_waits(), "or for a minute");
     input(TipInput::Press);
+
+    // Alt+F4 with the mouse on an icon, and Discord stays in the tray: no leave, no key that Phoenix sees, no frame.
+    for (bool menu : {false, true}) {
+        move(300, 300);
+        wait(1000);
+        paint();
+        show();
+        check(redraw() == "Desktop", "shown before the window is closed");
+        if (menu) tooltip_note_menu();
+        g_closed = true;
+        wait(500);
+        check(!tooltip_waits(), "nothing runs in the tray");
+        g_closed = false;
+        took(g_refreshes);
+        wait(1000);
+        check(redraw() == "" && took(g_refreshes) == 0, "and the next window begins without the tooltip");
+        show();
+        check(redraw() == "Desktop", "which shows there when the mouse comes back");
+    }
+    move(300, 300);
+    wait(1000);
 
     g_window[kKeyInput] = 1;   // a menu that a key opened
     tooltip_note_menu();

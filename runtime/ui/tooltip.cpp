@@ -81,6 +81,7 @@ bool click_actions_add_input(uint8_t* div, void (*handler)(TipInput what, void* 
 bool modal_has_frames();
 void modal_wake_at(uint64_t at);   // GetTickCount64's clock
 void modal_redraw_any();
+bool modal_window_closed();
 void* modal_app();
 #endif
 
@@ -348,6 +349,15 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
         ULONGLONG t = GetTickCount64();
         bool menu_waits = false;
 #ifdef __linux__
+        if (modal_window_closed()) {   // with a key, say, so no leave came: what was in it is gone, and nothing is looked for in the tray
+            TIP_STEP("the window was closed");
+            g_inside = false;
+            g_move_window = nullptr;
+            g_menu_open.store(false, std::memory_order_relaxed);
+            g_regions.clear();
+            g_expire_at = 0;
+            drop_target();
+        }
         if (g_menu_open.load(std::memory_order_relaxed)) {   // a key (Escape) closes it, and nothing says so
             const bool key = key_pressed();
             if (key && g_menu_mouse) {
