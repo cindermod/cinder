@@ -211,6 +211,7 @@ function groupsOf(message: any): Group[] {
     if (disableReadOnlyChannels && isChannelReadOnly(msg.channel_id)) return [];
 
     const groups: Group[] = [];
+    let mayHideUsers: boolean | undefined;
     for (const reaction of list) {
         for (const type of [0, 1]) {
             const count = countOf(reaction, type);
@@ -218,8 +219,15 @@ function groupsOf(message: any): Group[] {
 
             const key = reactionKey(msg.id, reaction.emoji, type);
             const entry = reactions.get(msg.id)?.get(key);
-            const shown = entry?.state === "loaded" ? reactingUsers(entry).length : count;
-            if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
+            if (entry?.state === "loaded") {
+                const shown = reactingUsers(entry).length;
+                if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
+            } else if (reactorLimit !== 0 && count > reactorLimit) {
+                // A raw count includes blocked and ignored users. Keep the menu
+                // available until the filtered list can settle the limit.
+                mayHideUsers ??= isPluginEnabled("NoBlockedMessages") && (plugins.NoBlockedMessages as any).hasIgnoredUsers();
+                if (!mayHideUsers) continue;
+            }
             groups.push({ key, emoji: reaction.emoji, type, count, entry });
         }
     }
