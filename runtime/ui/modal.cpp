@@ -81,7 +81,7 @@ void (*g_closed_listener)(const std::string& key) = nullptr;
 void (*g_drawn_listener)(const std::string& key) = nullptr;
 
 std::mutex g_mu;
-struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
+struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; std::function<void()> late; };
 std::deque<Request> g_requests;
 struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
@@ -435,6 +435,7 @@ void drain() {
                         static bool said = false;
                         if (!said) { said = true; vp_log("modal: UI request dropped (no workspace handle yet)"); }
                         if (!r.fn) closed_unopened(r.key);
+                        else if (r.late) r.late();
                     }
                     continue;
                 }
@@ -897,14 +898,17 @@ void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_li
 void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_listener = fn; }
 // The SmolStr constructor (symbol smol_str_new), resolved at install; null when absent.
 void* modal_key_new() { return (void*)g_key_new; }
+bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)> fn, std::function<void()> late);   // below
 
 // Runs fn on the UI thread between frames (like modal open/close: not inside a render), with the
 // window's Workspace handle (borrowed), the App and the Window.
-bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {
+bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) { return modal_run_ui_or(std::move(fn), nullptr); }
+// The same, and late (UI thread) when Phoenix's window hasn't been drawn after 2 s, so that fn never runs.
+bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)> fn, std::function<void()> late) {
     if (!handoff_ok() || !fn) return false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_requests.push_back({false, std::string(), std::move(fn), GetTickCount64() + 2000});
+        g_requests.push_back({false, std::string(), std::move(fn), GetTickCount64() + 2000, std::move(late)});
     }
     return wake();
 }

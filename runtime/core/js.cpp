@@ -137,6 +137,13 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids);   // ui/spoilers.cpp
 // whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
 extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
 
+// Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
+// messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
+// opened under the lock, that is a Discord that stands still.
+void open_link_later(const std::string& url) {
+    plat::start_thread(256 << 10, [url] { cinder_open_url_direct(url); });
+}
+
 #if defined(_M_ARM64)
 // platform/win_arm64: which of the ported Phoenix hooks really run (n_host_info's hookFeatures).
 bool gateway_arm64_events_on();
@@ -1157,13 +1164,6 @@ JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueCon
 #endif
     native_page_request_redraw();
     return JS_UNDEFINED;
-}
-
-// Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
-// messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
-// opened under the lock, that is a Discord that stands still.
-void open_link_later(const std::string& url) {
-    plat::start_thread(256 << 10, [url] { cinder_open_url_direct(url); });
 }
 
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {

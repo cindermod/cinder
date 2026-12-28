@@ -3,21 +3,25 @@
 // one a second launch or the open-URLs callback calls once per link (symbol deep_link_open):
 //   open(const u8* url, usize len, App*)
 // It resolves the active window from App and passes the link to the dispatcher, which switches the
-// window to it (checked live on 2.0.101989: discord://-/channels/<guild>/<channel> from a second
-// launch). The link is borrowed: Phoenix copies what it keeps. It runs on the UI thread between
-// frames, like modal open and close (modal_run_ui). core/js.cpp checks and builds the link; this
-// only hands it over. False when the symbol or the UI hand-off is missing: the caller then gives the
-// link to the OS, which reaches the running Phoenix through its launcher.
+// window to it (checked live on Windows 2.0.101989: discord://-/channels/<guild>/<channel> from a
+// second launch; read in the code of Linux 2.0.101989 and 2.0.102204, the same three arguments). The
+// link is borrowed: Phoenix copies what it keeps. It runs on the UI thread between frames, like modal
+// open and close (modal_run_ui_or). core/js.cpp checks and builds the link; this only hands it over.
+// False when the symbol or the UI hand-off is missing: the caller then gives the link to the OS, which
+// reaches the running Phoenix through its launcher. On Linux so does a link that waited too long for
+// Phoenix's first frames (KeepCurrentChannel's at a slow start).
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 #include "core/log.h"
 #include "core/symbols.h"
 
 extern uint8_t* cinder_exe_base();
-bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn);   // ui/modal.cpp
+bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)> fn, std::function<void()> late);   // ui/modal.cpp
+void open_link_later(const std::string& url);   // core/js.cpp
 
 namespace {
 #ifdef _WIN32
@@ -40,12 +44,16 @@ bool ui_open_deep_link(const std::string& url) {
         if (!told) { told = true; vp_log("navigate: no deep link handler on this build, links go to the OS"); }
         return false;
     }
-    return modal_run_ui([fn, url](const void*, void* app, void*) {
+    std::function<void()> late;
+#ifdef __linux__
+    late = [url] { open_link_later(url); };
+#endif
+    return modal_run_ui_or([fn, url](const void*, void* app, void*) {
         static bool told = false;
         if (!told) {
             told = true;
             vp_log("navigate: deep link handler +%#llx", (unsigned long long)((uint8_t*)fn - cinder_exe_base()));
         }
         fn(url.data(), url.size(), app);
-    });
+    }, std::move(late));
 }
