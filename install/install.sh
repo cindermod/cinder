@@ -309,7 +309,7 @@ put_log() {
 # The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
 # again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
 # Never in the folders inside it (ptb, canary): this script writes no log there, and a link could lead anywhere.
-log_note="Cinder's log (2). "
+log_note="Cinder's log (3). "
 # log_start FILE: "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign".
 # As log_start in patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
 log_start() {

@@ -20,7 +20,28 @@ static std::string clean(const std::string& s, bool ids = false) {
     return std::string(b.data(), n);
 }
 
+static std::string clean_home(const std::string& s, const std::string& home) {
+    std::vector<char> b(s.begin(), s.end());
+    b.push_back('#');
+    size_t n = cinder_log_clean_home(b.data(), s.size(), home);
+    if (n > s.size() || b[s.size()] != '#') { bad++; printf("FAIL: wrote past the end of %s\n", s.c_str()); }
+    return clean(std::string(b.data(), n));
+}
+
 int main() {
+    // The user's own home folder: the same lines as in launcher/tests/test_launcher.py, for the launcher and the installer.
+    for (const auto& [home, shown] : std::vector<std::pair<std::string, std::string>>{{"/home/some one", "/home/~"}, {"/home/one", "/home/~"},   // private-check: ok, made up
+             {"/var/home/some one", "/var/home/~"}, {"/srv/people/some one", "~"}, {"/root", "~"}, {"/home/some one/", "/home/~"},   // private-check: ok, made up
+             {"/srv/s\u00f6me \u00f6ne", "~"}, {"/srv/a!b&c [x] (y)+*?.^${1,2}|\\z\\1", "~"}}) {
+        std::string at = home.back() == '/' ? home.substr(0, home.size() - 1) : home;
+        for (const auto& [in, out] : std::vector<std::pair<std::string, std::string>>{{"saved " + at + "/x.log", "saved " + shown + "/x.log"}, {"in " + at, "in " + shown},
+                 {"open(\"" + at + "\"): no", "open(\"" + shown + "\"): no"}, {at + "/a:" + at + at + "/b", shown + "/a:" + shown + shown + "/b"}, {"nothing of it", "nothing of it"}}) {
+            check(clean_home(in, home), out);
+            for (size_t k = 0; k <= in.size(); k++) clean_home(in.substr(0, k), home), clean_home(in.substr(k), home);
+        }
+    }
+    for (const auto& [home, line] : std::vector<std::pair<std::string, std::string>>{{"/root", "/rootfs/x"}, {"/", "/usr/bin/x"}, {"", "/usr/bin/x"}, {"some", "some thing"}})
+        check(clean_home(line, home), line);
     std::ifstream f("test/log_cases.json");
     size_t cases = 0;
     for (const auto& c : nlohmann::json::parse(f)) {
