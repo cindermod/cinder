@@ -11,7 +11,8 @@
 // isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
 import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
-import { ChannelStore, DraftStore, DraftType, PermissionStore, currentLogin, shownChannelId } from "cinder/stores";
+import { onAccountsChange } from "cinder/accounts";
+import { ChannelStore, DraftStore, DraftType, PermissionStore, accountCertain, currentLogin, onLoginLost, shownChannelId } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
 
@@ -64,14 +65,23 @@ function enabled(id) {
 
 // A button can move when the draft is cleared. Keep its click ids stable while the same
 // registration is in the same chat, and check again if a click arrives before a redraw.
-const targets = new WeakMap();
+let targets = new WeakMap();
+// A second account can connect and leave again before the next redraw, with the same login.
+const retireTargets = C.unowned(() => {
+    targets = new WeakMap();
+    if (ChatBarButtonMap.size) C.uiSchedule?.(true);
+});
+onAccountsChange(retireTargets);
+onLoginLost(retireTargets);
+
 let nextTarget = 0;
 function clickTarget(id, entry, channelId, login) {
     const old = targets.get(entry);
     if (old && old.channelId === channelId && old.login === login) return old;
     const target = {
         revision: ++nextTarget, channelId, login,
-        current: () => ChatBarButtonMap.get(id) === entry && enabled(id)
+        current: () => targets.get(entry) === target && accountCertain()
+            && ChatBarButtonMap.get(id) === entry && enabled(id)
             && login === currentLogin() && shownChannelId() === channelId
             && PermissionStore.canSendMessages(ChannelStore.getChannel(channelId)),
     };
@@ -81,6 +91,7 @@ function clickTarget(id, entry, channelId, login) {
 
 // The bar's own renderer: no plugin's, even when the first button is added from one's start().
 const render = C.unowned(function render() {
+    if (!accountCertain()) return null;
     const props = chatProps();
     if (!props || props.disabled) return null;
     const buttons = [];

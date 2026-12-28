@@ -1,9 +1,10 @@
 // Chat buttons follow the visible composer's posting permissions. Translate uses both mouse buttons.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-let now = 1000, draft = "", sampleOn = false;
+let now = 1000, draft = "", sampleOn = false, held = false;
 const slots = new Map(), prefs = new Map();
 const C = bootCinder({
+    changesHeld: () => held,
     now: () => now, pluginEnabled: name => name !== "ButtonSample" || sampleOn,
     draftText: () => draft,
     settingGet: (p, k) => k === "welcomeSeen" ? "true" : prefs.get(p + "." + k),
@@ -20,7 +21,7 @@ const channel = (id, deny = 0n) => ({
     id, type: 0, guild_id: "10", permission_overwrites: [{ id: "10", type: 0, allow: "0", deny: String(deny) }],
 });
 flux("READY", {
-    user: { id: "1" },
+    user: { id: "1" }, session_id: "chat",
     private_channels: [{ id: "70", type: 1, recipient_ids: ["2"] }, { id: "71", type: 3, recipient_ids: ["2", "3"] }],
     guilds: [{
         id: "10", owner_id: "9", roles: [{ id: "10", permissions: String(P.VIEW_CHANNEL | P.SEND_MESSAGES | P.SEND_MESSAGES_IN_THREADS) }],
@@ -129,6 +130,39 @@ const shown = sample();
 prefs.set("Cinder.uiElements", JSON.stringify({ chatBarButtons: { ButtonSample: { enabled: false } } }));
 check("hidden in settings before redraw", click(shown), []);
 prefs.delete("Cinder.uiElements");
+
+// A second connected account can make the current chat uncertain without a new login.
+const hold = value => { held = value; C.accountsChanged(); };
+held = true;
+check("account uncertain before the notification", click(shown), []);
+C.accountsChanged();
+hold(false);
+check("a short hold retires clicks even before redraw", click(shown), []);
+await settle();
+const back = sample();
+check("a fresh button works after a short hold", click(back), ["left", "right"]);
+hold(true);
+await settle();
+ok("no chat buttons while the account is uncertain", !button() && !button("Sample"));
+hold(false);
+await settle();
+check("a retired click stays retired after the hold", click(back), []);
+const restored = sample();
+check("the new button works after the hold", click(restored), ["left", "right"]);
+
+C.intercept("send:6", JSON.stringify({ op: 6, d: { session_id: "chat" } }));
+check("the old button stops while reconnecting", click(restored), []);
+await settle();
+ok("waiting for the session", !button("Sample"));
+flux("RESUMED", {});
+await settle();
+check("a resume does not revive old clicks", click(restored), []);
+const resumed = sample();
+check("buttons return on a confirmed resume", click(resumed), ["left", "right"]);
+
 C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
-check("signed out before redraw", click(shown), []);
+check("signed out before redraw", click(resumed), []);
+await settle();
+ok("a redraw cannot give a signed-out user new buttons", !button() && !button("Sample"));
+ok("a cached DM cannot bring back the buttons", !await visible("70") && !button("Sample"));
 done();
