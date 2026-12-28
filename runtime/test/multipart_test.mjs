@@ -13,7 +13,9 @@ let fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
 const stored = new Map();
 // QuickJS has no Blob, File or FormData: cinder.js brings its own.
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
+let held = false;
 const C = bootCinder({
+    changesHeld: () => held,
     now: () => Date.now(), pluginEnabled: () => true, toast: msg => { toasts.push(msg); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body, contentType) => {
@@ -30,7 +32,9 @@ const C = bootCinder({
         return true;
     },
 });
-const [{ RestAPI }, { uploadFiles }, { doClone }] = await bundle(["js/cinder/rest.js", "js/@api/Upload.js", "plugins/expressionManager/index.tsx"]);
+const [{ RestAPI }, { uploadFiles, sendFiles, addFilesToMessage, uploadSession }, { doClone }] = await bundle(["js/cinder/rest.js", "js/@api/Upload.js", "plugins/expressionManager/index.tsx"]);
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "me" }, guilds: [] } }));
+login("5");
 C.sync?.();
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
@@ -177,6 +181,52 @@ function parts(bytes, contentType) {
     check("Upload: slot request names the file", JSON.parse(rests[0].body).files, [{ id: "0", filename: "a.png", file_size: 3, is_clip: false }]);
     check("Upload: PUT bytes with the File's type", [fetches[0].method, [...fetches[0].body], fetches[0].headers["content-type"]], ["PUT", [1, 2, 3], "image/png"]);
     check("Upload: attachment entry", out, [{ id: "0", filename: "a.png", uploaded_filename: "up/1/a.png" }]);
+}
+
+// A slot, PUT or message lookup can finish after a switch, even back to the same account.
+{
+    const files = [{ name: "a.png", data: new Uint8Array([1]) }];
+    const stopped = promise => promise.then(() => false, e => /account/.test(e.message));
+    const reset = () => { rests.length = 0; fetches.length = 0; };
+    const slot = () => [200, JSON.stringify({ attachments: [{ upload_url: "https://storage.example/u", upload_filename: "up/a.png" }] }), ""];
+    reset();
+    const before = uploadSession();
+    const pending = sendFiles("7", files);
+    held = true; C.accountsChanged();
+    held = false; C.accountsChanged();
+    check("temporary overlap stops the slot", [await stopped(pending), before(), fetches.length, rests.length], [true, false, 0, 1]);
+
+    reset();
+    answer = slot;
+    fetchAnswer = () => {
+        queueMicrotask(() => { login("6"); login("5"); });
+        return [200, {}, new ArrayBuffer(0)];
+    };
+    check("switch during PUT prevents the message", [await stopped(sendFiles("7", files)), fetches.length, rests.length], [true, 1, 1]);
+
+    reset();
+    answer = () => [200, JSON.stringify([{ id: "17", author: { id: "5" }, attachments: [] }]), ""];
+    const editing = addFilesToMessage("7", "17", files);
+    login("6");
+    check("switch during lookup stops the edit", [await stopped(editing), fetches.length, rests.length], [true, 0, 1]);
+    reset();
+    check("another author's message cannot receive the file", [await stopped(addFilesToMessage("7", "17", files)), fetches.length, rests.length], [true, 0, 1]);
+    login("5");
+    fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
+    for (const edit of [false, true]) for (const status of [200, 400]) {
+        reset();
+        answer = (method, url) => {
+            if (method === "GET") return [200, JSON.stringify([{ id: "17", author: { id: "5" }, attachments: [] }]), ""];
+            if (url.endsWith("/attachments")) return slot();
+            queueMicrotask(() => login("6"));
+            return [status, JSON.stringify({ message: "old response" }), ""];
+        };
+        const result = edit ? addFilesToMessage("7", "17", files) : sendFiles("7", files);
+        check(`drop stale ${edit ? "edit" : "send"} response (${status})`,
+            [await stopped(result), rests.at(-1).method, fetches.length], [true, edit ? "PATCH" : "POST", 1]);
+        login("5");
+    }
+    answer = () => [200, "{}", ""];
 }
 
 // ---- ExpressionManager: sticker clone as Vencord's doClone
