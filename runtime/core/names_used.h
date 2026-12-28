@@ -10,6 +10,7 @@ enum : uint32_t {
     kNamesAuthor = 2,     // the author's name: messageAuthorName
     kNamesColor = 4,      // its colour: userColor
     kNamesChannel = 64,   // the names in a server's channel list: channelListName
+    kNamesClicks = 128,   // no name: clicks on a channel in that list (core/js.cpp), onChannelClick
 };
 
 // Whether a plugin wants any of `what`. From Discord's drawing code.

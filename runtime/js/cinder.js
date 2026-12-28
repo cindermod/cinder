@@ -1741,8 +1741,9 @@
         || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
     // The same for Discord's message headers and the rows of its channel list, which ask the native side whenever they
     // are built (core/names_used.h has the bits). Told when such a plugin starts or stops and when a decoration comes or
-    // goes, also when the bits stay the same, as headers and rows are then drawn again.
-    const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4, channelListName: 64 };
+    // goes, also when the bits stay the same, as headers and rows are then drawn again. And whether clicks on a channel are
+    // wanted, so that a click waits for JavaScript only then.
+    const NAME_FIELDS = { renderMessageDecoration: 1, messageAuthorName: 2, userColor: 4, channelListName: 64, onChannelClick: 128 };
     const nameUses = new Map();   // plugin -> its bits
     let missedTimer = 0, missedAt = -Infinity;
     let cutTimer = 0, cutAt = -Infinity, cutWait = 300;

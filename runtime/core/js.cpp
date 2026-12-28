@@ -81,6 +81,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/dev_files.h"
 #include "core/features.h"
+#include "core/names_used.h"
 #include "core/plugin_notes.h"
 #include "core/health.h"
 #include "core/file_writer.h"
@@ -2554,9 +2555,11 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
 }
 
 // A click on a channel in the channel list, from the UI thread (ui/channel_click.cpp); clicks: 0 for the
-// keyboard or a screen reader. True when a plugin's onChannelClick prevented it.
+// keyboard or a screen reader. True when a plugin's onChannelClick prevented it. The window stands still meanwhile, so
+// JavaScript is asked only for a plugin that wants clicks, and when it stays busy the click goes ahead.
 bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
-    if (!g_ctx) return false;
+    if (!g_ctx || !(g_names_used.load(std::memory_order_relaxed) & kNamesClicks) || !g_mu.lock_for(100)) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
     return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
 }
@@ -2746,8 +2749,8 @@ bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool c
 }
 
 // The name a server's channel list shows for a channel (ui/channel_list.cpp), while Phoenix draws:
-// never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name. kept: Phoenix keeps the row
-// it builds now, so one that got no answer is built again soon.
+// never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name. kept: the row built now stays as it
+// is, so without an answer it is built again soon.
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, bool kept, std::string& out) {
     if (!g_ctx) return false;
     if (!g_mu.try_lock()) { if (kept) names_missed(); return false; }

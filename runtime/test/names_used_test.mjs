@@ -28,7 +28,7 @@ const after = fn => { told = []; fn(); return told; };
 const turn = (name, to) => after(() => { to ? on.add(name) : on.delete(name); C.sync(); });
 
 const h = fs.readFileSync(path.join(R, "core/names_used.h"), "utf8");
-check("the bits the hooks ask for", [...h.matchAll(/kNames(\w+) = (\d+)/g)].map(m => [m[1], +m[2]]), [["Time", 1], ["Author", 2], ["Color", 4], ["Channel", 64]]);
+check("the bits the hooks ask for", [...h.matchAll(/kNames(\w+) = (\d+)/g)].map(m => [m[1], +m[2]]), [["Time", 1], ["Author", 2], ["Color", 4], ["Channel", 64], ["Clicks", 128]]);
 // They are asked while Discord draws, so without what other JavaScript left behind: promise jobs, and a collection of
 // everything there is (JsWork::paint).
 const js = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8");
