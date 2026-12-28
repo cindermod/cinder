@@ -72,6 +72,7 @@ export function tellRefused(who, text) {
 }
 
 C.accountsChanged = () => {
+    if (twoAccounts()) C.dropLoginKeys?.();
     if (!twoAccounts()) {
         told.clear();
         for (let i = noticesQueue.length; i--;) if (noticesQueue[i].twoAccounts) noticesQueue.splice(i, 1);

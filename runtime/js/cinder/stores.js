@@ -863,6 +863,7 @@ const handlers = {
         const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        C.dropLoginKeys?.();
         login = d.user?.id ? { id: String(d.user.id) } : null;
         const session = login;
         resuming = null;
@@ -1020,6 +1021,7 @@ const handlers = {
     RESUMED() {
         // The resume itself isn't always seen (JS was busy). Whose it was is clear then only if one account
         // has signed in since the start. (accountGen, not sessionUsers: that one drops old sessions.)
+        C.dropLoginKeys?.();
         if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
@@ -1665,6 +1667,7 @@ export function onLoginLost(fn) {
 const leaveLogin = next => {
     const signedIn = !!login;
     login = null;
+    C.dropLoginKeys?.();
     resuming = next;
     if (signedIn) lostLogin.emitChange();
 };
