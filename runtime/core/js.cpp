@@ -2535,9 +2535,9 @@ void cinder_user_plugin_remove(const std::string& name, const std::string& expec
                 g_user_plugins.refreshed = true;
                 user_plugins_work();
                 if (!saved) return tell_user("Folder left in place. Cinder couldn't clear C++ approval. Check free space and permissions before retrying.");
-                return tell_user("Folder left in place. Any C++ approval was cleared. Close programs using the folder and try again.");
+                return tell_user(std::string("Folder left in place. Any C++ approval was cleared. ") + user_remove::kStuck);
             }
-            return tell_user("The files couldn't be moved. Close programs using them and try again.");
+            return tell_user(std::string("The files couldn't be moved. ") + user_remove::kStuck);
         }
         folder_changed();
         tell_user("Moved the files to userplugins-removed. Your settings are unchanged.");
@@ -2592,7 +2592,7 @@ void cinder_add_plugin() {
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
-            const auto added = !error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
+            const auto added = !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
             post([added, name] {
                 if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
                 tell_added(added, name);
