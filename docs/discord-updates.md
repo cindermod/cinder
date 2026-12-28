@@ -362,7 +362,7 @@ own check before they ship.
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
 finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
-newer Canary builds up to 2.0.102251. This list is about Linux only.
+newer Canary builds up to 2.0.102253. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -434,6 +434,10 @@ newer Canary builds up to 2.0.102251. This list is about Linux only.
     function further up that turns the node into an element.
   - So that this can't happen unseen again, every `ui_site_*` function has to give back its first argument, the place it
     writes the element to. If one doesn't, that is an error.
+- **Since 2.0.102253.** The function that draws a settings page makes parts of it of nodes, but still takes and gives the
+  same. Nothing in it names `host/section.rs` any more, and all of Cinder's settings pages hung on that name. The place of
+  the page in the settings' state now comes from the function that compares it with the page of the last time, and the
+  drawing function is the one that jumps by that place.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: 2.0.102218 stops connecting on 8 January 2027, and each newer build 14 days after it was made.
 

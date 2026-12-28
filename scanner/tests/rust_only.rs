@@ -85,12 +85,12 @@ fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
     }
 }
 
-/// 2.0.102251 lost the source file names two finders went by. The other ways to the same functions have to
-/// give the reference maps' addresses on the builds before.
+/// 2.0.102251 and 2.0.102253 lost the source file names that some finders went by. The other ways to the same
+/// functions have to give the reference maps' addresses on the builds before.
 #[test]
 #[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
 fn functions_that_lost_their_file_names_are_found_without_them_too() {
-    use cinder_scan::finders::{navmenus, sites, util::Scan};
+    use cinder_scan::finders::{navmenus, settings, sites, util::Scan};
     let bins = std::env::var("CINDER_GOLDEN_BINS").unwrap_or_default();
     assert!(!bins.trim().is_empty(), "CINDER_GOLDEN_BINS is not set: no Phoenix binary to look in");
     for bin in bins.split_whitespace() {
@@ -101,5 +101,7 @@ fn functions_that_lost_their_file_names_are_found_without_them_too() {
         for (name, found) in [("menu_user_kind_build", navmenus::user_kind_by_strings(&s)), ("ui_site_chatbar_send", sites::send_by_kind(&s))] {
             assert_eq!(Some(found.unwrap_or_else(|e| panic!("{bin}: {e:?}"))), map["symbols"][name]["rva"].as_u64(), "{name} in {bin}");
         }
+        let (page, dispatch) = settings::page_and_dispatch(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
+        assert_eq!((Some(dispatch), Some(page)), (map["symbols"]["settings_page_dispatch"]["rva"].as_u64(), map["fields"]["settings_page_off"].as_u64()), "{bin}");
     }
 }
