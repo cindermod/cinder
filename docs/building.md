@@ -245,13 +245,17 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 `PHX_EXE_<build>` says, never at the installed one.
 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
-- **checks**, on every pull request to main or develop and every push to them: type checks and linters (`tools/lint.py`, only new findings count),
-  commit titles, the tests that the changed files can affect, on Linux and Windows x64, and the dry runs of the install scripts
-  (`install.ps1` with PowerShell 7 and with Windows' own). When only the description of a pull request changed, nothing is tested
-  again: that run waits for the full run on the same commit and gives its answer (`tools/checks_answer.py`). If the full run failed and
-  passes when it is run again, run that one again too.
-  `python tools/checks.py pick --base
-  origin/main` shows which ones and why; `run` instead of `pick` runs those that your computer can run.
+- **checks** runs for pull requests and pushes to main and develop. The first job compares the commits, checks GitHub YAML
+  and, on a pull request, checks the title, commit messages and private details. It starts only the jobs the change needs.
+  GitHub templates and Discord notifications need no Cinder tests. The website has its own tests, examples and export check.
+  Its theme examples also go through Cinder's theme reader. Changes to shared inputs such as the plugin catalogue test both.
+  The plan includes type checks and linters, runtime builds and installer dry runs when needed. The last job checks that
+  every planned job passed and that only the others were skipped. A change to the checks themselves runs the full set.
+  When only the description of a pull request changes, the last job waits for the full run on the same commit and gives
+  its answer (`tools/checks_answer.py`). If the full run fails and then passes on a rerun, rerun the description
+  check too.
+  Run `python tools/checks.py plan --base origin/develop` to see the jobs, or use `--files website/build.py` to try a path.
+  Replace `plan` with `pick` for the tests and the reasons, or `run` to run those that your computer can run.
 - **nightly**: every test that a GitHub runner can run, on Windows x64 and ARM64, Linux and a Mac, and the C++ tests with the
   sanitizers. On ARM64 it also builds the ARM64 test programs for ARM64 and runs them (`runtime/test/arm64_programs.py`). It also starts by hand (Actions, nightly, Run workflow).
 
