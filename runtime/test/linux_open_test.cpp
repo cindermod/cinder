@@ -43,6 +43,7 @@ void vp_log(const char* fmt, ...) {
 static std::mutex g_mu;
 static std::string g_told;
 bool toast_available() { return true; }
+bool modal_any_open() { return false; }
 void toast_show(const std::string& t, int kind) { std::lock_guard<std::mutex> lk(g_mu); g_told = t + (kind == 2 ? "" : " (not a failure)"); }
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) __attribute__((weak));   // (toasts are there)
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) {}
