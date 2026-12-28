@@ -130,17 +130,31 @@ int main() {
     CHECK(!unsaved::failing(unsaved::kData));
     CHECK(soon([] { return unsaved::failing(unsaved::kData); }, 10000) && g_told[1] == 1 && g_told[0] == 0);
     cinder_files_flush();
-    CHECK(g_told[1] == 1);
+    CHECK(g_told[1] > 1);   // each further try that fails is told too (Said below decides what of it is said)
     g_broken = false;
-    CHECK(cinder_files_flush() && !unsaved::failing(unsaved::kData) && g_told[0] == 1 && g_told[1] == 1);
+    CHECK(cinder_files_flush() && !unsaved::failing(unsaved::kData) && g_told[0] == 1);
+    const int before = g_told[1];
     unsaved::refuse_data();   // it can't be read either
-    CHECK(unsaved::data_refused() && unsaved::failing(unsaved::kData) && g_told[1] == 2);
+    CHECK(unsaved::data_refused() && unsaved::failing(unsaved::kData) && g_told[1] == before + 1);
 
     {   // what is said, and how often
         unsaved::Said s;
         CHECK(!s.say(false, 0) && s.say(true, 0) && s.say(false, 5) && !s.say(false, 6));
         CHECK(!s.say(true, 10) && !s.say(false, 20));   // a disk that is full on and off
-        CHECK(s.say(true, 5 + unsaved::Said::kAgain) && s.say(false, 6 + unsaved::Said::kAgain));
+        constexpr uint64_t later = 5 + unsaved::Said::kAgain;
+        CHECK(!s.say(true, 30) && !s.say(true, 60000) && s.say(true, later));   // ... and then stays full: said after all
+        CHECK(!s.say(true, later + 60000) && !s.say(true, 3 * later) && s.say(false, 3 * later + 1));   // once, however long it lasts
+    }
+    {   // which cards: a notice about a damaged file from before doesn't take the place of the one about writes that fail now
+        using unsaved::settings_cards;
+        auto is = [](unsaved::Cards c, bool notice, bool failing) { return c.notice == notice && c.failing == failing; };
+        unsaved::tried(unsaved::kSettings, 0);
+        CHECK(is(settings_cards(true, false, true), true, false) && is(settings_cards(true, false, false), false, false) && is(settings_cards(true, true, false), true, false));
+        unsaved::tried(unsaved::kSettings, 3);
+        CHECK(is(settings_cards(true, false, true), true, true) && is(settings_cards(true, false, false), false, true));
+        CHECK(is(settings_cards(true, true, true), true, false) && is(settings_cards(false, true, false), false, true) && is(settings_cards(false, false, true), false, true));
+        unsaved::tried(unsaved::kSettings, 0);
+        CHECK(is(settings_cards(false, false, true), false, false));
     }
 
     printf("%d checks, %d failed\n", g_checks, g_failed);

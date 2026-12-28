@@ -2473,14 +2473,16 @@ void safe_mode_card(DivBuf& root) {
 // What isn't kept at the moment, on the pages where people change something. The notices of core/settings.cpp say it
 // themselves when saving is paused; all: also the one about a damaged file, which is no hurry (the Cinder page).
 void saving_cards(DivBuf& root, const std::string& warning, bool all) {
-    const bool settings = cinder_settings_unsaved(), data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
-    if (!settings && !data && (warning.empty() || !all)) return;
+    const unsaved::Cards settings = unsaved::settings_cards(!warning.empty(), cinder_settings_paused(), all);
+    const bool data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
+    if (!settings.notice && !settings.failing && !data) return;
     const char* folder = pooled(path_text(std::filesystem::path(wpath(native_page_cinder_dir()))));
     const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
-    if (!warning.empty() && (all || settings)) {
+    if (settings.notice) {
         info_card(root, "Settings recovery", {pooled(warning)}, true);
         space(root, 20);
-    } else if (settings) {
+    }
+    if (settings.failing) {
         info_card(root, "Your changes aren't saved", {"Cinder can't write settings.json. What you change works, but it is gone when Discord closes.", check}, true);
         space(root, 20);
     }

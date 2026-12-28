@@ -776,9 +776,9 @@ std::string cinder_settings_warning() {
     return g_warning;
 }
 
-bool cinder_settings_unsaved() {
+bool cinder_settings_paused() {
     std::lock_guard<std::mutex> lk(g_mu);
-    return g_blocked || unsaved::failing(unsaved::kSettings);
+    return g_blocked;
 }
 
 bool cinder_settings_export(json& out) {

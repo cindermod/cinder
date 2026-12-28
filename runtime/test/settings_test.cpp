@@ -330,7 +330,7 @@ static void compatible(const std::filesystem::path& path, const std::string& whi
     start(path);
     CHECK(cinder_setting("Test", "name") == "custom");
     CHECK(cinder_settings_warning().find("only reads") != std::string::npos);
-    CHECK(cinder_settings_unsaved());
+    CHECK(cinder_settings_paused());
     CHECK(!cinder_setting_set_bool("Cinder", "welcomeSeen", true));
     CHECK(!cinder_settings_flush());
     json exported;      // reading is all a backup needs
@@ -991,7 +991,7 @@ static int run(int argc, char** argv) {
     unsaved::listen([](unsaved::What what, bool now) { if (what == unsaved::kSettings) told[now]++; });
     auto failing = std::chrono::steady_clock::now();
     cinder_setting_set_string("Test", "name", "pending");
-    CHECK(!cinder_settings_unsaved());   // a file that is held for a moment is no news
+    CHECK(!unsaved::failing(unsaved::kSettings));   // a file that is held for a moment is no news
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     {
         nlohmann::json j = file_json(path);
@@ -1004,7 +1004,7 @@ static int run(int argc, char** argv) {
     CHECK(cinder_setting("Test", "name") == "pending");    // ... under the change not written yet
     while (ms_since(failing) < 6500) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);   // nothing wrote over it meanwhile
-    CHECK(cinder_settings_unsaved() && told[1] == 1 && told[0] == 0);   // the third try failed: said, once
+    CHECK(unsaved::failing(unsaved::kSettings) && !cinder_settings_paused() && told[1] == 1 && told[0] == 0);   // the third try failed
     CHECK(cinder_settings_warning().empty());   // (that is for what a person has to do with the file)
 #ifdef _WIN32
     remove_file(dir / "settings.json.tmp");
@@ -1018,7 +1018,7 @@ static int run(int argc, char** argv) {
     CHECK(tries >= 2 && tries <= 4);   // at 0, 1 and 3 s (7 s is next); once a second would be 7
     CHECK(logged("cannot write") == 1);
     CHECK(logged("written again") == 1);
-    CHECK(!cinder_settings_unsaved() && told[1] == 1 && told[0] == 1);   // and over
+    CHECK(!unsaved::failing(unsaved::kSettings) && told[0] == 1);   // and over
     CHECK(logged(dir.filename().string().c_str()) == 0);   // no path: a folder can have a name in it
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");
