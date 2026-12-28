@@ -47,10 +47,10 @@ const settings = definePluginSettings({
     },
     indicatorMode: {
         type: OptionType.SELECT,
-        description: "How should the indicator be displayed?",
+        description: "Choose avatars, dots or both. The dots are stationary.",
         options: [
-            { label: "Avatars and animated dots", value: IndicatorMode.Dots | IndicatorMode.Avatars, default: true },
-            { label: "Animated dots", value: IndicatorMode.Dots },
+            { label: "Avatars and dots", value: IndicatorMode.Dots | IndicatorMode.Avatars, default: true },
+            { label: "Dots", value: IndicatorMode.Dots },
             { label: "Avatars", value: IndicatorMode.Avatars },
         ],
     }
@@ -105,7 +105,7 @@ function onTypingChange() { redrawChannelNames(); }
 
 export default definePlugin({
     name: "TypingIndicator",
-    description: "Adds an indicator if someone is typing on a channel.",
+    description: "Show who is typing with avatars or dots beside supported channel names.",
     tags: ["Notifications", "Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi],
     privacy: [],
