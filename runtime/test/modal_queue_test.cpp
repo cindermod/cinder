@@ -69,6 +69,11 @@ int main() {
     open.clear();
     CHECK(!modal_key_in_use(open, none, "credit:0"));
 
+    // The window of a plugin that was removed is closed. Others wait for their content.
+    CHECK(modal_left_empty("plugin:Hello", 0));
+    CHECK(!modal_left_empty("plugin:Hello", 1));
+    CHECK(!modal_left_empty("notifications", 0) && !modal_left_empty("", 0));
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

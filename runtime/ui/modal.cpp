@@ -83,7 +83,7 @@ void (*g_drawn_listener)(const std::string& key) = nullptr;
 std::mutex g_mu;
 struct Request { bool open; std::string key; std::function<void(const void* ws, void* app, void* window)> fn; ULONGLONG until = 0; };
 std::deque<Request> g_requests;
-struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false; };
+struct Open { std::string key; uint8_t entity[0x20]; bool drawn = false, closing = false; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
 RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
@@ -319,6 +319,16 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
         vp_log("modal: %s %s, it is closed", key.c_str(), built < 0 ? "faulted" : "can't be drawn (the native pages are off)");
         request(false, key);   // queued: it runs after this frame
+    }
+    // The same for the window of a plugin that isn't there any more: it was removed, or its files changed. It may come
+    // back, so unlike above its window can be opened again.
+    else if (modal_left_empty(key, built)) {
+        bool first = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (auto it = g_open_modals.find(id); it != g_open_modals.end()) first = !std::exchange(it->second.closing, true);
+        }
+        if (first) request(false, key);
     }
     if (!empty_guarded(out)) {
         static bool told = false;

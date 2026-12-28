@@ -41,3 +41,7 @@ bool modal_key_in_use(const Modals& modals, const std::deque<Request>& q, const 
         if (r.open && !r.fn && r.key == key) return true;
     return false;
 }
+
+// Whether a window has nothing to show and never will: that of a plugin ("plugin:<name>", built by Cinder itself) that
+// is gone. A plugin's own window can be empty for a moment, until its tree is there. built: 1 when something was drawn.
+inline bool modal_left_empty(const std::string& key, int built) { return !built && key.starts_with("plugin:"); }
