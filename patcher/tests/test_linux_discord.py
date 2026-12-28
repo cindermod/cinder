@@ -883,7 +883,7 @@ def lacking(*starts):
 
 
 def test_a_build_that_only_lacks_functions_is_taken_once_the_old_one_has_ended():
-    """Refused before the end, and that refusal is still in discord.json when it comes: `cinder --update` would install it."""
+    """Refused before the end, and that refusal is still in discord.json when it comes. `cinder --update` does the same."""
     off = "Off in it until a Cinder update: plugins that use messages and other events, Cinder's pages in Discord's settings."
     for mode in ("auto", "notify"):
         with home(mode=mode, left=1) as h:
@@ -893,7 +893,7 @@ def test_a_build_that_only_lacks_functions_is_taken_once_the_old_one_has_ended()
             h.now = NOW + DAY - 1                         # the last second
             h.look()
             assert downloads(h) == 1 and h.beside() == [] and "doesn't find gateway_utf8_got" in h.state["error"], (mode, h.state)
-            assert NEW in h.state["refused"] and "--update" in h.said[-1][1] and not any(off in x[1] for x in h.said)
+            assert NEW in h.state["refused"] and "--update" not in h.said[-1][1] and not any(off in x[1] for x in h.said)
             h.now += 1
             h.questions.clear()
             h.look()
@@ -1138,6 +1138,134 @@ def test_a_new_discord_that_crashes_gives_way_to_the_old_one():
         n = len(h.server.asked)
         h.look()
         assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.beside() == []       # not that one again
+
+
+def test_after_the_way_back_nobody_is_sent_to_the_one_that_crashed():
+    """`cinder --update` would find only that one, so neither --status nor the warning names it."""
+    waits = "looks for another one and tells you"
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        for _ in range(2):
+            linux.exited(h.root, "k", 139, 2)
+        for look in (False, True):
+            if look:
+                h.look()
+                title, body = h.said[-1][:2]
+                assert title == "Discord stops connecting in 2 days" and LD.CRASHED in body and waits in body and "--update" not in body, h.said
+            for text in (said_by(linux.status, h.root), said_by(linux.doctor, h.root)):
+                assert LD.CRASHED in text and waits in text and "--update" not in text, (look, text)
+        for restart in range(4):                                    # that one is still all there is
+            n, h.now = len(h.server.asked), h.now + LD.CHECK_EVERY
+            h.look()
+            assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.start() == 0 and h.here() == OLD and h.beside() == [], (restart, h.state)
+            assert linux.exited(h.root, "k", 0, linux.CRASH_SECS) == 0
+        h.mode("off")                                               # (then Cinder doesn't look: only that command does)
+        assert "--update" in said_by(linux.status, h.root)
+        h.mode("auto")
+        h.server.offer(NEWER, fresh(NEWER))
+        h.look()
+        assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEWER
+
+
+def test_the_advice_to_update_stays_where_it_helps():
+    """No answer from Discord: the user can try. A library that is missing: once the old one has ended, the installer can get it."""
+    for left in (2, -1):
+        with home(mode="auto", left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW), \
+                mock.patch.object(linux, "runtime_load_problem", lambda so: "libx" if so != h.binary else None):
+            h.look(opener=mock.Mock(side_effect=OSError("no network")))
+            assert "--update" in h.said[-1][1] and "get a new one: quit" in said_by(linux.status, h.root)
+            h.server.offer(NEW, fresh(NEW))
+            h.now += DAY - 1 if left > 0 else 700
+            h.look()
+            assert "libx" in h.said[-1][1] and ("--update" in h.said[-1][1]) == (left < 0), h.said
+            assert ("get a new one: quit" in said_by(linux.status, h.root)) == (left < 0)
+
+
+def test_once_the_old_one_has_ended_the_one_that_crashed_is_better_than_none():
+    """It may crash only with Cinder: then the third start opens it without Cinder, and the old one can't connect any more."""
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        for _ in range(2):
+            linux.exited(h.root, "k", 139, 2)
+        assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED}
+        h.now += 3 * DAY
+        h.look()
+        assert h.here() == OLD and "--update" in h.said[-1][1] and LD.CRASHED in h.said[-1][1], h.said
+        with mock.patch.object(LD.time, "time", lambda: h.now):
+            assert "get a new one: quit" in said_by(linux.status, h.root)
+        assert LD.left_out(h.root, linux, h.binary, OLD, h.now) == {}
+        # as install.sh puts it in: it is no trial, and what is left are the starts without plugins and without Cinder
+        h.put("opt/cinder-phoenix/.cinder-phoenix", f"{NEW}\nstable\n")
+        h.put("opt/cinder-phoenix/bin/discord-phoenix", program(NEW, NOW - DAY), 0o755)
+        assert [linux.exited(h.root, "n", 139, 2, safe=s) for s in (False, False, True)] == [0, linux.EXIT_SAFE, linux.EXIT_STOCK]
+        h.server.offer(NEWER, fresh(NEWER))
+        h.look()
+        assert h.state["crashed"] == NEW and h.start() == linux.EXIT_RELAUNCH and h.here() == NEWER
+
+
+def test_when_the_one_there_crashes_one_that_only_lacks_something_is_better():
+    with crashing() as h:
+        h.server.offer(NEWER, fresh(NEWER))
+        h.maps[NEWER] = lacking("settings_page_")
+        h.look()
+        assert "settings_page_" in h.state["error"] and LD.left_out(h.root, linux, h.binary, NEW, NOW) == {NEW: LD.CRASHED}
+        assert "get a new one: quit" in said_by(linux.status, h.root)
+        st = h.state
+        LD.refuse(st, NEWER, linux.patcher_hash(), LD.CRASHED)
+        LD.save(h.root, st)
+        h.look()
+        assert set(LD.left_out(h.root, linux, h.binary, NEW, NOW)) == {NEW, NEWER} and "--update" not in said_by(linux.status, h.root)
+
+
+def test_another_cinder_tries_the_one_that_crashed_again():
+    """Also one with the same patcher files: what crashed can be the runtime. The background tries it, with the way back."""
+    for cinder in ("1.0.0+abc", "1.0.1+def"):
+        with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)
+            for _ in range(2):
+                linux.exited(h.root, "k", 139, 2)
+            h.put("data/app/VERSION", cinder + "\n")
+            again = cinder != "1.0.0+abc"
+            assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED + (LD.BEFORE if again else "")}
+            h.look()
+            assert (h.start() == linux.EXIT_RELAUNCH) == again and h.here() == (NEW if again else OLD)
+            if again:                                               # it still crashes: the old one is back once more
+                assert [linux.exited(h.root, "another", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and h.here() == OLD
+                assert LD.left_out(h.root, linux, h.binary, OLD, NOW) == {NEW: LD.CRASHED}
+
+
+def test_a_refused_one_that_runs_after_all_is_not_refused_any_more():
+    """Put in by hand, and it lasted before any look: nothing says that it crashes. How another copy ran says nothing about it."""
+    for other in (False, True):
+        with home(mode="auto", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            st = h.state
+            LD.refuse(st, OLD, linux.patcher_hash(), LD.CRASHED)
+            LD.save(h.root, st)
+            if other:
+                linux.save_conf(h.root, dict(linux.load_conf(h.root), phoenix=h.put("phx/bin/discord-phoenix", program(NEWER, NOW), 0o755)))
+            linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+            assert (OLD in h.state["refused"]) == other
+            h.look()
+            if other:
+                assert h.state["crashed"] == OLD
+            else:
+                assert "crashed" not in h.state and "closes right after" not in said_by(linux.status, h.root)
+
+
+def test_a_refused_one_that_was_put_in_by_hand():
+    """The next good one takes its place. When it runs after all, it stays."""
+    for works in (False, True):
+        with home(mode="auto", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            st = h.state
+            LD.refuse(st, OLD, linux.patcher_hash(), LD.CRASHED)
+            LD.save(h.root, st)
+            h.look()
+            assert h.state["crashed"] == OLD and "closes right after its start" in said_by(linux.status, h.root)
+            if works:
+                linux.exited(h.root, "k", 0, linux.CRASH_SECS)
+            h.server.offer(NEW, fresh(NEW))
+            h.look()
+            assert (h.state.get("state") == LD.READY) == (not works), h.state
 
 
 def test_the_trial_is_not_about_another_discord():
