@@ -1122,6 +1122,19 @@ def test_two_looks_at_once():
         assert h.look() == 0 and h.server.asked == []
 
 
+def test_what_it_needs_and_what_is_free_are_never_the_same_number():
+    size = 425_000_000                                              # (four times that: 1.7 GB)
+    for free, said in ((1_660_000_000, "it needs 1.7 GB, and 40 MB of that is missing"), (1_699_999_000, "and 1 MB of that is missing"),
+                       (900_000_000, "it needs 1.7 GB, 0.9 GB is free")):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(2 * free, free, free)):
+            try:
+                LD.need_room(os.path.join(t, "x"), size)
+            except LD.NoRoom as e:
+                assert str(e).endswith(said), e
+            else:
+                raise AssertionError(free)
+
+
 # ---------------------------------------------------------------- the new one on trial
 
 def swapped(h):

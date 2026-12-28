@@ -2726,6 +2726,13 @@ phoenix_need() {
    echo "$pd_kb"
 }
 
+# room_said NEED FREE (in KB): both, or, when they would read the same, what is missing.
+room_said() {
+   ro_need=$(human $(($1 * 1024))) ro_free=$(human $(($2 * 1024)))
+   if [ "$ro_need" != "$ro_free" ]; then printf 'it needs about %s, %s is free' "$ro_need" "$ro_free"
+   else printf 'it needs about %s, and %s of that is missing' "$ro_need" "$(human $((($1 - $2) * 1024)))"; fi
+}
+
 # phoenix_room: the filesystem the picked Phoenix goes to has room for the package and the app
 # unpacked from it, both there until the package is deleted. Linux; a dry run only warns, and leaves the package out when its
 # temporary folder has no room for it (dry_skip). Not checked when the size or the free space is unknown.
@@ -2745,7 +2752,7 @@ phoenix_room() {
    pr_need=$(phoenix_need)
    vlog "free space in $pr_d: $pr_free KB; Discord's app needs about $pr_need KB"
    [ "$pr_free" -ge "$pr_need" ] && return 0
-   pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): it needs about $(human $((pr_need * 1024))), $(human $((pr_free * 1024))) is free. Free some space, or pick another folder with --dir"
+   pr_msg="not enough free space for Discord's app in $(tilde "$(phoenix_home)"): $(room_said "$pr_need" "$pr_free"). Free some space, or pick another folder with --dir"
    if [ -n "$dry_run" ]; then warn "$pr_msg (a real run would stop here)"; return 0; fi
    die "$pr_msg"
 }

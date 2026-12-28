@@ -551,7 +551,9 @@ def need_room(folder, size, have=0):
     d = os.path.dirname(folder)
     need, free = size * UNPACKED - have, shutil.disk_usage(d).free
     if free < need:
-        raise NoRoom(f"not enough free space for a new Discord in {d}: it needs {need / 1e9:.1f} GB, {free / 1e9:.1f} GB is free")
+        needs, there = f"{need / 1e9:.1f} GB", f"{free / 1e9:.1f} GB"   # (never the same number twice)
+        raise NoRoom(f"not enough free space for a new Discord in {d}: it needs {needs}, "
+                     + (f"{there} is free" if there != needs else f"and {max((need - free) / 1e6, 1):.0f} MB of that is missing"))
 
 
 def _sha256(path):
