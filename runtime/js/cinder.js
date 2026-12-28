@@ -3145,7 +3145,21 @@
         },
         userNative(exports) { nativeOfFile = exports; },
         // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
-        ourNative(name, exports) { nativeSides.set(name, exports); },
+        ourNative(name, exports, load) {
+            if (!load) { nativeSides.set(name, exports); return; }
+            const previous = nativeSides.get(name);
+            nativeSides.set(name, exports);
+            let actual;
+            try {
+                actual = load()?.name;
+                if (typeof actual !== "string" || !actual) throw new Error("Missing plugin name for native helpers.");
+            } finally {
+                if (actual !== name) {
+                    if (previous) nativeSides.set(name, previous); else nativeSides.delete(name);
+                }
+            }
+            if (actual !== name) nativeSides.set(actual, exports);
+        },
         removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
 
         // Starts/stops plugins to match their enabled settings.
