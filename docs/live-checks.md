@@ -54,7 +54,7 @@ Changes settings of the account: only on an account whose owner agreed.
    settings changes. The log has no "could not show all channels".
 
 ## AccountPanelServerProfile
-Windows, 2.0.101989. In a server, then in a DM. The account row is the line bottom left with your avatar,
+Windows or Linux, 2.0.101989 or later. In a server, then in a DM. The account row is the line bottom left with your avatar,
 name, status and the mute, deafen and settings buttons.
 1. Plugin on: right-click your name. A menu with "View Server Profile" opens at the mouse, and it opens
    your profile in that server. In a DM the item is there but disabled.
@@ -68,7 +68,8 @@ name, status and the mute, deafen and settings buttons.
    shows above the row. Right: a right-click on the row opens the menu, on that panel it opens none,
    and all the panel's buttons work with a left click. Wrong: the menu opens from the panel, a button
    there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
-5. With SpotifyControls on and a song playing: its player and the menu both work.
+5. With SpotifyControls on and a song playing: its player and the menu both work. Linux: the last channel, the last DM
+   and the end of the server list can still be scrolled out from under the player, in a call too.
 6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
 The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
 first drawn with the plugin on, and no `right-click layer failed`.

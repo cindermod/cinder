@@ -532,6 +532,22 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "user_panels_child_call": {
+      "rva": 300034466,
+      "head": "ff1558567309488b8424500800004885"
+    },
+    "user_panels_child": {
+      "rva": 369770320,
+      "head": "4156534883ec484889f34989fe488d7c"
+    },
+    "user_panels_space": {
+      "rva": 336032771,
+      "head": "50f30f11442404488d3df77cac06ff15"
+    },
+    "rail_height": {
+      "rva": 300005995,
+      "head": "41574156534883ec204889d34989f649"
     }
   },
   "fields": {

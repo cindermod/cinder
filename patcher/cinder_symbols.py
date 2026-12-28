@@ -164,7 +164,10 @@ GROUPS = [
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
         ("ui_site_rail_item", "wlm", ""),
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
-        ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
+        ("user_panels_child_call", "wl", ""),         # a call site: used where ui_site_account_panel is gone
+        ("user_panels_child", "l", ""),               # what it calls (on Windows ui_child_any)
+        ("user_panels_space", "l", ""),               # the room it leaves for itself below the channel list and the DM list
+        ("rail_height", "l", ""),                     # and how high the server list is above it
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
@@ -415,6 +418,10 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "user_panels_child_call",
+    "user_panels_child",
+    "user_panels_space",
+    "rail_height",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

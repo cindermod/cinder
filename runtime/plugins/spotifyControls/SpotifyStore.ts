@@ -154,7 +154,7 @@ class CinderSpotifyStore {
         clearInterval(this.timer);
         clearInterval(this.ticker);
         this.timer = null;
-        this.idleUntil = 0;
+        this.idleUntil = this.retryAt = 0;   // turned on again: asks at once, a Spotify account may be linked by now
         this.track = null;
         this.device = null;
         this.isPlaying = false;

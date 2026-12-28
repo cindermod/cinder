@@ -668,10 +668,11 @@ bool footer_inline_install(uint8_t* exe) {
 // The account panel on 2.0.101989 is a frame region, not a site: its builder makes a column
 // "user-panels-host" (absolutely placed at the bottom left, its height set by its children) and
 // puts Discord's cards in it, the first through ui_child_any(out, &host, &card)
-// (user_panels_child_call, phxpatch). That call goes to user_panels_child, which first adds the
-// "accountpanel-above" slot to the host as its own card, where Discord puts its voice panel.
-// Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe (settings.json, off by
-// default) adds a fixed 60 px tinted card, to check live whether the channel list makes room for it.
+// (user_panels_child_call: phxpatch, on Linux scanner/src/finders/panel.rs). That call goes to
+// user_panels_child, which first adds the "accountpanel-above" slot to the host as its own card, where
+// Discord puts its voice panel. Nothing is added while the slot is empty. plugins.Cinder.userPanelProbe
+// (settings.json, off by default) adds a fixed 60 px tinted card, to check live whether the channel
+// list makes room for it.
 #ifdef __linux__
 void* cinder_near_slot(void* origin);   // platform/linux/minhook.cpp
 bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n);
@@ -742,18 +743,64 @@ void* user_panels_child(void* out, void* host, void* card) {
     return r;
 }
 
-// Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
+// Where the call at `at` goes, and how many bytes it is: `e8 rel32`, and on Linux also `ff 15 rel32` (through
+// a pointer that is filled at load) and `67 e8 rel32` (the same, shortened by the linker). nullptr: no such call.
+uint8_t* panel_call_target(uint8_t* at, size_t* bytes) {
+    if (at[0] == 0xe8) { *bytes = 5; return at + 5 + *(const int32_t*)(at + 1); }
+#ifdef __linux__
+    if (at[0] == 0x67 && at[1] == 0xe8) { *bytes = 6; return at + 6 + *(const int32_t*)(at + 2); }
+    if (at[0] == 0xff && at[1] == 0x15) { *bytes = 6; return *(uint8_t* const*)(at + 6 + *(const int32_t*)(at + 2)); }
+#endif
+    return nullptr;
+}
+
+#ifdef __linux__
+// Discord leaves room for the panel below the channel list, the DM list and the server list, as high as it
+// measured its own cards. The slot's card is added to that here, so that the last rows can still be scrolled
+// into view. Both run in every frame that draws the lists.
+using PanelSpaceFn = float (*)(float panel);
+using RailHeightFn = float (*)(void* view, void* window, void* app);
+PanelSpaceFn g_panel_space = nullptr;
+RailHeightFn g_rail_height = nullptr;
+std::atomic<float> g_card_space{0};   // the slot's height, 0 while it is empty (ui_inject_set)
+
+float card_space() { return g_failed ? 0 : g_card_space.load(std::memory_order_relaxed); }
+float panel_space(float panel) { return g_panel_space(panel) + card_space(); }
+float rail_height(void* view, void* window, void* app) { return std::max(0.f, g_rail_height(view, window, app) - card_space()); }
+
+void panel_space_install() {
+    const auto hook = [](const char* name, void* to, void** orig) {
+        uint8_t* p = cinder_symbol_opt(name);
+        MH_STATUS st = p ? MH_CreateHook(p, to, orig) : MH_OK;
+        if (p && st == MH_OK) st = cinder_enable_hook(p);
+        if (!p) vp_log("ui: %s not in the symbol map, accountpanel-above covers the end of a list", name);
+        else if (st != MH_OK) vp_log("ui: %s hook: %s, accountpanel-above covers the end of a list", name, MH_StatusToString(st));
+    };
+    hook("user_panels_space", (void*)&panel_space, (void**)&g_panel_space);
+    hook("rail_height", (void*)&rail_height, (void**)&g_rail_height);
+}
+#endif
+
+// Points the call at `at` at user_panels_child, through a near thunk.
 // Run at startup, before Phoenix's first frame builds the panel.
 bool user_panels_install(uint8_t* exe) {
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
+#ifdef __linux__
+    constexpr const char* kCallee = "user_panels_child";   // a copy of ui_child_any that only Phoenix calls
+    uint8_t* child = cinder_symbol_opt("user_panels_child");
+#else
+    constexpr const char* kCallee = "ui_child_any";
     uint8_t* child = cinder_symbol_opt("ui_child_any");
+#endif
     if (!at || !child) {
-        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", at ? "ui_child_any" : "user_panels_child_call");
+        const char* name = at ? kCallee : "user_panels_child_call";
+        vp_log("ui: %s not in the symbol map, accountpanel-above off on this build", name);
         return false;
     }
-    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
-        vp_log("ui: the account panel's card call at +%#llx is not a call to ui_child_any, accountpanel-above off",
-               (unsigned long long)(at - exe));
+    size_t bytes = 0;
+    if (panel_call_target(at, &bytes) != child) {
+        vp_log("ui: the account panel's card call at +%#llx is not a call to %s, accountpanel-above off",
+               (unsigned long long)(at - exe), kCallee);
         return false;
     }
 #ifdef __linux__
@@ -779,9 +826,9 @@ bool user_panels_install(uint8_t* exe) {
 #ifdef __linux__
     memcpy(thunk, code, sizeof code);
     __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
-    uint8_t call[5] = {0xe8};
+    uint8_t call[6] = {0xe8, 0, 0, 0, 0, 0x90};   // (a nop where the call was six bytes)
     memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, 5)) {
+    if (!cinder_write_code(at, call, bytes)) {
         vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
         return false;
     }
@@ -827,6 +874,8 @@ static void redraw_slot(const std::string& name, bool from_event) {
     native_page_request_redraw();
 }
 
+namespace { float fixed_height(const nlohmann::json& n, int depth); }
+
 void ui_inject_set(const std::string& name, const std::string& json) {
     std::shared_ptr<const nlohmann::json> node;
     if (!json.empty()) {
@@ -844,6 +893,9 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
+#ifdef __linux__
+        if (name == "accountpanel-above") g_card_space = node ? std::max(0.f, fixed_height(*node, 0)) : 0.f;
+#endif
     }
     redraw_slot(name);
 }
@@ -1069,6 +1121,9 @@ bool ui_inject_install(uint8_t* exe) {
         vp_log("ui: no native page, accountpanel-above off");
     else
         g_account_cards = user_panels_install(exe);
+#ifdef __linux__
+    if (g_account_cards) panel_space_install();
+#endif
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

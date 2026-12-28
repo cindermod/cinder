@@ -46,6 +46,7 @@ export default definePlugin({
     tags: ["Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.relitrix],
     requires: [["slot.account", "menu.user"]],   // either of its two places
+    uses: ["menu.element"],   // the menu of the right click
     privacy: [],
     security: [],
 

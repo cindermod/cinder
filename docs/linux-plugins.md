@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**60** have all they need, **30** work in part, **46** can't do anything yet.
+**60** have all they need, **31** work in part, **45** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -51,7 +51,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | SecretRingToneEnabler | Cinder can't change this part of Discord |
 | ShowAllMessageButtons | Cinder can't change this part of Discord |
 | ShowMeYourName | The author’s name on a message |
-| SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't change this part of Discord |
 | SpotifyShareCommands | Slash commands: run them when sent, and list them while typing |
 | StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |
@@ -64,7 +63,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 | Plugin | What is missing |
 |---|---|
-| AccountPanelServerProfile | Elements above the account panel |
+| AccountPanelServerProfile | A menu that a plugin’s own element opens |
 | BetterFormatting | Read, add to and replace the text in the message box; a menu that a plugin’s own element opens |
 | BetterRoleContext | Pictures in what Cinder shows: avatars, icons and previews |
 | BiggerStreamPreview | Pictures in what Cinder shows: avatars, icons and previews |
@@ -89,6 +88,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent; pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenThings | Text and icons after the time of a message |
 | SilentTyping | Slash commands: run them when sent, and list them while typing |
+| SpotifyControls | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
 | TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
 | ViewIcons | Pictures in what Cinder shows: avatars, icons and previews |

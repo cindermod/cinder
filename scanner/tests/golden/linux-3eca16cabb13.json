@@ -524,6 +524,14 @@
     "rust_panic_cleanup": {
       "rva": 438625050,
       "head": "554889e5415653ff152147a4004889c3"
+    },
+    "user_panels_child_call": {
+      "rva": 294714913,
+      "head": "ff15693e3809488b8424600800004885"
+    },
+    "user_panels_child": {
+      "rva": 361712336,
+      "head": "4156534883ec484889f34989fe488d7c"
     }
   },
   "fields": {

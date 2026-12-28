@@ -1,5 +1,5 @@
 // The account panel's right-click layer without Phoenix: the panel's card call (user_panels_child,
-// ui/ui_inject.cpp), the layer's listener (ui/click_actions.cpp) and the click id JS gets, run
+// ui/ui_inject.cpp) and how it gets there on Linux (user_panels_install), the layer's listener (ui/click_actions.cpp) and the click id JS gets, run
 // together. Phoenix's elements, its hover test and the symbols are stubbed below.
 // Built twice, as both files keep their state in unnamed namespaces: with ACCOUNTPANEL_CLICKS it is
 // click_actions.cpp and its stubs, without it ui_inject.cpp and the checks.
@@ -63,18 +63,35 @@ void CinderFaultGuard::stopped() noexcept {}
 extern "C" MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID, LPVOID* orig) { *orig = target; return MH_OK; }
 extern "C" MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return "MH_OK"; }
+static uint8_t* g_panel_call = nullptr;    // user_panels_child_call and user_panels_child, when the scan has them
+static uint8_t* g_panel_child = nullptr;
+static uint8_t* g_space_symbol = nullptr;  // user_panels_space and rail_height
+static uint8_t* g_rail_symbol = nullptr;
 static std::set<std::string> g_builders;   // the chat bar's buttons that the map has
 static void* button_stub(void* out, void*, void*, void*, uint64_t);
-uint8_t* cinder_symbol_opt(const char* name) { return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr; }
+uint8_t* cinder_symbol_opt(const char* name) {
+    if (!strcmp(name, "user_panels_child_call")) return g_panel_call;
+    if (!strcmp(name, "user_panels_child")) return g_panel_child;
+    if (!strcmp(name, "user_panels_space")) return g_space_symbol;
+    if (!strcmp(name, "rail_height")) return g_rail_symbol;
+    return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr;
+}
 int64_t cinder_field(const char*, int64_t v) { return v; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
-void* cinder_near_slot(void*) { return nullptr; }
+static uint8_t* g_near = nullptr;
+static bool g_write_ok = true;
+static size_t g_written = 0;
+void* cinder_near_slot(void*) { return g_near; }
 short cinder_key_state(int) { return 0; }   // no key is held
-bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
+bool cinder_write_code(uint8_t* p, const uint8_t* src, size_t n) {
+    g_written = n;
+    if (g_write_ok) memcpy(p, src, n);
+    return g_write_ok;
+}
 void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
 bool modal_redraw_rail() { return false; }
@@ -128,6 +145,108 @@ static void frame() {
     CHECK(user_panels_child(g_out, g_host, g_card) == g_out);
 }
 
+// The panel's card call in the forms a build can have it in, among bytes that must stay as they are.
+static void install_checks() {
+    static uint8_t text[0x40], thunk[0x40], callee[0x10], other[0x10];
+    static uint8_t* pointer = callee;
+    const auto call = [](std::initializer_list<uint8_t> op, const void* to) {   // op, then rel32 to `to`
+        memset(text, 0xcc, sizeof text);
+        memset(thunk, 0, sizeof thunk);
+        std::copy(op.begin(), op.end(), text + 0x10);
+        const int32_t rel = (int32_t)((const uint8_t*)to - (text + 0x10 + op.size() + 4));
+        memcpy(text + 0x10 + op.size(), &rel, 4);
+        g_written = 0;
+        g_cards_child = nullptr;
+    };
+    const auto same = [] { uint8_t before[sizeof text]; memcpy(before, text, sizeof text); const bool on = user_panels_install(text); return !on && !memcmp(before, text, sizeof text) && !g_cards_child; };
+    const auto patched = [](size_t bytes) {   // `call thunk`, a nop for a sixth byte, nothing else; thunk: movabs rax, user_panels_child; jmp rax
+        void* to = nullptr;
+        int32_t rel = 0;
+        memcpy(&to, thunk + 2, 8);
+        memcpy(&rel, text + 0x11, 4);
+        return g_written == bytes && text[0xf] == 0xcc && text[0x10] == 0xe8 && (uintptr_t)text + 0x15 + rel == (uintptr_t)thunk &&
+               (bytes == 5 || text[0x15] == 0x90) && text[0x10 + bytes] == 0xcc && thunk[0] == 0x48 && thunk[1] == 0xb8 &&
+               to == (void*)&user_panels_child && thunk[10] == 0xff && thunk[11] == 0xe0 && (void*)g_cards_child == callee;
+    };
+    g_panel_call = text + 0x10;
+    g_panel_child = callee;
+    g_near = thunk;
+    call({0xe8}, callee);
+    CHECK(user_panels_install(text) && patched(5));
+    call({0x67, 0xe8}, callee);
+    CHECK(user_panels_install(text) && patched(6));
+    call({0xff, 0x15}, &pointer);
+    CHECK(user_panels_install(text) && patched(6));
+
+    // Not the call that the scan saw, or no way to change it: the code stays as it is.
+    g_logs.clear();
+    pointer = other;
+    g_cards_child = nullptr;
+    CHECK(same());                       // (patched already: a call to the thunk)
+    call({0xff, 0x15}, &pointer);
+    CHECK(same());
+    pointer = callee;
+    call({0xe8}, other);
+    CHECK(same());
+    call({0xff, 0x25}, &pointer);        // a jump through the pointer
+    CHECK(same());
+    call({0xff, 0x15}, &pointer);
+    g_near = nullptr;
+    CHECK(same());
+    g_near = text + (3ll << 30);         // more than a call reaches
+    CHECK(same());
+    g_near = thunk;
+    g_panel_child = nullptr;
+    CHECK(same());
+    g_panel_child = callee;
+    g_panel_call = nullptr;
+    CHECK(same());
+    CHECK(g_written == 0 && g_logs.size() == 8);   // each said why
+    g_panel_call = text + 0x10;
+    g_write_ok = false;
+    call({0xff, 0x15}, &pointer);
+    CHECK(!user_panels_install(text) && text[0x10] == 0xff);
+    g_write_ok = true;
+    g_logs.clear();
+}
+
+// The room below the lists: as much as Discord wants, and the slot's card more.
+static float space_stub(float panel) { return panel + 19; }
+static float rail_stub(void* view, void* window, void* app) { return view && window && app && view != window && window != app ? 1200.f : -1.f; }
+static void space_checks() {
+    int view, window, app;
+    const auto more = [&] {   // the same above both
+        const float column = panel_space(58) - 77, rail = 1200 - rail_height(&view, &window, &app);
+        CHECK(column == rail);
+        return column;
+    };
+    const auto with = [&](const char* node) { ui_inject_set("accountpanel-above", node); return more(); };
+    g_logs.clear();
+    panel_space_install();
+    CHECK(g_logs.size() == 2 && !g_panel_space && !g_rail_height);   // not in the map: said, and nothing hooked
+    g_logs.clear();
+    g_space_symbol = (uint8_t*)&space_stub;
+    g_rail_symbol = (uint8_t*)&rail_stub;
+    panel_space_install();
+    CHECK(g_logs.empty() && g_panel_space == &space_stub && g_rail_height == &rail_stub);
+    CHECK(more() == 0);
+    CHECK(with(R"({"t":"div","dir":"col","st":{"h":164,"m":[0,0,8,0]},"c":[{"t":"text","s":"0:31"}]})") == 172);
+    CHECK(with(R"({"t":"div","dir":"col","st":{"gap":4},"c":[{"t":"div","st":{"h":20}},{"t":"div","st":{"h":30}}]})") == 54);   // two plugins
+    CHECK(with(R"({"t":"text","s":"x"})") == 0);                          // no height that is known
+    CHECK(with(R"({"t":"div","st":{"h":-500}})") == 0);
+    ui_inject_set("accountpanel-above", R"({"t":"div","st":{"h":5000}})");
+    CHECK(rail_height(&view, &window, &app) == 0);                        // higher than the window
+    CHECK(with(R"({"t":"div","st":{"h":100}})") == 100);
+    ui_inject_set("chatbar-buttons", R"({"t":"div","st":{"h":7}})");      // another slot
+    CHECK(more() == 100);
+    ui_inject_set("chatbar-buttons", "");
+    g_failed = true;                                                      // plugin elements are off
+    CHECK(more() == 0);
+    g_failed = false;
+    CHECK(with("") == 0);
+    g_logs.clear();
+}
+
 static std::vector<std::pair<uint64_t, int>> g_clicks;
 // A mouse press on the layer: what JS got, and whether it stopped there.
 static bool press(uint8_t button, uint8_t phase = 0) {
@@ -173,6 +292,8 @@ static void chat_bar() {
 
 int main() {
     using Order = std::vector<std::string>;
+    install_checks();
+    space_checks();
     g_cards_child = &card_stub;
     g_click = [](uint64_t id, int button) { g_clicks.push_back({id, button}); };
     test_clicks_on(true);

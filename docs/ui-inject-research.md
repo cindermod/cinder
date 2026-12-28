@@ -382,3 +382,30 @@ a new text showed up with the next hover over the list or the next thing that Di
 | rail_render | 0xc879545 | 0xca82a37 |
 | rail_remeasure | 0x14dd9030 | 0x15535d10 |
 | rail_list | 0x370 | 0x370 |
+
+## 15. Above the account panel on Linux (runtime/ui/ui_inject.cpp, `user_panels_install`)
+
+The panel is a frame region there too (`"user-panels-host"` with the card `"user-panels-card"`; builder 0x11e18df2 on
+2.0.101989, 0x1190c90b on 2.0.101686). After the host's id there is one call of the form child(out, &host, &card)
+(`scanner/src/finders/panel.rs`): 0x11e1c322, and 0x1190fe21 on 2.0.101686. It differs from Windows in two ways:
+
+- It doesn't go to the `ui_child_any` that Cinder calls but to a copy of that function (0x1609a5c0, with hundreds of
+  other callers), so the call is patched, not the function, and its target is a symbol of its own
+  (`user_panels_child`): the copy takes the card as an AnyElement, pushes it into the div and moves the div to out.
+- The call is six bytes, `ff 15 rel32` through a pointer that is filled at load. The runtime reads the pointer,
+  compares it with the symbol, and writes `call rel32` and a nop. The panel isn't built before Cinder's start is
+  over, so nothing runs these bytes while they change.
+
+The right-click layer over the account row (`panel_context`) hangs on the same call.
+
+The panel lies over the end of the channel list, the DM list and the server list. Discord measures its own cards
+("user-panels-card", higher with the voice panel) and leaves room for them below all three, so a plugin's card above them
+covered the last rows, however far one scrolled. Two functions work out that room, both in every frame that draws the
+lists, and Cinder's hooks add the card's height:
+
+- `user_panels_space(f32 panel) -> f32` (0x1406da43 on 2.0.101989): the room below the channel list and the DM list.
+- `rail_height(view, window, app) -> f32` (0x11e153eb): how high the server list is, so less for a card.
+
+The height comes from the element's style, so only a card with a fixed height gets its room. Discord multiplies the first
+with its zoom and Cinder's elements keep their size, so with a zoom above 100 % there is a little more room than needed,
+and below it a little less.
