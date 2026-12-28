@@ -3,21 +3,53 @@ name: Discord push notifications
 on:
   push:
     branches: [develop, main]
-  # The release coordinator marks main merges [skip ci]. The PR head still runs
-  # its checks. Only send from the close event when the merge skipped push CI.
+  workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: Main merge skipped by push CI
+        required: true
+        type: string
   pull_request:
     branches: [main]
     types: [closed]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
+  # Closed PRs can run under refs/pull/... even after a merge. Keep the
+  # webhook out of this job. Dispatch only this workflow on the fixed main ref.
+  route:
+    if: >-
+      github.repository == 'cindermod/cinder' && github.run_attempt == 1 &&
+      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Route a main merge skipped by push CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          message=$(gh api "repos/cindermod/cinder/commits/$MERGE_SHA" --jq .commit.message)
+          if [[ "${message,,}" == *"[skip ci]"* ]]; then
+            gh workflow run discord-push.yml --repo cindermod/cinder --ref main -f merge_sha="$MERGE_SHA"
+          fi
+
   notify:
     if: >-
       github.repository == 'cindermod/cinder' && github.run_attempt == 1 &&
       ((github.event_name == 'push' && !github.event.deleted) ||
-       (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository))
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: discord-notifications
@@ -41,28 +73,73 @@ jobs:
               raise SystemExit("Unexpected branch")
           branch = branch.split("/")[-1]
           repo = "cindermod/cinder"
-          closed = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
-          sha = data["pull_request"]["merge_commit_sha"] if closed else data["after"]
+          closed = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+          sha = data["inputs"]["merge_sha"] if closed else data["after"]
           if not re.fullmatch("[0-9a-f]{40}", sha):
               raise SystemExit("Missing commit")
-          if closed:
-              api = http.client.HTTPSConnection("api.github.com", timeout=12)
-              api.request("GET", f"/repos/{repo}/commits/{sha}", headers={
-                  "User-Agent": "Cinder-Notifications", "Authorization": "Bearer " + os.environ["GH_READ_TOKEN"]})
+          def github(path):
+              api = http.client.HTTPSConnection("api.github.com", timeout=10)
+              headers = {"User-Agent": "Cinder-Notifications", "Authorization": "Bearer " + os.environ["GH_READ_TOKEN"]}
+              api.request("GET", f"/repos/{repo}/{path}", headers=headers)
               response = api.getresponse()
               if response.status != 200:
-                  raise SystemExit(f"Commit lookup returned HTTP {response.status}")
-              message = json.load(response)["commit"]["message"]
+                  raise OSError(f"GitHub returned HTTP {response.status}")
+              return json.load(response)
+
+          if closed:
+              if branch != "main":
+                  raise SystemExit("Unexpected dispatch branch")
+              tip = os.environ["GITHUB_SHA"]
+              if sha != tip and github(f"compare/{sha}...{tip}?per_page=1")["merge_base_commit"]["sha"] != sha:
+                  raise SystemExit("Merge is outside main history")
+              commit = github(f"commits/{sha}")
+              message = commit["commit"]["message"]
               if "[skip ci]" not in message.lower():
                   raise SystemExit(0)
+              account = commit["author"] or {}
+              by = commit["commit"]["author"]
           else:
-              message = (data.get("head_commit") or {}).get("message", "")
+              head = data.get("head_commit") or {}
+              message = head.get("message", "")
               if branch == "main" and "[skip ci]" in message.lower():
                   raise SystemExit(0)
+              by = head.get("author") or {}
+              account = {"login": by.get("username"), "id": by.get("id")}
+
+          # Credit the person who opened the merged PR, even if somebody else merged it.
+          # Direct pushes use the head commit author. Never include a commit email.
+          try:
+              for pr in github(f"commits/{sha}/pulls"):
+                  if pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == branch:
+                      if pr["user"]:
+                          account = pr["user"]
+                      break
+          except (OSError, http.client.HTTPException, ValueError):
+              print("PR lookup unavailable. Using the commit author.")
+
+          if not closed and not account.get("id") and (account.get("login") or "").endswith("[bot]"):
+              try:
+                  account = github(f"commits/{sha}").get("author") or account
+              except (OSError, http.client.HTTPException, ValueError):
+                  print("Bot avatar unavailable. Keeping the public login.")
+
+          login = account.get("login") or ""
+          if re.fullmatch("[a-zA-Z0-9-]{1,39}", login):
+              profile = f"https://github.com/{login}"
+              author = {"name": login, "url": profile, "icon_url": f"{profile}.png?size=96"}
+          elif login.endswith("[bot]") and re.fullmatch("[a-zA-Z0-9-]+", login[:-5]):
+              author = {"name": login}
+          else:
+              name = " ".join((by.get("name") or "").split())
+              author = {"name": name[:100] if name and "@" not in name else "Git contributor"}
+
+          if login and type(account.get("id")) is int:
+              author["icon_url"] = f"https://avatars.githubusercontent.com/u/{account['id']}?s=96"
 
           subject = " ".join(message.splitlines()[:1]).replace("[skip ci]", "").strip()
           subject = re.sub("[^a-zA-Z0-9 ./():+#,'-]", " ", subject)[:200].strip()
           embed = {
+              "author": author,
               "title": f"Cinder · {branch} · {sha[:9]}",
               "url": f"https://github.com/{repo}/commit/{sha}",
               "description": subject or "Branch updated",
