@@ -147,12 +147,20 @@ int main(int argc, char** argv) {
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
 
+    // The timer only covers files sent to the translator. Plain JS runs unchanged.
+    auto source_lines = [](const std::string& text) -> size_t {
+        return std::count(text.begin(), text.end(), '\n') + (!text.empty() && text.back() != '\n');
+    };
+    check("also count a last line without a newline", source_lines("") == 0 && source_lines("one\n") == 1 && source_lines("one\ntwo") == 2);
+
     // ---- one file
+    double first_ms = 0;
     {
         translate::Translator t(script, start_thread);
         auto t0 = Clock::now();
         translate::Result r = t.file("const a: number = 1;\ninterface X {\n  y: string\n}\nexport default <div a={a as any}>{...[1]}</div>;\n", "/u/a.tsx");
-        printf("the first file, engine included: %.0f ms\n", ms(t0));
+        first_ms = ms(t0);
+        printf("the first file, engine included: %.0f ms\n", first_ms);
         check("types go, JSX becomes __cinder.h", r.ok && r.code.find("number") == std::string::npos && r.code.find("__cinder.h('div'") != std::string::npos, r.error + r.code);
         check("every line stays where it was", std::count(r.code.begin(), r.code.end(), '\n') == 5 && r.code.rfind("\nexport default") == r.code.find("export default") - 1, r.code);
         r = t.file("const f = <T>(x: T) => x;\nconst n = <number>f(1);\nexport default n;", "/u/a.ts");
@@ -222,9 +230,9 @@ int main(int argc, char** argv) {
         bool ok = !p.hash.empty();
         check(name + ": the copy was collected", ok);
         for (const auto& [path, text] : p.files) {
-            files++;
-            lines += std::count(text.begin(), text.end(), '\n');
             if (translate::ending(path).empty()) { user_files[path] = text; continue; }
+            files++;
+            lines += source_lines(text);
             const auto t0 = Clock::now();
             translate::Result r = t.file(text, path);
             spent += ms(t0);
@@ -260,8 +268,10 @@ int main(int argc, char** argv) {
         check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
     }
     check("compared every plugin", size_t(same) == names.size());
-    printf("%zu plugins, %d define the same; %d files, %zu lines, translated in %.0f ms (%.1f ms per 1,000 lines)\n", names.size(), same, files, lines, spent, lines ? spent * 1000 / lines : 0);
-    printf("%d/%d passed, %d/%zu plugins match\n", all - bad, all, same, names.size());
+    check("measured the translator", files > 0 && lines > 0);
+    // The runner shows only the final line on success.
+    printf("%d/%d passed, %d/%zu plugins match, %d files, %zu lines, %.1f ms/1k lines, first file %.0f ms\n",
+           all - bad, all, same, names.size(), files, lines, lines ? spent * 1000 / lines : 0, first_ms);
     fflush(stdout);
     std::_Exit(bad ? 1 : 0);
 }
