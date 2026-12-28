@@ -116,4 +116,58 @@ await click(msg("7", { ...NONE }));
 check("on again: Show Media gives the media back", mediaFields(injected.at(-1).d), media);
 check("on again: then Hide Media", label(msg("7", { ...NONE })), ["Hide Media"]);
 
+// Empty fields on wire edits mean removal. Omitted fields keep their last value.
+// A locally stripped copy must not look like a subsequent removal.
+const hideEdit = async id => { await click(gw("MESSAGE_CREATE", msg(id, media))); };
+await hideEdit("8");
+const change = { id: "8", channel_id: "c1", attachments: [] };
+check("removal edit needs no rewrite", gw("MESSAGE_UPDATE", change), change);
+gw("MESSAGE_UPDATE", { id: "8", channel_id: "c1", content: "changed" });
+await click(msg("8"));
+check("show cannot restore a removed attachment or lose omitted fields",
+    mediaFields(injected.at(-1).d), { ...media, attachments: [] });
+
+await hideEdit("9");
+gw("MESSAGE_UPDATE", { id: "9", channel_id: "c1", ...NONE });
+injected.length = 0;
+Plugin.stop();
+check("stop cannot restore removed media", injected.map(f => mediaFields(f.d)), [NONE]);
+await Plugin.start();
+await click(msg("9"));
+check("show after restart still has no media", mediaFields(injected.at(-1).d), NONE);
+
+const nested = { message_snapshots: [{ message: { content: "forward", attachments: media.attachments } }] };
+const plain = { message_snapshots: [{ message: { content: "forward", attachments: [] } }] };
+await click(gw("MESSAGE_CREATE", msg("10", nested)));
+gw("MESSAGE_UPDATE", { id: "10", channel_id: "c1", ...plain });
+await click(msg("10", plain));
+check("cleared forwarded attachment stays gone", injected.at(-1).d.message_snapshots, plain.message_snapshots);
+
+await hideEdit("11");
+const emptyPage = [msg("11")];
+const unchanged = C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify(emptyPage));
+check("empty history needs no rewrite", unchanged ? JSON.parse(unchanged) : emptyPage, emptyPage);
+await click(msg("11"));
+check("a new empty history cannot bring old originals back", mediaFields(injected.at(-1).d), NONE);
+
+await hideEdit("12");
+C.http("res:GET /channels/:id/messages", "/channels/c1/messages", 200, JSON.stringify([msg("12")]));
+check("an empty history leaves no hidden media indicator", Plugin.renderMessageAccessory({ message: msg("12") }), null);
+Plugin.stop();
+await Plugin.start();
+await click(msg("12"));
+check("a restart after an empty history cannot restore stale media", mediaFields(injected.at(-1).d), NONE);
+
+await hideEdit("13");
+await click(msg("13"));
+gw("MESSAGE_UPDATE", { id: "13", channel_id: "c1", ...NONE });
+check("newly empty message has no hide command", label(msg("13")), []);
+
+await hideEdit("14");
+Plugin.stop();
+gw("MESSAGE_UPDATE", { id: "14", channel_id: "c1", ...NONE });
+await Plugin.start();
+await click(msg("14"));
+check("a removal while disabled survives re-enabling and showing", mediaFields(injected.at(-1).d), NONE);
+
 done();
