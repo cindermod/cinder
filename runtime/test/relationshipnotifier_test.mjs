@@ -46,12 +46,13 @@ stored.set("RelationshipNotifier.notices", "true");
 flux("RELATIONSHIP_ADD", { id: "2", type: 1, user: users[0] });
 await removed("2");
 check("a notice says whose it is", bar.splice(0), [["ann removed you as a friend.", "1"]]);
+removeRequest("2");   // no reply before switching accounts
 flux("RELATIONSHIP_REMOVE", { id: "3", type: 1 });
 flux("READY", { user: { id: "9", username: "other" }, session_id: "t", users, relationships: [{ id: "2", type: 1, user: users[0] }], guilds: [] });
 await flush();
 check("the account before's isn't shown to the next one", bar.splice(0), []);
 await removed("2");
-check("... whose own are", bar.splice(0), [["ann removed you as a friend.", "9"]]);
+check("the old account's request cannot hide the new one's removal", bar.splice(0), [["ann removed you as a friend.", "9"]]);
 
 Date.now = realNow;
 done();

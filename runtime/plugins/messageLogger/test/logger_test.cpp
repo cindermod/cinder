@@ -644,12 +644,12 @@ int main() {
         check(!entry("900", "3000").is_null(), "nor do more of them than are kept take a history away");
         edited_or_deleted(2000);
         check(entry("900", "3000").is_null() && msglog_history_ids("900").empty(), "2,000 newer deleted ones do");
-        create("3001", "45", "old");
-        edit("3001", "45", "new");
-        msglog_clear_history("3001", false);
+        create("510001", "45", "old");
+        edit("510001", "45", "new");
+        msglog_clear_history("510001", false);
         check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
-        edit("3001", "45", "newer");
-        check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+        edit("510001", "45", "newer");
+        check(msglog_history_ids("900") == std::vector<std::string>{"510001"}, "until it is edited again");
     }
 
     // Random messages, edits, deletes, clearings and loaded history: the ids with a history are the ones that asking
@@ -742,6 +742,29 @@ int main() {
         edited_or_deleted(2000);
         check(was.find("710000") != std::string::npos && msglog_entries_json("900").find("710000") == std::string::npos && msglog_entries_version() != version,
               "and so does a message with a history that goes for newer ones");
+
+        // A page may arrive long after its messages were sent. Include a digit boundary
+        // and a repeated ID so lexical and arrival order would both get this wrong.
+        auto row = [](const char* id) { return json{{"id", id}, {"channel_id", "900"}, {"content", "earlier"}, {"author", {{"id", "45"}}}}; };
+        for (int i = 1; i <= 5000; i++) create(std::to_string(1000000 + i).c_str(), "45", "newer");
+        cinder_defer_drain();
+        msglog_remember(json::array({row("999998"), row("999997"), row("999996"), row("999998")}));
+        check(msglog_stats().in_cache == 7000 && !msglog_menu_state("999998").cached && !msglog_menu_state("999996").cached,
+              "an older history page cannot displace newer messages");
+        edit("1000001", "45", "after scrolling");
+        cinder_defer_drain();
+        const json first = entry("900", "1000001");
+        check(first.is_object() && first["edits"][0]["content"] == "newer", "an edit still has its original text after scrolling");
+        msglog_remember(json::array({row("1005001"), row("999997"), row("1005002")}));
+        check(msglog_menu_state("1000001").cached && !msglog_menu_state("1000002").cached && msglog_menu_state("1000003").cached &&
+              msglog_menu_state("1005001").cached && msglog_menu_state("1005002").cached,
+              "a mixed page replaces only the oldest message, and not the edited one");
+        // The oldest of all loses its history: it is an ordinary one again, and still there for whoever cleared it.
+        create("1005003", "45", "newest");
+        cinder_defer_drain();
+        msglog_clear_history("1000001", false);
+        check(msglog_menu_state("1000001").cached && !msglog_menu_state("1000001").edited && !msglog_menu_state("1000003").cached,
+              "one whose history is cleared doesn't go at once, however old it is");
     }
 
     // ---- What goes when there is too much: a server's message that is neither deleted nor edited nor on screen goes first
@@ -769,8 +792,8 @@ int main() {
         const std::string quiet = say("921", "7"), gone = say("921", "7"), changed = say("921", "7"), dm = say("922", ""), open = say("923", "7"), beside = say("924", "7");
         frame("MESSAGE_DELETE", gone, "921", "7");
         change(changed, "921", "new");
-        msglog_entries_version("925"), msglog_entries_version("923"), msglog_entries_version("924"), msglog_entries_version("923");
         msglog_remember(json::array({{{"id", "8999999"}, {"channel_id", "922"}, {"content", "from the history"}, {"author", {{"id", "45"}}}}}), true);
+        msglog_entries_version("925"), msglog_entries_version("923"), msglog_entries_version("924"), msglog_entries_version("923");
         many(5100);
         check(!there(quiet), "a busy server pushes an ordinary message out");
         check(there(gone) && msglog_menu_state(gone).deleted && there(changed) && !entry("921", changed.c_str()).is_null(), "not one that was deleted or edited");
@@ -780,6 +803,16 @@ int main() {
         many(5100);
         check(!there(open) && !there(beside), "once other channels are open, theirs go too");
         check(there(gone) && there(changed) && there(dm), "the others stay, however long it goes on");
+
+        // A quiet channel is opened: its last messages are older than all the others there are.
+        json page = json::array();
+        for (int i = 1; i <= 50; i++) page.push_back({{"id", std::to_string(5000 + i)}, {"channel_id", "927"}, {"content", "long ago"}, {"author", {{"id", "45"}}}});
+        msglog_remember(page);
+        many(5100);
+        check(there("5001") && there("5050"), "an opened channel's messages stay, however old they are");
+        msglog_entries_version("925"), msglog_entries_version("926");
+        many(50);
+        check(!there("5001") && !there("5050"), "... until others are open");
 
         // Everything has an end.
         many(1100, "923", "7");
@@ -835,7 +868,7 @@ int main() {
             p.options.push_back({"ignoreBots", OptionType::Boolean, "", true});
             cinder_settings_know(p);
         }
-        int id = known ? 16100 : 16000;
+        int id = known ? 1100100 : 1100000;
         auto logged = [&](const char* opts, const char* author, bool bot = false) {
             settings(opts);
             const std::string m = std::to_string(++id);
@@ -883,15 +916,15 @@ int main() {
         check(g_said.size() == 4 && !value, "... and nothing of what is in it");
     }
     settings(R"("logToFile":true)");
-    create("995", "44", "before");
-    edit("995", "44", "after");
+    create("1200000", "44", "before");
+    edit("1200000", "44", "after");
     cinder_defer_drain();
     check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
           "opt-in saves history");
     {   // The file does not grow without end: a full one is moved aside, in place of the one before it.
         const std::filesystem::path log = "msglog_test.jsonl", old = "msglog_test.jsonl.old";
         std::filesystem::remove(old);   // from a run before
-        auto save = [](const char* text) { edit("995", "44", text); cinder_defer_drain(); };
+        auto save = [](const char* text) { edit("1200000", "44", text); cinder_defer_drain(); };
         auto has = [](const std::filesystem::path& p, const char* text) {
             std::ifstream in(p);
             std::stringstream ss;
@@ -908,6 +941,43 @@ int main() {
         save("after that");
         check(has(log, "after that") && has(old, "second full"), "... and a new one is begun");
         std::filesystem::remove(old);
+    }
+    // Phoenix can still be drawing a row after the message itself left the cache.
+    // Keep its markers through ordinary traffic, but retire both kinds at capacity.
+    {
+        settings("");
+        msglog_set_can_grey([] { return true; });
+        auto add = [](int n) {
+            const std::string id = std::to_string(n);
+            const json image = {{"id", "1"}, {"filename", "pic.png"}, {"url", "https://cdn/1"}, {"width", 40}, {"height", 30}};
+            const json row = {{"id", id}, {"channel_id", "900"}, {"content", "pics"},
+                              {"author", {{"id", "45"}, {"username", "u"}}}, {"attachments", json::array({image})}};
+            msglog_remember(json::array({row}));
+            const json edit = {{"id", id}, {"channel_id", "900"}, {"attachments", json::array()}};
+            feed("MESSAGE_UPDATE", json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", edit}}).dump());
+            del(id.c_str());
+        };
+        auto marked = [](uint64_t id) {
+            std::vector<GreyAttachment> files;
+            return msglog_row_images(id, &files);
+        };
+        add(20000000);
+        cinder_defer_drain();
+        msglog_toggle_highlight("20000000");
+        check(marked(20000000) == GreyImages::removed, "the first marked row still has its removed picture");
+        msglog_toggle_highlight("20000000");
+        for (int i = 1; i < 5000; ++i) add(20000000 + i);
+        cinder_defer_drain();
+        check(!msglog_menu_state("20000000").cached && marked(20000000) == GreyImages::all,
+              "newer deleted ones can displace the history without changing the deleted row");
+        add(20005001);
+        cinder_defer_drain();
+        check(marked(20000000) == GreyImages::none && marked(20000001) == GreyImages::all && marked(20005001) == GreyImages::all,
+              "only the oldest marked row loses its tint and picture list");
+        msglog_toggle_highlight("20005001");
+        check(marked(20005001) == GreyImages::removed && msglog_stats().in_cache <= 7000,
+              "the newest row retains its removed picture with no extra message history");
+        msglog_set_can_grey(nullptr);
     }
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;

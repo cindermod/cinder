@@ -111,7 +111,7 @@ async function loadConnections(userId: string) {
 
 export default definePlugin({
     name: "ShowConnections",
-    description: "Show connected accounts in user popouts and the DM sidebar",
+    description: "Choose Connections in a message menu to see the author's public linked accounts.",
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
     privacy: [],
@@ -144,7 +144,7 @@ export default definePlugin({
             forgetOthers();
             const connections = connectionsCache.get(user.id);
             if (!connections) {
-                children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" action={() => loadConnections(user.id)} />);
+                children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" freshMessageAction action={() => loadConnections(user.id)} />);
                 return;
             }
             if (!connections.length) return;
@@ -156,6 +156,7 @@ export default definePlugin({
                             id={`vc-sc-${i}`}
                             label={label(c)}
                             icon={platformOf(c.type).url?.(c) ? "LinkExternalSmall" : "Copy"}
+                            freshMessageAction
                             action={() => openConnection(c)}
                         />
                     ))}

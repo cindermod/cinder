@@ -79,6 +79,7 @@ struct {
     // inline editor (String/Number): at most one, for plugins[edit_plugin].options[edit_option]
     HWND edit{};
     int edit_plugin = -1, edit_option = -1;
+    std::string edit_key;
     unsigned edit_seq = 0;   // bumped per edit end, so a stale kMsgEditEnd is ignored
     bool edit_multiline = false, edit_number = false, edit_invalid = false;
     HBRUSH field_brush{};   // WM_CTLCOLOREDIT background, == kInput
@@ -346,6 +347,7 @@ void draw(HDC dc, int W, int H) {
     S.expanded.resize(plugins.size(), 0);
     for (int i = 0; i < (int)plugins.size(); i++) {
         const PluginDef& p = plugins[i];
+        if (p.gone) continue;
         const bool open = S.expanded[i], on = enabled_of(p);
         const int tx0 = x0 + ip, tx1 = x1 - ip - sw - px(44);   // text column; right side: chevron + switch
         std::string says = p.off ? std::string(p.off) + "\n" : "", by;
@@ -451,8 +453,12 @@ std::wstring edit_text() {
 bool end_edit(bool commit, bool keep_invalid = false) {
     if (!S.edit) return true;
     if (commit) {
-        const PluginDef& p = cinder_plugins()[S.edit_plugin];
+        const auto record = cinder_plugins().pin(S.edit_plugin);
+        if (!record || record->gone || (size_t)S.edit_option >= record->options.size()) return end_edit(false);
+        const PluginDef& p = *record;
         const PluginOption& o = p.options[S.edit_option];
+        // The plugin may have reloaded with a different option at this index.
+        if (S.edit_key != o.key || o.type != (S.edit_number ? OptionType::Number : OptionType::String)) return end_edit(false);
         const json cur = value_of(p, o);
         const std::wstring t = edit_text();
         bool ok = true;
@@ -515,8 +521,8 @@ LRESULT CALLBACK edit_proc_safe(HWND e, UINT m, WPARAM wp, LPARAM lp) {
     SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-void begin_edit(HWND w, const Hit& h) {
-    const PluginDef& p = cinder_plugins()[h.plugin];
+void begin_edit(HWND w, const Hit& h, const PluginDef& p) {
+    if ((size_t)h.option >= p.options.size()) return;
     const PluginOption& o = p.options[h.option];
     const bool multi = o.type == OptionType::String && o.multiline;
     const json v = value_of(p, o);
@@ -544,6 +550,7 @@ void begin_edit(HWND w, const Hit& h) {
     S.edit = e;
     S.edit_plugin = h.plugin;
     S.edit_option = h.option;
+    S.edit_key = o.key;
     S.edit_multiline = multi;
     S.edit_number = o.type == OptionType::Number;
     S.edit_invalid = false;
@@ -554,8 +561,8 @@ void begin_edit(HWND w, const Hit& h) {
 }
 
 // Select: native popup menu under the field, current choice checked. Returns false on a failed write.
-bool pick_choice(HWND w, const Hit& h) {
-    const PluginDef& p = cinder_plugins()[h.plugin];
+bool pick_choice(HWND w, const Hit& h, const PluginDef& p) {
+    if ((size_t)h.option >= p.options.size()) return true;
     const PluginOption& o = p.options[h.option];
     if (o.choices.empty()) return true;
     const json cur = value_of(p, o);
@@ -573,6 +580,7 @@ bool pick_choice(HWND w, const Hit& h) {
                                     r.left, r.bottom, w, &tp);
     DestroyMenu(m);
     if (cmd <= 0 || cmd > (int)o.choices.size()) return true;   // 0: dismissed
+    if (cinder_plugins().pin(h.plugin).get() != &p) return true;   // reloaded while the popup was open
     const json& nv = o.choices[cmd - 1].value;
     if (nv == cur) return true;
     if (!cinder_setting_set(p.name, o.key, nv)) return false;
@@ -610,8 +618,11 @@ void paint(HWND w) {
 
 void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, which rebuilds S.hits
     end_edit(true);
-    const PluginDef& p = cinder_plugins()[h.plugin];
+    const auto record = cinder_plugins().pin(h.plugin);
+    if (!record) return;
+    const PluginDef& p = *record;
     bool ok = true;
+    if (p.gone || (h.kind != kExpand && h.kind != kEnable && (size_t)h.option >= p.options.size())) return;   // changed under the click
     if (h.kind == kExpand) S.expanded[h.plugin] ^= 1;
     else if (h.kind == kEnable && p.off) ok = true;   // off for this version of Discord: the saved choice stays
 #if defined(_M_ARM64)
@@ -619,8 +630,8 @@ void activate(HWND w, Hit h) {   // a copy: the popup menu's loop can repaint, w
 #endif
     else if (h.kind == kEnable) ok = cinder_setting_set_bool(p.name, "enabled", !enabled_of(p));
     else if (h.kind == kField) {
-        if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h);
-        else begin_edit(w, h);
+        if (p.options[h.option].type == OptionType::Select) ok = pick_choice(w, h, p);
+        else if (p.options[h.option].type == OptionType::String || p.options[h.option].type == OptionType::Number) begin_edit(w, h, p);
     } else if (p.options[h.option].type == OptionType::Boolean) {
         if ((ok = cinder_setting_set_bool(p.name, p.options[h.option].key, !bool_of(p, p.options[h.option]))))
             native_page_setting_changed(p.name, p.options[h.option].key);

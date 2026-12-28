@@ -30,7 +30,6 @@
 #include <unistd.h>
 #endif
 #include <deque>
-#include <list>
 #include <map>
 #include <set>
 #include <atomic>
@@ -63,16 +62,20 @@ struct Cached {
     std::string original;                   // content before any of our markers
     bool direct = false;                    // from a DM or a group
     Place place = Place::Server;
+    uint64_t key = 0;                       // its place in that order
     size_t weight = 0;                      // of the kept places
-    std::list<std::string>::iterator lru{};
 };
 
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
-std::list<std::string> g_order[4];          // by Place, front = newest. The kept ones: the one deleted or edited last
+// By Place, oldest first. The kept ones: the one deleted or edited first. The others by their ids, which are times: an
+// older page of a channel's history can come after newer messages and in either order, and pushes none of them out.
+std::set<std::pair<uint64_t, std::string>> g_order[4];
+uint64_t g_changes = 0;
 size_t g_kept_weight = 0;
-std::list<std::string>& order_of(Place p) { return g_order[(size_t)p]; }
-// The channels on screen (one, and a thread beside it): the last two whose histories were asked for to be drawn (show).
+auto& order_of(Place p) { return g_order[(size_t)p]; }
+// The channels on screen (one, and a thread beside it): the last two whose histories were asked for to be drawn or whose
+// messages were loaded (show).
 std::string g_shown[2];
 // Goes up with everything that can change what msglog_entries_json gives (changed, forget): whoever draws the histories
 // reads them again only then.
@@ -150,7 +153,7 @@ bool in_channel(const Cached& c, const std::string& channel_id) {
 // or keeps an attachment an edit took out. (Asked for several times a second: all others are not looked at.)
 template <class F>
 void with_history(const std::string& channel_id, F fn) {
-    for (const std::string& id : order_of(Place::Kept)) {
+    for (const auto& [key, id] : order_of(Place::Kept)) {
         const Cached& c = g_cache.at(id);
         if (!in_channel(c, channel_id)) continue;
         static const json none = json::array();
@@ -219,17 +222,19 @@ Cached* find(const std::string& id) {
 // Deleted messages whose highlight is on. A lock of its own: the UI thread asks for every row it
 // draws, and g_mu is held while READY is read.
 std::mutex g_red_mu;
+// Phoenix can still display a deleted row after its history has left g_cache.
+// Keep the newest marked IDs separately so ordinary traffic does not clear
+// those rows. Each index has the same limit as the ordinary cached messages.
 std::set<uint64_t> g_red;
-// A message that has lost its place here can still be in Phoenix's chat: it stays red. The newest of them, as ids are times.
-constexpr size_t kMaxRed = 20000, kMaxGoneOf = 2000;
 bool (*g_can_overlay)() = nullptr;
 void set_red(const std::string& id, bool on) {
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     if (!n) return;
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (on) g_red.insert(n);
-    else g_red.erase(n);
-    if (g_red.size() > kMaxRed) g_red.erase(g_red.begin());
+    if (on) {
+        g_red.insert(n);
+        if (g_red.size() > kMaxCached) g_red.erase(g_red.begin());
+    } else g_red.erase(n);
 }
 // The pictures and videos of the messages an edit took one out of (keep_attachments): under g_red_mu too.
 std::map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
@@ -247,56 +252,61 @@ void note_gone(const std::string& id, const json& full) {
         }
     }
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (n && gone) g_gone_of[n] = std::move(pictures);
-    else g_gone_of.erase(n);
-    if (g_gone_of.size() > kMaxGoneOf) g_gone_of.erase(g_gone_of.begin());
+    if (n && gone) {
+        g_gone_of[n] = std::move(pictures);
+        if (g_gone_of.size() > kMaxCached) g_gone_of.erase(g_gone_of.begin());
+    } else g_gone_of.erase(n);
 }
 
-// Into the order it belongs to now, as its newest; and out of the one it is in.
+// Into the order it belongs to now; and out of the one it is in.
 void file(const std::string& id, Cached& c) {
     auto hist = c.full.find("_cinder_history");
     const size_t versions = hist != c.full.end() && hist->is_array() ? hist->size() : 0;
     const bool kept = versions || c.full.value("_cinder_deleted", false) || kept_attachments(c.full);
     c.place = kept ? Place::Kept : in_channel(c, g_shown[0]) || in_channel(c, g_shown[1]) ? Place::Shown : c.direct ? Place::Direct : Place::Server;
+    c.key = kept ? ++g_changes : strtoull(id.c_str(), nullptr, 10);
     c.weight = kept ? 1 + versions : 0;
     g_kept_weight += c.weight;
     if (kept) g_history_version++;
-    order_of(c.place).push_front(id);
-    c.lru = order_of(c.place).begin();
+    order_of(c.place).emplace(c.key, id);
 }
-void unfile(Cached& c) {
+void unfile(const std::string& id, Cached& c) {
     if (c.place == Place::Kept) g_history_version++;
     g_kept_weight -= c.weight;
-    order_of(c.place).erase(c.lru);
+    order_of(c.place).erase({c.key, id});
 }
 void forget(const std::string& id) {
     auto it = g_cache.find(id);
     if (it == g_cache.end()) return;
-    unfile(it->second);
+    unfile(id, it->second);
     g_cache.erase(it);
 }
-void forget_oldest() {
+// but: never this one, whoever changed it still needs it.
+void forget_oldest(const std::string& but = {}) {
     auto& kept = order_of(Place::Kept);
-    while (g_kept_weight > kMaxKept && kept.size() > 1) forget(std::string(kept.back()));
+    while (g_kept_weight > kMaxKept && kept.size() > 1) forget(std::string(kept.begin()->second));
     auto &server = order_of(Place::Server), &direct = order_of(Place::Direct), &shown = order_of(Place::Shown);
-    while (server.size() + direct.size() + shown.size() > kMaxCached)
-        forget(std::string((shown.size() > kMaxShown ? shown : direct.size() > kMaxDirect ? direct : server).back()));
+    while (server.size() + direct.size() + shown.size() > kMaxCached) {
+        auto oldest = (shown.size() > kMaxShown ? shown : direct.size() > kMaxDirect ? direct : server).begin();
+        if (oldest->second == but) ++oldest;
+        forget(std::string(oldest->second));
+    }
 }
 // Another channel is on screen, in place of the one before the last: the messages of both change places.
 void show(const std::string& channel_id) {
     if (channel_id.empty() || channel_id == g_shown[0]) return;
     const std::string left = std::exchange(g_shown[1], std::exchange(g_shown[0], channel_id));
     if (left == channel_id) return;   // the two in turns
-    std::vector<std::string> ids;     // oldest first, as each becomes the newest of its new place
+    std::vector<std::string> ids;
     auto those = [&](Place p, const std::string& channel) {
-        for (auto it = order_of(p).rbegin(); it != order_of(p).rend(); ++it) if (in_channel(g_cache.at(*it), channel)) ids.push_back(*it);
+        for (const auto& [key, id] : order_of(p)) if (in_channel(g_cache.at(id), channel)) ids.push_back(id);
     };
     those(Place::Server, channel_id);
     those(Place::Direct, channel_id);
     if (!left.empty()) those(Place::Shown, left);
     for (const std::string& id : ids) {
         Cached& c = g_cache.at(id);
-        unfile(c);
+        unfile(id, c);
         file(id, c);
     }
 }
@@ -304,9 +314,9 @@ void show(const std::string& channel_id) {
 // itself is never the one that goes for it.
 void changed(const std::string& id, Cached& c) {
     if (c.place != Place::Kept && !c.full.contains("_cinder_history") && !c.full.contains("_cinder_deleted") && !kept_attachments(c.full)) return;
-    unfile(c);
+    unfile(id, c);
     file(id, c);
-    forget_oldest();
+    forget_oldest(id);
 }
 
 void put(const std::string& id, json full, bool direct) {
@@ -1272,6 +1282,7 @@ void msglog_remember(const json& messages, bool direct) {
         if (!m.is_object()) continue;
         std::string id = str(m, "id");
         if (id.empty() || find(id)) continue;   // the gateway's copy (with its edit history) wins
+        show(str(m, "channel_id"));             // opened or scrolled through: not the first to go, however old they are
         put(id, m, direct);
         g_stats.cached++;
     }

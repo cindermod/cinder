@@ -48,6 +48,9 @@ const settings = definePluginSettings({
 function renderName(d: any, shown?: string): string | undefined {
     const author = d?.author;
     if (!author?.username || author.bot || d.webhook_id) return;
+    // Do not expand an already masked header to a username or friend nickname.
+    // Cinder gets the displayed name here, not a streamer mode setting.
+    if (shown && /^.?(?:\*{3,}|•{3,}|…|\.{3})$/u.test(shown)) return;
     const { mode, friendNicknames, displayNames } = settings.store;
     let username = author.username;
     if (displayNames) username = author.global_name || username;

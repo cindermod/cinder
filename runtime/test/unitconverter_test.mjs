@@ -18,18 +18,23 @@ all("metric", [
     ["5 lbs 3 oz", "2.35kg"], ["8 oz", "226.80g"], ["60 mph", "96.54km/h"], ["3 inside, 5 fthings", "3 inside, 5 fthings"],
 ]);
 
-const menu = content => JSON.parse(C.messageMenu("UnitConverter", JSON.stringify({ id: "42", channel_id: "7", content })) || "{}").add ?? [];
+let actionId;
+const menu = (content, extra = {}) => {
+    const items = JSON.parse(C.messageMenu("UnitConverter", JSON.stringify({ id: "42", channel_id: "7", content, ...extra })) || "{}").add ?? [];
+    actionId = items[0]?.id;
+    return items;
+};
 check("an entry only where there is something to convert", [menu("5 km").length, menu("hello").length, menu("").length], [1, 0, 0]);
 const text = el => el == null || typeof el === "boolean" ? "" : Array.isArray(el) ? el.map(text).join("") : typeof el === "object" ? text(el.props?.children ?? el.children) : String(el);
 const under = () => text(P.renderMessageAccessory({ message: { id: "42" } }));
 check("nothing under the message before", under(), "");
 menu("5 km");
-C.menuAction("UnitConverter", "vc-convert-units");
+C.menuAction("UnitConverter", actionId);
 ok("the converted text under the message", under().startsWith("3.11mi - Dismiss"), under());
 
 const update = message => C.flux("MESSAGE_UPDATE", JSON.stringify({ d: { id: "42", channel_id: "7", ...message } }));
 const ready = id => C.flux("READY", JSON.stringify({ d: { user: { id, username: "me" }, guilds: [] } }));
-const show = () => { menu("5 km"); C.menuAction("UnitConverter", "vc-convert-units"); };
+const show = () => { menu("5 km"); C.menuAction("UnitConverter", actionId); };
 ready("1"); show();
 update({ embeds: [] }); update({ content: "5 km", embeds: [{ title: "x" }] });
 ok("an update that leaves the text as it is: stays", under().startsWith("3.11mi"), under());
@@ -41,6 +46,50 @@ ready("2");
 check("another account: gone", under(), "");
 show(); C.flux("LOGOUT", JSON.stringify({ d: {} }));
 check("logged out: gone", under(), "");
+ready("2");
+const previous = menu("5 km", { id: "43" })[0].id;
+menu("5 km");
+C.menuAction("UnitConverter", previous);
+check("a delayed click cannot convert a different message", under(), "");
+check("no conversion offered for a deleted message", menu("5 km", { deleted: true }), []);
+show();
+check("a retained deleted message does not display its conversion", text(P.renderMessageAccessory({ message: { id: "42", deleted: true } })), "");
+C.flux("MESSAGE_DELETE", JSON.stringify({ d: { id: "42", channel_id: "7" } }));
+check("a deleted message loses its conversion", under(), "");
+menu("5 km");
+C.flux("MESSAGE_DELETE_BULK", JSON.stringify({ d: { ids: ["41", "42"], channel_id: "7" } }));
+C.menuAction("UnitConverter", actionId);
+check("a queued click after a bulk deletion is ignored", under(), "");
+menu("5 km"); update({ content: "6 km" });
+C.menuAction("UnitConverter", actionId);
+check("a queued click after editing is ignored", under(), "");
+menu("5 km"); ready("3");
+C.menuAction("UnitConverter", actionId);
+check("a menu from the previous account no longer works", under(), "");
+show();
+C.flux("CHANNEL_DELETE", JSON.stringify({ d: { id: "7", type: 1 } }));
+check("closing a DM removes its conversions", under(), "");
+show();
+C.flux("THREAD_DELETE", JSON.stringify({ d: { id: "7" } }));
+check("removing a thread removes its conversions", under(), "");
+menu("5 km", { guild_id: "8" });
+C.menuAction("UnitConverter", actionId);
+C.flux("GUILD_DELETE", JSON.stringify({ d: { id: "8", unavailable: true } }));
+ok("a server outage leaves it in place", under().startsWith("3.11mi"));
+C.flux("GUILD_DELETE", JSON.stringify({ d: { id: "8" } }));
+check("leaving a server clears its conversions", under(), "");
+C.flux("CHANNEL_CREATE", JSON.stringify({ d: { id: "7", guild_id: "9", type: 0 } }));
+show();
+ok("the message from history is converted", under().startsWith("3.11mi"));
+C.flux("GUILD_DELETE", JSON.stringify({ d: { id: "9" } }));
+check("leaving a server clears conversions from history too", under(), "");
+show();
+for (let i = 100; i < 200; i++) {
+    menu("5 km", { id: String(i) });
+    C.menuAction("UnitConverter", actionId);
+}
+check("only the latest 100 conversions remain", under(), "");
+ok("the latest is still available", text(P.renderMessageAccessory({ message: { id: "199" } })).startsWith("3.11mi"));
 show();
 P.stop();
 check("off: gone", under(), "");

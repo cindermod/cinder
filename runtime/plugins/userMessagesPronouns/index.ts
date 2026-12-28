@@ -7,7 +7,7 @@
 /*
  * Cinder port of Vencord's UserMessagesPronouns (Devs.Tyman, TheKodeToad, Ven, Elvyra).
  * A message's author's pronouns after the time in its header, as Vencord shows them, from the
- * profiles Discord has fetched (see profiles.ts): the server profile's for the server you are in,
+ * profiles Discord has fetched (see profiles.ts): the server profile's for the message's server,
  * else the user profile's. On Phoenix the header text is "2:41 PM  ·  he/him": Cinder's separator
  * takes the place of Vencord's "• ", and there is no "Pronouns" tooltip (header text only). Vencord
  * shows them next to the name in compact mode; Phoenix has one place for header text.
@@ -45,9 +45,9 @@ export default definePlugin({
     tags: ["Chat", "Appearance"],
     settings,
 
-    renderMessageDecoration({ message }: { message: any; }) {
+    renderMessageDecoration({ message, channel }: { message: any; channel?: { guild_id?: string | null; }; }) {
         if (!shouldShow(message)) return null;
-        return useFormattedPronouns(message.author.id) || null;
+        return useFormattedPronouns(message.author.id, message.guild_id ?? channel?.guild_id) || null;
     },
 
     httpResponse: {

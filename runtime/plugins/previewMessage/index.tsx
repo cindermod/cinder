@@ -15,6 +15,7 @@ import { ApplicationCommandInputType, RequiredMessageOption, sendBotMessage } fr
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { DraftStore, DraftType, UserStore, useStateFromStores } from "@webpack/common";
+import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
 
 const getDraft = (channelId: string) => DraftStore.getDraft(channelId, DraftType.ChannelMessage);
 
@@ -26,7 +27,11 @@ function me() {
     };
 }
 
-const preview = (channelId: string, content: string) => sendBotMessage(channelId, { content, author: me() });
+function preview(channelId: string, content: string) {
+    if (!content || !accountCertain() || shownChannelId() !== channelId) return;
+    const author = me();
+    if (author && author.id === currentLogin()?.id) sendBotMessage(channelId, { content, author });
+}
 
 const PreviewIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
     <svg viewBox="0 0 24 24" height={height} width={width} fillRule="evenodd" style={{ scale: "1.096" }} color="var(--interactive-normal, #b5bac1)">
@@ -35,15 +40,19 @@ const PreviewIcon = ({ height = 20, width = 20 }: { height?: number; width?: num
 );
 
 const PreviewButton: ChatBarButtonFactory = ({ isAnyChat, isEmpty, channel: { id: channelId } }) => {
-    const draft = useStateFromStores([DraftStore], () => getDraft(channelId), [channelId]);
+    const login = currentLogin();
+    const here = () => currentLogin() === login && accountCertain() && shownChannelId() === channelId;
+    const draft = useStateFromStores([DraftStore], () => here() ? getDraft(channelId) : "", [channelId, login]);
 
-    if (!isAnyChat) return null;
+    if (!isAnyChat || !here()) return null;
 
     const hasContent = !isEmpty && draft?.length > 0;
     if (!hasContent) return null;
 
     return (
-        <ChatBarButton tooltip="Preview Message" onClick={() => preview(channelId, getDraft(channelId))}>
+        <ChatBarButton tooltip="Preview Message" onClick={() => {
+            if (here()) preview(channelId, getDraft(channelId));
+        }}>
             <PreviewIcon />
         </ChatBarButton>
     );

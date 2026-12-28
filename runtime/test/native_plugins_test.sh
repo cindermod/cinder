@@ -1,0 +1,16 @@
+#!/bin/sh
+# test/native_plugins_test.cpp: core/native_plugins.cpp, once for each start of Discord it is about.
+# Run from runtime/: sh test/native_plugins_test.sh.
+set -e
+cd "$(dirname "$0")/.."
+. test/sanitize.inc
+dir=$(mktemp -d "${TMPDIR:-/tmp}/cinder-native-plugins-test.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
+# shellcheck disable=SC2086
+${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS -I. -Iplatform/linux/include -Ithird_party/json \
+  test/native_plugins_test.cpp core/native_plugins.cpp core/user_native.cpp core/run_tool.cpp core/plugins.cpp core/zip_read.cpp -ldl -pthread -o "$dir/native_plugins_test"
+mkdir "$dir/data"
+# run ends as usual, crash doesn't: the start after it leaves the plugin out (cut).
+for start in 1 off unused safe run crash cut; do
+  "$dir/native_plugins_test" "$dir/data" "$start" || { echo "in the start \"$start\""; exit 1; }
+done
