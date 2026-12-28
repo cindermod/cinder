@@ -16,7 +16,7 @@
  */
 
 import { showNotification } from "@api/Notifications";
-import { addFilesToMessage, fetchMessage, openFile } from "@api/Upload";
+import { addFilesToMessage, fetchMessage, openFile, uploadSession } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
@@ -35,25 +35,30 @@ function canAddAttachments(message: any) {
     return !channel?.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
 }
 
-async function chooseAttachment(channelId: string, messageId: string) {
+async function chooseAttachment(channelId: string, messageId: string, current: () => boolean) {
+    if (!current()) return;
     let file;
     try {
         file = await openFile({ title: "Add an attachment" });
     } catch (e: any) {
+        if (!current()) return;
         showNotification({ title: "Add Attachments", body: String(e?.message ?? e) });
         return;
     }
-    if (!file) return;
+    if (!current() || !file) return;
     try {
         const msg = await fetchMessage(channelId, messageId);
+        if (!current() || msg?.author?.id !== UserStore.getCurrentUser()?.id) return;
         if ((msg?.attachments?.length ?? 0) >= MAX) {
             showNotification({ title: "Add Attachments", body: "You cannot add more attachments to this message." });
             return;
         }
         showNotification({ title: "Add Attachments", body: `Uploading ${file.name}, this can take a while...` });
         await addFilesToMessage(channelId, messageId, [file]);
+        if (!current()) return;
         showNotification({ title: "Add Attachments", body: "Attachment added successfully!" });
     } catch (e: any) {
+        if (!current()) return;
         logger.error("adding the attachment failed:", e);
         showNotification({ title: "Add Attachments", body: `Could not add the attachment${e?.body?.message ? `: ${e.body.message}` : ""}` });
     }
@@ -68,13 +73,14 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            if (!canAddAttachments(message)) return;
+            const current = uploadSession();
+            if (!current() || !canAddAttachments(message)) return;
             children.push(
                 <Menu.MenuItem
                     id="vc-add-attachments"
                     label="Add Attachments"
                     icon="Upload"
-                    action={() => chooseAttachment(message.channel_id, message.id)}
+                    action={() => chooseAttachment(message.channel_id, message.id, current)}
                 />
             );
         },

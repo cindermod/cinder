@@ -11,6 +11,8 @@ export interface UploadFile {
     extra?: Record<string, any>;
 }
 
+/** Returns a check for the same uninterrupted login. Call it after waiting and before sending a file. */
+export function uploadSession(): () => boolean;
 /** Lets the person at this computer choose a file. `null` if they don't. */
 export function openFile(options?: { title?: string }): Promise<{ name: string; data: ArrayBuffer } | null>;
 /**
