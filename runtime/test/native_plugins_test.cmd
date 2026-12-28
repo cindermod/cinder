@@ -8,4 +8,17 @@ cl /nologo /O1 /MT /EHsc /std:c++20 /W3 /I. /Ithird_party\json test\native_plugi
 set "NEW=out\native_plugins_%RANDOM%%RANDOM%"
 mkdir "%NEW%" || exit /b 1
 rem run ends as usual, crash doesn't: the start after it leaves the plugin out (cut).
-for %%T in (1 off unused safe run crash cut) do out\native_plugins_test.exe "%CD%\%NEW%" %%T || (echo in the start "%%T" & exit /b 1)
+for %%T in (1 off unused safe run crash cut) do (
+    out\native_plugins_test.exe "%CD%\%NEW%" %%T > "%NEW%\%%T.log" || (
+        type "%NEW%\%%T.log"
+        echo in the start "%%T"
+        exit /b 1
+    )
+    type "%NEW%\%%T.log"
+    if not "%%T"=="crash" (
+        findstr /L /X /C:"ok   a look at the files while Discord closes" "%NEW%\%%T.log" >nul || (
+            echo Missing exit check in the start "%%T"
+            exit /b 1
+        )
+    )
+)

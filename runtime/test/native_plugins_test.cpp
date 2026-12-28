@@ -39,7 +39,12 @@ static void at_exit() {
 __attribute__((constructor(101))) static void before_all() { at_exit(); }
 #endif
 static std::string& g_log = *new std::string;   // (never destroyed, for the same reason; g_kept too)
-void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); static std::mutex& m = *new std::mutex; std::lock_guard<std::mutex> lk(m); g_log += s; g_log += '\n'; }
+static std::mutex& g_log_mu = *new std::mutex;
+static std::string log_snapshot() {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    return g_log;
+}
+void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); std::lock_guard<std::mutex> lk(g_log_mu); g_log += s; g_log += '\n'; }
 #ifndef _WIN32
 void cinder_exception_stopped(const void*) noexcept {}
 #endif
@@ -96,7 +101,7 @@ extern const EmbeddedJs cinder_js_files[] = {FOUR(0), FOUR(4), FOUR(8), FOUR(12)
 static int all = 0, bad = 0;
 static void check(const char* what, bool ok) {
     all++;
-    if (!ok) bad++, printf("FAIL %s\n     the page: %s\n     the log: %s\n", what, view("Mine").text.c_str(), g_log.c_str());
+    if (!ok) bad++, printf("FAIL %s\n     the page: %s\n     the log: %s\n", what, view("Mine").text.c_str(), log_snapshot().c_str());
 }
 // The core gives a compiler three minutes, and it can need two on a busy computer: a look for tools and a build fit in here.
 template <class F> static bool wait(F f, int seconds = 300) {
@@ -142,7 +147,8 @@ int main(int argc, char** argv) {
         save(file, code + "int x = nothing;\n");
         look(mine);
         check("changed while it asks: the question is gone, and a yes to it is none", wait([] { return !view("Mine").asking; }) && !answer("Mine", true));
-        check("nothing was built before the yes", g_log.find("is built") == std::string::npos && g_log.find("can't be built") == std::string::npos);
+        const auto before = log_snapshot();
+        check("nothing was built before the yes", before.find("is built") == std::string::npos && before.find("can't be built") == std::string::npos);
         ask("Mine");
         check("yes: it is built, and the page has the error", answer("Mine", true) && wait([] { return view("Mine").button == "Try Again"; }) && view("Mine").bad && view("Mine").text.find("nothing") != std::string::npos);
         save(file, code);

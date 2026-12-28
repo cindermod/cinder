@@ -12,5 +12,11 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS -I. -Iplatform/linux/include -Ith
 mkdir "$dir/data"
 # run ends as usual, crash doesn't: the start after it leaves the plugin out (cut).
 for start in 1 off unused safe run crash cut; do
-  "$dir/native_plugins_test" "$dir/data" "$start" || { echo "in the start \"$start\""; exit 1; }
+  log="$dir/$start.log"
+  "$dir/native_plugins_test" "$dir/data" "$start" > "$log" || { cat "$log"; echo "in the start $start"; exit 1; }
+  cat "$log"
+  if [ "$start" != crash ] && ! grep -Fxq 'ok   a look at the files while Discord closes' "$log"; then
+    echo "Missing exit check in the start $start"
+    exit 1
+  fi
 done
