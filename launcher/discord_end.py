@@ -2,7 +2,7 @@
 
 Discord stops every build of its new app 14 days after it was made, by this PC's clock. patcher/linux_discord.py has the same
 for Linux (docs/updater.md, "A new Discord"); tests/test_discord_end.py compares the two. Nothing in here asks a server."""
-import calendar, contextlib, json, mmap, os, re, sys, time
+import contextlib, json, os, re, sys, time
 
 import updater
 
@@ -22,6 +22,8 @@ def _date(secs):
 
 def build_time(exe):
     """When this Discord was made, or 0 when the file doesn't say. It reads the whole file (some 570 MB)."""
+    import mmap  # ordinary launches use the saved date
+
     try:
         with open(exe, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
             hit = RELEASE.search(m)
@@ -31,6 +33,7 @@ def build_time(exe):
                 return _date(int(hit[4]))
             for dev in DEV.finditer(m):
                 if dev[2] == hit[1]:
+                    import calendar
                     with contextlib.suppress(ValueError):
                         return _date(calendar.timegm(time.strptime(dev[1].decode(), "%Y%m%d%H%M%S")))
     except (OSError, ValueError):

@@ -41,8 +41,11 @@ import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { MessageFlags } from "@vencord/discord-types/enums";
 import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionsBits, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
 import { PRIMARY_KEY, primaryKey } from "cinder/keys";
+import { accountCertain } from "cinder/stores";
 
+let unsubscribe: (() => void) | undefined;
 let currentlyReplyingId: string | null = null;
 let currentlyEditingId: string | null = null;
 let trackedChannelId: string | null = null;
@@ -141,12 +144,20 @@ export default definePlugin({
             nextReply(isUp);
     },
 
+    start() {
+        unsubscribe = onAccountsChange(() => { if (!accountCertain()) reset(); });
+    },
+
     stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
         reset();
         trackedChannelId = null;
     },
 
     flux: {
+        READY: reset,
+        RESUMED: reset,
         CHANNEL_SELECT({ channelId }: any) {
             reset();
             trackedChannelId = channelId ?? null;
@@ -219,6 +230,10 @@ function shouldMention(message: Message) {
 }
 
 function canSend() {
+    if (!accountCertain()) {
+        reset();
+        return false;
+    }
     const currChannel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
     if (!currChannel) return false;
     return !currChannel.guild_id || PermissionStore.can(PermissionsBits.SEND_MESSAGES, currChannel);

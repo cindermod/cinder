@@ -86,6 +86,8 @@ function sync() {
     else C.uiSchedule?.();
 }
 
+C.removed?.add(name => { for (const [id, b] of [...ChatBarButtonMap]) if (C.isOf(b.render, name)) removeChatBarButton(id); });
+
 // Vencord's patch hook; Cinder renders through the slot above.
 export function _injectButtons(buttons, props) { }
 
