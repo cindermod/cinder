@@ -85,7 +85,8 @@ fs::path home() { return plat::data_dir(); }
 
 // launcher.json's "updates", as launcher/updater.py takes it (mode_now, on Linux the one in patcher/linux_update.py). chosen:
 // whether there is one. A value nobody knows, or a file that is there but can't be read, is never more automatic than "notify".
-std::string update_mode(bool* chosen = nullptr) {
+std::string update_mode(bool* chosen = nullptr, bool* handles_links = nullptr) {
+    if (handles_links) *handles_links = false;
     if (chosen) *chosen = true;
     fs::path h = home();
     std::string text;
@@ -100,6 +101,8 @@ std::string update_mode(bool* chosen = nullptr) {
         cfg = json::parse(text, nullptr, false, true);
         if (!cfg.is_object()) return "notify";
     }
+    // Stable Replace registers Discord links. Keep the actual command private.
+    if (handles_links) *handles_links = !str_of(cfg, "url_handler").empty();
     if (cfg.contains("updates")) {
         std::string m = str_of(cfg, "updates");
         return m == "auto" || m == "off" ? m : "notify";
@@ -244,13 +247,14 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         }
 #endif
         fs::path h = home();
-        bool chosen = false;
-        std::string mode = update_mode(&chosen);
+        bool chosen = false, handles_links = false;
+        std::string mode = update_mode(&chosen, &handles_links);
         bool requested = path_exists(h.empty() ? h : h / "update-request.json");
         json j = {
             {"supported", kSupported},
 #ifdef _WIN32
             {"platform", "windows"},
+            {"handlesLinks", handles_links},
 #elif defined(__linux__)
             {"platform", "linux"},
 #else

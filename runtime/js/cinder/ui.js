@@ -187,7 +187,10 @@ function handlers(p, clicks) {
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
     if (!ptr && !hv) return null;
     if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
-    const click = clickIdFor(inputPrefix + "#" + clickSeq++);
+    // A reordering list can put a different action in the same position.
+    // Opt in to fresh IDs for that layout. renderSlot retires the old IDs.
+    const revision = p["data-click-revision"];
+    const click = clickIdFor(inputPrefix + "#" + clickSeq++ + (Number.isSafeInteger(revision) ? ":" + revision : ""));
     clickFns.set(click, fns);
     clicks.push(click);
     const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
