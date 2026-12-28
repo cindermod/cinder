@@ -9,19 +9,30 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, NATIVE_NAMES, ok, R } fr
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
 async function session({ errors, has = {} } = {}) {
-    const cuts = [], toasts = [];
+    const cuts = [], toasts = [], slots = new Map();
     const C = bootCinder({
         now: () => clock,
         settingGet: (p, k) => settings.get(p + "." + k),
         settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
         pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
         toast: text => { toasts.push(text); return true; },
+        modalOpen: key => { queueMicrotask(() => C.modalDrawn?.(key)); return true; },
+        modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
+        uiSet: (slot, json) => slots.set(slot, json),
         userPluginCut: (name, text) => { if (!settings.get(name + ".enabled")) return false; cuts.push([name, text]); settings.set(name + ".enabled", false); return true; },
         ...has,
     }, { allowErrors: errors });
     await bundle("@api/Notices", { imports: BOOT_IMPORTS });
-    return { cuts, toasts, C };
+    const long = async () => { for (const ms of [100, 1600, 100]) { clock += ms; C.tick(); await new Promise(setImmediate); } };   // a window is drawn
+    return { cuts, toasts, slots, long, C };
 }
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const text = t => nodes(t).map(x => x.s ?? "").join(" ");
+const click = (s, label, times = 1) => {
+    const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
+    ok("button: " + label, !!button);
+    if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
+};
 // ---- what a user plugin says about itself
 let s = await session();
 s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
@@ -107,6 +118,8 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
 // core/plugin_notes.h says it itself (user_plugins_test.cpp runs that), and goes by the file, not by describe().
 {
     const src = f => fs.readFileSync(path.join(R, f), "utf8").replace(/\r\n/g, "\n"), notes = src("core/plugin_notes.h"), registers = core.slice(core.indexOf("\nvoid register_plugins() {"));
+    const powers = [...notes.match(/kPowers\[\] = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase());
+    check("the page and the question say the same about what a plugin can do", powers, [...src("core/user_questions.h").match(/s\.can = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1].toLowerCase()));
     ok("the core has the same two lines", notes.includes(`kUnchecked = "${UNCHECKED}"`) && notes.includes(`kSilent = "${SILENT}"`));
     // (userplugins::Loader::page decides which plugins are the user's: user_plugins_test.cpp runs it)
     ok("Cinder's own plugins are described before the user's files run", /describe_own_plugins\(\);\n\s*load_user_plugins\(user_dir/.test(core));
@@ -160,7 +173,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
 }
 // Without a restart: a file that changed, and one that is gone. What a file registers itself goes with it.
 {
-    const C = (await session([])).C, log = [], has = name => JSON.parse(C.describe()).some(p => p.name === name);
+    const C = (await session()).C, log = [], has = name => JSON.parse(C.describe()).some(p => p.name === name);
     const file = (text, more = {}) => {
         setInterval(() => log.push(text + " tick"), 1);
         const heard = () => log.push(text + " heard");
@@ -210,11 +223,12 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.endUser();
     settings.set("Curious.enabled", true); s.C.syncOne("Curious");
     check("a plugin's JavaScript has no answer to it", answers, []);
-    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin/.test(n)), ["userPluginCut"]);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!Cut$)/.test(n)), []);
     settings.delete("Curious.enabled");
     const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
     check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);
     const about = JSON.parse((await session()).C.describe());
     ok("no plugin of these tests is left", about.every(p => p.name !== "Curious"));
 }
+check("removal is not a script action", (await session()).C.askRemove, undefined);
 done();

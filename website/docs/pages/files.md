@@ -27,7 +27,9 @@ export default definePlugin({
 });
 ```
 
-Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. Before Cinder 1.1.0, you had to restart Discord for that, and again after your answer. Then turn on the plugin there.
+**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file. Restart Discord again for your decision to take effect. You can then turn on the plugin.
+
+Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 
 ### What a user plugin can't do
 
@@ -59,6 +61,14 @@ export default definePlugin({
 - To get Cinder's own back, take your file out of the folder, then turn the plugin on.
 - If the built-in plugin has a part in C++, that part stays Cinder's.
 
+### Remove a plugin {since: 1.1.0}
+
+On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**. Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
+
+To restore a plugin, check the copy in `userplugins-removed` and move it back into `userplugins`. Avoid overwriting an existing copy. Review the files again when Cinder asks.
+
+**Before uninstalling**, copy any files you want to keep to a location outside Cinder's data folder. The option to erase Cinder data also deletes removed plugins, earlier versions and settings.
+
 ### Development mode {since: 1.1.0}
 
 Turn it on under Cinder Settings. It's for people who make plugins:
@@ -66,7 +76,7 @@ Turn it on under Cinder Settings. It's for people who make plugins:
 - **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
 - **New Plugin** makes a folder with a first plugin in it.
 - When a plugin can't start, its page shows the lines around the error.
-- **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.
+- On Windows 1.1.0, **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.
 
 Live reload turns off after 14 days without a change, and when you turn off Development mode.
 

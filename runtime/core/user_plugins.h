@@ -183,6 +183,7 @@ struct Plugin {
     std::map<std::string, std::string> replaces;   // the plugins of Cinder's that it replaces, with its version of them
     std::vector<std::string> before;   // run in place of its files from before: the plugins those defined
     bool zip = false;
+    std::string item;    // the file, folder or zip in the plugins folder that it is
 };
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
@@ -593,11 +594,13 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
         if (d.problem) {
             auto [zip, why] = d.problem(p.entry);
             p.zip = !zip.empty();
+            p.item = zip;
             if (!why.empty()) {
                 s.broken.push_back({zip, key.substr(0, key.find('/') + 1), why});
                 continue;
             }
         }
+        if (p.item.empty()) p.item = key.substr(0, key.find('/'));
         if (!p.files.count(p.entry)) continue;
         Load what = decide(s.record, p, on);
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
@@ -716,6 +719,7 @@ public:
         for (auto& [files, what] : s.plugins) items.push_back({std::move(files), what, {}});
         for (size_t i = 0; i < s.broken.size(); i++) {
             Item u{{s.broken[i].name, "", {}, "", (int)(d.keys.size() + i + 1)}, Load::Held, {}};
+            u.files.item = s.broken[i].name;
             u.broken = s.broken[i].why;
             items.push_back(std::move(u));
         }
@@ -764,6 +768,7 @@ public:
             if (i != kNone && items[i].broken == b.why) continue;
             if (i != kNone) take_away(i);
             Item u{{b.name, "", {}, "", number_for(b.name)}, Load::Held, {}};
+            u.files.item = b.name;
             u.broken = b.why;
             items.push_back(std::move(u));
             card(items.back());
@@ -857,6 +862,28 @@ public:
     }
 
     // Live reload: whether this plugin of the user's can have it, whether it does, and the switch.
+    // What of the plugins folder that plugin is, or "", and the others in it.
+    std::string item_of(const std::string& name) const {
+        auto it = by_name.find(name);
+        return it == by_name.end() ? "" : items[it->second].files.item;
+    }
+    std::vector<std::string> beside(const std::string& name) const {
+        std::vector<std::string> out;
+        const std::string item = item_of(name);
+        if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
+        return out;
+    }
+    // A name alone can refer to a different file by the time a user clicks.
+    // Reloaded items get a new position even when their name stays the same.
+    std::string removal_key(const std::string& name) const {
+        const auto it = by_name.find(name);
+        if (it == by_name.end() || items[it->second].gone || item_of(name).empty()) return "";
+        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name)});
+        // An older version may still be running while the new file awaits approval.
+        for (size_t i = 0; i < items.size(); ++i)
+            if (!items[i].gone && items[i].old == it->second) snapshot.push_back(i);
+        return snapshot.dump();
+    }
     bool can_live(const std::string& name) const {
         if (host.safe) return false;
         auto it = by_name.find(name);
@@ -1103,6 +1130,8 @@ public:
         if (e.is_object() && e.contains("about") && e["about"].is_array()) for (const auto& a : e["about"])
             if (text_of(a, "name") == name && flag_of(a, "patches"))
                 return "Parts of this plugin change Discord's web app. They do nothing in Discord's new app.";
+        if (!u.ran && !u.allowed_now && u.broken.empty() && u.loses.empty() && !names_of(e).empty() && text_of(e, "sha256") != u.files.hash)
+            return "Its files have changed since you allowed them. Cinder asks you before they run.";
         return "";
     }
 
