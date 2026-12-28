@@ -695,7 +695,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   `discord.json`. An uninstall deletes it. A quit that got stuck and was ended for it (exit code 142) is no such error. The one that
   crashed goes as an old one does, so files of yours in its folder stay in `<name>.kept`. What can't be moved at that moment waits as
   `.<name>.cinder-failed` (a second one as `-2`) for the next look in the background, or for the uninstall. When that look can't move it
-  either, a notification names the folder, once.
+  either, a notification names the folder, once. The first Cinder for Linux called it `.<name>.cinder-next.bad`: that one is treated
+  the same.
 - **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
   Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
   back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with

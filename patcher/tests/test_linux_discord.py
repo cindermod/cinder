@@ -1188,6 +1188,42 @@ def test_a_persons_files_in_the_new_app_are_kept_also_when_they_can_not_be_moved
             assert [n for n in h.beside() if "failed" in n] == [] and all(k in str(h.said) for k in kept), (later, h.said)
 
 
+def test_what_an_older_cinder_left_of_one_that_crashed_is_not_deleted_whole():
+    """Its way back was cut off before the person's files were out. Every clean-up of downloads comes by that folder."""
+    for what in ("known", "no list", "no marker", "stuck", "empty"):
+        with home(mode="auto") as h:
+            bad = LD.was_failed(h.folder)
+            assert os.path.basename(bad) == ".cinder-phoenix.cinder-next.bad"
+            shutil.copytree(h.folder, bad)
+            time.sleep(0.05)   # (file times move in steps of some milliseconds: later than the install)
+            if what in ("known", "stuck"):
+                with open(os.path.join(bad, LD.FILES), "wb") as f:
+                    f.writelines(sorted(LD.contents(bad)))
+            if what == "no marker":
+                os.remove(os.path.join(bad, LD.MARKER))
+            if what == "empty":
+                shutil.rmtree(bad)
+                os.mkdir(bad)
+            else:
+                h.put("opt/.cinder-phoenix.cinder-next.bad/mine/notes", "mine")
+            for folder in (h.folder, h.folder.replace("/opt/", "//opt//")):
+                LD.drop(folder)
+                LD.drop_all_but_ready(folder)
+                assert os.path.isdir(bad), what
+            h.server.offer(NEW, fresh(NEW))
+            clear = LD.clear
+            with mock.patch.object(LD, "clear", lambda root, folder, path: clear(root, folder, path) if (what, path) != ("stuck", bad) else os.rmdir(path)):
+                for _ in range(2):
+                    h.look()
+                    h.now += LD.CHECK_EVERY
+                assert h.state["state"] == LD.READY and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW, (what, h.state)
+                settled(h)
+            stays = what in ("no marker", "stuck")
+            at = os.path.join(bad if stays else h.folder + ".kept", "mine", "notes")
+            assert os.path.isfile(at) == (what != "empty") and os.path.lexists(bad) == stays, (what, h.beside())
+            assert str(h.said).count(bad if stays else h.folder + ".kept") == (what != "empty"), (what, h.said)
+
+
 def test_files_that_can_never_be_moved_are_named_once():
     with home(mode="auto") as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), mock.patch.object(LD.time, "time", lambda: h.now):
         swapped(h)

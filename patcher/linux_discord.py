@@ -235,12 +235,21 @@ def aside(folder):
 
 def failed(folder):
     """The names that apps which crashed get once the old one is back, until clear_failed() is through with them. (Not one of
-    beside()'s, which drop() deletes whole: the person's own files can be in it.)"""
+    beside()'s, which drop() deletes whole: the person's own files can be in it.) The first Cinder for Linux used was_failed()."""
     d, name = os.path.split(folder)
     first = os.path.join(d, f".{name}.cinder-failed")
     yield first
     for n in itertools.count(2):
         yield f"{first}-{n}"
+
+
+def was_failed(folder):
+    return beside(folder, ".bad")
+
+
+def _same_name(a, b):
+    """For two paths in one folder. (The folder itself can be written in two ways: glob turns // into /.)"""
+    return os.path.basename(a) == os.path.basename(b)
 
 
 def in_use(*folders):
@@ -273,7 +282,7 @@ def running_for(folder):
 def drop(folder, keep=None):
     """What a download left next to the app, except the package of the build keep."""
     for path in glob.glob(glob.escape(beside(folder)) + "*"):
-        if keep and path == package_path(folder, keep):
+        if keep and path == package_path(folder, keep) or _same_name(path, was_failed(folder)):
             continue
         if os.path.islink(path) or not os.path.isdir(path):
             with contextlib.suppress(OSError):
@@ -361,12 +370,17 @@ def _clear_old(root, folder, path, say, what="the old Discord's folder"):
 def clear_failed(root, st, folder, say, again=False):
     """What is left of apps that crashed goes, but for the person's files. What can't be moved now waits for the next look.
     again: this is that look, so what still can't be moved is said, once ("stuck" in the state)."""
+    folder = os.path.normpath(folder)
     first, said = next(failed(folder)), st.get("stuck") if isinstance(st.get("stuck"), list) else []
     stuck = []
-    for path in sorted(glob.glob(glob.escape(first) + "*")):
-        if not re.fullmatch(r"(-\d+)?", path[len(first):]) or in_use(path):   # (else another app's, called <folder>.cinder-failed)
+    ours = [path for path in sorted(glob.glob(glob.escape(first) + "*"))   # (else another app's, called <folder>.cinder-failed)
+            if re.fullmatch(r"(-\d+)?", path[len(first):])] + [was_failed(folder)]
+    for path in ours:
+        if not os.path.lexists(path) or in_use(path):
             continue
         try:
+            if not marker(path):   # (nothing says what in it is Cinder's: only an empty one goes)
+                os.rmdir(path)
             _clear_old(root, folder, path, say, "the folder of the Discord that crashed")
         except OSError as e:
             _log(f"{path} is still there: {e}")
@@ -838,6 +852,8 @@ def _disk_full(e):
 
 def drop_all_but_ready(folder):
     for path in glob.glob(glob.escape(beside(folder)) + ".*"):
+        if _same_name(path, was_failed(folder)):
+            continue
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path, ignore_errors=True)
         else:

@@ -1364,7 +1364,7 @@ clear_old() {
       co_rc=0; take_phoenix "$1" || co_rc=$?
       if [ "$co_rc" = 2 ]; then
          co_n=$(basename "$1") co_n=${co_n#.} co_i=1
-         case $co_n in *.cinder-old) co_n=${co_n%.cinder-old} ;; *) co_n=${co_n%.cinder-failed*} ;; esac
+         case $co_n in *.cinder-old) co_n=${co_n%.cinder-old} ;; *.cinder-next.bad) co_n=${co_n%.cinder-next.bad} ;; *) co_n=${co_n%.cinder-failed*} ;; esac
          co_to=$(dirname "$1")/$co_n.kept co_n=$co_to
          while there "$co_to"; do co_i=$((co_i + 1)); co_to=$co_n-$co_i; done
          mv "$1" "$co_to" && kept_phoenix "$co_to"
@@ -4628,11 +4628,14 @@ remove_phoenix_spares() {
    ro_near=$(dirname "$1")/.$(basename "$1").cinder-next ro_failed=$(dirname "$1")/.$(basename "$1").cinder-failed
    if [ -n "$dry_run" ]; then act rm -rf "$(phoenix_aside "$1")" "$ro_near"; return 0; fi
    ro_rest=; clear_old "$(phoenix_aside "$1")" || ro_rest=1
-   for ro_s in "$ro_failed" "$ro_failed"-*; do
+   for ro_s in "$ro_near.bad" "$ro_failed" "$ro_failed"-*; do   # (.bad: the name that the first Cinder for Linux gave them)
       case ${ro_s#"$ro_failed"} in -*[!0-9]*) continue ;; esac   # (another app's)
-      ! cinders_phoenix "$ro_s" || clear_old "$ro_s" || ro_rest=1
+      # (without a marker nothing says what in it is Cinder's: only an empty one goes. Whatever stays doesn't hold up the uninstall)
+      clear_old "$ro_s" ||
+         printf 'left %s, from a Discord that crashed: it could not be cleared. Look through it, then move or delete it yourself.\n' "$(tilde "$ro_s")" >>"$work/phx.kept"
    done
    for ro_s in "$ro_near" "$ro_near".*; do
+      [ "$ro_s" != "$ro_near.bad" ] || continue
       if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || ro_rest=1; else rm -f "$ro_s"; fi
    done
    [ -z "$ro_rest" ]
