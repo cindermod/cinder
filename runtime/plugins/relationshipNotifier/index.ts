@@ -21,7 +21,7 @@ import definePlugin from "@utils/types";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
-import { syncAndRunChecks, syncFriends, syncGroups, syncGuilds } from "./utils";
+import { setGroupsComing, syncAndCheckGroups, syncAndRunChecks, syncFriends, syncGuilds, syncNewGroup } from "./utils";
 
 export default definePlugin({
     name: "RelationshipNotifier",
@@ -46,7 +46,7 @@ export default definePlugin({
     flux: {
         GUILD_CREATE: syncGuilds,
         GUILD_DELETE: onGuildDelete,
-        CHANNEL_CREATE: syncGroups,
+        CHANNEL_CREATE: syncNewGroup,
         CHANNEL_DELETE: onChannelDelete,
         RELATIONSHIP_ADD: () => syncFriends(),
         RELATIONSHIP_UPDATE: () => syncFriends(),
@@ -54,12 +54,21 @@ export default definePlugin({
             onRelationshipRemove(e);
             syncFriends();
         },
-        CONNECTION_OPEN: syncAndRunChecks
+        CONNECTION_OPEN() {
+            setGroupsComing(true);
+            return syncAndRunChecks();
+        },
+        READY_SUPPLEMENTAL() {
+            setGroupsComing(false);
+            return syncAndCheckGroups();
+        }
     },
 
     async start() {
+        setGroupsComing(false);
         setTimeout(() => {
             syncAndRunChecks();
+            syncAndCheckGroups();
         }, 5000);
     },
 
