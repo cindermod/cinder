@@ -97,7 +97,9 @@ const steps = s.C.storeSteps("READY", {
 });
 check("a READY slice remains", steps.next().done, false);
 await s.pass(6000);
-check("no comparison in the middle of READY", [s.asked(), s.said(), (await s.kept()).friends], [[], [], ["11", "12", "13"]]);
+// The store can load favorite emoji during the wait, independently of friend lookups.
+const duringReady = s.asked().filter(url => url !== "/users/@me/settings-proto/2");
+check("no comparison in the middle of READY", [duringReady, s.said(), (await s.kept()).friends], [[], [], ["11", "12", "13"]]);
 Array.from(steps);
 s.C.dispatchFlux("CONNECTION_OPEN", { type: "CONNECTION_OPEN" });
 await flush();
