@@ -31,7 +31,7 @@ function copyResult(id: string, channel: string) {
 
 export default definePlugin({
     name: "FullSearchContext",
-    description: "Makes the message context menu in message search results have all options you'd expect",
+    description: "Add plugin actions to search results and Copy Text when the message text is available.",
     tags: ["Utility"],
     authors: [Devs.Ven, Devs.Aria],
     privacy: [],
