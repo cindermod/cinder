@@ -382,6 +382,11 @@ the folder stays where it is, the page and the installers say so, and the next u
 
 ## When Cinder cannot run a Discord build
 
+On Windows, **Open Discord without Cinder** starts Discord's own new desktop app.
+If it shows **No Access**, open [Discord in your browser](https://discord.com/app).
+You can also use the classic Discord app if you already have it. Cinder does not
+open the browser or start a second app for you.
+
 Each of these ends in Discord starting without Cinder, with one message saying why, and an
 automatic retry when something that could fix it changes (the Discord build, the Cinder runtime
 or the patcher):

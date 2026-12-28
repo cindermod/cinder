@@ -337,6 +337,7 @@ def test_after_the_end_discords_own_app_is_offered_once(pc):
     pc.round(3600)
     assert cinder.ask_too_old(pc.a, pc.now) and pc.opened == [str(pc.own / "phoenix-2.0.7")] and len(pc.windows) == 1
     assert "doesn't support the new one yet" in pc.windows[0] and "date and time" not in pc.windows[0]
+    assert "discord.com/app" in pc.windows[0]
     pc.now += 60
     assert cinder.without_cinder(pc.a) and len(pc.windows) == 1         # the next start: no question
     pc.now += 2 * 3600
