@@ -2218,6 +2218,9 @@ discord_until() {
    if [ -z "$phx_owned" ] && discord_ends_soon; then printf " Cinder didn't install it: get a newer one where you got this one."; fi
 }
 
+# discord_ended: Linux: the Discord there is has stopped connecting. No when it doesn't say when it does.
+discord_ended() { [ "$os" = linux ] && [ -n "$phx" ] && de_at=$(discord_end "$phx") && [ "$de_at" -le "$(now_secs)" ]; }
+
 # discord_refused: Linux: lines "VERSION WHY", the builds that the installed Cinder doesn't put in place of the Discord there
 # ($phx) as long as that one works (patcher/linux_discord.py left_out). Nothing when it can't say.
 discord_refused() {
@@ -2240,9 +2243,6 @@ else:   # (a Cinder from before that function wrote the same list: the same rule
 for version, why in out.items():
     print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "${phx_version:-}" "$(now_secs)" 2>/dev/null || :
 }
-
-# discord_ended: Linux: the Discord there is has stopped connecting. No when it doesn't say when it does.
-discord_ended() { [ "$os" = linux ] && [ -n "$phx" ] && de_at=$(discord_end "$phx") && [ "$de_at" -le "$(now_secs)" ]; }
 
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
 # ends within three days: then last, and not at all once it has ended. For
