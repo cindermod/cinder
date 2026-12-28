@@ -14,7 +14,7 @@ const hold = new Set();      // URLs whose answers wait in `held` until the test
 const held = [];             // [url, send]
 let now = 1000, unclear = false;
 const C = bootCinder({
-    now: () => now, changesHeld: () => unclear, pluginEnabled: () => true,
+    now: () => now, changesHeld: () => unclear, pluginEnabled: name => name === "ImplicitRelationships",
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
@@ -100,10 +100,11 @@ affinityAnswer = [200, { user_affinities: [aff("5", 1)] }];
 const oldRetry = clickId("Retry");
 await click("Retry");
 check("Retry: loaded", [panelText().startsWith("Implicit — 1"), rows()], [true, ["Eve#1"]]);
-const afterRetry = [restCalls.length, navigated.length];
+check("the first row has new actions", [clickId("Message"), clickId("Profile")].includes(oldRetry), false);
+const afterRetry = [restCalls.length, navigated.length, opened.length];
 C.uiClick(oldRetry, 0);
 await settle(); await settle();
-check("a second Retry click cannot open the first DM", [restCalls.length, navigated.length], afterRetry);
+check("a second Retry click cannot open the first DM", [restCalls.length, navigated.length, opened.length], afterRetry);
 close();
 restCalls.length = 0;
 
