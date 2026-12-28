@@ -383,8 +383,7 @@ list is about Linux only.
 - The server list's items no longer hold the code of `rail/pending.rs`.
 - Moved, and read from each build: `app_pending_updates`, `app_propagate`, `tokio_context`, `rest_future_size`,
   `theme_def_id`, `settings_page_off`, `ui_window_viewport`, `window_modifiers` and the button's fields. Unchanged: the style
-  box, element ids, the sizes of Switch and Select, RequestOpts (0x2b8), message rows, and up to 2.0.102220 the
-  channel, group and server menus.
+  box, element ids, the sizes of Switch and Select, message rows, and up to 2.0.102220 the channel, group and server menus.
 - **Themes, since 2.0.102220** (the only change that mattered from 2.0.102218 to it). Discord's setters of a theme first ask
   for the theme of a window, with a function that looks just like the one for the theme of the app. `theme_current` is the one
   after which a setter falls back to the built-in theme. The setters are a sixth smaller, and a handle to a colour table can
@@ -407,6 +406,22 @@ list is about Linux only.
     (+0x38 before).
   - The arguments of the builders of all other menus and what a click hands on are the same, and so are the functions for
     a click on a message.
+- **Modals, since 2.0.102240.** There is one more way to open a modal: a hook with a slot of its own (0xb98 on 2.0.102247),
+  whose opener gets a key that is already made. `smol_str_new` was the one call that all openers without options share, and
+  this one doesn't make it, so none was left. Now only openers of the same slot are compared, and the function has to look
+  like one that makes a SmolStr. The slots of open and close moved (0x668 to 0x648 and 0x6b0 to 0x690) and are read from each
+  build. The code of `modal_open`, `modal_close`, `workspace_lookup` and `smol_str_new` is the same as before.
+  The one miss took eight other names with it, those for redraws and the text of toasts among them. Each has a search of its
+  own now, and so has each part of `modal_install`: without the lookup or the key there are no modals, but redraws go on, and
+  so do toasts without the lookup (their text needs `smol_str_new`).
+- **Cinder's own requests.** RequestOpts has the 0x2e0 bytes that Windows' Canary has since 2.0.102155 (`core/request_opts.h`), on
+  2.0.102220 already. `rest_encode_body` reads both newer layouts alike, and the finder said 0x2b8: the first request of a
+  plugin ended in a fault and turned Cinder's requests off. `rest_opts_size` now also looks where the executor reads the
+  function that says whether a request may still be sent (+0x298 or +0x2b8).
+- Moved between 2.0.102220 and 2.0.102247 without a change for Cinder: a Theme has 8 more bytes at +0x40, behind the two handles
+  the runtime reads, and keeps a second set of resolved colour tables; the state of a text field is 8 bytes longer at its end;
+  `ui_field_set_value_call` takes a plain String (the 8 bytes behind it are no longer read); the rows of the server list's
+  view moved behind +0x728, not its list (+0x370/+0x380).
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 

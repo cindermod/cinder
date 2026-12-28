@@ -10,9 +10,10 @@
 //!   - field tokio_context: where that Context is, as the offset from the thread pointer. The finder
 //!     checks its layout: {borrow count, current handle {tag, Arc}} and the thread-local's state byte at
 //!     +0x48 (0 or 1: usable), which is what the runtime reads.
-//!   - field rest_opts_size: sizeof(RequestOpts), from the fields rest_encode_body reads of its third
-//!     argument: the two layouts core/rest.cpp knows differ in one of them. Given only when an
-//!     unstarted request future also holds its arguments where the runtime puts them.
+//!   - field rest_opts_size: sizeof(RequestOpts), one of the three layouts core/rest.cpp knows. The fields
+//!     rest_encode_body reads of its third argument tell the oldest from the two newer ones, and where
+//!     the executor reads "may this still be sent" tells those apart. Given only when an unstarted
+//!     request future also holds its arguments where the runtime puts them.
 //!
 //! Every step must give exactly one answer, or the finder misses.
 use super::net;
@@ -22,9 +23,10 @@ use crate::miss;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// RequestOpts layouts core/rest.cpp knows: (size, the field only that layout is read at).
-const OPTS: [(i64, i64); 2] = [(0x2a0, 0x258), (0x2b8, 0x270)];
-/// The raw body and the multipart form, read in both.
+/// RequestOpts layouts core/rest.cpp knows: (size, a field rest_encode_body reads, the executor's Option<Arc<dyn Fn() -> bool>>).
+/// 0x2e0 is Linux's since 2.0.102220 at the latest. It grew behind +0x280, which rest_encode_body doesn't read.
+const OPTS: [(i64, i64, i64); 3] = [(0x2a0, 0x258, 0x280), (0x2b8, 0x270, 0x298), (0x2e0, 0x270, 0x2b8)];
+/// The raw body and the multipart form, read in all.
 const OPTS_COMMON: [i64; 2] = [0x178, 0x1b0];
 
 /// An unstarted request future: (offset, bytes) of Method, &Client, path, &RequestOpts, Option<&Value>.
@@ -49,8 +51,44 @@ pub fn opts_size(s: &Scan) -> R<Fields> {
     if !(b..e).contains(&first) { miss!("rest_opts_size: the request future's first state is at {first:#x}, outside its poll"); }
     let args = arguments(&s.disasm(first, (first + 0x80).min(e))?);
     if args != BTreeSet::from(FUTURE) { miss!("rest_opts_size: an unstarted request future is read at {args:x?}"); }
-    let size = size_from(&s.lx_body(net::symbol(s, "rest_encode_body")?, None)?)?;
+    let size = match sizes_from(&s.lx_body(net::symbol(s, "rest_encode_body")?, None)?)?[..] {
+        [size] => size,
+        ref several => {
+            let asks = asks_at(s)?;
+            one(OPTS.iter().filter(|l| several.contains(&l.0) && l.2 == asks).map(|l| l.0),
+                &format!("rest_opts_size: layouts whose executor reads its opts at {asks:#x}"))?
+        }
+    };
     Ok(vec![("rest_opts_size".into(), size)])
+}
+
+/// Where the executor reads the opts' function that says whether the request may still be sent. It calls
+/// it right before it looks for the answer's x-client-trace-id.
+fn asks_at(s: &Scan) -> R<i64> {
+    let mut at = BTreeSet::new();
+    for name in s.strings("x-client-trace-id") {
+        for site in s.refs(name) {
+            let (b, e) = s.func_of(site)?;
+            let ins = s.disasm(b, e)?;
+            if let Some(k) = ins.iter().position(|x| x.address == site) { at.extend(asked(&ins[..k])); }
+        }
+    }
+    one(at, "rest_opts_size: the executor's question before x-client-trace-id")
+}
+
+/// `mov f, [opts + N]; test f, f; je; mov vt, [opts + N + 8]; ..; call [vt + 0x28]; test al, al; je` at the
+/// end of `ins`: N.
+fn asked(ins: &[Ins]) -> Option<i64> {
+    let [.., call, test, _] = ins else { return None };
+    let vt = rmatch(r"qword ptr \[(r\w+) \+ 0x28\]$", &call.op_str).filter(|_| call.mnemonic == "call" && test.op_str == "al, al")?;
+    let near = &ins[ins.len().saturating_sub(16)..];
+    near.windows(4).filter_map(|w| {
+        let f = rmatch(r"(r\w+), qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", &w[0].op_str)?;
+        let v = rmatch(r"(r\w+), qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", &w[3].op_str)?;
+        let n = parse_int(&f[3])?;
+        (w[0].mnemonic == "mov" && w[1].mnemonic == "test" && w[1].op_str == format!("{0}, {0}", &f[1]) && w[2].mnemonic == "je"
+            && w[3].mnemonic == "mov" && v[1] == vt[1] && v[2] == f[2] && parse_int(&v[3]) == Some(n + 8)).then_some(n)
+    }).last()
 }
 
 /// (offset, bytes) of what the first state takes from the future before anything else: its first six
@@ -68,9 +106,9 @@ fn arguments(ins: &[Ins]) -> BTreeSet<(i64, u8)> {
     out
 }
 
-/// sizeof(RequestOpts): rest_encode_body(out, json, opts) keeps opts in a register of its own before
-/// its first call, and reads the fields through rdx until then and that register after.
-fn size_from(ins: &[Ins]) -> R<i64> {
+/// The sizes RequestOpts can have: rest_encode_body(out, json, opts) keeps opts in a register of its own
+/// before its first call, and reads the fields through rdx until then and that register after.
+fn sizes_from(ins: &[Ins]) -> R<Vec<i64>> {
     let call = ins.iter().position(|x| x.mnemonic == "call").unwrap_or(ins.len());
     let reg = one(ins[..call].iter().filter(|x| x.mnemonic == "mov")
         .filter_map(|x| rmatch(r"(rbx|rbp|r1[2-5]), rdx$", &x.op_str).map(|m| m[1].to_string())), "rest_opts_size: the opts register")?;
@@ -81,7 +119,8 @@ fn size_from(ins: &[Ins]) -> R<i64> {
         }
     }
     if let Some(o) = OPTS_COMMON.iter().find(|o| !reads.contains(o)) { miss!("rest_opts_size: rest_encode_body does not read its opts at {o:#x}"); }
-    one(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.0), "rest_opts_size: layouts matching rest_encode_body's reads")
+    one(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.1), "rest_opts_size: layouts matching rest_encode_body's reads")?;
+    Ok(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.0).collect())
 }
 
 /// (try_set_current, the Context's offset from the thread pointer).
@@ -135,14 +174,30 @@ mod tests {
 
     #[test]
     fn the_opts_layout_is_the_one_whose_field_is_read() {
-        let with = |more: &[&str]| size_from(&code(&[&ENCODE[..], more].concat()));
-        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x270]"]).unwrap(), 0x2b8);
-        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x258]"]).unwrap(), 0x2a0);
+        let with = |more: &[&str]| sizes_from(&code(&[&ENCODE[..], more].concat()));
+        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x270]"]).unwrap(), [0x2b8, 0x2e0]);
+        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x258]"]).unwrap(), [0x2a0]);
         assert!(with(&[]).is_err());
         assert!(with(&["mov rax, qword ptr [r14 + 0x258]", "mov rax, qword ptr [r14 + 0x270]"]).is_err());
         assert!(with(&["mov rax, qword ptr [rsp + 0x270]"]).is_err());   // not the opts
         assert!(with(&["mov rax, qword ptr [rdx + 0x270]"]).is_err());   // rdx is something else after a call
-        assert!(size_from(&code(&["mov r14, rdx", "call 0x1000", "mov rax, qword ptr [r14 + 0x270]"])).is_err());
+        assert!(sizes_from(&code(&["mov r14, rdx", "call 0x1000", "mov rax, qword ptr [r14 + 0x270]"])).is_err());
+    }
+
+    /// 2.0.102247's; on 2.0.102204 the first two are at 0x298 and 0x2a0.
+    const ASK: [&str; 13] = ["mov rcx, qword ptr [rbx + 0x208]", "mov rax, qword ptr [rcx + 0x2b8]", "test rax, rax", "je 0x40", "mov rcx, qword ptr [rcx + 0x2c0]",
+                             "mov rdx, qword ptr [rcx + 0x10]", "dec rdx", "and rdx, 0xfffffffffffffff0", "lea rdi, [rax + rdx]", "add rdi, 0x10",
+                             "call qword ptr [rcx + 0x28]", "test al, al", "je 0x80"];
+
+    #[test]
+    fn the_executor_tells_the_two_newer_layouts_apart() {
+        assert_eq!(asked(&code(&ASK)), Some(0x2b8));
+        for (i, other) in [(1, "mov rax, qword ptr [rdx + 0x2b8]"), (2, "test rdx, rdx"), (4, "mov rcx, qword ptr [rcx + 0x2c8]"),
+                           (10, "call qword ptr [rcx + 0x18]"), (11, "test eax, eax")] {
+            let mut c = ASK;
+            c[i] = other;
+            assert_eq!(asked(&code(&c)), None, "{other}");
+        }
     }
 
     const STATE0: [&str; 9] = ["mov rax, qword ptr [rbx + 0x18]", "movups xmm0, xmmword ptr [rbx + 0x20]", "mov rcx, qword ptr [rbx + 0x38]",
