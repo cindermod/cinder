@@ -1354,8 +1354,9 @@ kept_note() {
 }! $kn_msg"
 }
 
-# clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. What the user put into it is kept in a
-# folder called like the app with .kept at the end. 1: something is still there, also while a program runs from it.
+# clear_old DIR: a Phoenix folder moved aside (phoenix_aside, or one that crashed: patcher/linux_discord.py failed) goes if it is
+# Cinder's, or empty. What the user put into it is kept in a folder called like the app with .kept at the end. 1: something is
+# still there, also while a program runs from it.
 clear_old() {
    there "$1" || return 0
    [ -z "$(programs_in "$1")" ] || return 1
@@ -1363,7 +1364,7 @@ clear_old() {
       co_rc=0; take_phoenix "$1" || co_rc=$?
       if [ "$co_rc" = 2 ]; then
          co_n=$(basename "$1") co_n=${co_n#.} co_i=1
-         co_to=$(dirname "$1")/${co_n%.cinder-old}.kept co_n=$co_to
+         co_n=${co_n%.cinder-old} co_to=$(dirname "$1")/${co_n%.cinder-failed*}.kept co_n=$co_to
          while there "$co_to"; do co_i=$((co_i + 1)); co_to=$co_n-$co_i; done
          mv "$1" "$co_to" && kept_phoenix "$co_to"
       fi
@@ -2140,7 +2141,17 @@ sys.dont_write_bytecode = True
 root, phoenix, build, now = sys.argv[1:]
 sys.path.insert(0, root + "/app/patcher")
 import linux, linux_discord as d
-for version, why in d.left_out(root, linux, phoenix, build, int(now)).items():
+if hasattr(d, "left_out"): out = d.left_out(root, linux, phoenix, build, int(now))
+else:   # (a Cinder from before that function wrote the same list: the same rules)
+    st, end, patcher, out = d.load(root), d.end_of(phoenix, {}), linux.patcher_hash(), {}
+    broken = d.refused(st, build, patcher, False) == d.CRASHED
+    looks = d.LU.mode_now(d.LU.config(d.U.Paths(root))) != "off"
+    for version, r in () if end and end <= int(now) else (st.get("refused") or {}).items():
+        why = d.refused(st, version, patcher, False)
+        if not why and looks and not broken and isinstance(r, dict) and r.get("why") == d.CRASHED:
+            why = d.CRASHED + " with another Cinder. It is tried again in the background, where the old one can come back"
+        if why and (not broken or why == d.CRASHED): out[version] = why
+for version, why in out.items():
     print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "${phx_version:-}" "$(now_secs)" 2>/dev/null || :
 }
 
@@ -4610,12 +4621,12 @@ mac_uninstall() {
    else echo "Cinder.app is gone; nothing for its uninstaller to do"; fi
 }
 
-# What patcher/linux_discord.py keeps beside the app: a new one that waits, and the last one.
+# What patcher/linux_discord.py keeps beside the app: a new one that waits, the last one, and one that crashed.
 remove_phoenix_spares() {
    cinders_phoenix "$1" || return 0
-   ro_near=$(dirname "$1")/.$(basename "$1").cinder-next
+   ro_near=$(dirname "$1")/.$(basename "$1").cinder-next ro_failed=$(dirname "$1")/.$(basename "$1").cinder-failed
    if [ -n "$dry_run" ]; then act rm -rf "$(phoenix_aside "$1")" "$ro_near"; return 0; fi
-   clear_old "$(phoenix_aside "$1")" || return 1
+   for ro_s in "$(phoenix_aside "$1")" "$ro_failed" "$ro_failed"-*; do clear_old "$ro_s" || return 1; done
    for ro_s in "$ro_near" "$ro_near".*; do
       if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || return 1; else rm -f "$ro_s"; fi
    done

@@ -257,6 +257,18 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    [ -f "$app/.cinder-phoenix" ] && [ -z "$(find "$h/opt" -name '.app.cinder-old' -o -name '.app.cinder-next*')" ]; ok $? "$case: the download that waited and the last one go"
    [ -d "$h/opt/.app2.cinder-next" ] && [ -d "$h/opt/other.old" ] && [ -f "$app.old/.cinder-phoenix" ]; ok $? "$case: another app's stay, and a copy of the app"
 
+   # one that crashed, whose folder could not be moved then (patcher/linux_discord.py clear_failed)
+   for how in "" --purge --keep-phoenix; do
+      case="uninstall $how with what is left of a Discord that crashed"; home_with failed; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2/mine"
+      for f in "$app" "$h/opt/.app.cinder-failed" "$h/opt/.app.cinder-failed-2"; do : >"$f/.cinder-phoenix"; : >"$f/.cinder-phoenix-files"; done
+      echo mine >"$h/opt/.app.cinder-failed-2/mine/notes"; echo "phoenix_owned=$app" >>"$d/install.conf"
+      # shellcheck disable=SC2086
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --yes $how >"$tmp/out" 2>&1
+      [ $? = 0 ] && [ "$(ls -A "$h/opt" | tr '\n' ' ')" = "app app.kept " ] && [ "$(cat "$h/opt/app.kept/mine/notes")" = mine ]; ok $? "$case: it goes, but for the user's files"
+      says "app.kept"
+      rm -rf "$h"
+   done
+
    # A new Discord that is still tried: its way back goes with an uninstall and a purge all the same
    for how in "" --purge --keep-phoenix; do for state in '{"state": "trial", "trial": {"version": "2.0.2"}}' '{"state": "tri'; do
       case="uninstall $how during a trial (${#state})"; home_with trial; app=$h/opt/app; mkdir -p "$app" "$h/opt/.app.cinder-old"
