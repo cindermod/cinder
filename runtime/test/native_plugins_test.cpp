@@ -20,8 +20,17 @@ namespace fs = std::filesystem;
 
 // What is asked for here runs last, after the variables of all files are gone: a thread of core/native_plugins.cpp can still work
 // then. It is registered before any of them is made, whatever order the linker has the files in.
+static fs::path& g_last = *new fs::path;   // the folder of the plugins
 static bool looks_at_exit();
-static void at_exit() { atexit([] { if (!looks_at_exit()) { printf("FAIL Discord closes: the look at the files has lost its data\n"); fflush(stdout); std::_Exit(1); } }); }
+static void at_exit() {
+    atexit([] {
+        if (g_last.empty()) return;   // (a wrong command line)
+        const bool ok = looks_at_exit();
+        printf(ok ? "ok   a look at the files while Discord closes\n" : "FAIL Discord closes: the look at the files has lost its data\n");   // (said either way: who reads the log sees that it ran)
+        fflush(stdout);
+        if (!ok) std::_Exit(1);
+    });
+}
 #ifdef _MSC_VER
 #pragma warning(disable : 4075)   // (a section of its own is what this is for)
 #pragma init_seg(".CRT$XCM")      // this file's variables: after the C++ library's (.CRT$XCL), which must still be there then, before all others' (.CRT$XCU)
@@ -98,9 +107,7 @@ static bool says(const char* text) { return wait([&] { return view("Mine").text.
 static void save(const fs::path& p, const std::string& s) { std::error_code ec; fs::create_directories(p.parent_path(), ec); std::ofstream(p, std::ios::binary) << s; }
 
 // A plugin that nobody has looked at before: there is only something about it once this look has gone through.
-static fs::path& g_last = *new fs::path;
 static bool looks_at_exit() {
-    if (g_last.empty()) return true;   // (a wrong command line)
     save(g_last / "Last" / "native.cpp", "int last;\n");
     if (!view("Last").text.empty()) return false;
     look({{"Mine", {"MinePlugin"}, true}, {"Last", {"LastPlugin"}, true}});   // (with "Mine": the yes of one that is gone is forgotten)
