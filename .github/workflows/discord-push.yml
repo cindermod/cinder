@@ -3,21 +3,52 @@ name: Discord push notifications
 on:
   push:
     branches: [develop, main]
-  # The release coordinator marks main merges [skip ci]. The PR head still runs
-  # its checks. Only send from the close event when the merge skipped push CI.
+  workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: Main merge skipped by push CI
+        required: true
+        type: string
   pull_request:
     branches: [main]
     types: [closed]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
+  # Closed PRs can run under refs/pull/... even after a merge. Keep the
+  # webhook out of this job. Dispatch only this workflow on the fixed main ref.
+  route:
+    if: >-
+      github.repository == 'cindermod/cinder' && github.run_attempt == 1 &&
+      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Route a main merge skipped by push CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          message=$(gh api "repos/cindermod/cinder/commits/$MERGE_SHA" --jq .commit.message)
+          if [[ "${message,,}" == *"[skip ci]"* ]]; then
+            gh workflow run discord-push.yml --repo cindermod/cinder --ref main -f merge_sha="$MERGE_SHA"
+          fi
+
   notify:
     if: >-
       github.repository == 'cindermod/cinder' && github.run_attempt == 1 &&
       ((github.event_name == 'push' && !github.event.deleted) ||
-       (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository))
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     environment: discord-notifications
@@ -41,11 +72,13 @@ jobs:
               raise SystemExit("Unexpected branch")
           branch = branch.split("/")[-1]
           repo = "cindermod/cinder"
-          closed = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
-          sha = data["pull_request"]["merge_commit_sha"] if closed else data["after"]
+          closed = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+          sha = data["inputs"]["merge_sha"] if closed else data["after"]
           if not re.fullmatch("[0-9a-f]{40}", sha):
               raise SystemExit("Missing commit")
           if closed:
+              if branch != "main" or sha != os.environ["GITHUB_SHA"]:
+                  raise SystemExit("Main has moved since this merge")
               api = http.client.HTTPSConnection("api.github.com", timeout=12)
               api.request("GET", f"/repos/{repo}/commits/{sha}", headers={
                   "User-Agent": "Cinder-Notifications", "Authorization": "Bearer " + os.environ["GH_READ_TOKEN"]})
