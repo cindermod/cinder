@@ -96,6 +96,8 @@ const seen = await DataStore.get("MyPlugin_seen") ?? [];
 
 All plugins share one store. Start your keys with the name of your plugin, or create your own store.
 
+The number `1` and the text `"1"` are separate keys. Older versions saved both as text, so either key reads an old value until you write or delete it. Writing a number keeps the original text key too.
+
 ### Functions
 
 - `get(key, store)`: the value saved under a key, or `undefined`.

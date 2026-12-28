@@ -343,6 +343,26 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.removeUsers(renamed);
 }
 
+// A file can ask for a save from stop(). Unloading it retires the file's
+// timers, but the next save belongs to the whole store.
+{
+    const saves = [];
+    const { C } = await session({ has: { dataLoad: () => "{}", dataSave: data => { saves.push(JSON.parse(data)); return true; } } });
+    const data = await bundle("@api/DataStore");
+    settings.set("Saver.enabled", true);
+    C.beginUser();
+    C.definePlugin({ name: "Saver", authors: [], start() {}, stop() { void data.set("last", 1); } });
+    C.endUser();
+    C.syncOne("Saver");
+    C.removeUsers('["Saver"]');
+    clock += 300; C.tick();
+    check("removal keeps the save from stop", saves.at(-1)?.VencordStore?.last, 1);
+    await data.set("other", 2);
+    clock += 300; C.tick();
+    check("another plugin can still save", saves.at(-1)?.VencordStore, { last: 1, other: 2 });
+    settings.delete("Saver.enabled");
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
@@ -409,6 +429,10 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     ok("... the core finds the place of the plugin's name, once", fs.readFileSync(path.join(R, "js/cinder/native.js"), "utf8").split('"this plugin"').length === 2);
     check("... a full folder is an error", await native.writeFile("full", "x").catch(e => e.message), "full: all files of a plugin can have up to 50 MB");
     check("... deleted", [await native.deleteFile("a.json"), await native.deleteFile("a.json")], [true, false]);
+    const changes = await Promise.all([native.writeFile("draft", "one"), native.deleteFile("draft")]);
+    check("a pending write cannot undo a delete", [changes[1], await native.readText("draft")], [true, null]);
+    await Promise.all([native.writeFile("draft", "one"), native.deleteFile("draft"), native.writeFile("draft", "two")]);
+    check("a later write wins", await native.readText("draft"), "two");
     check("saved where the user wants, or not", [await native.saveFile({ name: "a.txt", data: "x" }), await native.saveFile({ name: "no", data: "x" }), await native.saveFile({ name: "bad", data: "x" }).catch(e => e.message)], [true, false, "could not write the file"]);
     await electron.shell.openExternal("https://example.com/");
     electron.clipboard.writeText("hi");
