@@ -81,7 +81,8 @@ struct PluginDef {
     // The plugin of a file that isn't in the plugins folder any more. It keeps its place in the list and is shown nowhere.
     bool gone = false;
     const char* link = nullptr;   // ... the server that it was downloaded from
-    const char* removal = nullptr;    // internal identity of the file and all plugins it contains
+    // A replacement needs its own confirmation even if the same files are back.
+    std::shared_ptr<const std::string> removal;
     const char* siblings = nullptr;   // names shown on the removal prompt
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
@@ -178,6 +179,9 @@ private:
     std::shared_ptr<const Records> rows;
 };
 inline PluginList cinder_plugins() { return {}; }
+// Text in a plugin definition may still be on an earlier frame. Reuse an
+// existing copy for equal strings. Never use a display string as an identity.
+const char* cinder_plugin_text(const std::string& s);
 // The plugin of that name is this one from now on, or it is new.
 void cinder_plugin_put(const PluginDef& def);
 // Adds a plugin defined at runtime (JS plugins).
