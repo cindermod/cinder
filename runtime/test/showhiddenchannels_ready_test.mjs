@@ -2,6 +2,7 @@
 // odd overwrites, threads, categories) the answer is byte for byte what Discord's rules give, written out below the slow way,
 // with whole permission numbers. And when Discord gets its READY without the plugin's changes (Cinder ran out of time, another
 // plugin failed, the plugin started too late), the hidden channels follow from the stores.
+// The same for the server that is open, which comes before READY.
 // Run: node runtime/test/showhiddenchannels_ready_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import vm from "node:vm";
@@ -16,7 +17,7 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v), dataLoad: () => "{}", dataSave: () => { },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
     channelListRows: () => { if (failAt && !--failAt) throw new Error("cut off here"); return 3; },
-}, { allowErrors: /gateway READY: Error|bad frame/ });
+}, { allowErrors: /gateway (READY|INITIAL_GUILD): Error|bad frame/ });
 const runs = globalThis.runs = [];
 const { oddAccount } = globalThis;
 const [{ settings, hidden }, { ChannelStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common", { ts: `
@@ -103,6 +104,39 @@ check("two in a row, the first one as it came: it doesn't count any more", await
 check("...the second one does", await start(second), [[], HIDDEN]);
 check("...and the stores have them open", HIDDEN.every(id => ChannelStore.getChannel(id).permission_overwrites.length === 2), true);
 
+// ---- the server that is open: it comes before READY, as INITIAL_GUILD, and READY leaves its channels out
+const H = "200000000000000002", VOICE = [1, 2, 3].map(k => `40000000000000000${k}`), BOTH = [...HIDDEN, ...VOICE];
+const members = [{ user: { id: ME, username: "alice" }, roles: [] }];
+const open = (by = members) => JSON.stringify({ t: "INITIAL_GUILD", s: 1, op: 0, d: { id: H, name: "h", owner_id: "9", roles: [{ id: H, permissions: "1024" }], members: by, voice_states: [],
+    channels: VOICE.map(id => ({ id, type: 2, name: "voice", permission_overwrites: [{ ...hide, id: H }] })) } });
+const withOpen = () => { const f = JSON.parse(account()); f.d.guilds.push({ id: H, name: "h", owner_id: "9", roles: [{ id: H, permissions: "1024" }], channels: [] }); f.d.merged_members.push([{ user_id: ME, roles: [] }]); return JSON.stringify(f); };
+const signIn = async (first, all = f => C.intercept("READY", f)) => { C.flux("INITIAL_GUILD", first); return start(all(withOpen())); };
+const joined = id => JSON.parse(C.intercept("send:4", JSON.stringify({ op: 4, d: { guild_id: H, channel_id: id } })) || '{"d":{"channel_id":"as asked"}}').d.channel_id;
+const following = [VOICE.map(id => [id, true]), BOTH];
+for (const time of ["first", "second"]) check(`the ${time} sign-in: nothing has to follow, and its channels stay known`, await signIn(C.intercept("INITIAL_GUILD", open())), [[], BOTH]);
+C.intercept("INITIAL_GUILD", open());
+check("Discord got it as it came: they follow", await signIn(open()), following);
+check("the plugin never saw it: they follow", await signIn(open()), following);
+failAt = 2;
+check("(the work on it ends after the first channel)", C.intercept("INITIAL_GUILD", open()), "");
+check("cut off: they follow", await signIn(open()), following);
+C.intercept("INITIAL_GUILD", open());
+check("Discord got both as they came: all follow", await signIn(open(), f => (C.intercept("READY", f), f)), [BOTH.map(id => [id, true]), BOTH]);
+check("(a join of one of its voice channels is held back)", VOICE.map(joined), [null, null, null]);
+
+// ---- turned on after READY went to Discord and before Cinder's stores have it, with more channels than one batch takes
+const many = () => { const f = JSON.parse(account()); f.d.guilds[0].channels = Array.from({ length: 170 }, (_, k) => ({ id: String(500000000000000000n + BigInt(k)), type: 0, name: "room", permission_overwrites: [hide] })); return JSON.stringify(f); };
+off.add("ShowHiddenChannels");
+C.sync();
+await later();
+await start(many());
+off.delete("ShowHiddenChannels");
+C.sync();
+const [came, marked] = await start(many());
+check("turned on between the two: all are shown and known as hidden (170 here, 6 in the servers from before)", [new Set(came.filter(c => c[1]).map(c => c[0])).size, marked.length], [176, 176]);
+const [again, stay] = await start(C.intercept("READY", account()));
+check("the next READY has them", [again, stay], [[], HIDDEN]);
+
 // ---- the plugin that took too long loses its changes, the others keep theirs (core/js.cpp asks again)
 off.clear();
 C.sync();
@@ -111,4 +145,6 @@ const without = JSON.parse(C.interceptAgain("READY", frame)).d;
 check("asked again without the plugin that was cut off", [without.other, without.guilds[0].channels[1].permission_overwrites.length, runs.filter(r => r === "Slow").length], [true, 2, 1]);
 C.intercept("READY", '{"t":"READY","d":');
 check("cut off in no plugin: not again", C.interceptAgain("READY", frame), "");
+check("asked twice for one READY: the channels of the open server stay known", await signIn(C.intercept("INITIAL_GUILD", open()), f => (C.intercept("READY", f), C.interceptAgain("READY", f))), [[], BOTH]);
+check("...and no join goes out", VOICE.map(joined), [null, null, null]);
 done();
