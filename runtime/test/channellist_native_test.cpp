@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <unistd.h>
 #include "core/names_used.h"
 #include "test/hook_at_once.h"   // (no batch in a test: hooks go in at once)
 
@@ -227,7 +228,18 @@ int main() {
         label("ch-name", 24, kChannel, "kept", a);
         CHECK(g_label == (g_answer == "third" ? "third" : "first"));
     }
-    CHECK(g_asked == 2 && !g_kept);   // (Phoenix builds this row again all the time)
+    CHECK(g_asked == 2);
+    // Without an answer it is as it was. It has to be built again when that one is old or there is none; an answer that
+    // is only no longer fresh is no reason, as Phoenix builds this row again all the time.
+    g_js_free = false;
+    const auto busy = [&](const char* name) { a = arc_of(name, 1); label("ch-name", 24, kChannel, name, a); return g_label; };
+    usleep(300 * 1000);
+    CHECK(busy("kept") == "third" && g_asked == 3 && !g_kept);
+    g_gen++;
+    CHECK(busy("kept") == "third" && g_asked == 4 && g_kept);
+    g_kept = false;
+    CHECK(busy("never asked") == "never asked" && g_asked == 5 && g_kept);
+    g_js_free = true;
 
     // A sidebar item, with each form of its name, short and long names in its place.
     const std::string longer = "a channel name with more than 23 bytes";

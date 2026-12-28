@@ -86,6 +86,8 @@ std::string name_for(u64 channel, const std::string& name, bool kept) {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_cache.find(key);
         if (it != g_cache.end() && it->second.gen == gen && now - it->second.at < kTtlMs) return it->second.text;
+        // Without an answer now, a row that Phoenix builds each time shows an old one until something else draws the list.
+        if (it == g_cache.end() || it->second.gen != gen) kept = true;
     }
     std::string text;
     bool asked = cinder_js_channel_list_name(channel, name, kept, text);
