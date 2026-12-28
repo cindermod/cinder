@@ -1140,6 +1140,25 @@ def test_a_new_discord_that_crashes_gives_way_to_the_old_one():
         assert [p for p, _ in h.server.asked[n:]] == ["/latest"] and h.beside() == []       # not that one again
 
 
+def test_the_first_crash_of_a_new_discord_says_what_comes_next():
+    for left, after in ((2, "Cinder puts the old one back."), (-1, "Cinder tries it with your plugins and themes off.")):
+        with home(mode="auto", left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)
+            said = []
+            for rc in (0, 143, 139):                                # a link handed over, ended from outside: no crash
+                assert linux.exited(h.root, "k", rc, 2, lambda *a: said.append(a)) == 0 and bool(said) == (rc == 139), (rc, said)
+            assert said == [("The new Discord closed right after its start", "Open Discord again. If that happens once more, " + after)]
+            linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a))
+            assert "The new Discord closed right after its start" not in [title for title, _ in said[1:]], said
+    # with a new Cinder too there is one notification, not two
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        said = []
+        linux.save_state(h.root, {"trial": {"key": "k", "version": "1.1.0", "build": "1.1.0+a", "from": "1.0.0+a"}})
+        linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a))
+        assert [title for title, _ in said] == ["Discord closed right after Cinder's update"], said
+
+
 def test_after_the_way_back_nobody_is_sent_to_the_one_that_crashed():
     """`cinder --update` would find only that one, so neither --status nor the warning names it."""
     waits = "looks for another one and tells you"

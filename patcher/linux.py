@@ -1378,10 +1378,12 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     EXIT_RELAUNCH: the release before this one is back, or while a new Discord is on trial (linux_discord.py,
     asked first) the old Discord. A run of CRASH_SECS or more, or any other exit, ends the count; a kill
     leaves it. Counts of other stamps (an older Discord or Cinder) are dropped."""
+    new_discord = None
     if os.path.isfile(os.path.join(root, DISCORD_FILES[0])):
         import linux_discord
         if linux_discord.ran(root, sys.modules[__name__], rc, secs):
             return EXIT_RELAUNCH
+        new_discord = linux_discord.first_crash(root, sys.modules[__name__])
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
     old = st["crashes"].get(key, {}).get("count", 0)
@@ -1420,6 +1422,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         if first:   # (a new Discord on trial goes first: linux_discord.ran. "The version before" is true for both)
             tell("Discord closed right after Cinder's update",
                  "Open Discord again. If that happens once more, Cinder goes back to the version before, and Discord opens with that.")
+        elif new_discord:
+            tell(*new_discord)
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
     if act == linux_crash.UNDO:

@@ -1231,6 +1231,22 @@ def settle(root, st, folder, say):
     _log("the new Discord runs: the old one is deleted")
 
 
+def _way_back(st, trial, folder, patcher, now):
+    """Whether the Discord from before the trial could go back in and works."""
+    return marker(aside(folder)) and not 0 < trial.get("old_end", 0) <= now and not refused(st, trial.get("from"), patcher, False)
+
+
+def first_crash(root, lx, now=None):
+    """(title, text) once a new Discord has closed right after its start for the first time (linux.py exited), else None."""
+    st = load(root)
+    t, folder = st.get("trial") or {}, lx.install_conf(root).get("phoenix_owned")
+    if st.get("state") != TRIAL or t.get("crashes") != 1 or not folder:
+        return None
+    back = _way_back(st, t, folder, lx.patcher_hash(), time.time() if now is None else now)
+    return ("The new Discord closed right after its start", "Open Discord again. If that happens once more, "
+            + ("Cinder puts the old one back." if back else "Cinder tries it with your plugins and themes off."))
+
+
 def ran(root, lx, rc, secs, now=None, say=None):
     """--exited, while a new Discord is on trial. True when the old one is back: start again."""
     now = time.time() if now is None else now
@@ -1264,7 +1280,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
             old, bad, patcher = aside(folder), beside(folder, ".bad"), lx.patcher_hash()
             if t["crashes"] < lx.CRASH_LIMIT:
                 return False
-            if not marker(old) or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
+            if not _way_back(st, t, folder, patcher, now):
                 # Nothing works that could go back in. (The start after CRASH_LIMIT crashes has plugins off: they may be at fault.)
                 if t["crashes"] > lx.CRASH_LIMIT and st.get("crashed") != t["version"]:
                     refuse(st, t["version"], patcher, CRASHED, cinder=LU.installed_build(root))
