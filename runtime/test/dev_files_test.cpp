@@ -2,6 +2,7 @@
 // sh test/dev_files_test.sh, on Windows test\dev_files_test.cmd (from runtime). Makes a folder in the temporary folder and deletes it.
 #include "core/dev_files.h"
 #include "core/user_remove.h"
+#include "core/user_add.h"
 #include <cstdarg>
 #include <cstdio>
 #include <random>
@@ -110,6 +111,53 @@ int main() {
         save(dir / "linked" / "index.js", "l");
         fs::create_directory_symlink(dir / "linked", from / "link", ec);
         if (!ec) check("a link goes, not what it leads to", move_away(me, "link") && !fs::exists(from / "link") && at(dir / "linked" / "index.js") == "l");
+    }
+
+    // "Add Plugin": into the folder, and nothing that was there is lost.
+    {
+        const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
+        auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
+        auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
+        const user_add::Added first = add("one.tsx", "1");
+        check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);
+        std::string current = "kept";
+        check("too large for this review leaves the last snapshot untouched",
+              !user_add::read_current(in / "one.tsx", 0, current) && current == "kept");
+        check("a missing file or directory cannot be the old copy",
+              !user_add::read_current(in / "absent.ts", 1, current) && !user_add::read_current(in, 1, current));
+        check("exactly the review limit is accepted", user_add::read_current(in / "one.tsx", 1, current) && current == "1");
+        const user_add::Added same = add("one.tsx", "1");
+        check("the same again: says that it is there", same.ok && !same.replaced && same.text.find("already") != std::string::npos && files(away) == 0);
+        const std::string one = "1", two = "2";
+        check("Add never replaces an existing file", !add("one.tsx", two).ok && at(in / "one.tsx") == one && files(away) == 0);
+        check("an outdated preview cannot replace it", !user_add::add(me, "one.tsx", "3", save, &two).ok && at(in / "one.tsx") == one);
+        const user_add::Added next = user_add::add(me, "one.tsx", two, save, &one);
+        check("another version: the one before is kept", next.ok && next.replaced && at(in / "one.tsx") == "2" && at(away / "one.tsx") == "1" && files(away) == 1);
+        full = true;
+        const user_add::Added none = user_add::add(me, "one.tsx", "3", save, &two);
+        full = false;
+        check("a full disk changes nothing", !none.ok && none.text.find("disk") != std::string::npos && at(in / "one.tsx") == "2" && files(away) == 1);
+        bool refused = true;
+        for (const char* odd : {"", "a", "a.exe", "a.dll", ".js", "Demo.JS", "Demo.d.ts", "index.tsx", "../a.js", "b\\a.js", "C:a.js", "a\x01.js", "a?.js"}) refused = refused && !add(odd, "x").ok && !add(odd, "x").text.empty();
+        check("what is no plugin is refused, with a reason", refused && files(in) == 1 && !add("empty.js", "").ok);
+        check("index.zip reaches the archive reader", add("index.zip", "no zip").text.find("can't use this zip") != std::string::npos);
+        check("a zip that Cinder can't use", !add("bad.zip", "no zip").ok && add("bad.zip", "no zip").text.find("can't use this zip") != std::string::npos && files(in) == 1);
+        save(away / "one.tsx.adding", "kept");
+        fs::create_directory(away / ".adding-0", ec);
+        save(away / ".adding-0" / "incoming", "also kept");
+        const auto late = user_add::add(me, "one.tsx", "3", [&](const fs::path& staged, const std::string& data) {
+            return save(staged, data) && save(in / "one.tsx", "edited");
+        }, &two);
+        check("a change during save stays in place", !late.ok && at(in / "one.tsx") == "edited");
+        const std::string edited = "edited";
+        full = true;
+        const auto blocked = user_add::add(me, "one.tsx", "3", save, &edited);
+        full = false;
+        check("a failed save leaves earlier files alone", !blocked.ok && files(away) == 3 && at(away / "one.tsx.adding") == "kept");
+        check("a new attempt uses its own staging folder", user_add::add(me, "one.tsx", "3", save, &edited).ok &&
+              files(away) == 4 && at(away / ".adding-0" / "incoming") == "also kept" && at(away / "one.tsx.adding") == "kept");
+        fs::create_directory(in / "dir.js", ec);
+        check("a folder in its place stays", !add("dir.js", "x").ok && fs::is_directory(in / "dir.js"));
     }
 
     fs::remove_all(dir, ec);   // the folder made above

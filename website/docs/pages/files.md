@@ -31,6 +31,8 @@ export default definePlugin({
 
 Restart Discord again for your decision to take effect. You can then turn on the plugin.
 
+**Windows 1.1.0**. Use **Add Plugin** to copy a file or ZIP. Move an existing file with the same name first.
+
 Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 
 ### What a user plugin can't do
