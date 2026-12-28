@@ -463,8 +463,13 @@
     let nativeLoad = 0;
     let declaredNative = new Set();
     function sideFor(plugin, load) {
-        if (nativeOfFile && load === nativeLoad && declaredNative.has(plugin) &&
-            (!byName.has(plugin) || olds.has(plugin) || replaces.has(plugin))) return nativeOfFile;
+        // Only objects requested by the incoming file can see its exports. endUser clears staged
+        // before stopping the previous version, which may look up a helper again in stop().
+        if (staged && load === nativeLoad) {
+            const replacing = olds.has(plugin) || replaces.has(plugin);
+            if (nativeOfFile && declaredNative.has(plugin) && (!byName.has(plugin) || replacing)) return nativeOfFile;
+            if (!nativeOfFile && replacing) return undefined;   // the new index may cache the compiled helpers instead
+        }
         return nativeSides.get(plugin);
     }
     // A saved function follows a reload without keeping the old module alive.
@@ -475,16 +480,16 @@
             done(runAs(plugin, side[name], undefined, {}, ...args));
         });
     }
-    const nativeFns = plugin => new Proxy({}, { get(_, name) {
-        const now = sideFor(plugin, nativeLoad);
+    const nativeFns = (plugin, load) => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, load);
         if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
-        return nativeCall(plugin, name, nativeLoad);
+        return nativeCall(plugin, name, load);
     } });
     function pluginHelpers(plugin) {
-        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
+        if (sideFor(plugin, nativeLoad)) return nativeFns(plugin, nativeLoad);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
-        if (!names.length) return nativeFns(plugin);
+        if (!names.length) return nativeFns(plugin, nativeLoad);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
