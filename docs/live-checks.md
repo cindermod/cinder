@@ -221,7 +221,9 @@ write down what each one did.
    Discord has fetched it). Its messages' header reads "2:41 PM  ·  they/them".
 2. Set different pronouns on the other account's server profile in one server. In that server the header
    shows the server ones; in other servers and DMs, the user ones.
-3. A user without pronouns: no separator, just the time.
+3. For a user without pronouns, check that only the time appears.
+4. Keep a server selected and check a header from a different server or DM, then reverse the selection.
+   Each header should keep the pronouns for its own conversation.
 
 ## ViewIcons
 Clicking avatars and banners is not ported; these are menu items.
