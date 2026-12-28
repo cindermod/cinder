@@ -7,8 +7,8 @@
 // plugin keeps running as that plugin: its timers are the plugin's and are cleared when it stops. A
 // native await does not call .then, so its continuation would be no plugin's. Cinder's own js/
 // modules are embedded as they are, stay external to plugin bundles and keep native async.
-import { readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 export const supported = { "async-await": false, "async-generator": false, "for-await": false };
 
@@ -22,7 +22,11 @@ export function pluginBuildOptions(root, entry, outfile) {
     for (const e of readdirSync(join(root, "js"))) if (e.startsWith("@")) external.push(e.replace(/\.js$/, ""), `${e.replace(/\.js$/, "")}/*`);
     return {
         absWorkingDir: root,   // the path comments in the bundle are relative to runtime/, from any folder
-        entryPoints: [entry],
+        // A plugin's native.ts, as a user plugin's (core/js.cpp): index.ts reaches it with VencordNative.pluginHelpers.
+        ...(entry && ["ts", "js"].some(e => existsSync(join(dirname(entry), `native.${e}`))) ? {
+            stdin: { resolveDir: dirname(entry), sourcefile: "native-side.js", contents: `import plugin from "./${basename(entry)}"; import * as native from "./native"; __cinder.ourNative(plugin.name, native);` },
+            alias: { electron: "cinder/electron" },
+        } : { entryPoints: [entry] }),
         outfile,
         bundle: true,
         format: "esm",

@@ -293,12 +293,18 @@ SetTextFn g_set_text = nullptr;
 HandleCloneFn g_handle_clone = nullptr;
 WeakDropFn g_weak_drop = nullptr;
 const char kRichTextStateType[] = "mana_gpui::components::rich_text::state::RichTextState";
-struct PendingText { std::string text; ULONGLONG at; };
+struct PendingText { std::string text; ULONGLONG at; uint64_t channel; };
 std::vector<PendingText> g_pending;   // under g_draft_mu; appended in order, dropped after 2 s
 constexpr ULONGLONG kPendingTtlMs = 2000;
 // replaceDraftText's queue (kept apart from g_pending): the whole text, written only while the box
 // still holds `expected`.
-struct PendingReplace { std::string expected, text; ULONGLONG at; };
+struct PendingReplace { std::string expected, text; ULONGLONG at; uint64_t channel; };
+
+// A queued edit belongs only to its original chat. A different or unidentified
+// pane discards it immediately, even when both drafts contain the same text.
+constexpr bool draft_matches(uint64_t expected, uint64_t shown, ULONGLONG elapsed) {
+    return expected && expected == shown && elapsed <= kPendingTtlMs;
+}
 std::vector<PendingReplace> g_pending_replace;   // under g_draft_mu; applied in order, dropped after 2 s
 
 struct SetTextEnv { const std::string* text; const void* handle; uint8_t* done; };
@@ -322,13 +328,13 @@ bool set_text_guarded(void* app, const void* handle, SetTextEnv* env) {
 }
 
 // Appends the queued texts to the live text of the pane being built.
-void write_pending(void* pane, uint64_t cx) {
+void write_pending(void* pane, uint64_t cx, uint64_t channel) {
     std::string add;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
         if (g_pending.empty()) return;
         ULONGLONG now = GetTickCount64();
-        for (auto& p : g_pending) if (now - p.at <= kPendingTtlMs) add += p.text;
+        for (auto& p : g_pending) if (draft_matches(p.channel, channel, now - p.at)) add += p.text;
         g_pending.clear();
     }
     if (add.empty() || !g_update_entity || !g_set_text || !g_handle_clone || !g_weak_drop || !g_entity_read || !pane || !cx) return;
@@ -348,7 +354,7 @@ void write_pending(void* pane, uint64_t cx) {
 }
 
 // Applies the queued replacements to the live text of the pane being built (after write_pending).
-void write_pending_replace(void* pane, uint64_t cx) {
+void write_pending_replace(void* pane, uint64_t cx, uint64_t channel) {
     std::vector<PendingReplace> todo;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
@@ -364,7 +370,7 @@ void write_pending_replace(void* pane, uint64_t cx) {
     const std::string before = text;
     ULONGLONG now = GetTickCount64();
     for (auto& r : todo) {
-        if (now - r.at > kPendingTtlMs) continue;
+        if (!draft_matches(r.channel, channel, now - r.at)) continue;
         if (text == r.expected) text = r.text;
         else vp_log("ui: the message box changed before a plugin's replaceDraftText, left as it is");
     }
@@ -468,10 +474,10 @@ template <int K>
 void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (K == 0) {
         t_chat_placed = false;
-        write_pending(a1, s0);
-        write_pending_replace(a1, s0);
+        const uint64_t channel = read_channel((const uint8_t*)a1);
+        write_pending(a1, s0, channel);
+        write_pending_replace(a1, s0, channel);
         read_draft(a1, s0);
-        [[maybe_unused]] uint64_t channel = read_channel((const uint8_t*)a1);
 #ifdef __linux__
         if (s0) {   // a3 is the Window, s0 the pane's Context
             modal_redraw_note_pane((void*)s0);
@@ -941,20 +947,26 @@ bool ui_inject_site_on(const char* name) {
 }
 bool ui_inject_can_write_draft() { return g_set_text && g_update_entity && g_handle_clone && g_weak_drop && g_entity_read && chat_pass_on(); }
 
-void ui_inject_append_draft(const std::string& text) {
+bool ui_inject_append_draft(const std::string& text, const std::string& expected_channel) {
+    const uint64_t channel = g_pane_channel.load();
+    if (!channel || (!expected_channel.empty() && expected_channel != std::to_string(channel))) return false;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending.push_back({text, GetTickCount64()});
+        g_pending.push_back({text, GetTickCount64(), channel});
     }
     native_page_request_redraw();
+    return true;
 }
 
-void ui_inject_replace_draft(const std::string& expected, const std::string& text) {
+bool ui_inject_replace_draft(const std::string& expected, const std::string& text, const std::string& expected_channel) {
+    const uint64_t channel = g_pane_channel.load();
+    if (!channel || (!expected_channel.empty() && expected_channel != std::to_string(channel))) return false;
     {
         std::lock_guard<std::mutex> lk(g_draft_mu);
-        g_pending_replace.push_back({expected, text, GetTickCount64()});
+        g_pending_replace.push_back({expected, text, GetTickCount64(), channel});
     }
     native_page_request_redraw();
+    return true;
 }
 
 // The plugin element site (kSites name, "typing", ...) Phoenix is building on this thread right

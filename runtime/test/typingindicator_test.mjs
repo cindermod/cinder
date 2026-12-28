@@ -73,6 +73,33 @@ const runOut = () => { for (let i = 0; i < 12; i++) { clock += 1000; C.tick(); }
 runOut();
 check("somebody typing draws the channel list again", during(() => typing("7")) > 0, true);
 check("and so does their typing running out", during(runOut) > 0, true);
+// Both an open thread and its parent count as current. A voice chat
+// elsewhere still shows typing, and its own message clears the row.
+flux("THREAD_CREATE", { id: "200", parent_id: "20", guild_id: "10", type: 11 });
+flux("CHANNEL_CREATE", { id: "201", guild_id: "10", type: 2 });
+C.openChannel("20");
+C.paneChannel("200");
+Plugin.settings.store.indicatorMode = 1;
+Plugin.settings.store.includeCurrentChannel = false;
+typing("3", "20"); typing("3", "200"); typing("3", "201");
+check("parent and thread hidden, voice dots remain", [name(), name("200"), name("201")], ["", "", "general [dots]"]);
+Plugin.settings.store.includeCurrentChannel = true;
+check("include the open thread", name("200"), "general [dots]");
+flux("MESSAGE_CREATE", { id: "501", channel_id: "201", guild_id: "10", content: "ok", author: { id: "3" } });
+check("message ends typing in voice only", [name("201"), name("200")], ["", "general [dots]"]);
+flux("USER_GUILD_SETTINGS_UPDATE", { guild_id: "10", channel_overrides: [{ channel_id: "20", muted: true }] });
+check("thread follows a muted parent", name("200"), "");
+Plugin.settings.store.includeMutedChannels = true;
+check("include muted threads", name("200"), "general [dots]");
+flux("THREAD_DELETE", { id: "200", guild_id: "10" });
+flux("THREAD_CREATE", { id: "200", parent_id: "20", guild_id: "10", type: 11 });
+check("a removed thread has no stale typing", name("200"), "");
+typing("3", "200");
+clock += 9001;
+check("expired even before the next timer tick", name("200"), "");
+check("typing again before the sweep refreshes the row", during(() => typing("3", "200")) > 0, true);
+check("a duplicate event does not request another draw", during(() => typing("3", "200")), 0);
+runOut();
 listRows = 0;
 check("no channel rows: typing draws nothing", during(() => typing("7")), 0);
 check("no channel rows: running out draws nothing", during(runOut), 0);

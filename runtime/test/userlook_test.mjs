@@ -237,7 +237,16 @@ const decoration = `${cdn}avatar-decoration-presets/a_2222.png?size=160&passthro
 check("before any click: both avatars and the decoration start together", [...faces, decoration].map(url => wanted.has(url)), [true, true, true]);
 check("unknown and deleted accounts stay empty", credit(), ["credit:0:name", "credit:2:name"]);
 check("the third card keeps its own name", texts(slots.get("credit:2:name")).join(""), "Alice");
-for (const url of [...faces, decoration]) loaded.add(url);
+for (const url of faces) loaded.add(url);
+renderAll();
+check("a fast avatar waits for its decoration", credit(), ["credit:0:name", "credit:2:name"]);
+now += 1499;
+renderAll();
+check("periodic redraws do not restart the wait", credit(), ["credit:0:name", "credit:2:name"]);
+now++;
+renderAll();
+check("a missing decoration cannot hide the face forever", slots.get("credit:0:avatar")?.c[0].c.length, 1);
+loaded.add(decoration);
 renderAll();
 check("all known cards ready before opening", credit(), ["credit:0:avatar", "credit:0:name", "credit:2:avatar", "credit:2:name"]);
 check("native look elements in both cards", credit().map(k => slots.get(k)).map(n => [n.t, n.c.map(c => c.t + " " + c.k)]),
@@ -257,6 +266,7 @@ ok("the same list keeps the prepared slots", slots.get("credit:0:avatar") === fi
 // Four known profiles, including two whose snowflakes differ only in the last digit.
 seen(SHARED);
 people[BLACK] = everything(BLACK, "Erin");
+people[BLACK].avatar_decoration_data.asset = "a_3333";
 seen(BLACK);
 const allCards = [FRIEND, SHARED, STRANGER, BLACK];
 C.prepareCredits(allCards.join(","));
@@ -264,6 +274,12 @@ renderAll();
 const allFaces = allCards.map(id => `${cdn}avatars/${id}/a_1111.webp?size=128 56x56 r28`);
 ok("every card started its own image before opening", allFaces.every(url => wanted.has(url)));
 for (const url of allFaces) loaded.add(url);
+renderAll();
+check("only the fourth card waits for a new decoration", credit().filter(k => k.endsWith(":avatar")),
+    ["credit:0:avatar", "credit:1:avatar", "credit:2:avatar"]);
+const fourth = decoration.replace("a_2222", "a_3333");
+ok("the missing layer is warming already", wanted.has(fourth));
+loaded.add(fourth);
 renderAll();
 const layers = () => allCards.map((_, i) => slots.get(`credit:${i}:avatar`)?.c[0].c.length);
 check("all four faces and decorations before opening", layers(), [2, 2, 2, 2]);
@@ -273,6 +289,16 @@ C.flux("USER_UPDATE", JSON.stringify({ op: 0, t: "USER_UPDATE", d: { id: SHARED,
 renderAll();
 check("a removed display name falls back to the username", cardNames(), ["Alice", "bob", "Carol", "Erin"]);
 check("only that decoration disappears", layers(), [2, 1, 2, 2]);
+const signedIn = C.accountCertain;
+C.accountCertain = () => false;
+C.accountsChanged();
+renderAll(true);
+check("a populated store cannot keep old credit slots during a switch", credit(), []);
+C.accountCertain = signedIn;
+C.uiSchedule(true, "RESUMED");
+renderAll(true);
+check("resume restores all four cards from the same account", [cardNames(), layers()],
+    [["Alice", "bob", "Carol", "Erin"], [2, 1, 2, 2]]);
 C.prepareCredits("");
 check("no cards requested: release all slots", credit(), []);
 await settle();

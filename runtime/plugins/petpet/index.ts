@@ -16,7 +16,7 @@
  */
 
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
-import { sendFiles } from "@api/Upload";
+import { sendFiles, uploadSession } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { DraftType, GuildMemberStore, UploadAttachmentStore, UploadManager, UserUtils } from "@webpack/common";
@@ -38,7 +38,7 @@ const getFrames = () => frames ??= Promise.all(
 // PNG versions of Discord avatar URLs (Windows cannot always decode WebP).
 const asPng = (url: string) => url.replace(/\.(webp|gif)(\?|$)/, ".png$2");
 
-async function resolveImage(options: any[], ctx: any, noServerPfp: boolean): Promise<File | string | null> {
+async function resolveImage(options: any[], ctx: any, noServerPfp: boolean, current: () => boolean): Promise<File | string | null> {
     for (const opt of options) {
         switch (opt.name) {
             case "image":
@@ -56,11 +56,13 @@ async function resolveImage(options: any[], ctx: any, noServerPfp: boolean): Pro
             case "user":
                 try {
                     const user = await UserUtils.getUser(opt.value);
+                    if (!current()) return null;
                     const member = !noServerPfp && ctx.guild?.id ? GuildMemberStore.getMember(ctx.guild.id, user.id) : null;
                     if (member?.avatar)
                         return `https://cdn.discordapp.com/guilds/${ctx.guild.id}/users/${user.id}/avatars/${member.avatar}.png?size=2048`;
                     return asPng(user.getAvatarURL(undefined, 2048)).replace(/\?size=\d+$/, "?size=2048");
                 } catch (err) {
+                    if (!current()) return null;
                     console.error("[petpet] Failed to fetch user\n", err);
                     UploadManager.clearAll(ctx.channel.id, DraftType.SlashCommand);
                     throw "Failed to fetch user. Check the console for more info.";
@@ -186,12 +188,16 @@ export default definePlugin({
                 }
             ],
             execute: async (opts: any[], cmdCtx: any) => {
+                const current = uploadSession();
+                if (!current()) return;
                 const noServerPfp = findOption(opts, "no-server-pfp", false);
                 let url: File | string | null;
                 try {
-                    url = await resolveImage(opts, cmdCtx, noServerPfp);
+                    url = await resolveImage(opts, cmdCtx, noServerPfp, current);
+                    if (!current()) return;
                     if (!url) throw "No Image specified!";
                 } catch (err) {
+                    if (!current()) return;
                     UploadManager.clearAll(cmdCtx.channel.id, DraftType.SlashCommand);
                     sendBotMessage(cmdCtx.channel.id, {
                         content: String(err),
@@ -206,6 +212,7 @@ export default definePlugin({
                 const resolution = findOption(opts, "resolution", DEFAULT_RESOLUTION);
                 UploadManager.clearAll(cmdCtx.channel.id, DraftType.SlashCommand);
                 const gif = await makePetpet(url, delay, resolution);
+                if (!current()) return;
                 await sendFiles(cmdCtx.channel.id, [{ name: "petpet.gif", data: gif }]);
             },
         },

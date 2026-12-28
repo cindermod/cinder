@@ -59,6 +59,38 @@ def session_checks(paths, tests, extra):
     tests["L2"].extend("runtime/test/" + name for name in files)
 
 
+# A shared dispatcher change can affect several plugins at once. Keep the
+# smaller selections for individual plugins, including their helper files.
+SEND = ("guardorder", "desktopcancel", "silentmessage", "later", "sendtimestamps")
+MENU = ("menus", "message_menus", "menu_details")
+PLUGIN_CHECKS = {
+    "silentMessageToggle": SEND,
+    "sendTimestamps": SEND,
+    "pinDms": ("pindms",),
+    "whoReacted": MENU + ("whoreacted",),
+    "unitConverter": MENU + ("unitconverter",),
+    "fullSearchContext": MENU + ("fullsearchcontext",),
+    "inRole": MENU + ("inrole",),
+    "blockKeywords": ("blockkeywords", "keywordnotify"),
+    "keywordNotify": ("blockkeywords", "keywordnotify"),
+    "toneIndicators": ("toneindicators",),
+}
+
+
+def interaction_checks(paths):
+    selected = set()
+    shared = bool(paths & (STORE_SOURCES | SESSION_SOURCES))
+    ui = "runtime/js/cinder/ui.js" in paths
+    menus = "runtime/js/@api/ContextMenu.js" in paths
+    if "runtime/js/@api/MessageEvents.js" in paths:
+        selected.update(SEND)
+    for plugin, names in PLUGIN_CHECKS.items():
+        if shared or ui or (menus and "menus" in names) or any(
+                path.startswith(f"runtime/plugins/{plugin}/") for path in paths):
+            selected.update(names)
+    return [f"runtime/test/{name}_test.mjs" for name in sorted(selected)]
+
+
 def map_checks(target, before, after):
     """Distinguish a replacement from the absence of a map on the new server."""
     name = target + ".json"
@@ -145,6 +177,8 @@ def plan(paths, urgent=False, indexes=None):
     # Keep the more specific checks too, even for a release with a higher level.
     tests = {level: list(TEST_FILES[level]) for level in sorted(by_level)}
     session_checks(paths, tests, extra)
+    if "L2" in tests:
+        tests["L2"].extend(interaction_checks(paths))
     per_build = [map_checks(target, before, after) for target in sorted(targets)]
     withdrawn_only = bool(per_build) and all(row["action"] == "withdrawn" for row in per_build)
     checks = list(dict.fromkeys(check for level in sorted(by_level)

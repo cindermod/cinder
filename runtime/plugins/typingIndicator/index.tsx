@@ -80,7 +80,10 @@ function avatar(id: string, guildId: string) {
     const marker = url ? N.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";   // starts loading it
     if (!marker) return "";
     seen.add(id);
-    if (N.imageReady?.(url, 32, 32, 16)) return marker;
+    if (N.imageReady?.(url, 32, 32, 16)) {
+        looks.delete(url);
+        return marker;
+    }
     lookAgain(url);
     return "";
 }
@@ -91,7 +94,9 @@ const looks = new Map<string, number>();
 let timer: any;
 function lookAgain(url: string) {
     const n = looks.get(url) ?? 0;
-    if (n >= 20) return;
+    // A changed avatar can introduce another URL. Keep the retry list
+    // bounded without evicting a failed URL and starting its timer again.
+    if (n >= 20 || (!n && looks.size >= MAX_AVATARS)) return;
     timer ??= setTimeout(() => { timer = undefined; redrawChannelNames(); }, 300);
     looks.set(url, n + 1);
 }
@@ -109,13 +114,20 @@ export default definePlugin({
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },
-    stop() { TypingStore.removeChangeListener(onTypingChange); clearTimeout(timer); timer = undefined; redrawChannelNames(); },
+    stop() {
+        TypingStore.removeChangeListener(onTypingChange);
+        clearTimeout(timer);
+        timer = undefined;
+        looks.clear();
+        redrawChannelNames();
+    },
 
     channelListName(channel: any, name: string) {
         const channelId = channel.id;
         const guildId = channel.guild_id ?? ChannelStore.getChannel(channelId)?.guild_id;
         if (!settings.store.includeMutedChannels && UserGuildSettingsStore.isChannelMuted(guildId, channelId)) return;
-        if (!settings.store.includeCurrentChannel && SelectedChannelStore.getChannelId() === channelId) return;
+        // A thread can be open alongside the selected text or voice channel.
+        if (!settings.store.includeCurrentChannel && SelectedChannelStore.getShownChannelIds().includes(channelId)) return;
 
         const myId = UserStore.getCurrentUser()?.id;
         const ids = Object.keys(TypingStore.getTypingUsers(channelId)).filter(id =>
