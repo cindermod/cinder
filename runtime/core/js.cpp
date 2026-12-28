@@ -2997,6 +2997,15 @@ void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
     post([plugin, id] { call_cinder("menuAction", {plugin, id}); });
 }
 
+// A profile opens in the UI click itself. Check the same action as menuAction without running
+// it or any pending jobs. If JS is busy, leave the profile closed.
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id) {
+    if (!g_ctx || !g_mu.lock_for(20)) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20, JsWork::paint);
+    return call_cinder("menuActionCurrent", {plugin, id}) == "true";
+}
+
 // The decorator caches' generation: an answer cached under an older one is asked for again.
 uint32_t cinder_deco_gen() {
     if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
