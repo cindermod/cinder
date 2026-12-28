@@ -16,7 +16,11 @@ const C = bootCinder({
     toast: t => { toasts.push(t); return true; },
     contextMenuOpen: id => { opened.push(id); return true; },
 });
+// Run this fixture with the desktop fallback. UpsideDownText exercises the same helper with Intl.
+const segmenter = globalThis.Intl?.Segmenter;
+if (segmenter) Intl.Segmenter = undefined;
 const M = await bundle("plugins/betterFormatting/index.tsx");
+if (segmenter) Intl.Segmenter = segmenter;
 C.sync();
 C.flux("READY", JSON.stringify({ d: {
     user: { id: "1", username: "test" },
@@ -33,6 +37,11 @@ check("empty stays empty", toggleWrap("   ", "^^"), "   ");
 check("a bare wrapper is wrapped, not unwrapped", toggleWrap("^^", "^^"), "^^^^^^");
 check("another format's wrapper is wrapped around", toggleWrap("##a##", "^^"), "^^##a##^^");
 check("wrapped text formats on send as before", format(toggleWrap("hi", "^^")), "ʰᶦ");
+
+check("emoji between two letters", format("&&A😀B&&"), "ᗺ😀∀");
+check("joined emoji, flags and accents", format("x &&a\u0301👩🏽‍💻🇸🇪&& y"), "x 🇸🇪👩🏽‍💻a\u0301 y");
+check("keycap and line break", format("&&a\r\n1️⃣b&&"), "q1️⃣\r\nɐ");
+check("upside down without reordering", format("&&a😀b&&", { ...M.default.settings.store, reorderUpsidedown: false }), "ɐ😀q");
 
 check("default active formats", activeFormats().map(f => f.wrapper), ["^^", "%%", "##", "&&", "=="]);
 check("custom wrapper and an extra format", activeFormats({ ...Object.fromEntries(activeFormats().map(f => [f.id + "Format", true])),

@@ -4,6 +4,7 @@
 // https://github.com/egreidanus/vencord-upsidedowntext/blob/6918a07b226806f0dee52a277bc54848c1d52cd2/index.ts
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
+import { graphemes } from "cinder/graphemes";
 
 const settings = definePluginSettings({
     flipMessages: {
@@ -43,17 +44,8 @@ const PROTECTED_SEGMENT = new RegExp(
     ].join("|") + ")"
 );
 
-const graphemeSegmenter = typeof globalThis.Intl?.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : undefined;
-// A subset for QuickJS: keep accents, emoji modifiers, flags and joined emoji together.
-const clusters = /\r\n|[\u{1F1E6}-\u{1F1FF}]{2}|.[\p{M}\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]*(?:\u200D.[\p{M}\u{1F3FB}-\u{1F3FF}]*)*/gsu;
-
 function flipSegment(text: string): string {
-    const parts = graphemeSegmenter
-        ? Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
-        : text.match(clusters) ?? [];
-    return parts.map(segment => FLIPPED_CHARACTERS[segment] ?? segment)
+    return graphemes(text).map(segment => FLIPPED_CHARACTERS[segment] ?? segment)
         .reverse()
         .join("");
 }
