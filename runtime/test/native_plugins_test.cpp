@@ -18,8 +18,12 @@
 using namespace native_plugins;
 namespace fs = std::filesystem;
 
-static std::string g_log;
-void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); static std::mutex m; std::lock_guard<std::mutex> lk(m); g_log += s; g_log += '\n'; }
+// This file is the first one on the command line, so its variables are made first, and what is asked for here runs last: after the
+// variables of the files behind it are gone. A thread of core/native_plugins.cpp can still work then.
+static bool still_there();
+[[maybe_unused]] static const int g_last = atexit([] { if (!still_there()) { printf("FAIL Discord closes: the look at the files has lost its data\n"); fflush(stdout); std::_Exit(1); } });
+static std::string& g_log = *new std::string;   // (never destroyed, for the same reason; g_kept too)
+void vp_log(const char* fmt, ...) { char s[1024]; va_list a; va_start(a, fmt); vsnprintf(s, sizeof s, fmt, a); va_end(a); static std::mutex& m = *new std::mutex; std::lock_guard<std::mutex> lk(m); g_log += s; g_log += '\n'; }
 #ifndef _WIN32
 void cinder_exception_stopped(const void*) noexcept {}
 #endif
@@ -40,7 +44,7 @@ const CinderNativeApi* cinder_native_api() {
 }
 // The headers as Cinder has them, only not packed as small: deflate's stored blocks.
 static EmbeddedJs g_files[64] = {};
-static std::vector<std::string> g_kept;
+static std::vector<std::string>& g_kept = *new std::vector<std::string>;
 static void bundle(const fs::path& runtime) {
     std::ifstream list(runtime / "native/headers.txt");
     int n = 0;
@@ -84,6 +88,12 @@ template <class F> static bool wait(F f) {   // at most two minutes: a compiler 
 }
 static bool says(const char* text) { return wait([&] { return view("Mine").text.find(text) != std::string::npos; }); }
 static void save(const fs::path& p, const std::string& s) { std::error_code ec; fs::create_directories(p.parent_path(), ec); std::ofstream(p, std::ios::binary) << s; }
+
+static bool still_there() {   // (nothing to see when a wrong command line ended it)
+    look({{"Mine", {"MinePlugin"}, true}});
+    for (int i = 0; i < 200; i++) { if (!all || !view("Mine").text.empty()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+    return false;
+}
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
