@@ -30,7 +30,7 @@
 #include <unistd.h>
 #endif
 #include <deque>
-#include <list>
+#include <set>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -52,12 +52,18 @@ constexpr size_t kMaxCached = 5000;
 struct Cached {
     json full;                              // the message object as Discord sent it (latest)
     std::string original;                   // content before any of our markers
-    std::list<std::string>::iterator lru;
 };
 
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
-std::list<std::string> g_order;             // front = newest
+// An older page can arrive after newer messages and in either order.
+// Discord IDs are decimal strings. Compare their lengths before the digits.
+struct ByMessageId {
+    bool operator()(const std::string& a, const std::string& b) const {
+        return a.size() == b.size() ? a < b : a.size() < b.size();
+    }
+};
+std::set<std::string, ByMessageId> g_order;   // oldest first
 // The few cached messages that are deleted, have an edit history or keep an attachment: they are asked for several times a
 // second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
 std::unordered_set<std::string> g_with_history;
@@ -239,18 +245,15 @@ void put(const std::string& id, json full) {
     set_red(id, false);
     note_gone(id, full);
     touched(id);
-    if (Cached* c = find(id)) {
-        g_order.erase(c->lru);
-        g_cache.erase(id);
-    }
-    g_order.push_front(id);
+    g_order.insert(id);
     std::string original = str(full, "content");
-    g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
+    g_cache.insert_or_assign(id, Cached{std::move(full), std::move(original)});
     while (g_cache.size() > kMaxCached) {
-        touched(g_order.back());
-        g_with_history.erase(g_order.back());
-        g_cache.erase(g_order.back());
-        g_order.pop_back();
+        const auto oldest = g_order.begin();
+        touched(*oldest);
+        g_with_history.erase(*oldest);
+        g_cache.erase(*oldest);
+        g_order.erase(oldest);
     }
 }
 
@@ -1060,7 +1063,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
         // go on the next draw); the MESSAGE_DELETE removes the row.
         json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
         if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
-        g_order.erase(c->lru);
+        g_order.erase(id);
         g_cache.erase(id);
         set_red(id, false);
         note_gone(id, json::object());
