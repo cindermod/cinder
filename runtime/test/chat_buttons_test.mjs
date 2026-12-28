@@ -1,15 +1,18 @@
 // Chat buttons follow the visible composer's posting permissions. Translate uses both mouse buttons.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-let now = 1000;
+let now = 1000, draft = "", sampleOn = false;
 const slots = new Map(), prefs = new Map();
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true,
+    now: () => now, pluginEnabled: name => name !== "ButtonSample" || sampleOn,
+    draftText: () => draft,
     settingGet: (p, k) => k === "welcomeSeen" ? "true" : prefs.get(p + "." + k),
     settingSet: (p, k, v) => prefs.set(p + "." + k, v),
     uiSet: (name, json) => { slots.set(name, json); }, modalOpen: () => true,
 });
-const [{ default: plugin }, { PermissionsBits: P }] = await bundle(["plugins/translate/index.tsx", "@webpack/common"], { imports: BOOT_IMPORTS });
+const [{ default: plugin }, { PermissionsBits: P }, { ChatBarButton }] = await bundle([
+    "plugins/translate/index.tsx", "@webpack/common", "@api/ChatButtons", "plugins/previewMessage/index.tsx",
+], { imports: BOOT_IMPORTS });
 C.sync();
 ok("Translate started", plugin.started);
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
@@ -27,7 +30,7 @@ flux("READY", {
 });
 const settle = async () => { for (let i = 0; i < 4; i++) { now += 300; C.tick(); await Promise.resolve(); } };
 const nodes = n => n ? [n, ...(n.c ?? []).flatMap(nodes)] : [];
-const button = () => nodes(JSON.parse(slots.get("chatbar-buttons") || "null")).find(n => n.al === "Open Translate Modal");
+const button = (label = "Open Translate Modal") => nodes(JSON.parse(slots.get("chatbar-buttons") || "null")).find(n => n.al === label);
 const visible = async id => { C.paneChannel(id); await settle(); return !!button(); };
 const compare = async (label, ids, expected) => {
     const actual = [];
@@ -69,4 +72,63 @@ check("right click enables translation and explains it", [auto(), dialogs().some
 C.uiClick(button().click, 2);
 await settle();
 check("right click again disables translation", auto(), false);
+
+// A user plugin button immediately follows Preview Message when there is a draft.
+const hits = [];
+C.beginUser();
+C.definePlugin({
+    name: "ButtonSample", authors: [], description: "Test a chat button",
+    chatBarButton: {
+        render: () => C.h(ChatBarButton, {
+            tooltip: "Sample", onClick: () => hits.push("left"), onContextMenu: () => hits.push("right"),
+        }),
+    },
+});
+C.endUser();
+const toggle = on => { sampleOn = on; C.sync(); };
+const sample = () => button("Sample").click;
+const click = id => { C.uiClick(id, 0); C.uiClick(id, 2); return hits.splice(0); };
+toggle(true);
+draft = "test";
+C.draftChanged();
+await settle();
+const preview = button("Preview Message").click;
+check("both actions on the user's button", click(sample()), ["left", "right"]);
+draft = "";
+C.draftChanged();
+await settle();
+ok("the preview disappeared", !button("Preview Message"));
+check("a late preview click cannot reach its neighbour", click(preview), []);
+
+const oldChat = sample();
+C.paneChannel("71");
+check("a click cannot follow a channel change before redraw", click(oldChat), []);
+await settle();
+check("a click cannot follow a channel change after redraw", click(oldChat), []);
+const current = sample();
+await settle();
+check("the same button in the same chat keeps its id", sample(), current);
+check("a fresh click in a group DM works", click(current), ["left", "right"]);
+
+await visible("1001");
+const oldThread = sample();
+flux("CHANNEL_UPDATE", channel("100", P.SEND_MESSAGES_IN_THREADS));
+check("posting lost before redraw", click(oldThread), []);
+await settle();
+ok("the old buttons disappeared", !button("Sample") && !button());
+await visible("100");
+const beforeStop = sample();
+toggle(false);
+check("switched off before redraw", click(beforeStop), []);
+toggle(true);
+check("restarting cannot revive the old target", click(beforeStop), []);
+await settle();
+check("the new start has its own button", click(sample()), ["left", "right"]);
+
+const shown = sample();
+prefs.set("Cinder.uiElements", JSON.stringify({ chatBarButtons: { ButtonSample: { enabled: false } } }));
+check("hidden in settings before redraw", click(shown), []);
+prefs.delete("Cinder.uiElements");
+C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
+check("signed out before redraw", click(shown), []);
 done();

@@ -11,7 +11,7 @@
 // isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
 import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
-import { ChannelStore, DraftStore, DraftType, PermissionStore, shownChannelId } from "cinder/stores";
+import { ChannelStore, DraftStore, DraftType, PermissionStore, currentLogin, shownChannelId } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
 
@@ -62,16 +62,35 @@ function enabled(id) {
     try { return Settings.uiElements?.chatBarButtons?.[id]?.enabled !== false; } catch { return true; }
 }
 
+// A button can move when the draft is cleared. Keep its click ids stable while the same
+// registration is in the same chat, and check again if a click arrives before a redraw.
+const targets = new WeakMap();
+let nextTarget = 0;
+function clickTarget(id, entry, channelId, login) {
+    const old = targets.get(entry);
+    if (old && old.channelId === channelId && old.login === login) return old;
+    const target = {
+        revision: ++nextTarget, channelId, login,
+        current: () => ChatBarButtonMap.get(id) === entry && enabled(id)
+            && login === currentLogin() && shownChannelId() === channelId
+            && PermissionStore.canSendMessages(ChannelStore.getChannel(channelId)),
+    };
+    targets.set(entry, target);
+    return target;
+}
+
 // The bar's own renderer: no plugin's, even when the first button is added from one's start().
 const render = C.unowned(function render() {
     const props = chatProps();
     if (!props || props.disabled) return null;
     const buttons = [];
-    for (const [id, { render: Button }] of ChatBarButtonMap) {
+    const channelId = shownChannelId(), login = currentLogin();
+    for (const [id, entry] of ChatBarButtonMap) {
         if (!enabled(id)) continue;
+        const Button = entry.render;
         try {
             const el = C.callOwned(Button, undefined, props);
-            if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button)));
+            if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button), clickTarget(id, entry, channelId, login)));
         } catch (e) { C.report?.(`${id} chat bar button`, e); }
     }
     if (!buttons.length) return null;
