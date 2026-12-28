@@ -1,0 +1,52 @@
+{
+  "name": "Coal",
+  "author": "Cinder",
+  "description": "Nearly black, good in a dark room.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#4f5bd5",
+        "app-frame-background": "#000000",
+        "background-base-lowest": "#060607",
+        "background-base-low": "#060607",
+        "background-base-lower": "#0b0b0d",
+        "chat-background": "#0b0b0d",
+        "chat-background-default": "#141417",
+        "channel-background-default": "#0b0b0d",
+        "home-background": "#060607",
+        "panel-bg": "#060607",
+        "background-surface-high": "#141417",
+        "background-surface-higher": "#1a1a1e",
+        "background-surface-highest": "#202025",
+        "card-background-default": "#141417",
+        "channeltextarea-background": "#141417",
+        "embed-background": "#141417",
+        "embed-background-alternate": "#141417",
+        "modal-background": "#141417",
+        "modal-footer-background": "#141417",
+        "user-profile-overlay-background": "#202025",
+        "text-strong": "#ffffff",
+        "text-default": "#ededf0",
+        "text-subtle": "#c2c2ca",
+        "text-muted": "#9a9aa5",
+        "chat-text-muted": "#9a9aa5",
+        "channels-default": "#c2c2ca",
+        "interactive-text-default": "#c2c2ca",
+        "interactive-text-hover": "#ffffff",
+        "interactive-text-active": "#ffffff",
+        "icon-strong": "#ffffff",
+        "icon-default": "#ededf0",
+        "icon-subtle": "#c2c2ca",
+        "icon-muted": "#9a9aa5",
+        "channel-icon": "#9a9aa5",
+        "input-text-default": "#ededf0",
+        "input-placeholder-text-default": "#9a9aa5",
+        "channel-text-area-placeholder": "#9a9aa5",
+        "text-link": "#8ab8ff",
+        "text-brand": "#a9b3ff",
+        "mention-foreground": "#d5dcff"
+      }
+    }
+  ]
+}

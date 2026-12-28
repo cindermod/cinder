@@ -59,15 +59,16 @@ function collect(names) {
   const targets = (name) =>
     Object.hasOwn(names.tokens, name) ? [name] : Object.hasOwn(names.aliases, name) ? names.aliases[name].filter((one) => Object.hasOwn(names.tokens, one)) : [];
   const set = (bases, name, rgba) => bases.forEach((base) => found.over[base].set(name, rgba));
-  // The brand colour goes to all that is blurple in Discord's dark theme. Each keeps its shade and its transparency.
+  // The brand colour goes to all that is blurple in Discord's dark theme. Each keeps its shade and its transparency,
+  // and none is lighter than the brand colour in the light theme.
   const brand = (bases, name, rgba) => {
     found.used.push([bases, name, rgba]);
     const blurple = parseInt(names.shades[0].slice(1), 16);
     for (const [name, hex] of Object.entries(names.tokens)) {
       if (!names.shades.includes(hex.slice(0, 7))) continue;
       const own = parseInt(hex.slice(1), 16);
-      const part = (at) => ((rgba >>> at) & 255) * (((own >>> at) & 255) / ((blurple >>> (at - 8)) & 255));
-      set(bases, name, pack(part(24), part(16), part(8), (own & 255) / 255));
+      const part = (at, most) => ((rgba >>> at) & 255) * Math.min(most, ((own >>> at) & 255) / ((blurple >>> (at - 8)) & 255));
+      for (const base of bases) set([base], name, pack(...[24, 16, 8].map((at) => part(at, BASES[base] === 'light' ? 1 : Infinity)), (own & 255) / 255));
     }
     found.colours++;
   };

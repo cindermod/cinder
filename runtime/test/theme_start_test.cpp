@@ -65,6 +65,7 @@ static std::string g_blob;
 // ---- what themes.cpp calls
 static std::vector<std::string> g_log;
 void vp_log(const char* f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_log.push_back(b); }
+extern const EmbeddedJs cinder_js_files[] = {{nullptr, nullptr, 0}};   // no themes that come with Cinder
 uint8_t* cinder_symbol_opt(const char* n) {
     std::string s = n;
     return s == "theme_current" ? (uint8_t*)&fake_current : s == "theme_resolve" ? (uint8_t*)&fake_resolve : s == "theme_rebuild_derived" ? (uint8_t*)&fake_rebuild :

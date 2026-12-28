@@ -1,0 +1,52 @@
+{
+  "name": "Night Harbour",
+  "author": "Cinder",
+  "description": "Dark sea blue with lamp light.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#1f7a8c",
+        "app-frame-background": "#0b1620",
+        "background-base-lowest": "#0f1e2b",
+        "background-base-low": "#0f1e2b",
+        "background-base-lower": "#142737",
+        "chat-background": "#142737",
+        "chat-background-default": "#1b3346",
+        "channel-background-default": "#142737",
+        "home-background": "#0f1e2b",
+        "panel-bg": "#0f1e2b",
+        "background-surface-high": "#1b3346",
+        "background-surface-higher": "#214059",
+        "background-surface-highest": "#284b67",
+        "card-background-default": "#1b3346",
+        "channeltextarea-background": "#1b3346",
+        "embed-background": "#1b3346",
+        "embed-background-alternate": "#1b3346",
+        "modal-background": "#1b3346",
+        "modal-footer-background": "#1b3346",
+        "user-profile-overlay-background": "#284b67",
+        "text-strong": "#fff4dc",
+        "text-default": "#dbe7ee",
+        "text-subtle": "#b3c7d3",
+        "text-muted": "#a3bac8",
+        "chat-text-muted": "#a3bac8",
+        "channels-default": "#b3c7d3",
+        "interactive-text-default": "#b3c7d3",
+        "interactive-text-hover": "#fff4dc",
+        "interactive-text-active": "#fff4dc",
+        "icon-strong": "#fff4dc",
+        "icon-default": "#dbe7ee",
+        "icon-subtle": "#b3c7d3",
+        "icon-muted": "#a3bac8",
+        "channel-icon": "#a3bac8",
+        "input-text-default": "#dbe7ee",
+        "input-placeholder-text-default": "#a3bac8",
+        "channel-text-area-placeholder": "#a3bac8",
+        "text-link": "#ffc56b",
+        "text-brand": "#8ed6e2",
+        "mention-foreground": "#ffd899"
+      }
+    }
+  ]
+}

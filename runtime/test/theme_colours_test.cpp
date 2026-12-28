@@ -41,6 +41,7 @@ static std::string g_blob;
 
 // ---- what themes.cpp calls
 void vp_log(const char*, ...) {}
+extern const EmbeddedJs cinder_js_files[] = {{nullptr, nullptr, 0}};   // no themes that come with Cinder
 uint8_t* cinder_symbol_opt(const char* n) {
     std::string s = n;
     return s == "theme_current" ? (uint8_t*)&fake_current : s == "theme_resolve" ? (uint8_t*)&fake_resolve : s == "theme_rebuild_derived" ? (uint8_t*)&fake_app :
