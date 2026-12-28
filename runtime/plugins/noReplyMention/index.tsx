@@ -53,7 +53,7 @@ const settings = definePluginSettings({
         ],
     },
     inverseShiftReply: {
-        description: "Invert Discord's shift replying behaviour (enable to make shift reply mention user)",
+        description: "Let Shift invert the suggested mention in a double-click reply when MessageClickActions does not require a modifier. Your lists still apply when sending.",
         type: OptionType.BOOLEAN,
         default: false,
     }

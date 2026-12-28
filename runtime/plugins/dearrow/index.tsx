@@ -29,7 +29,7 @@ const enum ReplaceElements {
 
 const settings = definePluginSettings({
     hideButton: {
-        description: "Hides the Dearrow button from YouTube embeds",
+        description: "Hide Dearrow and Restore Original in the message menu.",
         type: OptionType.BOOLEAN,
         default: false,
         restartNeeded: true
