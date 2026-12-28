@@ -10,6 +10,7 @@
 #include <sstream>
 #include <thread>
 #include "core/dev_files.h"
+#include "core/plugin_start_notes.h"
 #include "core/js_bundle.h"
 #include "core/native_plugins.h"
 #include "core/platform.h"
@@ -128,7 +129,8 @@ int main(int argc, char** argv) {
     const std::vector<Plugin> mine = {{"Mine", {"MinePlugin"}, true}};
     if (turn == "1") {
         save(file, code);
-        init(plugins, false, [] {});
+        static std::atomic<bool> editor{false};
+        init(plugins, false, [] {}, [] { if (!editor_tool().empty()) editor = true; });
         start(mine);
         look(mine);
         ask("Mine");
@@ -136,7 +138,10 @@ int main(int argc, char** argv) {
         g_dev = true;
         ask("Mine");
         check("the second switch is off: said", says("turn on \"Native code (C++)\"") && !answer("Mine", true));
+        check("a checked compiler alone leaves editor files alone", wait([] { return !checks().running; }) && checks().ready && !editor);
         g_native = true;
+        look(mine);
+        check("switching on prepares the editor before a build", wait([] { return editor.load(); }));
         check("both on: it can be built", says("isn't built yet") && view("Mine").button == "Build" && !view("Mine").asking);
         check("a yes that nobody asked for: nothing", !answer("Mine", true) && view("Mine").button == "Build");
         ask("Mine");
@@ -168,6 +173,8 @@ int main(int argc, char** argv) {
         auto asked = mine;
         asked[0].on = turn != "unused";
         start(asked);
+        check("a manual relaunch waits only while the native startup note is present",
+              plugin_start_notes().try_relaunch().owns_lock() == !fs::exists(note));
         const bool runs = cinder_native_helper("MinePlugin", "two") != nullptr;
         if (turn == "run" || turn == "crash") {
             check("loaded", runs);

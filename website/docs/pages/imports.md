@@ -459,6 +459,7 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/activities`: what you share about your activity.
 - `cinder/fallbackNames`: names for people whose name isn't known yet.
 - `cinder/fileTypes`: file extensions.
+- `cinder/graphemes` {since: 1.1.0}: groups text so that reversing it keeps common emoji and accents together.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
 - `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
 - `cinder/userplugins`: what the page of one of the user's own plugins does.

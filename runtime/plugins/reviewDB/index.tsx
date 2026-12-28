@@ -151,7 +151,8 @@ export async function getReviews(id: string, { limit, offset = 0, fetchVotes = f
         let res: UserReviewsData | null = null;
         try { res = await req.json() as UserReviewsData; } catch { }
         if (res) {
-            const mine = new Map((await votes).map(v => [v.reviewID, v.isUpvote]));
+            const mine = new Map<number, boolean>();
+            for (const v of await votes) mine.set(v.reviewID, v.isUpvote);
             if (mine.size) res.reviews = (res.reviews ?? []).map(r => ({ ...r, userVote: mine.get(r.id) ?? null }));
             return res;
         }
@@ -350,7 +351,10 @@ export async function deleteReviewVote(id: number) {
 
 export async function getReviewVotes(id: string): Promise<{ reviewID: number; isUpvote: boolean; }[]> {
     if (!loggedIn()) return [];
-    return (await rdbRequest(`/users/${id}/reviews/votes`))?.votes ?? [];
+    // A missing or unreadable vote must not take the reviews down with it.
+    const rows: unknown = (await rdbRequest(`/users/${id}/reviews/votes`))?.votes;
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(v => Number.isSafeInteger(v?.reviewID) && typeof v?.isUpvote === "boolean");
 }
 
 // ---- your ReviewDB account (Vencord's Auth.user): asked at start and after logging in, kept in
@@ -825,7 +829,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
             id="vc-rdb-user-reviews"
             label="View Reviews"
             icon="Quote"
-            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+            freshNavAction action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
         />
     );
 };
@@ -863,7 +867,7 @@ export default definePlugin({
                     id="vc-rdb-server-reviews"
                     label="View Reviews"
                     icon="Quote"
-                    action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
+                    freshNavAction action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
                 />
             );
         },

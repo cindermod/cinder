@@ -2,7 +2,7 @@
 // Like IndexedDB's structured clone, Maps, Sets, Dates and BigInts survive a round trip (stored
 // as tagged JSON). Values are copied on set and on get.
 // The save timer is shared by every plugin's data (cinder/timers: no plugin's stop clears it).
-import { setTimeout } from "cinder/timers";
+import { setTimeout, clearTimeout } from "cinder/timers";
 const N = globalThis.__native;
 
 let data = null;
@@ -25,17 +25,35 @@ function db() {
         }
         data = {};
     }
+    // The old format made 1 and "1" indistinguishable. Keep each such key
+    // listed once, as text, but let either spelling read it until a write.
+    if (!data.CinderNumbers) {
+        const legacy = {};
+        for (const [name, values] of Object.entries(data)) {
+            const keys = Object.keys(values ?? {}).filter(k => String(Number(k)) === k);
+            if (keys.length) legacy[name] = new Set(keys);
+        }
+        data.CinderNumbers = { legacy };
+    }
     return data;
 }
 
 let saveTimer = null;
-function save() {
-    if (saveTimer || readOnly) return;
-    saveTimer = setTimeout(() => {
-        saveTimer = null;
-        N.dataSave(encode(data));
-    }, 250);
+function flush() {
+    saveTimer = null;
+    N.dataSave(encode(data));
 }
+function save() {
+    if (!data || saveTimer !== null || readOnly) return;
+    saveTimer = setTimeout(flush, 250);
+}
+// Removing a file clears timers it started, including one set by stop().
+// Hand a pending save to the file writer before forgetting the timer.
+globalThis.__cinder.removed?.add(() => {
+    if (saveTimer === null) return;
+    clearTimeout(saveTimer);
+    flush();
+});
 
 const TAG = "__cinderType";
 function tag(v) {
@@ -64,21 +82,52 @@ const toJson = clone;
 function storeOf(store) { return store ?? defaultStore; }
 const defaultStore = { name: "VencordStore" };
 
-function bucket(store, create) {
+// Older files contain only string keys. Keep those stores in place. Numeric
+// keys have their own buckets so 1 and "1" can coexist. createStore names
+// always contain a slash, so none can be the top-level CinderNumbers field.
+function bucket(store, key, create = false) {
     const d = db(), name = storeOf(store).name;
-    if (!d[name] && create) d[name] = {};
-    return d[name];
+    const stores = typeof key === "number" ? d.CinderNumbers : d;
+    if (create) stores[name] ??= {};
+    return stores?.[name];
+}
+
+function allKeys(store) {
+    const numbers = Object.keys(bucket(store, 0) ?? {}).map(Number).sort((a, b) => a - b);
+    return numbers.concat(Object.keys(bucket(store, "") ?? {}));
+}
+
+const legacy = store => db().CinderNumbers.legacy[storeOf(store).name];
+function read(key, store) {
+    if (typeof key === "number" && legacy(store)?.has(String(key))) key = String(key);
+    return clone(bucket(store, key)?.[key]);
+}
+function write(key, value, store) {
+    bucket(store, key, true)[key] = toJson(value);
+    legacy(store)?.delete(String(key));
+}
+function remove(key, store) {
+    if (legacy(store)?.delete(String(key))) key = String(key);
+    const b = bucket(store, key);
+    if (!b || !(key in b)) return false;
+    return delete b[key];
 }
 
 export function createStore(dbName, storeName) { return { name: `${dbName}/${storeName}` }; }
-export async function get(key, store) { return clone(bucket(store, false)?.[key]); }
-export async function getMany(keys, store) { const b = bucket(store, false); return keys.map(k => clone(b?.[k])); }
-export async function set(key, value, store) { bucket(store, true)[key] = toJson(value); save(); }
-export async function setMany(entries, store) { const b = bucket(store, true); for (const [k, v] of entries) b[k] = toJson(v); save(); }
-export async function update(key, updater, store) { const b = bucket(store, true); b[key] = toJson(updater(clone(b[key]))); save(); }
-export async function del(key, store) { const b = bucket(store, false); if (b && key in b) { delete b[key]; save(); } }
-export async function delMany(keys, store) { const b = bucket(store, false); if (b) { for (const k of keys) delete b[k]; save(); } }
-export async function clear(store) { delete db()[storeOf(store).name]; save(); }
-export async function keys(store) { return Object.keys(bucket(store, false) ?? {}); }
-export async function values(store) { return Object.values(bucket(store, false) ?? {}).map(clone); }
-export async function entries(store) { return Object.entries(bucket(store, false) ?? {}).map(([k, v]) => [k, clone(v)]); }
+export async function get(key, store) { return read(key, store); }
+export async function getMany(keys, store) { return keys.map(k => read(k, store)); }
+export async function set(key, value, store) { write(key, value, store); save(); }
+export async function setMany(entries, store) { for (const [k, v] of entries) write(k, v, store); save(); }
+export async function update(key, updater, store) { write(key, updater(read(key, store)), store); save(); }
+export async function del(key, store) { if (remove(key, store)) save(); }
+export async function delMany(keys, store) { for (const k of keys) remove(k, store); save(); }
+export async function clear(store) {
+    const d = db(), name = storeOf(store).name;
+    delete d[name];
+    delete d.CinderNumbers[name];
+    delete d.CinderNumbers.legacy[name];
+    save();
+}
+export async function keys(store) { return allKeys(store); }
+export async function values(store) { return allKeys(store).map(k => read(k, store)); }
+export async function entries(store) { return allKeys(store).map(k => [k, read(k, store)]); }

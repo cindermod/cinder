@@ -265,6 +265,13 @@ check("the code trade doesn't follow redirects", redirects.filter(r => r[0] === 
 check("token setting is hidden", Plugin.settings.def.token?.hidden ?? Plugin.options?.token?.hidden, true);
 
 // ---- logged in
+myVotes = {};
+const pageWithNoVotes = await getReviews("42", { fetchVotes: true });
+check("an unreadable vote list leaves the reviews available", pageWithNoVotes.reviews.map(r => r.id), [1, 2, 3, 4]);
+myVotes = [null, { reviewID: 1, isUpvote: false }, { reviewID: 2, isUpvote: "false" }, { reviewID: "3", isUpvote: true },
+    { reviewID: 4, isUpvote: true }, { reviewID: 4 }];
+const pageWithVotes = await getReviews("42", { fetchVotes: true });
+check("keep valid upvotes and downvotes when another entry is incomplete", pageWithVotes.reviews.map(r => r.userVote), [false, null, null, true]);
 myVotes = [{ reviewID: 4, isUpvote: true }];   // bob's, the last review shown (click takes the last match)
 close(modal);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);

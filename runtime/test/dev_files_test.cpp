@@ -132,6 +132,50 @@ int main() {
     fs::create_directories(nested / "src", ec);
     save(nested / "src" / "Helpers.CXX", "a");
     check("editor setup finds nested C++ with uppercase extensions", has_cpp(nested));
+    {
+        const auto first = dir / "AddedLater";
+        const auto project = first / "userplugins" / "Example";
+        const auto configFile = project / ".vscode" / "c_cpp_properties.json";
+        fs::create_directories(project, ec);
+        save(project / "index.ts", "x");
+        const std::vector<File> headers{{"native/core/plugins.h", "// h"}, {"native/json.hpp", "// j"}};
+        check("no native files yet", supply_cpp(first, headers, save, {}) && !fs::exists(configFile));
+        save(project / "native.cpp", "x");
+        const auto vc = first / "Example Tools" / "VC";
+#ifdef _WIN32
+        const auto tool = vc / "Auxiliary" / "Build" / "vcvars64.bat";
+        const auto exe = vc / "Tools" / "MSVC" / "14.1" / "bin" / "Hostx64" / "x64" / "cl.exe";
+        fs::create_directories(tool.parent_path(), ec);
+        save(tool.parent_path() / "Microsoft.VCToolsVersion.default.txt", "14.1\n");
+#else
+        const auto tool = vc / "bin" / "c++", exe = tool;
+#endif
+        check("no compiler path if the compiler cannot be found", editor_compiler(tool).empty());
+        fs::create_directories(exe.parent_path(), ec);
+        save(exe, "path only");
+        const auto compiler = editor_compiler(tool);
+        check("the editor gets the compiler path", compiler == exe);
+        check("adding native.cpp supplies missing headers and flags", supply_cpp(first, headers, save, compiler) &&
+              at(first / "plugin-types/native/core/plugins.h") == "// h" && at(first / "plugin-types/native/json.hpp") == "// j" &&
+              at(project / "compile_flags.txt").find("-std=c++20") != std::string::npos);
+        const auto file = exe.generic_u8string();
+        for (const auto& p : {project, project.parent_path()}) {
+            const auto body = json_file(at(p / ".vscode" / "c_cpp_properties.json"), true);
+            check("both workspaces point to the compiler", body.is_object() && body.contains("configurations") &&
+                  body.at("configurations").at(0).value("compilerPath", "") == std::string(file.begin(), file.end()));
+        }
+        written = 0;
+        check("renewing before the compiler check leaves the path in place",
+              put_cpp(project, "../../", save, true) && put_cpp(project.parent_path(), "../", save, true) &&
+              supply_cpp(first, headers, save, compiler) && written == 0);
+        save(configFile, "{}");
+        save(project / "compile_flags.txt", "-Wall");
+        save(first / "plugin-types/native/core/plugins.h", "// local");
+        written = 0;
+        check("another scan leaves the author's edits alone", supply_cpp(first, headers, save, compiler) &&
+              written == 0 && at(configFile) == "{}" && at(project / "compile_flags.txt") == "-Wall" &&
+              at(first / "plugin-types/native/core/plugins.h") == "// local");
+    }
     save(plugins / "own" / "native.cpp", "x");
     check("a plugin with C++: the editor finds Cinder's headers from both folders", write_all(cinder, with, config, save, false) &&
         at(plugins / "own" / ".vscode" / "c_cpp_properties.json").find("/../../plugin-types/native\"") != std::string::npos && still_ours(at(plugins / ".vscode" / "c_cpp_properties.json")) &&

@@ -90,7 +90,7 @@ async function checkSessions(sessions: any[]) {
 
 export default definePlugin({
     name: "BetterSessions",
-    description: "Enhances the sessions (devices) menu. Allows you to view exact timestamps, give each session a custom name, and receive notifications about new sessions.",
+    description: "Get notified when Discord reports a new session after the first device list loads.",
     authors: [Devs.amia],
     privacy: [
         { text: "Keeps a list of your signed-in devices on this computer." },

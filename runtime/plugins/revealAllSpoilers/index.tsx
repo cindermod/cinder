@@ -74,7 +74,7 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id || revealed.has(message.id) || !hasSpoiler(message) || !apply(revealed)) return;
-            children.push(<Menu.MenuItem id="vc-reveal-spoilers" label="Reveal Spoilers" icon="Eye" action={() => reveal([message])} />);
+            children.push(<Menu.MenuItem id="vc-reveal-spoilers" label="Reveal Spoilers" icon="Eye" freshMessageAction action={() => reveal([message])} />);
         },
     },
 

@@ -15,6 +15,7 @@
 #include "core/broken.h"
 #include "core/js.h"
 #include "core/native_plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
@@ -166,7 +167,8 @@ JsLock& g_mu = *new JsLock;
 // The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
 JsStartup& g_startup = *new JsStartup;
 uint64_t g_loaded_ms = 0;   // when the plugins were loaded (the startup's log line)
-std::filesystem::path g_user_dir;
+// Set once in js_init. Folder and compiler workers may still read it when the process exits.
+std::filesystem::path& g_user_dir = *new std::filesystem::path;
 JsDeadline g_deadline;   // when the running JS is cut off (core/js_budget.h), under g_mu
 
 // The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
@@ -1537,8 +1539,7 @@ bool eval_entry(const std::string& name, const std::string& src, std::string* pr
 }
 
 // ---- registry glue -------------------------------------------------------------------------------
-std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
-const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
+const char* keep(const std::string& s) { return cinder_plugin_text(s); }
 
 struct JsPlugin {
     std::string name;
@@ -1664,11 +1665,15 @@ bool write_running(const std::string& text) {
     if (text.empty()) {
         std::filesystem::remove(user_running_path(), ec);
         // Keep a last chance at orderly exit when the marker was briefly busy.
-        if (!ec) g_note_there = false;
+        if (!ec) {
+            g_note_there = false;
+            plugin_start_notes().script(false);
+        }
         return !ec;
     }
     static const bool asked = atexit(note_at_exit) == 0;
     if (!asked) return false;   // Discord is quitting at this moment: nothing would take the note away
+    plugin_start_notes().script(true);
     g_note_there = true;
     std::ofstream f(user_running_path(), std::ios::binary | std::ios::trunc);
     f << text;
@@ -2079,7 +2084,7 @@ void list_plugins(bool start) {
         if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
-            d.removal = keep(removal);
+            d.removal = std::make_shared<const std::string>(removal);
             std::string siblings;
             for (const auto& other : g_user_plugins.beside(name)) {
                 if (!siblings.empty()) siblings += ", ";
@@ -2300,8 +2305,10 @@ uint32_t user_plugins_turn() {
         news = g_user_plugins.refresh(std::move(s), d);
         native_plugins::look(native_wants(false));
     }
-    bool fresh = false;   // a plugin with other code runs
-    if (g_user_work.exchange(false)) news = true;
+    bool fresh = !g_user_plugins.loaded_late.empty();
+    for (const auto& name : g_user_plugins.loaded_late) g_user_lacks.erase(name);
+    g_user_plugins.loaded_late.clear();
+    if (g_user_work.exchange(false) || fresh) news = true;
     for (int i = 0; i < 1000; i++) {   // (each has its turn once)
         translate_ahead([] { return g_user_plugins.waits(); });
         userplugins::Loader::Step s;
@@ -2453,13 +2460,29 @@ bool cinder_js_wait_started(uint32_t ms) {
 }
 
 static bool js_init(const std::filesystem::path& user_dir);
-static std::mutex g_dev_files_mu;
-static const dev_files::Write kDevWrite = [](const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); };
+// Shared by the editor workers for the same lifetime as g_user_dir.
+static std::mutex& g_dev_files_mu = *new std::mutex;
+static bool write_dev_file(const std::filesystem::path& p, const std::string& s) { return plat::write_file_atomic(p, s); }
 static std::vector<dev_files::File> plugin_types() {
     std::vector<dev_files::File> types;
     for (const EmbeddedJs* e = cinder_js_files; e->path; e++)
         if (strncmp(e->path, "types/", 6) == 0) types.push_back({e->path + 6, std::string(e->data, e->size)});
     return types;
+}
+// Runs on the existing folder or compiler worker, also when the first C++ file
+// is added after New Plugin. Never replace a header the author already has.
+static void prepare_native_editor() {
+    std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    const auto tool = native_plugins::editor_tool();
+    if (tool.empty() || g_user_dir.empty()) return;
+    std::vector<dev_files::File> headers;
+    for (auto& [path, text] : native_plugins::headers()) headers.push_back({"native/" + path, std::move(text)});
+    const auto compiler = dev_files::editor_compiler(tool);
+    const dev_files::Write write = [](const std::filesystem::path& p, const std::string& s) {
+        return native_plugins::on() && write_dev_file(p, s);
+    };
+    if (native_plugins::on() && !dev_files::supply_cpp(g_user_dir.parent_path(), headers, write, compiler))
+        vp_log("js: not all of the C++ editor files could be written");
 }
 bool cinder_dev_files(bool renew) try {
     std::string tsconfig;
@@ -2467,7 +2490,8 @@ bool cinder_dev_files(bool renew) try {
     auto types = plugin_types();
     for (auto& [path, text] : native_plugins::headers()) types.push_back({"native/" + path, std::move(text)});
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
-    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, kDevWrite, renew);
+    const auto compiler = dev_files::editor_compiler(native_plugins::editor_tool());
+    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, write_dev_file, renew, compiler);
     if (!ok) vp_log("js: not all of the files for plugin authors could be written");
     return ok;
 } catch (const std::exception&) { return false; }   // (never what(): it has the path)
@@ -2476,9 +2500,9 @@ std::string cinder_new_plugin() try {
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig) || !source_of("user/newPlugin.tsx", source)) return "";
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
     // A queued click can outlive Development mode while another editor task runs.
-    if (!cinder_dev_mode() || !dev_files::supply_types(g_user_dir.parent_path(), plugin_types(), kDevWrite)) return "";
+    if (!cinder_dev_mode() || !dev_files::supply_types(g_user_dir.parent_path(), plugin_types(), write_dev_file)) return "";
     if (!cinder_dev_mode()) return "";
-    return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, kDevWrite);
+    return dev_files::new_plugin(g_user_dir.parent_path(), source, tsconfig, write_dev_file);
 } catch (const std::exception&) { return ""; }
 
 static void folder_changed() {
@@ -2529,7 +2553,7 @@ void cinder_user_plugin_native(const std::string& name, NativeClick what) {
 }
 void cinder_user_native_start() {
     if (!g_plugins_loaded) return;
-    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); });
+    native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); }, prepare_native_editor);
     native_plugins::start(native_wants(true));
     native_plugins::look(native_wants(false));
 }
@@ -2568,7 +2592,7 @@ void cinder_add_plugin() {
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
-            const auto added = !error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, kDevWrite);
+            const auto added = !error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
             post([added, name] {
                 if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
                 tell_added(added, name);
@@ -2658,7 +2682,7 @@ void cinder_download_answer(uint32_t id, bool save) {
         const user_link::Got got = g_review_bytes.answer(id, save);
         native_page_request_redraw();
         if (!save || got.bytes.empty() || !got.problem.empty()) return;
-        const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, kDevWrite,
+        const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, write_dev_file,
                                           got.previous.empty() ? nullptr : &got.previous);
         if (added.ok && !added.key.empty()) g_user_plugins.set_link(got.key(), got.url);
         g_user_plugins.refreshed = true;

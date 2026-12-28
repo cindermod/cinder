@@ -63,7 +63,7 @@ let cachedCategories: { session: object; locale: string; data: TrendingCategorie
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
-        description: "The provider to use, in the GIF picker and for /tenor",
+        description: "Provider for the GIF picker. The /tenor command uses Giphy when selected and Tenor otherwise.",
         options: [
             { label: "Tenor", value: "tenor", default: true },
             { label: "Giphy", value: "giphy" },

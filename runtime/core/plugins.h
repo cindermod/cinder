@@ -7,6 +7,7 @@
 // hooks go in native.cpp next to it (NativePatch below). JS plugins register here at startup.
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -80,7 +81,8 @@ struct PluginDef {
     // The plugin of a file that isn't in the plugins folder any more. It keeps its place in the list and is shown nowhere.
     bool gone = false;
     const char* link = nullptr;   // ... the server that it was downloaded from
-    const char* removal = nullptr;    // internal identity of the file and all plugins it contains
+    // A replacement needs its own confirmation even if the same files are back.
+    std::shared_ptr<const std::string> removal;
     const char* siblings = nullptr;   // names shown on the removal prompt
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
@@ -150,23 +152,36 @@ struct NativeHelper {
 const NativeHelper* cinder_native_helper(const std::string& plugin, const std::string& name);
 std::vector<std::string> cinder_native_helper_names(const std::string& plugin);
 
-// Every plugin, in places that stay: a change while Discord runs (cinder_plugin_put) puts another PluginDef in one place, and
-// the one from before is never freed, so whoever draws the page can go on with it. No lock.
+// A reader keeps one list of immutable definitions for the whole draw, even if a
+// plugin reloads in the meantime. Use pin() for a single record that must outlive
+// the list. The strings still belong to the plugin's backing store.
 class PluginList {
 public:
+    using Record = std::shared_ptr<const PluginDef>;
+    using Records = std::vector<Record>;
     struct Iterator {
+        std::shared_ptr<const Records> rows;
         size_t i;
-        const PluginDef& operator*() const { return PluginList()[i]; }
+        const PluginDef& operator*() const { return *(*rows)[i]; }
         Iterator& operator++() { i++; return *this; }
         bool operator!=(const Iterator& o) const { return i != o.i; }
     };
-    size_t size() const;
-    const PluginDef& operator[](size_t i) const;
-    const PluginDef& back() const { return (*this)[size() - 1]; }
-    Iterator begin() const { return {0}; }
-    Iterator end() const { return {size()}; }
+    PluginList();
+    size_t size() const { return rows->size(); }
+    Record pin(size_t i) const { return i < size() ? (*rows)[i] : nullptr; }
+    const PluginDef& operator[](size_t i) const & { return *(*rows)[i]; }
+    const PluginDef& operator[](size_t) const && = delete;
+    const PluginDef& back() const & { return *rows->back(); }
+    const PluginDef& back() const && = delete;
+    Iterator begin() const { return {rows, 0}; }
+    Iterator end() const { return {rows, size()}; }
+private:
+    std::shared_ptr<const Records> rows;
 };
 inline PluginList cinder_plugins() { return {}; }
+// Text in a plugin definition may still be on an earlier frame. Reuse an
+// existing copy for equal strings. Never use a display string as an identity.
+const char* cinder_plugin_text(const std::string& s);
 // The plugin of that name is this one from now on, or it is new.
 void cinder_plugin_put(const PluginDef& def);
 // Adds a plugin defined at runtime (JS plugins).

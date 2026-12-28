@@ -52,6 +52,11 @@ ok("profile '...' menu: the item inside a server", kids.length === 1 && !kids[0]
 APSP.stop();
 
 // ---- SpotifyControls: the cover menu's volume slider -------------------------------------------
+// The volume callback belongs to an active player with a confirmed login.
+// Keep polling local, just as the volume change itself is recorded locally.
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
+SpotifyStore.poll = async () => {};
+SpotifyStore.start();
 const sent = [];
 SpotifyStore.setVolume = v => { sent.push(v); return Promise.resolve(); };
 SpotifyStore.volume = 40;
@@ -71,5 +76,13 @@ SpotifyStore.volume = 100;
 C.openContextMenu(undefined, () => AlbumContextMenu({ track }));
 it = items();
 ok("at 100: Raise disabled, Lower enabled", it.find(i => /^Raise/.test(i.label))?.disabled === true && it.find(i => /^Lower/.test(i.label))?.disabled === false, JSON.stringify(it.slice(2)));
+
+const lower = it.find(i => /^Lower/.test(i.label));
+SpotifyStore.stop();
+C.menuAction("Cinder", `${opened.at(-1)}|${lower.id}`);
+SpotifyStore.start();
+clock += 300; C.tick();
+ok("stopped player ignores a late volume click", JSON.stringify(sent) === "[50]", JSON.stringify(sent));
+SpotifyStore.stop();
 
 done();

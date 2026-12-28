@@ -20,6 +20,7 @@ import { noticeAccountNow } from "@api/Notices";
 import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
 import { UserStore, UserUtils } from "@webpack/common";
+import { accountCertain, accountGeneration, privateChannelsComplete } from "cinder/stores";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
@@ -32,8 +33,24 @@ const MINE_MS = 60_000;
 const manuallyRemovedFriends = new Map<string, number>();
 const manuallyRemovedGuilds = new Map<string, number>();
 const manuallyRemovedGroups = new Map<string, number>();
-const mark = (m: Map<string, number>, id: string) => { m.set(id, Date.now()); };
+let manualOwner: number | undefined;
+function selectAccount() {
+    const current = accountGeneration();
+    if (manualOwner === current) return;
+    manualOwner = current;
+    manuallyRemovedFriends.clear();
+    manuallyRemovedGroups.clear();
+    manuallyRemovedGuilds.clear();
+}
+function mark(m: Map<string, number>, id: string) {
+    if (!accountCertain()) return;
+    selectAccount();
+    const now = Date.now();
+    for (const [key, at] of m) if (now - at >= MINE_MS) m.delete(key);
+    m.set(id, now);
+}
 function wasMine(m: Map<string, number>, id: string) {
+    selectAccount();
     const at = m.get(id);
     m.delete(id);
     return at !== undefined && Date.now() - at < MINE_MS;
@@ -44,7 +61,8 @@ export const removeGuild = (id: string) => mark(manuallyRemovedGuilds, id);
 export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
-    if (wasMine(manuallyRemovedFriends, id)) return;
+    if (!accountCertain() || wasMine(manuallyRemovedFriends, id)) return;
+    const generation = accountGeneration();
 
     const who = noticeAccountNow();
     const me = UserStore.getCurrentUser()?.id;
@@ -53,7 +71,7 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
     const user = await UserUtils.getUser(id)
         .catch(() => null);
     // Cinder: another account can have signed in meanwhile, and it isn't about that one.
-    if (UserStore.getCurrentUser()?.id !== me) return;
+    if (!accountCertain() || generation !== accountGeneration() || UserStore.getCurrentUser()?.id !== me) return;
     const name = user ? getUniqueUsername(user) : known;
 
     switch (type) {
@@ -79,33 +97,21 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
 }
 
 export function onGuildDelete({ guild: { id, unavailable } }: GuildDelete) {
-    if (!settings.store.servers) return;
-    if (unavailable || GuildAvailabilityStore.isUnavailable(id)) return;
-
-    if (wasMine(manuallyRemovedGuilds, id)) {
-        deleteGuild(id);
-        return;
-    }
-
+    if (!accountCertain() || unavailable || GuildAvailabilityStore.isUnavailable(id)) return;
     const guild = getGuild(id);
-    if (guild) {
-        deleteGuild(id);
+    deleteGuild(id);
+    if (!wasMine(manuallyRemovedGuilds, id) && settings.store.servers && guild)
         notify(`You were removed from the server ${guild.name}.`, guild.iconURL);
-    }
 }
 
 export function onChannelDelete({ channel: { id, type } }: ChannelDelete) {
-    if (!settings.store.groups) return;
-    if (type !== ChannelType.GROUP_DM) return;
-
-    if (wasMine(manuallyRemovedGroups, id)) {
-        deleteGroup(id);
-        return;
-    }
-
+    if (!accountCertain() || type !== ChannelType.GROUP_DM) return;
     const group = getGroup(id);
-    if (group) {
-        deleteGroup(id);
+    const mine = wasMine(manuallyRemovedGroups, id);
+    // A group we have not seen yet may still have a saved name. Leave
+    // that entry for the full comparison unless this deletion was ours.
+    if (!group && !mine && settings.store.groups && !privateChannelsComplete()) return;
+    deleteGroup(id);
+    if (!mine && settings.store.groups && group)
         notify(`You were removed from the group ${group.name}.`, group.iconURL);
-    }
 }

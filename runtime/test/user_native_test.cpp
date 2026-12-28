@@ -63,7 +63,9 @@ static CinderNativeApi fake() {
 }
 
 // The C++ of Cinder's own plugins builds as a user's plugin too: "the same file works in both places". GitHub builds all of it.
-static void built_in(const fs::path& runtime, const fs::path& dir, const std::vector<Header>& headers) {
+struct Coverage { size_t built = 0, selected = 0, available = 0; };
+static Coverage built_in(const fs::path& runtime, const fs::path& dir, const std::vector<Header>& headers, bool every) {
+    Coverage result;
     // These use more of Cinder than plugins are offered. One that is gone from here can't come back unnoticed.
     const std::set<std::string> more = {"callTimer", "favoriteEmojiFirst", "messageLogger", "pictureInPicture", "showAllMessageButtons", "typingTweaks"
 #ifndef _WIN32
@@ -71,11 +73,12 @@ static void built_in(const fs::path& runtime, const fs::path& dir, const std::ve
         , "alwaysTrust", "betterGifPicker", "betterUploadButton", "disableCallIdle", "noUnblockToJump", "replyTimestamp", "secretRingTone", "vcNarrator", "volumeBooster"
 #endif
     };
-    const bool every = getenv("GITHUB_ACTIONS") || getenv("CINDER_ALL_NATIVE");
     std::vector<std::string> names;
     for (const auto& e : fs::directory_iterator(runtime / "plugins")) {
         const std::string name = e.path().filename().string();
-        if (fs::exists(e.path() / "native.cpp") && !more.count(name) && (every || name == "noPendingCount")) names.push_back(name);
+        if (!fs::exists(e.path() / "native.cpp")) continue;
+        result.available++;
+        if (!more.count(name) && (every || name == "noPendingCount")) names.push_back(name);
     }
     check("Cinder's own plugins with C++ were found", names.size() >= (every ? 15u : 1u), std::to_string(names.size()));
     std::vector<std::string> errors(names.size());
@@ -90,7 +93,12 @@ static void built_in(const fs::path& runtime, const fs::path& dir, const std::ve
         }
     });
     for (auto& t : threads) t.join();
-    for (size_t i = 0; i < names.size(); i++) check((names[i] + " builds in the plugins folder too").c_str(), errors[i].empty(), errors[i]);
+    result.selected = names.size();
+    for (size_t i = 0; i < names.size(); i++) {
+        if (errors[i].empty()) result.built++;
+        check((names[i] + " builds in the plugins folder too").c_str(), errors[i].empty(), errors[i]);
+    }
+    return result;
 }
 
 int main(int argc, char** argv) {
@@ -259,6 +267,8 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     // the compiler of this computer, then the whole way
     const Tools tools = find_tools(builds, headers);
     printf("compiler: %s (%s)\n", tools.compiler ? tools.name.c_str() : "none", tools.ready() ? "ready" : tools.why.c_str());
+    const bool every = getenv("GITHUB_ACTIONS") || getenv("CINDER_ALL_NATIVE");
+    if (every && !kUnavailable) check("the full native test needs a compiler", tools.compiler, tools.why);
     if (kUnavailable || !tools.compiler) { printf("%d/%d checks passed, nothing built\n", all - bad, all); return bad ? 1 : 0; }
     check("it can build and load a small file", tools.ready(), tools.why);
     const size_t before = count_in(builds);
@@ -304,7 +314,8 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     auto put = [](void* to, const char* t, size_t n) { ((std::string*)to)->assign(t, n); };
     check("a filter of short texts", g_filter && g_filter("ab", 2, put, &out) == 1 && out == "ab!" && g_filter("abc", 3, put, &out) == 0);
 
-    built_in(runtime, dir, headers);
-    printf("%d/%d checks passed\n", all - bad, all);
+    const auto coverage = built_in(runtime, dir, headers, every);
+    printf("%d/%d checks passed, %zu/%zu selected native plugins built, %zu native.cpp folders in total\n",
+           all - bad, all, coverage.built, coverage.selected, coverage.available);
     return bad ? 1 : 0;
 }

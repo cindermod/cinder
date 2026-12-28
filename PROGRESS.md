@@ -2,7 +2,7 @@
 
 Where Cinder (a Vencord-style mod for Discord's native "Phoenix" client) stands, plugin by plugin and part by part.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-28
 
 ## Legend
 
@@ -20,13 +20,15 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 30 · ➖ 0
 
-202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
+203 plugins: 189 from [Vencord at 39263b0](https://github.com/Vendicated/Vencord/tree/39263b01c71bc93d0c31dab5df4d28dfc99f29aa/src/plugins), including its `_api` and `_core` entries, nine additions from other sources and five older entries that Vencord removed or merged.
+
+Cinder bundles 136 plugin folders. The table also tracks built-in features, alternatives and plugins that do not apply to Phoenix.
 
 ## Plugins
 
-One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise; [docs/linux-plugins.md](docs/linux-plugins.md) has what each can do on Linux. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
+The statuses refer to Windows unless a row says otherwise. See [Linux support](docs/linux-plugins.md), [detailed plugin notes](docs/plugin-status.md) and [what it would take to port more plugins](docs/vencord-triage.md).
 
 A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only plugins impossible. Cinder has drawn into Phoenix's UI for many such plugins since (CallTimer, ReplyTimestamp, SpotifyControls), so some of these may be worth a second look.
 
@@ -47,12 +49,13 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BetterRoleContext | ⚠️ | Adds options to copy role color / edit role / view role icon when right clicking roles in the user profile or in the member list | Copy Role Color, View Role Icon, View Role Members in a window (not checked live yet); no Edit Role; needs Developer Mode |
 | BetterRoleDot | ❌ | Copy role colour on RoleDot (accessibility setting) click. Also allows using both RoleDot and coloured names simultaneously | Triage: needs a render hook for the role dot |
 | BetterSearch | ⚠️ | Allows you to use channel message search options that aren't normally available | `runtime/plugins/betterSearch`: Vencord's filters (`includeNsfw:true`, `repliedToUserId:<id>`, `slop:<n>`, ...) typed as text in the search box are taken out of the search request and sent as Discord's parameters (`@api/Http` "url" handlers, not on macOS). No autocomplete entries for them (Phoenix's search box can't be patched). Checked in node (`test/betterSearch_test.mjs`), not live |
-| BetterSessions | ✅ | Enhances the sessions (devices) menu. Allows you to view exact timestamps, give each session a custom name, and receive notifications about new sessions. | New-session notifications; no renaming or exact timestamps |
+| BetterSessions | ✅ | Get notified when Discord reports a new session after the first device list loads. | New-session notifications; no renaming or exact timestamps |
 | BetterSettings | ❌ | Enhances your settings-menu-opening experience | Triage: settings UI changes, needs render hooks |
 | BetterUploadButton | ✅ | Upload with a single click, open menu with right click | `runtime/plugins/betterUploadButton` (native: a click passes Phoenix's own double-click-to-upload, a right press on the "+" opens the menu) |
 | BetterYouTubeEmbeds | 🚫 | Block ads & bypass UMG blocks | Electron webview script injection |
 | BiggerStreamPreview | ✅ | This plugin allows you to enlarge stream previews | User menu item; the preview opens in the browser |
 | BlockKeywords | ✅ | Blocks messages containing specific user-defined keywords, as if the user sending them was blocked. | Not in Vencord: Such a message is taken out, not folded away. From Equicord; not checked live yet |
+| BlockPhoenix | 🚫 | Keeps the desktop app from switching to Phoenix | Cinder runs on Phoenix itself |
 | BlurNSFW | ⚠️ | Blur attachments in NSFW channels until hovered | Attachments in NSFW channels become spoilers, so Phoenix blurs them until clicked (no hover). Embeds are not blurred |
 | CallTimer | ⚠️ | Adds a timer to vcs | Voice panel timer; "In voice for ..." is in the user's right-click menu instead of the voice hover card (not checked live yet) |
 | CharacterCounter | ✅ | Adds a character counter to the chat input | Native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
@@ -65,7 +68,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ConsoleJanitor | 🚫 | Disables annoying console messages/errors | JS devtools only |
 | ConsoleShortcuts | 🚫 | Adds shorter Aliases for many things on the window. Run `shortcutList` for a list. | JS devtools only |
 | ContextMenuAPI | 🧩 | API for adding/removing items to/from context menus. | `contextMenus` + `@api/ContextMenu`; `ContextMenuApi.openContextMenu` opens a plugin's menu as a Phoenix menu at the click (Phoenix's context menu opener in its hook table, the one the role menu uses; checked live with SpotifyControls) |
-| CopyEmojiMarkdown | ✅ | Allows you to copy emojis as formatted string (<:blobcatcozy:123456789012345678>) | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
+| CopyEmojiMarkdown | ✅ | Copy a custom emoji as Discord markdown from the emoji picker menu. | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
 | CopyFileContents | ✅ | Adds a button to text file attachments to copy their contents | Ported |
 | CopyUserMention | ✅ | Adds a 'Copy User Mention' option to the user context menu. | Not in Vencord: from Equicord. User menu item; not checked live yet |
 | CopyUserURLs | ✅ | Adds a 'Copy User URL' option to the user context menu. | Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Not checked live yet |
@@ -102,7 +105,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | GifPaste | ⚠️ | Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it | Picking a GIF in the chat box's picker takes Phoenix's own Shift+click path: the link goes into the message box (after a space if the text doesn't end in one), nothing is sent. Windows only. Complete, waits for a live check. Whether the picker closes is not checked live yet |
 | GifProviderSwitcher | ⚠️ | Allows you to use Tenor or Giphy GIF search instead of Klipy | Phoenix's /gifs responses answered from Tenor or Giphy (waits up to 4 s, else Klipy's stay). Checked live. `/tenor <search>` opens a window with the results, a click sends one (not checked live yet). No provider selector in the picker |
 | GreetStickerPicker | ⚠️ | Allows you to use any greet sticker instead of only the random one by right-clicking the 'Wave to say hi!' button | The picker is in the join message's own menu (Phoenix's Wave button takes no right-click): greet mode, the six welcome stickers, multi-greet; not checked live |
-| HideMedia | ✅ | Hide attachments and embeds for individual messages via hover button | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
+| HideMedia | ✅ | Choose Hide Media or Show Media in a message menu to hide or reveal attachments and embeds. | Was HideAttachments. "Hide Media" / "Show Media" in the message menu (Vencord's hover button); kept across restarts |
 | IgnoreActivities | ✅ | Ignore activities from showing up on your status ONLY. You can configure which ones are specifically ignored from the Registered Games and Activities tabs, or use the general settings below | Filters outgoing presence; id/name list instead of per-game toggles |
 | iLoveSpam | ✅ | Do not hide messages from 'likely spammers' | Clears the spammer flag in new, edited and history messages |
 | ImageFilename | ⚠️ | Display the file name of images & GIFs as a tooltip when hovering over them | A small line under the message, not a tooltip. Not checked live yet |
@@ -115,7 +118,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | KeepCurrentChannel | ✅ | Attempt to navigate to the channel you were in before switching accounts or loading Discord. | Reopens the saved channel at start through Phoenix's discord:// handler, once the channel is known. Checked live on 2.0.101989 |
 | KeywordNotify | ✅ | Sends a notification if a given message matches certain keywords or regexes | Not in Vencord: No "Keywords" tab in the inbox. From Equicord; not checked live yet |
 | LoadingQuotes | ⚠️ | Replace Discords loading quotes | Quotes in the connecting screen's "Did you know" tip; Windows only, not checked live yet |
-| MemberCount | ✅ | Shows the number of online members, total members, and users in voice channels on the server — in the member list and tooltip. | Ported |
+| MemberCount | ✅ | See online, total and voice counts in the menu on a server message. | Ported |
 | MemberListDecoratorsAPI | ⚠️ | API to add decorators to member list (both in servers and DMs) | Text and icons after names in member list and DM rows; an icon in a Tooltip shows it on hover (Windows; hover not checked live yet) |
 | MentionAvatars | ❌ | Shows user avatars and role icons inside mentions | Triage: render-only |
 | MessageAccessoriesAPI | 🧩 | API to add message accessories. | `runtime/js/@api/MessageAccessories.js` (a slot per message row, `ui/ui_inject.cpp`; Cinder's `{ top: true }` draws an accessory above the message text instead: `ui/message_top.cpp` on Windows, `platform/mac/message_top_mac.cpp` on macOS, checked live there) |
@@ -130,7 +133,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MoreQuickReactions | ❌ | Increases the number of reactions available in the Quick React hover menu | Triage 2026-12-19: on 2.0.101989 the hover bar draws whatever reactions its props hold; the list comes from a selector (hover_bar::quick::HoverQuickReactions) reached only through the selector machinery's vtables, and no count limit was found near it |
 | MusicRichPresence | ⚠️ | Rich Presence for Last.FM/Listenbrainz | Song added to your presence; a new one shows at the next presence update, as with CustomRPC. Last.fm only with your own API key. Not checked live yet |
 | MutedServersActivityBadge | ❌ | Keeps the servers activity badge visible even when server is muted. | Triage: server list render condition |
-| MutualGroupDMs | ✅ | Shows mutual group dms in profiles | Ported |
+| MutualGroupDMs | ✅ | See which group DMs you share with the author in the message menu. | Ported |
 | NewGuildSettings | ✅ | Automatically mute new servers and change various other settings upon joining | Ported |
 | NoBlockedMessages | ⚠️ | Hides all blocked/ignored messages from chat completely | Drops live messages and filters history pages. On Windows and Linux, pages before or after a message are fetched at twice their size while anyone is blocked or ignored and cut back natively to the size asked (the messages next to the anchor), so scrolling up, or down after a jump, shouldn't stop early (not checked live yet); on macOS, where Cinder rewrites no URLs, a filtered page can come back short |
 | NoDevtoolsWarning | 🚫 | Disables the 'HOLD UP' banner in the console. As a side effect, also prevents Discord from hiding your token, which prevents random logouts. | JS devtools only |
@@ -163,7 +166,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | PlainFolderIcon | ❌ | Dont show the small guild icons in folders | Triage: render-only |
 | PlatformIndicators | ⚠️ | Adds platform indicators (Desktop, Mobile, Web...) to users | Icons in messages, member list and DMs; profile badges as Cinder-server emoji (not checked live yet); tooltips in messages, and on hover in the member list and DMs on Windows, hosted by the server list's Home button (hover not checked live yet: none showed in DMs on 2.0.101989 before the host listened in the capture phase) |
 | PreviewMessage | ⚠️ | Lets you preview your message before sending it. | Chat bar button and /preview; attachments not previewed (Phoenix's pending uploads have no reader; docs/plugin-status.md) |
-| QuickMention | ✅ | Adds a quick mention button to the message actions bar | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
+| QuickMention | ✅ | Choose Quick Mention in a message menu to add the author to your draft. | Message menu item (no hover bar for plugins): adds `<@id> ` to the end of the message box. Checked live |
 | QuickReply | ⚠️ | Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds | Ctrl(+Shift)+Up/Down start Phoenix's Reply/Edit on the next message (plugin keybinds; native runs them by id). Checked live on 2.0.101652. Jumps to a message more than 10 from where the view is (Phoenix doesn't tell plugins what is on screen), and back down; the reply starts once the jump has moved the view (a held key's presses wait too). Jump not checked live yet, nor anything on 2.0.101989, where message clicks are on again |
 | ReactErrorDecoder | 🚫 | Replaces "Minified React Error" with the actual error. | React only |
 | ReadAllNotificationsButton | ✅ | Read all server notifications with a single button click! | Ported |
@@ -182,11 +185,11 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Settings | 🧩 | Adds Settings UI and debug info | Cinder's own settings pages, plus the Cinder version row in the footer |
 | ShikiCodeblocks | ⚠️ | Brings vscode-style codeblocks into Discord, powered by Shiki | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too; no language icons |
 | ShowAllMessageButtons | ✅ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
-| ShowConnections | ✅ | Show connected accounts in user popouts and the DM sidebar | Ported |
+| ShowConnections | ✅ | Choose Connections in a message menu to see the author's public linked accounts. | Ported |
 | ShowHiddenChannels | ✅ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
 | ShowHiddenThings | ⚠️ | Displays various hidden & moderator-only things regardless of permissions. | Timeouts; paused invites as a greyed out row in the server menu, not a tooltip (not checked live yet). Mod view needs a UI hook |
 | ShowMeYourName | ✅ | Display usernames next to nicks, or no nicks at all | Header author name; the suffix is not dimmed |
-| ShowTimeoutDuration | ✅ | Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it | Ported |
+| ShowTimeoutDuration | ✅ | Open a message menu to see the time left on the author's timeout. | Ported |
 | SilentMessageToggle | ✅ | Adds a button to the chat bar to toggle sending a silent message. | Vencord's chat bar button (bell, crossed out while off; checked live in a test server), flag `SUPPRESS_NOTIFICATIONS` on send, also for files that take long to upload (not checked live). The slash is not red (icons are one colour) |
 | SilentTyping | ✅ | Hide that you are typing | The typing request (`POST /channels/:id/typing`) is blocked; Vencord's chat bar button (`showIcon`, checked live: toggles `isEnabled`) and `/silenttype`. Not here: the message box context menu entry (Phoenix's message box has none Cinder can extend) |
 | SortFriendRequests | ❌ | Sorts friend requests by date of receipt | Triage: Friends UI |
@@ -203,7 +206,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ThemeAttributes | 🚫 | Adds data attributes to various elements for theming purposes | CSS only |
 | ToneIndicators | ✅ | Show what tone indicators like /srs, /gen, etc. mean, under the message they are in. | Not in Vencord: A line under the message instead of a tooltip. From Equicord; not checked live yet |
 | Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Accessory, modal, Auto Translate; no Shift+click |
-| TypingIndicator | ⚠️ | Adds an indicator if someone is typing on a channel. | Dots on voice rows; text rows mostly miss typing; not on macOS |
+| TypingIndicator | ⚠️ | Show who is typing with avatars or dots beside supported channel names. | Dots on voice rows; text rows mostly miss typing; not on macOS |
 | TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text with avatars and, on Windows, role colours on its names (not checked live yet); only colours on macOS |
 | Unindent | ✅ | Trims leading indentation from codeblocks | Ported |
 | UnitConverter | ✅ | Converts metric units to Imperial units and vice versa | Not in Vencord: An entry in the message menu. From Equicord; not checked live yet |
@@ -214,12 +217,12 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | UserSettingsAPI | 🚫 | Patches Discord's UserSettings to expose their group and name. | Discord's web settings proto |
 | UserVoiceShow | ✅ | Shows an indicator when a user is in a Voice Channel | Ported |
 | USRBG | ❌ | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
-| ValidReply | ✅ | Fixes "Message could not be loaded" upon hovering over the reply | Ported |
-| ValidUser | ✅ | Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it) | Ported |
+| ValidReply | ✅ | Choose Load Replied Message in the message menu to fetch a missing reply preview. | Ported |
+| ValidUser | ✅ | Choose Fix Unknown Mentions in the message menu to look up missing names. | Ported |
 | VcNarrator | ✅ | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), speech-dispatcher on Linux (one SSIP connection, spd-say if its socket is missing); own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 | Contains patches for Vesktop | Vesktop only |
-| ViewIcons | ⚠️ | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons, also in a profile's "..." menu, with the profile's banner and server banner; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
+| ViewIcons | ⚠️ | Open avatars, decorations, banners and icons from user, server and group DM menus. | Menu items open icons, also in a profile's "..." menu, with the profile's banner and server banner; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
 | ViewRaw | ✅ | Copy and view the raw content/data of any message, channel or guild | Vencord's modal from the server, channel, thread, group DM, user, role and message menus; no message popover yet, so the message menu always has View Raw and Copy Raw |
 | VoiceChatDoubleClick | ⚠️ | Join voice chats via double click instead of single click | A second click joins a voice or stage channel, invites still join by themselves; Windows only, passed in the Windows sandbox, Narrator not tested |
 | VoiceDownload | ✅ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
@@ -310,7 +313,7 @@ Cinder extras with no Vencord counterpart:
 | `@api/Upload` | ✅ | File uploads (AddAttachments, petpet) |
 | `RestAPI` (`cinder/rest`) | ✅ | Vencord's RestAPI over Phoenix's own REST client (no token read), multipart included |
 | `native.cpp` per plugin | ✅ | Native hooks and helpers next to a plugin's `index.tsx`, like Vencord's `native.ts` |
-| User plugins | ✅ | Plain JS files in the user plugins folder, no build needed |
+| User plugins | ✅ | Windows 1.0.1 accepts JavaScript. The [1.1.0 guide](docs/writing-plugins.md#user-plugins-in-110) covers TypeScript, JSX, TSX, folders, ZIPs and platform differences. |
 
 ## Themes
 
@@ -335,7 +338,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Updating Cinder on Linux | ✅ | By itself: downloads a new release in the background and puts it in the next time Discord starts, and renews the Discord it downloaded the same way. `cinder --updates notify` makes it ask first. Also the Updater page and `cinder --update`. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
 | Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
-| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
+| Public release | ⚠️ | [Windows x64 1.0.1](https://github.com/cindermod/cinder/releases/tag/v1.0.1). On Linux and Mac, [build from source](docs/development.md). |
 
 ## Known issues
 
