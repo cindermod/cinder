@@ -129,7 +129,7 @@ if (file && current()) await sendFiles(channelId, [file], "Look at this");
 - `openFile`: lets the user choose a file. You get `null` if they close the window.
 - `saveFile({ name, data })` {since: 1.1.0}: lets the user choose where to save a file. You get `false` if they close the window.
 - `sendFiles(channelId, files, content, extra)`: sends a message with files.
-- `addFilesToMessage(channelId, messageId, files)`: adds files to one of your own messages. Before saving, it reads the attachment list again to keep changes made during the upload. If the message has filled up, it rejects the edit. Cinder finishes edits to the same message one at a time.
+- `addFilesToMessage(channelId, messageId, files)`: adds files to a message you sent. Cinder finishes edits to the same message one at a time, checking the current attachments before each save. If the files no longer fit, the edit fails.
 - `uploadFiles(channelId, files)`: only uploads the files, and gives you what you need to add them to a message.
 - `fetchMessage(channelId, messageId)`: loads one message from Discord.
 - `contentTypeOf(name)`: the file type based on the file extension, for example `image/png`.
