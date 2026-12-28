@@ -179,17 +179,18 @@ ${CXX:-g++} -O1 -std=c++20 -w -rdynamic -fPIE -pie $SAN_FLAGS "$dir/first.cpp" -
 mkdir "$dir/lib"
 ln -s "$lib" "$dir/lib/libcinder.so"   # (Cinder reads the map beside it)
 "$dir/first" >"$dir/lib/vp-symbols.json"
-# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while.
+# In place of one of Cinder's plugins (CINDER_JS_DIR): it writes down what it gets. Loading it takes a while, and so does its
+# start: INITIAL_GUILD comes right after the sign-in, which waited for the loading, and is to find the start still running.
 mkdir -p "$dir/js/out/gen/plugins/viewRaw"
 cat >"$dir/js/out/gen/plugins/viewRaw/index.js" <<'JS'
 import definePlugin from "@utils/types";
 import { FluxDispatcher } from "@webpack/common";
-const until = Date.now() + 500;
-while (Date.now() < until);
+const work = () => { const until = Date.now() + 500; while (Date.now() < until); };
+work();
 const got = [];
 export default definePlugin({
     name: "FirstEvents", description: "Notes the first events", authors: [], required: true,
-    start() { FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
+    start() { work(); FluxDispatcher.subscribe("ONLY_AT_START", () => { got.push("asked-for-at-start"); }); },
     gateway: { READY: d => ({ ...d, changed: true, name: "Al\0ice", path: "\\u0000" }) },
     flux: {
         INITIAL_GUILD() { got.push("INITIAL_GUILD"); },

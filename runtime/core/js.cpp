@@ -2447,7 +2447,11 @@ static void js_off() {
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
 // fails to start. Other events are kept meanwhile (EarlyEvents).
 void cinder_js_expect() { g_startup.begin(); }
-void cinder_js_not_started() { g_startup.end(); }
+void cinder_js_not_started() {
+    if (!g_startup.running()) return;   // (JS runs already: only something after it failed)
+    g_startup.end();
+    js_queue_close(jsq());   // no thread will run the events that were kept, nor later ones
+}
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
     return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));

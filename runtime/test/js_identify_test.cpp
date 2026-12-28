@@ -31,6 +31,12 @@ static Went sign_in() {
 }
 static bool has(const Went& w, const char* what) { return w.text.find(what) != std::string::npos; }
 
+static long memory_mb() {
+    long all = 0, here = 0;
+    std::ifstream("/proc/self/statm") >> all >> here;
+    return here * sysconf(_SC_PAGESIZE) >> 20;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     const std::filesystem::path dir = argv[1];   // new and empty: test/js_identify_test.sh makes it
@@ -50,7 +56,17 @@ export default definePlugin({ name: "Slow", description: "d", authors: [], enabl
         : R"({"plugins": {"Status": {"enabled": true}, "Slow": {"enabled": false}, "IgnoreActivities": {"enabled": true}}})");
     cinder_settings_init(dir / "settings.json");
     cinder_js_expect();   // the hooks are in, the plugins aren't loaded yet
-    if (never) {
+    if (!std::strcmp(argv[2], "failed")) {   // Cinder's start fails between loading the plugins and starting them
+        if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); std::fflush(stdout); _exit(1); }
+        cinder_js_not_started();
+        check(sign_in().ms < 2000, "a sign-in doesn't wait after a start that failed");
+        const std::string message = R"({"op":0,"t":"MESSAGE_CREATE","s":1,"d":{"id":"1","channel_id":"2","content":")" + std::string(1 << 20, 'x') + "\"}}";
+        const long before = memory_mb();
+        for (int i = 0; i < 300; i++) cinder_js_gateway_event("MESSAGE_CREATE", (const uint8_t*)message.data(), message.size());
+        const long more = memory_mb() - before;
+        std::printf("      300 MB of events, %ld MB kept\n", more);
+        check(more < 100, "and the events aren't kept for a thread that never comes");
+    } else if (never) {
         const Went w = sign_in();
         check(w.ms >= 4900 && w.ms < 9000, "a startup that never ends holds it up for five seconds at most");
         check(has(w, "made-up") && !has(w, "A game"), "it goes out without activities then, as a plugin that hides some is on");

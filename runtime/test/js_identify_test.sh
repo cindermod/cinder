@@ -15,7 +15,7 @@ export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 unset CINDER_TARGET
 mkdir "$dir/dev"
 # On a very busy computer the JS lock isn't free in time, and the sign-in goes on without the plugins: so up to three times.
-for how in early unused never; do
+for how in early unused never failed; do
     for try in 1 2 3; do
         rm -rf "$dir/data"
         mkdir "$dir/data"
