@@ -835,6 +835,43 @@ int main() {
         check(has(log, "after that") && has(old, "second full"), "... and a new one is begun");
         std::filesystem::remove(old);
     }
+    // Phoenix can still be drawing a row after the message itself left the cache.
+    // Keep its markers through ordinary traffic, but retire both kinds at capacity.
+    {
+        settings("");
+        msglog_set_can_grey([] { return true; });
+        auto add = [](int n) {
+            const std::string id = std::to_string(n);
+            const json image = {{"id", "1"}, {"filename", "pic.png"}, {"url", "https://cdn/1"}, {"width", 40}, {"height", 30}};
+            const json row = {{"id", id}, {"channel_id", "900"}, {"content", "pics"},
+                              {"author", {{"id", "45"}, {"username", "u"}}}, {"attachments", json::array({image})}};
+            msglog_remember(json::array({row}));
+            const json edit = {{"id", id}, {"channel_id", "900"}, {"attachments", json::array()}};
+            feed("MESSAGE_UPDATE", json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", edit}}).dump());
+            del(id.c_str());
+        };
+        auto marked = [](uint64_t id) {
+            std::vector<GreyAttachment> files;
+            return msglog_row_images(id, &files);
+        };
+        for (int i = 0; i < 5000; ++i) add(2000000 + i);
+        cinder_defer_drain();
+        msglog_toggle_highlight("2000000");
+        check(marked(2000000) == GreyImages::removed, "the first marked row still has its removed picture");
+        msglog_toggle_highlight("2000000");
+        create("2005000", "45", "ordinary message");
+        cinder_defer_drain();
+        check(!msglog_menu_state("2000000").cached && marked(2000000) == GreyImages::all,
+              "an ordinary message can displace the history without changing the deleted row");
+        add(2005001);
+        cinder_defer_drain();
+        check(marked(2000000) == GreyImages::none && marked(2000001) == GreyImages::all && marked(2005001) == GreyImages::all,
+              "only the oldest marked row loses its tint and picture list");
+        msglog_toggle_highlight("2005001");
+        check(marked(2005001) == GreyImages::removed && msglog_stats().in_cache == 5000,
+              "the newest row retains its removed picture with no extra message history");
+        msglog_set_can_grey(nullptr);
+    }
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }
