@@ -15,6 +15,7 @@
 #include "core/broken.h"
 #include "core/js.h"
 #include "core/native_plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
@@ -1664,11 +1665,15 @@ bool write_running(const std::string& text) {
     if (text.empty()) {
         std::filesystem::remove(user_running_path(), ec);
         // Keep a last chance at orderly exit when the marker was briefly busy.
-        if (!ec) g_note_there = false;
+        if (!ec) {
+            g_note_there = false;
+            plugin_start_notes().script(false);
+        }
         return !ec;
     }
     static const bool asked = atexit(note_at_exit) == 0;
     if (!asked) return false;   // Discord is quitting at this moment: nothing would take the note away
+    plugin_start_notes().script(true);
     g_note_there = true;
     std::ofstream f(user_running_path(), std::ios::binary | std::ios::trunc);
     f << text;

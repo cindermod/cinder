@@ -14,6 +14,7 @@
 #include "core/log.h"
 #include "core/no_throw.h"
 #include "core/platform.h"
+#include "core/plugin_start_notes.h"
 #include "core/user_native.h"
 #include "core/zip_read.h"
 #ifndef __APPLE__
@@ -217,7 +218,13 @@ void start(const std::vector<Plugin>& all) {
     // Before the first of them: there after a crash, taken away when Discord closes as usual or when a minute is over.
     std::vector<std::string> keys;
     for (const auto& [p, e] : run) keys.push_back(p->key);
-    if (!g_state->running(keys)) { g_marker_failed = g_safe = true; vp_log("plugins: the note about a crash can't be written, so no C++ of user plugins is loaded"); return; }
+    plugin_start_notes().native(true);
+    if (!g_state->running(keys)) {
+        plugin_start_notes().native(false);
+        g_marker_failed = g_safe = true;
+        vp_log("plugins: the note about a crash can't be written, so no C++ of user plugins is loaded");
+        return;
+    }
     atexit([] { std::error_code none; if (g_state) fs::remove(g_state->dir() / "running.json", none); });
     int fine = 0;
     for (const auto& [p, e] : run) {
@@ -230,7 +237,7 @@ void start(const std::vector<Plugin>& all) {
     plat::start_thread(256 << 10, [] {
         std::this_thread::sleep_for(std::chrono::seconds(60));
         std::lock_guard<std::mutex> lk(g_mu);
-        g_state->running({});
+        if (g_state->running({})) plugin_start_notes().native(false);
     });
 #else
     (void)all;
