@@ -30,6 +30,7 @@
 #include <unistd.h>
 #endif
 #include <deque>
+#include <map>
 #include <set>
 #include <atomic>
 #include <mutex>
@@ -211,17 +212,22 @@ Cached* find(const std::string& id) {
 // Deleted messages whose highlight is on. A lock of its own: the UI thread asks for every row it
 // draws, and g_mu is held while READY is read.
 std::mutex g_red_mu;
-std::unordered_set<uint64_t> g_red;
+// Phoenix can still display a deleted row after its history has left g_cache.
+// Keep the newest marked IDs separately so ordinary traffic does not clear
+// those rows. Each index has the same limit as the message cache.
+std::set<uint64_t> g_red;
 bool (*g_can_overlay)() = nullptr;
 void set_red(const std::string& id, bool on) {
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     if (!n) return;
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (on) g_red.insert(n);
-    else g_red.erase(n);
+    if (on) {
+        g_red.insert(n);
+        if (g_red.size() > kMaxCached) g_red.erase(g_red.begin());
+    } else g_red.erase(n);
 }
 // The pictures and videos of the messages an edit took one out of (keep_attachments): under g_red_mu too.
-std::unordered_map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
+std::map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
 bool (*g_can_grey)() = nullptr;
 bool (*g_can_red_row)() = nullptr;
 void note_gone(const std::string& id, const json& full) {
@@ -237,8 +243,10 @@ void note_gone(const std::string& id, const json& full) {
         }
     }
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (n && gone) g_gone_of[n] = std::move(pictures);
-    else g_gone_of.erase(n);
+    if (n && gone) {
+        g_gone_of[n] = std::move(pictures);
+        if (g_gone_of.size() > kMaxCached) g_gone_of.erase(g_gone_of.begin());
+    } else g_gone_of.erase(n);
 }
 
 void put(const std::string& id, json full) {
