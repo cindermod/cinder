@@ -67,7 +67,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
             )}
 
             {selectedItem && (
-                <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
                     <div style={{ display: "flex", flexDirection: "column", width: 260, maxHeight: 460, overflowY: "auto", gap: 2 }}>
                         {permissions.map((permission, index) => {
                             const user = UserStore.getUser(permission.id ?? "");
