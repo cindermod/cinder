@@ -2,7 +2,7 @@
 
 Where Cinder (a Vencord-style mod for Discord's native "Phoenix" client) stands, plugin by plugin and part by part.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-28
 
 ## Legend
 
@@ -20,13 +20,15 @@ Last updated: 2026-12-23
 
 ## Summary
 
-✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 29 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 30 · ➖ 0
 
-202 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
+203 plugins: 189 from [Vencord at 39263b0](https://github.com/Vendicated/Vencord/tree/39263b01c71bc93d0c31dab5df4d28dfc99f29aa/src/plugins), including its `_api` and `_core` entries, nine additions from other sources and five older entries that Vencord removed or merged.
+
+Cinder bundles 136 plugin folders. The table also tracks built-in features, alternatives and plugins that do not apply to Phoenix.
 
 ## Plugins
 
-One line per plugin. "What it does" is the plugin's own description from Vencord. Statuses are for Windows unless the note says otherwise; [docs/linux-plugins.md](docs/linux-plugins.md) has what each can do on Linux. The full story of many plugins is in [docs/plugin-status.md](docs/plugin-status.md); what the ones not ported would need is in [docs/vencord-triage.md](docs/vencord-triage.md).
+The statuses refer to Windows unless a row says otherwise. See [Linux support](docs/linux-plugins.md), [detailed plugin notes](docs/plugin-status.md) and [what it would take to port more plugins](docs/vencord-triage.md).
 
 A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only plugins impossible. Cinder has drawn into Phoenix's UI for many such plugins since (CallTimer, ReplyTimestamp, SpotifyControls), so some of these may be worth a second look.
 
@@ -53,6 +55,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BetterYouTubeEmbeds | 🚫 | Block ads & bypass UMG blocks | Electron webview script injection |
 | BiggerStreamPreview | ✅ | This plugin allows you to enlarge stream previews | User menu item; the preview opens in the browser |
 | BlockKeywords | ✅ | Blocks messages containing specific user-defined keywords, as if the user sending them was blocked. | Not in Vencord: Such a message is taken out, not folded away. From Equicord; not checked live yet |
+| BlockPhoenix | 🚫 | Keeps the desktop app from switching to Phoenix | Cinder runs on Phoenix itself |
 | BlurNSFW | ⚠️ | Blur attachments in NSFW channels until hovered | Attachments in NSFW channels become spoilers, so Phoenix blurs them until clicked (no hover). Embeds are not blurred |
 | CallTimer | ⚠️ | Adds a timer to vcs | Voice panel timer; "In voice for ..." is in the user's right-click menu instead of the voice hover card (not checked live yet) |
 | CharacterCounter | ✅ | Adds a character counter to the chat input | Native: Phoenix's composer counter shown whenever the draft is not empty, as "count/max"; colours stay Phoenix's (Vencord's colorEffects setting not ported) |
@@ -310,7 +313,7 @@ Cinder extras with no Vencord counterpart:
 | `@api/Upload` | ✅ | File uploads (AddAttachments, petpet) |
 | `RestAPI` (`cinder/rest`) | ✅ | Vencord's RestAPI over Phoenix's own REST client (no token read), multipart included |
 | `native.cpp` per plugin | ✅ | Native hooks and helpers next to a plugin's `index.tsx`, like Vencord's `native.ts` |
-| User plugins | ✅ | Plain JS files in the user plugins folder, no build needed |
+| User plugins | ✅ | Windows 1.0.1 accepts JavaScript. The [1.1.0 guide](docs/writing-plugins.md#user-plugins-in-110) covers TypeScript, JSX, TSX, folders, ZIPs and platform differences. |
 
 ## Themes
 
@@ -335,7 +338,7 @@ Details: [docs/themes.md](docs/themes.md), [docs/themes-research.md](docs/themes
 | Updating Cinder on Linux | ✅ | By itself: downloads a new release in the background and puts it in the next time Discord starts, and renews the Discord it downloaded the same way. `cinder --updates notify` makes it ask first. Also the Updater page and `cinder --update`. An install from a git checkout pulls and reinstalls |
 | Updating Cinder on macOS | ⚠️ | Run a newer installer and click Repair / Update; Cinder doesn't update itself there yet |
 | Updater page | ⚠️ | **Plugins → Updater**: check, update now, restart. On Windows and Linux; not on macOS yet |
-| Public release | ⚠️ | [1.0.0](https://github.com/cindermod/cinder/releases) for Windows x64. Linux and Mac come later; until then, build from source ([docs/development.md](docs/development.md)) |
+| Public release | ⚠️ | [Windows x64 1.0.1](https://github.com/cindermod/cinder/releases/tag/v1.0.1). On Linux and Mac, [build from source](docs/development.md). |
 
 ## Known issues
 
