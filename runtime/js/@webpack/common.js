@@ -191,8 +191,11 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
             padding: "6px 11px", height: TIP_H - 2,
         },
     }, text));
-    const layer = C.h("div", { style: { display: "flex", justifyContent: "center", height: 0, width: 0, zIndex: 1000 } }, bubble);
-    return C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
+    // (A row centres what is in it from top to bottom: without alignItems, half the bubble's height off.)
+    const layer = C.h("div", { style: { display: "flex", justifyContent: "center", alignItems: "flex-start", height: 0, width: 0, zIndex: 1000 } }, bubble);
+    const over = C.h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } }, below ? [child, layer] : [layer, child]);
+    // The column is as wide as the child: across all of a wider parent it would move the child to the middle.
+    return child?.props?.style?.width === "100%" ? over : C.h("div", { style: { display: "flex" } }, over);
 }
 Tooltip.Colors = { PRIMARY: "primary", BLACK: "black", GREY: "grey", BRAND: "brand", GREEN: "green", YELLOW: "yellow", RED: "red", CUSTOM: "custom", PREMIUM: "premium" };
 Tooltip.Positions = { TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", CENTER: "center", WINDOW_CENTER: "window_center" };
