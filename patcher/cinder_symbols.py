@@ -177,6 +177,9 @@ GROUPS = [
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
         ("rail_remeasure", "l", ""),
+        ("chat_body", "l", ""),                        # platform/linux/chat_page.cpp
+        ("composer_type_target", "l", ""),             # so that nothing is typed into a covered message box
+        ("composer_handle_drop", "l", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -189,7 +192,7 @@ GROUPS = [
         ("reset_composer", "w", ""),                   # patcher only: fields.py's pane_composer anchor
     ]),
     ("Navigation: opening a channel or message (NavigationRouter, ui/navigate.cpp); without it the discord:// link goes to the OS", [
-        ("deep_link_open", "w", ""),
+        ("deep_link_open", "wl", ""),
     ]),
     ("Plugin element clicks and message rows (ui/click_actions.cpp)", [
         ("click_row_render", "wlm", ""),
@@ -415,6 +418,10 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "chat_body",
+    "composer_type_target",
+    "composer_handle_drop",
+    "deep_link_open",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -432,6 +439,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "chat_composer",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
