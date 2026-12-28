@@ -117,7 +117,7 @@ void native_page_request_redraw();   // ui/native_page.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 void chat_page_want(bool on);        // platform/linux/chat_page.cpp
-bool chat_page_may();
+bool chat_page_may(), chat_page_may_forums();
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -808,10 +808,10 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
 }
 #ifdef __linux__
 // chatPages(on?): whether plugins have pages to show in place of a chat (js/@api/ChatPages.js, platform/linux/chat_page.cpp).
-// Without an argument only asks. False when they can't show.
+// Without an argument only asks. Bit 1: they can show, bit 2: in place of a forum's page, too.
 JSValue n_chat_pages(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc >= 1 && !JS_IsUndefined(argv[0])) chat_page_want(JS_ToBool(ctx, argv[0]) == 1);
-    return JS_NewBool(ctx, chat_page_may());
+    return JS_NewInt32(ctx, chat_page_may() ? chat_page_may_forums() ? 3 : 1 : 0);
 }
 #endif
 // serverMenus(): whether plugins can add to the menu of a server here (ui/nav_menus.cpp; not on macOS yet). On Linux

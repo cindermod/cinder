@@ -1,4 +1,4 @@
-// The chat panes Phoenix has drawn, with the channel each shows and the plugins' page over it: for
+// The chat panes and forums Phoenix has drawn, with the channel each shows and the plugins' page over it: for
 // platform/linux/chat_page.cpp, apart from Phoenix so that test/chat_page_test.cpp runs it. A thread open beside its
 // channel is a pane of its own. UI thread only.
 #pragma once
@@ -16,7 +16,7 @@ public:
         uint64_t view = 0, channel = 0;                // the view's entity id; channel 0: none
         bool asked = false;                            // plugins were asked about this channel since the pane shows it
         std::shared_ptr<const nlohmann::json> shown;   // the page it was drawn with, null: Discord's own chat
-        uint64_t composer = 0;                         // the entity id of the message box that page covers
+        uint64_t composer = 0;                         // the entity id of the message box that page covers, 0: none
     };
     bool any_shown = false;   // a pane may have a page (chat_page.cpp keeps it)
 
@@ -55,7 +55,7 @@ public:
     // Whether this message box belongs to a pane that shows a page.
     bool covers(uint64_t composer) const {
         for (const Pane& p : panes_)
-            if (p.shown && p.composer == composer) return true;
+            if (p.shown && p.composer && p.composer == composer) return true;
         return false;
     }
 

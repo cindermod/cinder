@@ -19,7 +19,7 @@ const PLUGIN = { ts: `
         },
     });` };
 
-let clock = 1000, enabled = true, works = true;
+let clock = 1000, enabled = true, works = 3;
 const slots = new Map(), wanted = [], errors = [];
 const fakes = { now: () => clock, pluginEnabled: () => enabled, dataLoad: () => "{}",
     settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,   // (its window would draw everything again and again)
@@ -95,8 +95,11 @@ const before = text("30");
 C.removeUsers(`["Mine"]`);
 pass(260);
 check("the file of a user's plugin is deleted: its page goes too", [before, slots.get("chat:30")], ["of a file", ""]);
-works = false;
-check("building one failed in Discord: a plugin that asks hears it", chatPagesSupported(), false);
+check("chats and forums have a place", [chatPagesSupported(), chatPagesSupported({ type: 0 }), chatPagesSupported({ type: 15 })], [true, true, true]);
+works = 1;
+check("the forum's isn't found in this Discord", [chatPagesSupported(), chatPagesSupported({ type: 0 }), chatPagesSupported({ type: 15 }), chatPagesSupported({ type: 16 })], [true, true, false, false]);
+works = 0;
+check("building one failed in Discord: a plugin that asks hears it", [chatPagesSupported(), chatPagesSupported({ type: 15 })], [false, false]);
 
 // ---- a host without it (Windows, macOS) ------------------------------------------------------
 const quiet = [];

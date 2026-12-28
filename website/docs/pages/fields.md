@@ -261,9 +261,9 @@ The IDs of the menu items you remove, for example `["edit", "reply"]`. That way,
 
 A button next to the message box. It has an `icon` and a `render` function. See [@api/ChatButtons](/docs-interface#api-chatbuttons).
 
-### `chatPage(channel)` {on: Linux only; since: 1.0.2}
+### `chatPage(channel)` {on: Linux only; since: 1.1.0}
 
-Your own page in place of a channel's messages and message box. Return `null` for a channel whose chat should stay. See [@api/ChatPages](/docs-interface#api-chatpages).
+Your own page in place of a channel's messages and message box, or of a forum's posts. Return `null` for a channel that should stay as it is. See [@api/ChatPages](/docs-interface#api-chatpages).
 
 ### `renderMemberListDecorator(props)`
 

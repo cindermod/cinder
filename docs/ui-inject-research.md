@@ -383,7 +383,7 @@ a new text showed up with the next hover over the list or the next thing that Di
 | rail_remeasure | 0x14dd9030 | 0x15535d10 |
 | rail_list | 0x370 | 0x370 |
 
-## 14. The chat pane's body: `chat_body` (runtime/platform/linux/chat_page.cpp)
+## 14. The chat pane's body and a forum's page: `chat_body`, `forum_page` (runtime/platform/linux/chat_page.cpp)
 
 A plugin's page in place of a chat (js/@api/ChatPages.js) needs the element that holds the messages and the message box, but
 not the channel's header and the member list. ChatPaneView's render builds it with one call of one function: the only one
@@ -408,6 +408,9 @@ caller hands it out, pane, window and Context as they came in and takes the 0x20
 | composer_type_target | 0xe9bc02e | 0xe9be32e |
 | composer_handle_drop | 0xe6abae0 | 0xe6adde0 |
 | chat_composer (a field) | 0x1a90 | 0x1a90 |
+| forum_page | 0xd02e789 | 0xd030a89 |
+| its call, in the view's render | 0xcfadb05 | 0xcfafe05 |
+| forum_channel (a field) | 0xab8 | 0xab8 |
 
 A message box that isn't drawn could still get text. The Workspace has key listeners of its own: a letter that no focused
 element took is put into the open chat's message box, which gets the focus with it, and pasted text and a few others go the
@@ -415,3 +418,12 @@ same way. All five ask `composer_type_target(out, workspace, window, cx)` which 
 is None (2 at +0x21 of out; else the box's `Entity<RichTextState>` is at +0). So Cinder answers None for the box of a pane
 that shows a page, and gives the handle back with `composer_handle_drop`, as those five do. The pane has its box's handle at
 `chat_composer`. Without any one of these there are no pages.
+
+A forum and a media channel have no chat pane. `forum_page(out, view, window, cx)` builds all that is under their header: the
+search, "New Post", the tags and the posts; it is the only function that has both "forum-page" (the element's id) and
+"forum-jump-section". It has the same four arguments, but writes the element itself to `out`, a `Stateful<Div>` of 0x88 bytes,
+and its one caller has that made into an AnyElement. A `Stateful<Div>` is a `Div` whose id is set (at `ui_element_id`), so
+Cinder's box gets an id and is copied there. The view has the channel's id at `forum_channel`; the function reads it before
+anything else. A build where only this isn't found still has pages in chats.
+
+What a page doesn't stop: Discord's shortcuts for the emoji, GIF and sticker pickers open them over a page.

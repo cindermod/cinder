@@ -6,10 +6,10 @@
 #include <vector>
 #include "platform/linux/chat_page.cpp"
 
-static bool g_have = true, g_type_target = true, g_ready_pages = true, g_fault = false;
+static bool g_have = true, g_have_forum = false, g_type_target = true, g_ready_pages = true, g_fault = false;
 static uint8_t g_byte;
-static void *g_detour = nullptr, *g_typed = nullptr;
-static int64_t g_field = 0x100;
+static void *g_detour = nullptr, *g_typed = nullptr, *g_forum_detour = nullptr;
+static int64_t g_field = 0x100, g_forum_field = 0x140;
 static int g_dropped = 0;
 static uint64_t g_box = 0;   // the message box Phoenix would type into, 0: none
 static void drop_handle(void*) { g_dropped++; }
@@ -23,9 +23,10 @@ void vp_log(const char*, ...) { g_logs++; }
 uint8_t* cinder_symbol_opt(const char* name) {
     if (!strcmp(name, "composer_type_target")) return g_type_target ? &g_byte : nullptr;
     if (!strcmp(name, "composer_handle_drop")) return (uint8_t*)&drop_handle;
+    if (!strcmp(name, "forum_page")) return g_have_forum ? &g_byte : nullptr;
     return g_have && !strcmp(name, "chat_body") ? &g_byte : nullptr;
 }
-int64_t cinder_field_opt(const char* name, int64_t absent) { return strcmp(name, "chat_composer") ? absent : g_field; }
+int64_t cinder_field_opt(const char* name, int64_t absent) { return !strcmp(name, "chat_composer") ? g_field : !strcmp(name, "forum_channel") ? g_forum_field : absent; }
 bool native_page_ready() { return g_ready_pages; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { auto it = g_slots.find(name); return it == g_slots.end() ? nullptr : it->second; }
 void ui_inject_add_press(uint8_t*, uint64_t) {}
@@ -35,9 +36,9 @@ void native_tree_set_window(const std::string*) {}
 void native_tree_set_context(void*, void*) {}
 void native_tree_area_closed(const std::string& key) { g_closed.push_back(key); }
 bool native_tree_area_stale(const std::string&) { return g_stale > 0 && g_stale--; }
-bool native_tree_build_area(const std::string&, const nlohmann::json& page, void* out, void*, void*, void (*)(uint8_t*, uint64_t)) {
+bool native_tree_build_area(const std::string&, const nlohmann::json& page, void* out, bool as_div, void*, void*, void (*)(uint8_t*, uint64_t)) {
     if (g_fault) return false;
-    *(int*)out = 2;
+    *(int*)out = as_div ? 3 : 2;
     g_drawn = page["s"];
     return true;
 }
@@ -62,7 +63,9 @@ static void* phoenix_target(uint8_t* out, void*, void*, void*) {
     out[0x21] = g_box ? 0 : 2;
     return out;
 }
+static void* phoenix_forum(void* out, void*, void*, void*) { *(int*)out = 4; return out; }
 bool cinder_hook(const char* name, void* detour, void** original) {
+    if (!strcmp(name, "forum_page")) { g_forum_detour = detour; *original = (void*)&phoenix_forum; return true; }
     const bool body = !strcmp(name, "chat_body");
     (body ? g_detour : g_typed) = detour;
     *original = body ? (void*)&phoenix_body : (void*)&phoenix_target;
@@ -94,7 +97,14 @@ int main() {
     g_field = 0x100;
     g_logs = 0;
     chat_page_install();
-    check("hooked", g_detour && g_typed && chat_page_on() && chat_page_may());
+    check("hooked, but for the forums, which aren't found: the log says so", g_detour && g_typed && chat_page_on() && chat_page_may() && !g_forum_detour && !chat_page_may_forums() && g_logs == 1);
+    g_have_forum = true;
+    g_forum_field = 0x144;
+    chat_page_install();
+    check("nobody knows where a forum has its channel: the same", chat_page_on() && !g_forum_detour && !chat_page_may_forums() && g_logs == 2);
+    g_forum_field = 0x140;
+    chat_page_install();
+    check("forums, too", g_forum_detour && chat_page_on() && chat_page_may_forums() && g_logs == 2);
 
     // draw(view, channel): 1 Discord's chat, 2 a page
     auto draw = [](uint64_t view, uint64_t channel) {
@@ -106,6 +116,15 @@ int main() {
         uint64_t cx[2] = {1, view};
         int out = 0;
         void* r = ((ChatBody)g_detour)(&out, pane, nullptr, cx);
+        return r == &out ? out : 0;
+    };
+    // forum(view, channel): 4 Discord's own page of a forum, 3 a plugin's
+    auto forum = [](uint64_t view, uint64_t channel) {
+        alignas(8) uint8_t page[0x148] = {};
+        memcpy(page + 0x140, &channel, 8);
+        uint64_t cx[2] = {1, view};
+        int out = 0;
+        void* r = ((ForumPage)g_forum_detour)(&out, page, nullptr, cx);
         return r == &out ? out : 0;
     };
     // typed(view): whether text typed without the focus gets into that pane's message box
@@ -154,6 +173,16 @@ int main() {
     check("both show the same channel", draw(8, 20) == 2 && g_asked == "[20]");
     check("a pane without a channel", draw(8, 0) == 1 && draw(9, 0) == 1);
 
+    g_asked.clear();
+    slot("40", "hidden forum");
+    const int covered = g_covered;
+    check("a forum", forum(12, 40) == 3 && g_drawn == "hidden forum" && g_asked == "[40,20]" && forum(12, 41) == 4);
+    check("... has no message box that a page would cover", forum(12, 40) == 3 && g_covered == covered && !typed(7) && typed(12));
+    draw(7, 20);
+    slot("40", nullptr);
+    check("... and has its posts again once it has no page", frame() == Views{12} && forum(12, 40) == 4 && frame().empty());
+
+    draw(7, 20);
     g_stale = 1;
     check("the scrollbar of a page is out of date: its pane is drawn again, once", scrolled() && notified == Views{7} && !scrolled());
     draw(7, 10);
@@ -167,7 +196,7 @@ int main() {
     g_asked.clear();
     chat_page_want(true);
     frame();
-    check("... and the page, when one has them again", draw(7, 20) == 2 && g_asked == "[20]");
+    check("... and the page, when one has them again", draw(7, 20) == 2 && g_asked == "[20,40]");
 
     // More panes than there are places: the oldest is forgotten, and is asked about again when it is drawn.
     for (uint64_t v = 100; v < 108; v++) draw(v, v + 1000);
@@ -176,9 +205,9 @@ int main() {
 
     g_fault = true;
     g_logs = 0;
-    check("a page that can't be built: Discord's chat, the log and the feature say so", draw(7, 20) == 1 && g_logs == 1 && cinder_features::states()["slot.chat"].state == "missing" && !chat_page_on() && !chat_page_may());
+    check("a page that can't be built: Discord's chat, the log and the feature say so", draw(7, 20) == 1 && g_logs == 1 && cinder_features::states()["slot.chat"].state == "missing" && !chat_page_on() && !chat_page_may() && !chat_page_may_forums());
     g_fault = false;
-    check("... and it isn't tried again", draw(7, 20) == 1 && frame().empty());
+    check("... and it isn't tried again, in a forum neither", draw(7, 20) == 1 && forum(12, 20) == 4 && frame().empty());
     printf("%s\n", g_bad ? "chat_page: FAILED" : "chat_page: all pass");
     return g_bad != 0;
 }

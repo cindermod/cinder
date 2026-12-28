@@ -4388,9 +4388,9 @@ constexpr float kAreaWide = 600, kAreaPad = 24;
 
 // The tree in place of a whole view that grows in a row or column of Phoenix's: it takes the same room, whatever is in
 // it, and has the tree in the middle, scrolled when it is higher. key: of its scrollbars, native_tree_area_closed ends them.
-bool native_tree_build_area(const std::string& key, const nlohmann::json& node, void* any_out, void* app, void* window,
+bool native_tree_build_area(const std::string& key, const nlohmann::json& node, void* out, bool as_div, void* app, void* window,
                             void (*click)(uint8_t* div, uint64_t id)) {
-    if (!g_ready || !any_out || !node.is_object()) return false;
+    if (!g_ready || !out || !node.is_object()) return false;
     native_tree_set_context(app, window);
     native_tree_set_window(&key);
     if (g_tree_window_scrolls) g_tree_window_scrolls->area = true;
@@ -4424,6 +4424,7 @@ bool native_tree_build_area(const std::string& key, const nlohmann::json& node, 
         column(area, 0);
         add_div(area, body);
     }
+    if (as_div) st_scroll(area, "cinder-page");   // for its id; it doesn't scroll, see below
     if (uint8_t* S = style_of(area)) {   // as Phoenix's "chat-pane": relative, flex 1 1 0, min-width 0, height 100%
         S[kPosition] = 0;
         put_len(S + kFlexGrow, 1, 1.0f);
@@ -4437,7 +4438,8 @@ bool native_tree_build_area(const std::string& key, const nlohmann::json& node, 
     }
     native_tree_set_window(nullptr);
     native_tree_set_context(nullptr, nullptr);
-    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, area.b);
+    if (as_div) memcpy(out, area.b, kDiv);   // a Stateful<Div> is a Div with an id
+    else fn<DivIntoAny>(F_DIV_INTO_ANY)(out, area.b);
     return true;
 }
 

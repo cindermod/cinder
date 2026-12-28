@@ -318,9 +318,9 @@ Removes it.
 
 - `decoratorsFactories` {inner}: the list of all decorators.
 
-## `@api/ChatPages` {on: Linux only; since: 1.0.2}
+## `@api/ChatPages` {on: Linux only; since: 1.1.0}
 
-Your own page in place of a channel's messages and message box, for example a note why there's nothing to read. The channel's name and the member list stay. The `chatPage` field does the same.
+Your own page in place of a channel's messages and message box, for example a note why there's nothing to read. The channel's name and the member list stay. In a forum or a media channel your page takes the place of the posts. The `chatPage` field does the same.
 
 ### `addChatPage(id, page)`
 
@@ -334,15 +334,15 @@ addChatPage("quiet", channel => channel.name === "quiet-room"
     : null);
 ```
 
-Cinder asks again whenever something changes, so read what you show from the stores each time. A forum has no chat, so it gets no page.
+Cinder asks again whenever something changes, so read what you show from the stores each time. A voice channel opens with the call, so your page is in its chat, beside it.
 
 ### `removeChatPage(id)`
 
 Removes it. The chat comes back.
 
-### `chatPagesSupported()`
+### `chatPagesSupported(channel?)`
 
-Whether pages show in this version of Cinder and Discord. If not, show your page in another way, for example with `openModal`.
+Whether pages show in this version of Cinder and Discord. Give it a channel to ask about that one, because a version of Discord can have the place in chats and not in forums. If not, show your page in another way, for example with `openModal`.
 
 ## `@api/ServerList`
 
