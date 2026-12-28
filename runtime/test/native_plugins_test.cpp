@@ -10,6 +10,7 @@
 #include <sstream>
 #include <thread>
 #include "core/dev_files.h"
+#include "core/plugin_start_notes.h"
 #include "core/js_bundle.h"
 #include "core/native_plugins.h"
 #include "core/platform.h"
@@ -142,6 +143,8 @@ int main(int argc, char** argv) {
         auto asked = mine;
         asked[0].on = turn != "unused";
         start(asked);
+        check("a manual relaunch waits only while the native startup note is present",
+              plugin_start_notes().try_relaunch().owns_lock() == !fs::exists(note));
         const bool runs = cinder_native_helper("MinePlugin", "two") != nullptr;
         if (turn == "run" || turn == "crash") {
             check("loaded", runs, log_snapshot());

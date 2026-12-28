@@ -65,6 +65,7 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/plugin_notes.h"
 #include "core/safe_mode.h"
 #include "core/settings.h"
@@ -852,6 +853,11 @@ bool spawn_after_exit(const char* run, std::vector<std::string> args) {
 
 void relaunch_now() {
 #ifdef _WIN32
+    const auto quiet = plugin_start_notes().try_relaunch();
+    if (!quiet) {
+        tell_user("Cinder is checking recently started plugins. Try Relaunch Discord again in a minute or quit normally.");
+        return;
+    }
     wchar_t exe[4096];
     DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
     if (!n || n >= 4096) { vp_log("settings: relaunch failed (no exe path)"); return; }

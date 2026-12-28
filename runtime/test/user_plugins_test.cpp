@@ -2,6 +2,7 @@
 // sh test/user_plugins_test.sh, on Windows test\user_plugins_test.cmd (from runtime).
 #include "core/user_plugins.h"
 #include "core/user_questions.h"
+#include "core/plugin_start_notes.h"
 #include "core/plugin_notes.h"
 #include <cstdarg>
 #include <cstdio>
@@ -25,6 +26,29 @@ static void check(const char* what, bool pass) {
 }
 
 int main() {
+    {
+        // Only simulate the notes and the UI decision. Nothing is launched.
+        PluginStartNotes notes;
+        check("no recent plugin start", notes.try_relaunch().owns_lock());
+        notes.script(true);
+        check("during a script's first 30 seconds", !notes.try_relaunch());
+        notes.native(true);
+        check("overlapping script and C++ crash detection", !notes.try_relaunch());
+        notes.script(false);
+        check("the native minute is still running", !notes.try_relaunch());
+        notes.native(false);
+        {
+            auto attempt = notes.try_relaunch();
+            check("both startup notes have been cleared", attempt.owns_lock());
+        }
+        check("a returned attempt does not prevent a retry", notes.try_relaunch().owns_lock());
+        notes.native(true);
+        notes.script(true);
+        notes.native(false);
+        check("a later live edit has its own startup window", !notes.try_relaunch());
+        notes.script(false);
+        check("relaunch needs a new request after the last note", notes.try_relaunch().owns_lock());
+    }
     check("sha256: empty", sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     check("sha256: abc", sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     check("sha256: two blocks", sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
