@@ -113,6 +113,34 @@ await new Promise(r => setImmediate(r));
 check("and no more retries after that", sets.length, after);
 Plugin.stop();
 
+// Picker and Reset are separate settings slots. Reset also replaces a half-typed value
+// when the stored color already equals the default.
+{
+    const input = () => {
+        const tree = C.withHooks("theme-picker", () => C.h(settings.def.picker.component, {}));
+        const find = node => {
+            if (Array.isArray(node)) return node.map(find).find(Boolean);
+            if (node?.type === "input") return node.props;
+            return node?.props && find(node.props.children);
+        };
+        return find(tree);
+    };
+    const reset = () => C.h(settings.def.resetColor.component, {}).props.onClick();
+    const type = (field, value) => field.onChange({ currentTarget: { value } });
+    type(input(), "aabbcc");
+    const previous = input();
+    check("typed color is kept", [previous.value, settings.store.color], ["aabbcc", "aabbcc"]);
+    reset();
+    type(previous, "112233");
+    check("reset discards late edits to the old field", [input().value, settings.store.color, input().inputRevision !== previous.inputRevision],
+        ["313338", "313338", true]);
+    type(input(), "abc");
+    check("partial draft stays editable", [input().value, settings.store.color], ["abc", "313338"]);
+    reset();
+    check("reset clears a partial draft too", input().value, "313338");
+    C.dropHookScope("theme-picker");
+}
+
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });
 process.exit(bad ? 1 : 0);
