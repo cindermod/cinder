@@ -59,7 +59,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; each start of Cinder puts its handler back.
 """
-import argparse, calendar, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
+import argparse, contextlib, gc, io, json, logging, ntpath, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, traceback
 from typing import Any, NamedTuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2451,6 +2451,7 @@ def signed_at(exe, downloaded):
             table = f.read(size)
         # signingTime (1.2.840.113549.1.9.5): a set with one UTCTime, YYMMDDhhmmssZ
         found = re.findall(rb"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x05\x31\x0f\x17\x0d([0-9]{12})Z", table)
+        import calendar  # only when the signing date is missing from launcher state
         times = [calendar.timegm(time.strptime("20" + t.decode(), "%Y%m%d%H%M%S")) for t in found]
     except (OSError, ValueError, OverflowError):
         return 0
