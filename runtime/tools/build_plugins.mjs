@@ -88,17 +88,22 @@ mkdirSync(stampRoot, { recursive: true });
 let n = 0, skipped = 0, failed = 0;
 for (const [name, entry] of entries) {
     if (!entry) continue;   // a C++ plugin
-    const options = pluginBuildOptions(root, entry, join(outRoot, name, "index.js"));   // tools/plugin_syntax.mjs
-    const key = createHash("sha256").update(JSON.stringify([esbuildVersion, options])).digest("hex");
-    if (upToDate(name, key)) { skipped++; continue; }
-    rmSync(join(stampRoot, `${name}.json`), { force: true });
     try {
+        const options = pluginBuildOptions(root, entry, join(outRoot, name, "index.js"));   // tools/plugin_syntax.mjs
+        const key = createHash("sha256").update(JSON.stringify([esbuildVersion, options])).digest("hex");
+        if (upToDate(name, key)) { skipped++; continue; }
+        rmSync(join(stampRoot, `${name}.json`), { force: true });
         const { metafile } = await build({ ...options, metafile: true });
         const inputs = {};   // metafile paths are relative to absWorkingDir, with "/"
-        for (const f of Object.keys(metafile.inputs).sort()) inputs[f] = sha(join(root, f));
+        for (const f of Object.keys(metafile.inputs).sort()) {
+            // The native.ts wrapper comes from stdin and is already in the options hash.
+            if (options.stdin && f === "<stdin>") continue;
+            inputs[f] = sha(join(root, f));
+        }
         writeFileSync(join(stampRoot, `${name}.json`), JSON.stringify({ key, folders: folders(inputs, name), configs: configs(inputs), inputs }, null, 1));
         n++;
     } catch {
+        console.error(`could not bundle plugin ${name}`);
         failed++;
     }
 }
