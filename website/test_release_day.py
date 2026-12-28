@@ -19,6 +19,51 @@ def manifest(**changes):
     return {'version': '1.2.4', 'files': [{'os': 'windows', 'arch': 'x86_64', 'role': 'app'}, file]}
 
 
+class LinuxComparison(unittest.TestCase):
+    def setUp(self):
+        self.release = dict(GOOD, linuxVersion='1.1.0', systems=['windows', 'linux'])
+        self.bundle = {'name': 'cinder-linux-x86_64.tar.gz', 'url': '1.1.0/cinder-linux-x86_64.tar.gz',
+                       'os': 'linux', 'arch': 'x86_64', 'role': 'bundle', 'size': 6000000, 'sha256': '34' * 32}
+        self.script = {'name': 'install.sh', 'url': 'install.sh', 'os': 'any', 'arch': 'any',
+                       'role': 'script', 'size': 42000, 'sha256': '56' * 32}
+        self.linux = {'name': 'cinder', 'version': '1.1.0', 'systems': ['linux'], 'files': [self.bundle, self.script]}
+
+    def test_linux_can_ship_first_or_share_the_windows_version(self):
+        for version in ('1.0.1', '1.1.0', '1.2.3'):
+            site = dict(self.release, version=version, installer=GOOD['installer'].replace('1.2.3', version))
+            before = json.dumps(site)
+            self.assertEqual(release_day.check_linux(site, self.linux), '1.1.0')
+            self.assertEqual(json.dumps(site), before)
+
+    def test_linux_check_never_edits_windows(self):
+        with mock.patch.object(release_day, 'RELEASE') as site, mock.patch.object(release_day, 'Path') as path:
+            site.read_text.return_value = json.dumps(self.release)
+            path.return_value.read_text.return_value = json.dumps(self.linux)
+            with contextlib.redirect_stdout(io.StringIO()):
+                release_day.main(['--check-linux', 'linux/manifest.json'])
+            path.return_value.read_text.return_value = json.dumps(manifest())
+            with self.assertRaisesRegex(SystemExit, 'Linux manifest'):
+                release_day.main(['--check-linux', 'windows/manifest.json'])
+            site.write_bytes.assert_not_called()
+            site.write_text.assert_not_called()
+
+    def test_different_release_or_missing_linux(self):
+        for change in ({'systems': ['windows']}, {'systems': ['windows', 'linux']}, {'name': 'other'}, {'version': '1.0.1'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                release_day.check_linux(self.release, self.linux | change)
+        for change in ({'systems': ['windows']}, {'linuxVersion': ''}, {'linuxVersion': '1.1.1'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                release_day.check_linux(self.release | change, self.linux)
+
+    def test_missing_duplicated_and_inconsistent_entries(self):
+        for files in ([], [self.bundle, self.script, {'os': 'windows'}], [self.script], [self.bundle], [self.bundle, self.script, self.bundle],
+                      [self.bundle, self.script | {'url': '1.1.0/install.sh'}], [self.bundle, self.script | {'size': True}],
+                      [self.bundle | {'sha256': ''}, self.script], [self.bundle | {'arch': 'aarch64'}, self.script],
+                      [self.bundle | {'url': '1.0.1/cinder-linux-x86_64.tar.gz'}, self.script]):
+            with self.subTest(files=files), self.assertRaises(ValueError):
+                release_day.check_linux(self.release, self.linux | {'files': files})
+
+
 class ReleaseDay(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

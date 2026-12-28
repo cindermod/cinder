@@ -2,6 +2,7 @@
 // Development mode: what Cinder writes for the editor of somebody who makes a plugin. The types of everything a plugin can
 // import go to Cinder/plugin-types, beside the user plugins folder, and a tsconfig.json that points at them into that folder
 // and into each plugin's own. No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -69,6 +70,46 @@ inline bool types_name(const std::string& s) {
     return true;
 }
 
+// New Plugin can be the first editor action. Supply missing definitions without refreshing
+// other projects, replacing definitions or removing old modules. Record only the files we add.
+inline bool supply_types(const fs::path& cinder, const std::vector<File>& types, const Write& write) {
+    if (cinder.empty() || types.empty()) return false;
+    const auto dir = cinder / "plugin-types";
+    std::error_code ec;
+    auto ensure = [&](const fs::path& path) {
+        return fs::create_directory(path, ec) || fs::symlink_status(path, ec).type() == fs::file_type::directory;
+    };
+    if (!ensure(dir)) return false;
+    const auto manifest = dir / "files.json";
+    const auto status = fs::symlink_status(manifest, ec).type();
+    nlohmann::json names = nlohmann::json::array();
+    if (status != fs::file_type::not_found) {
+        std::string text;
+        if (status != fs::file_type::regular || !read(manifest, text)) return false;
+        names = json_file(text);
+        if (!names.is_array()) return false;
+    }
+    const auto before = names.size();
+    bool ok = true;
+    for (const File& f : types) {
+        if (!types_name(f.path)) continue;
+        const auto relative = from_utf8(f.path);
+        auto parent = dir;
+        for (const auto& part : relative.parent_path()) {
+            parent /= part;
+            if (!ensure(parent)) { ok = false; break; }
+        }
+        if (!ok) break;
+        const auto to = parent / relative.filename();
+        const auto kind = fs::symlink_status(to, ec).type();
+        if (kind == fs::file_type::regular) continue;
+        if (kind != fs::file_type::not_found || !write(to, f.text)) { ok = false; break; }
+        if (std::find(names.begin(), names.end(), f.path) == names.end()) names.push_back(f.path);
+    }
+    if (names.size() != before && !write(manifest, names.dump(1) + char(10))) return false;
+    return ok;
+}
+
 // The types, into Cinder/plugin-types. files.json there: which ones Cinder wrote, so that those of a module that is gone go too.
 inline bool write_types(const fs::path& cinder, const std::vector<File>& types, const Write& write) {
     const fs::path dir = cinder / "plugin-types";
@@ -110,6 +151,51 @@ inline std::vector<fs::path> plugin_folders(const fs::path& plugins) {
     return out;
 }
 
+// For the editors that know C++: VS Code reads the first, clangd (in every other one) the second. up: from the folder to
+// plugin-types. They only say where Cinder's headers are, so the editor finds the same errors as the build does.
+inline std::string cpp_properties(const std::string& up) {
+    std::string paths = "\"${workspaceFolder}/" + up + "plugin-types/native\"";
+#ifdef __linux__
+    paths += ", \"${workspaceFolder}/" + up + "plugin-types/native/linux\"";
+#endif
+    return "{\n    \"version\": 4,\n    \"configurations\": [{\n        \"name\": \"Cinder\",\n        \"includePath\": [" + paths + "],\n        \"cppStandard\": \"c++20\"\n    }]\n}\n";
+}
+inline std::string compile_flags(const std::string& up) {
+    std::string s = "-xc++\n-std=c++20\n-I" + up + "plugin-types/native\n";
+#ifdef __linux__
+    s += "-I" + up + "plugin-types/native/linux\n";
+#endif
+    return s;
+}
+inline bool has_cpp(const fs::path& folder) {
+    std::error_code ec;
+    if (fs::symlink_status(folder, ec).type() != fs::file_type::directory) return false;
+    size_t seen = 0;
+    for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end && ++seen <= 5000; it.increment(ec)) {
+        const auto kind = it->symlink_status(ec).type();
+        if (ec) return false;
+        if (kind == fs::file_type::directory) {
+            const auto name = it->path().filename().u8string();
+            if (it.depth() >= 8 || name.empty() || name.front() == '.' || name == u8"node_modules") it.disable_recursion_pending();
+            continue;
+        }
+        if (kind != fs::file_type::regular) { it.disable_recursion_pending(); continue; }
+        auto e = it->path().extension().u8string();
+        for (auto& ch : e) if (ch >= 'A' && ch <= 'Z') ch += 32;
+        if (e == u8".cpp" || e == u8".cc" || e == u8".cxx") return true;
+    }
+    return false;
+}
+inline bool put_cpp(const fs::path& folder, const std::string& up, const Write& write, bool renew) {
+    std::error_code ec;
+    const fs::path code = folder / ".vscode", flags = folder / "compile_flags.txt";
+    if (!renew && !fs::exists(fs::symlink_status(code, ec))) fs::create_directory(code, ec);
+    bool ok = fs::symlink_status(code, ec).type() != fs::file_type::directory || put(code / "c_cpp_properties.json", cpp_properties(up), write, renew);
+    // (it can't have a comment that says whose it is, so one that is there stays as it is)
+    if (!renew && !fs::exists(fs::symlink_status(flags, ec))) ok = write(flags, compile_flags(up)) && ok;
+    return ok;
+}
+
 // renew: after an update of Cinder. Only what is there already is brought up to date.
 inline bool write_all(const fs::path& cinder, const std::vector<File>& types, const std::string& tsconfig, const Write& write, bool renew) {
     std::error_code ec;
@@ -118,7 +204,15 @@ inline bool write_all(const fs::path& cinder, const std::vector<File>& types, co
     if (!renew) fs::create_directories(plugins, ec);
     bool ok = write_types(cinder, types, write);
     ok = put(plugins / "tsconfig.json", tsconfig, write, renew) && ok;
-    for (const fs::path& p : plugin_folders(plugins)) ok = put(p / "tsconfig.json", for_folder(tsconfig), write, renew) && ok;
+    const bool cpp = std::any_of(types.begin(), types.end(), [](const File& f) { return f.path == "native/core/plugins.h"; });   // (not where plugins can't have C++)
+    bool some = false;
+    for (const fs::path& p : plugin_folders(plugins)) {
+        ok = put(p / "tsconfig.json", for_folder(tsconfig), write, renew) && ok;
+        if (!cpp || !has_cpp(p)) continue;
+        some = true;
+        ok = put_cpp(p, "../../", write, renew) && ok;
+    }
+    if (some) ok = put_cpp(plugins, "../", write, renew) && ok;
     return ok;
 }
 
@@ -133,8 +227,9 @@ inline std::string new_plugin(const fs::path& cinder, const std::string& source,
         bool taken = false;
         for (const char* e : {".tsx", ".ts", ".jsx", ".js", ".zip"}) taken = taken || fs::exists(plugins / (name + e), ec);
         if (taken || !fs::create_directory(plugins / name, ec)) continue;   // (there already)
+        // The watcher sees an index file as a new plugin. Publish it last.
+        if (!write(plugins / name / "tsconfig.json", sign(for_folder(tsconfig)))) return "";
         if (!write(plugins / name / "index.tsx", replaced(source, "NEW_PLUGIN", name))) return "";
-        write(plugins / name / "tsconfig.json", sign(for_folder(tsconfig)));
         return name;
     }
     return "";

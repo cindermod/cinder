@@ -22,6 +22,7 @@
 import { Devs } from "@utils/constants";
 import { insertTextIntoChatInputBox } from "@utils/discord";
 import definePlugin from "@utils/types";
+import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
 import { ChannelStore, Menu, PermissionsBits, PermissionStore } from "@webpack/common";
 
 export default definePlugin({
@@ -35,15 +36,23 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             const id = message?.author?.id;
-            if (!id) return;
+            if (!id || !accountCertain()) return;
+            const login = currentLogin(), source = message.channel_id;
             const channel = ChannelStore.getChannel(message.channel_id);
-            if (channel?.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return;
+            if (!channel) return;
+            if (channel.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return;
             children.push(
                 <Menu.MenuItem
                     id="vc-quick-mention"
                     label="Quick Mention"
                     icon="At"
-                    action={() => insertTextIntoChatInputBox(`<@${id}> `)}
+                    freshMessageAction
+                    action={() => {
+                        if (login !== currentLogin() || !accountCertain() || shownChannelId() !== source) return;
+                        const chat = ChannelStore.getChannel(source);
+                        if (!chat || (chat.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, chat))) return;
+                        insertTextIntoChatInputBox(`<@${id}> `);
+                    }}
                 />
             );
         },

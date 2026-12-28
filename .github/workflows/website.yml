@@ -46,6 +46,19 @@ jobs:
           version=$(jq -r .version components/release.json)
           gh release download "v$version" --pattern manifest.json --dir "$RUNNER_TEMP/release"
           python3 release_day.py --check "$RUNNER_TEMP/release/manifest.json"
+      - name: Check the separate Linux release when the site offers it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd website
+          linux=$(jq -r '.systems | index("linux") != null' components/release.json)
+          if [[ $linux == true ]]; then
+            version=$(jq -er '.linuxVersion | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' components/release.json)
+            tag="v$version-linux"
+            test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false
+            gh release download "$tag" --pattern manifest.json --dir "$RUNNER_TEMP/linux-release"
+            python3 release_day.py --check-linux "$RUNNER_TEMP/linux-release/manifest.json"
+          fi
       - name: Publish changed files to site-dist
         env:
           GH_TOKEN: ${{ github.token }}

@@ -7,9 +7,9 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), wants = new Map();
 const navigated = [], logs = [];
-let enabled = true, clicksOn = true, drops = 0;
+let held = false, enabled = true, clicksOn = true, drops = 0;
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => enabled, log: (lvl, m) => logs.push(String(m)), messageClicksOn: () => clicksOn,
+    changesHeld: () => held, now: () => 1000, pluginEnabled: () => enabled, log: (lvl, m) => logs.push(String(m)), messageClicksOn: () => clicksOn,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     keyWant: (vk, mods, on) => { const k = `${vk}:${mods}`; wants.set(k, (wants.get(k) ?? 0) + (on ? 1 : -1)); },
     navigate: p => { navigated.push(p); return true; },
@@ -26,7 +26,7 @@ C.queueUiCommand = c => { cmds.push(c); return true; };
 
 // Me ("1"), "5" blocked. g1: c1 and c2 can be sent in, c1ro can't. dm: a DM with "2".
 const P = b => String(b.reduce((a, x) => a | (1n << BigInt(x)), 0n));
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+const ready = () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     user: { id: "1", username: "me" },
     relationships: [{ id: "5", type: 2 }],
     guilds: [{ id: "g1", owner_id: "9", roles: [{ id: "g1", permissions: P([10, 11]) }],
@@ -34,6 +34,7 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     merged_members: [[{ user_id: "1", roles: [] }]],
     private_channels: [{ id: "dm", type: 1, recipient_ids: ["2"] }],
 } }));
+ready();
 const msg = (channel_id, id, author, extra = {}) => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: {
     id, channel_id, guild_id: channel_id === "dm" ? undefined : "g1", type: 0, content: `m${id}`, flags: 0, author: { id: author, username: `u${author}` }, ...extra,
 } }));
@@ -139,6 +140,26 @@ C.setSelected("c1ro");
 C.keyDown(38, 1, "0");
 C.paneChannel("c2");
 check("a keypress that queued nothing: a channel change drops nothing", drops, 2);
+
+C.setSelected("c3");
+key();
+held = true;
+C.accountsChanged();
+check("a second account cancels the queued reply immediately", [drops, key(), C.keyDown(38, 3, "0")], [3, {}, ""]);
+held = false;
+C.accountsChanged();
+check("after confirmation the walk starts over", key().cmds?.[0]?.cmd, "reply");
+C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+check("logout drops a queued shortcut and blocks the next", [drops, key()], [4, {}]);
+ready();
+C.setSelected("c3");
+key();
+ready();
+check("a fresh login cancels even with the same channel selected", drops, 5);
+C.setSelected("c3");
+key();
+C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }));
+check("a resume drops commands even if the outgoing event was missed", drops, 6);
 
 // Builds where a keybind's reply/edit can't run (2.0.101989 for now): the keys are left to Phoenix.
 const taken = () => [...wants].filter(([, c]) => c > 0).length;

@@ -696,10 +696,21 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
   Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
-  `discord.json`. An uninstall deletes it.
+  `discord.json`. An uninstall deletes it. A quit that got stuck and was ended for it (exit code 142) is no such error. The one that
+  crashed goes as an old one does, so files of yours in its folder stay in `<name>.kept`. What can't be moved at that moment waits as
+  `.<name>.cinder-failed` (a second one as `-2`) for the next look in the background, or for the uninstall. When that look can't move it
+  either, a notification names the folder, once. The first Cinder for Linux called it `.<name>.cinder-next.bad`: that one is treated
+  the same.
+- **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
+  Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
+  back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with
+  Cinder opens without it. When the one that is there crashes, only others that do are left out. The installer's menu always lists a
+  refused one, for whoever wants it. As long as `cinder --update` would leave it out, the warning and `cinder --status` don't name that
+  command.
 - **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
-  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. A run of another copy (`cinder --phoenix`) doesn't.
+  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. The
+  same goes for a build that crashed before and was put in again by hand. A run of another copy (`cinder --phoenix`) doesn't.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
