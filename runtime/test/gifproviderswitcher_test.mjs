@@ -5,7 +5,7 @@
 // Run: node runtime/test/gifproviderswitcher_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const stored = new Map();
+const stored = new Map([["Cinder.welcomeSeen", "true"]]);
 let now = 1000, waits = 0;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
