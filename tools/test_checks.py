@@ -245,7 +245,9 @@ def test_changed_script_still_checks_the_inventory_when_needed(monkeypatch):
             return {"merge-base": "base", "ls-files": "", "diff": status + chr(0) + script + chr(0), "log": ""}[args[0]]
 
         monkeypatch.setattr(checks, "git", git)
-        assert (selector in checks.pick(*checks.changed("base"))[0]) == (status == "A")
+        since = checks.changed("base")
+        assert since is not None
+        assert (selector in checks.pick(*since)[0]) == (status == "A")
     monkeypatch.setattr(checks, "closure", lambda f: {"runtime/core/js.cpp"})
     assert checks.comes_past(selector, script, {script})
 
