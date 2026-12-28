@@ -575,6 +575,58 @@ int main() {
         check("... switched off after errors: the page says how Cinder's own comes back", o.l.page_note("Ours").find("Yours is 1.1.0") != std::string::npos && o.l.page_note("Ours").find("take the file out of the plugins folder") != std::string::npos);
         check("... gone: Cinder's is back", o.change({}) && o.logged() == "unload Ours" && o.l.is_own("Ours"));
 
+        // A folder and its zip have the same key and checksum. Only the item
+        // changes. A confirmation for the previous item must stop working.
+        {
+            Machine z;
+            const char* key = "pair/index.ts";
+            z.defines = {{key, {"Pair"}}};
+            z.files = {{"/u/pair/index.ts", "1"}};
+            z.start(); z.say(key, true); z.l.step();
+            auto scan = [&](bool zip) {
+                Disk d = z.look();
+                if (zip) d.problem = [](const std::string&) { return std::pair<std::string, std::string>{"pair.zip", ""}; };
+                return z.l.refresh(begin(d, z.l.host.on), d);
+            };
+            const auto before = z.l.removal_key("Pair");
+            z.log.clear();
+            check("same code, now a zip", scan(true) && z.l.item_of("Pair") == "pair.zip" && z.l.removal_key("Pair") != before);
+            z.l.set_link(key, "https://example.com/pair.zip");
+            const auto packed = z.l.removal_key("Pair");
+            check("only the zip has an update link", !z.l.link_of("Pair").empty() && scan(false) && z.l.link_of("Pair").empty());
+            check("the folder wins without running it again", z.l.item_of("Pair") == "pair" && !z.l.waits() &&
+                  z.l.questions().empty() && z.logged().empty() && !scan(false));
+            check("old confirmations stay invalid", z.l.removal_key("Pair") != before && z.l.removal_key("Pair") != packed);
+            z.end(); z.start();
+            check("the folder still has no update link on restart", z.l.link_of("Pair").empty());
+            check("the zip keeps its own link", scan(true) && !z.l.link_of("Pair").empty());
+            z.files["/u/pair/index.ts"] = "2";
+            check("an edit in the folder waits", scan(false) && z.asks(key) && z.l.item_of("Pair") == "pair" && z.l.link_of("Pair").empty());
+            const int asked = z.changed;
+            z.files["/u/pair/index.ts"] = "1";
+            check("undo closes the visible question", scan(true) && z.l.questions().empty() && z.changed > asked &&
+                  z.l.item_of("Pair") == "pair.zip" && !z.l.link_of("Pair").empty());
+            z.files["/u/pair/index.ts"] = "3";
+            check("new folder edit waits before the same edit arrives in a zip", scan(false) && z.asks(key) && scan(true) && z.asks(key));
+            check("the approved edit keeps the new target", z.say(key, true) && z.l.step().ok &&
+                  z.l.item_of("Pair") == "pair.zip" && !z.l.link_of("Pair").empty());
+        }
+        {
+            Machine q;
+            q.start();
+            const int asked = q.changed;
+            check("removing a file closes its question on the page", q.asks("a.js") && q.change({}) &&
+                  q.l.questions().empty() && q.changed > asked);
+            q.dev = true;
+            q.defines = {{"work/index.ts", {"Work"}}};
+            q.change({{"/u/work/index.ts", "1"}});
+            q.say("work/index.ts", true); q.l.step();
+            q.change({{"/u/work/index.ts", "2"}});
+            const int changed = q.changed;
+            check("enabling live reload closes the pending question", q.asks("work/index.ts") && q.l.set_live("Work", true) &&
+                  q.l.questions().empty() && q.changed > changed && q.l.waits());
+        }
+
         // Live reload.
         Machine v; v.dev = true;
         const char* key = "my/index.js";

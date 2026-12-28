@@ -703,6 +703,7 @@ public:
         bool gone = false;                       // its files are away, or newer ones run: it stays in the list, so the others keep their places
         bool go = false, live = false;           // step() runs it; without a question
         size_t old = kNone;                      // the same plugin with its files from before, which runs until this one does
+        size_t source_change = 0;                // a folder and its zip can have the very same files
     };
     static constexpr size_t kNone = (size_t)-1;
     Loader() = default;
@@ -796,6 +797,16 @@ public:
         for (auto& [p, unused] : s.plugins) {
             size_t i = find(p.key), newer = kNone;
             for (size_t k = 0; k < items.size(); k++) if (i != kNone && !items[k].gone && items[k].old == i) newer = k;
+            // The folder wins over a zip. Keep the current target for Remove even
+            // while a change waits for approval or the files are identical.
+            for (const size_t at : {i, newer}) if (at != kNone) {
+                Item& u = items[at];
+                if (u.files.item == p.item && u.files.zip == p.zip) continue;
+                u.files.item = p.item;
+                u.files.zip = p.zip;
+                u.source_change++;
+                news = true;
+            }
             // (too big to be checked: it has no hash, and is asked about once)
             if (i != kNone && items[newer == kNone ? i : newer].files.hash == p.hash) continue;
             if (newer != kNone) take_away(newer);
@@ -822,6 +833,7 @@ public:
             else card(now);
         }
         if (keeps && dump(record) != was) save();
+        if (news) host.changed();   // removing or reverting a file can close its question
         return news;
     }
 
@@ -897,7 +909,7 @@ public:
     std::string removal_key(const std::string& name) const {
         const auto it = by_name.find(name);
         if (it == by_name.end() || items[it->second].gone || item_of(name).empty()) return "";
-        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name)});
+        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name), items[it->second].source_change});
         // An older version may still be running while the new file awaits approval.
         for (size_t i = 0; i < items.size(); ++i)
             if (!items[i].gone && items[i].old == it->second) snapshot.push_back(i);
@@ -906,7 +918,11 @@ public:
     // Where it was downloaded from, or "".
     std::string link_of(const std::string& name) const {
         auto it = by_name.find(name);
-        return it == by_name.end() ? "" : text_of(entry_of(record, items[it->second].files.key), "link");
+        if (it == by_name.end()) return "";
+        const Plugin& p = items[it->second].files;
+        // Downloads are files. A folder may share the saved key of a linked zip.
+        if (!p.zip && p.key.find('/') != std::string::npos) return "";
+        return text_of(entry_of(record, p.key), "link");
     }
     // The file at this place came from there. Whether it runs is asked as ever.
     void clear_link(const std::string& key) {
@@ -958,6 +974,7 @@ public:
             look_for_ours(u, true);
             if (u.what != Load::Run) continue;
             u.question.open = false;
+            host.changed();
             u.go = true;
             wake();
         }
