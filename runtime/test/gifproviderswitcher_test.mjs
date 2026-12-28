@@ -5,7 +5,7 @@
 // Run: node runtime/test/gifproviderswitcher_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const stored = new Map();
+const stored = new Map([["Cinder.welcomeSeen", "true"]]);
 let now = 1000, waits = 0;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
@@ -148,6 +148,7 @@ await new Promise(r => setImmediate(r));
 check("select: Tenor's registershare told", [new URL(requests[0]).pathname, q(requests[0]).id, q(requests[0]).q], ["/v1/registershare", "123", "cat"]);
 
 // ---- /tenor ----
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
