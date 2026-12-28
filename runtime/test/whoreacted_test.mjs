@@ -55,11 +55,12 @@ const items = id => {
     return children.map(c => c.props);
 };
 const open = async id => { C.runAs("WhoReacted", items(id)[0].action); await wait(1); };
-const click = async label => {
+const clickId = label => {
     const at = nodes(windows()[0]).filter(x => x.click && text(x).includes(label)).pop();
     if (!at) throw new Error(`no "${label}" to click in ${shown()}`);
-    C.uiClick(at.click, 0); await settle();
+    return at.click;
 };
+const click = async label => { C.uiClick(clickId(label), 0); await settle(); };
 const event = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d: { channel_id: "30", message_id: "50", emoji: { id: null, name: "👍" }, burst: false, ...d } }));
 
 check("the menu has one entry, nothing is asked for", [items("50").map(i => i.label), asked], [["Who Reacted"], []]);
@@ -98,9 +99,22 @@ Plugin.settings.store.clickableAvatars = true;
 event("MESSAGE_REACTION_ADD", { user_id: "77" });
 await settle();
 check("somebody reacts meanwhile, known by id only", names(), ["Fay", "Dan", "Ann", "Cat", "Unknown user", "Cat"]);
+const oldPerson = clickId("Ann"), oldLast = clickId("p1049");
+await settle();
+check("a redraw alone keeps a profile action", clickId("Ann"), oldPerson);
+const beforeRemoval = [opened.length, asked.length];
 event("MESSAGE_REACTION_REMOVE", { user_id: "5" });
+C.uiClick(oldPerson, 0);
 await settle();
 check("somebody takes it back", names(), ["Fay", "Dan", "Cat", "Unknown user", "Cat"]);
+C.uiClick(oldPerson, 0);
+await settle();
+C.uiClick(oldLast, 0);
+await settle();
+check("a displaced last row cannot turn into Show more", rows(), 50);
+check("a queued click opens neither the removed person nor a different row", [opened.length, asked.length], beforeRemoval);
+await click("Dan");
+check("a current click still opens the chosen person", opened.at(-1), "https://discord.com/users/3");
 await click("✕");
 await open("50");
 check("opened again: there at once, no new request", [names().length, asked.length], [5, 3]);
