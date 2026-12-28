@@ -1176,6 +1176,110 @@ def test_the_first_crash_of_a_new_discord_says_what_comes_next():
         assert [title for title, _ in said] == ["Discord closed right after Cinder's update"], said
 
 
+def test_a_quit_that_hung_is_no_crash_of_the_new_one():
+    """Discord got stuck while it was quitting and was ended for it (runtime/platform/linux/exit.cpp), soon after its start."""
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        for _ in range(3):
+            assert linux.exited(h.root, "k", 142, 2) == 0 and h.here() == NEW and h.state["trial"]["crashes"] == 0, h.state
+        assert h.state["state"] == LD.TRIAL and h.beside() == [".cinder-phoenix.cinder-old"]   # (nor does it say that it works)
+        assert linux.exited(h.root, "k", 139, 2) == 0 and linux.exited(h.root, "k", 142, 2) == 0
+        assert linux.exited(h.root, "k", 1, 2) == linux.EXIT_RELAUNCH and h.here() == OLD      # (any other error counts)
+
+
+def test_a_persons_files_in_the_new_app_are_kept_also_when_they_can_not_be_moved_at_once():
+    """The new one crashed, the old one is back, and the folder with the person's files can't get its new name yet."""
+    rename = os.rename
+
+    def stuck(src, dst, **kw):
+        if ".kept" in os.path.basename(dst):
+            raise OSError(errno.EBUSY, "made up")
+        return rename(src, dst, **kw)
+
+    def notes():
+        return sorted(os.path.join(d, n) for d, _, files in os.walk(os.path.dirname(h.folder)) for n in files if n.startswith("notes"))
+
+    for later in ("a look", "a download", "another crash"):
+        with home(mode="auto") as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), mock.patch.object(LD.time, "time", lambda: h.now):
+            swapped(h)
+            h.put("opt/cinder-phoenix/mine/notes", "mine")
+            with mock.patch.object(LD.os, "rename", stuck):
+                assert [linux.exited(h.root, "k", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and h.here() == OLD, later
+                assert len(notes()) == 1 and h.said[-1][0] == "The old Discord is back" and "kept" not in str(h.said), (later, h.said)
+                if later != "a look":
+                    h.server.offer(NEWER, fresh(NEWER))
+                    h.now += LD.CHECK_EVERY
+                    h.look()                                        # (it deletes what other downloads left, before and after)
+                    assert len(notes()) == 1 and h.state["state"] == LD.READY, (later, h.beside(), h.state)
+                if later == "another crash":
+                    assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEWER
+                    h.put("opt/cinder-phoenix/mine/notes2", "mine too")
+                    assert [linux.exited(h.root, "l", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and h.here() == OLD
+                    assert len(notes()) == 2, h.beside()
+            h.now += LD.CHECK_EVERY
+            h.look()
+            many = 2 if later == "another crash" else 1
+            kept = [h.folder + ".kept", h.folder + ".kept-2"][:many]
+            assert notes() == sorted(os.path.join(k, "mine", "notes" + ("2" if i else "")) for i, k in enumerate(kept)), (later, h.beside())
+            assert [n for n in h.beside() if "failed" in n] == [] and all(k in str(h.said) for k in kept), (later, h.said)
+
+
+def test_what_an_older_cinder_left_of_one_that_crashed_is_not_deleted_whole():
+    """Its way back was cut off before the person's files were out. Every clean-up of downloads comes by that folder."""
+    for what in ("known", "no list", "no marker", "stuck", "empty"):
+        with home(mode="auto") as h:
+            bad = LD.was_failed(h.folder)
+            assert os.path.basename(bad) == ".cinder-phoenix.cinder-next.bad"
+            shutil.copytree(h.folder, bad)
+            time.sleep(0.05)   # (file times move in steps of some milliseconds: later than the install)
+            if what in ("known", "stuck"):
+                with open(os.path.join(bad, LD.FILES), "wb") as f:
+                    f.writelines(sorted(LD.contents(bad)))
+            if what == "no marker":
+                os.remove(os.path.join(bad, LD.MARKER))
+            if what == "empty":
+                shutil.rmtree(bad)
+                os.mkdir(bad)
+            else:
+                h.put("opt/.cinder-phoenix.cinder-next.bad/mine/notes", "mine")
+            for folder in (h.folder, h.folder.replace("/opt/", "//opt//")):
+                LD.drop(folder)
+                LD.drop_all_but_ready(folder)
+                assert os.path.isdir(bad), what
+            h.server.offer(NEW, fresh(NEW))
+            clear = LD.clear
+            with mock.patch.object(LD, "clear", lambda root, folder, path: clear(root, folder, path) if (what, path) != ("stuck", bad) else os.rmdir(path)):
+                for _ in range(2):
+                    h.look()
+                    h.now += LD.CHECK_EVERY
+                assert h.state["state"] == LD.READY and h.start() == linux.EXIT_RELAUNCH and h.here() == NEW, (what, h.state)
+                settled(h)
+            stays = what in ("no marker", "stuck")
+            at = os.path.join(bad if stays else h.folder + ".kept", "mine", "notes")
+            assert os.path.isfile(at) == (what != "empty") and os.path.lexists(bad) == stays, (what, h.beside())
+            assert str(h.said).count(bad if stays else h.folder + ".kept") == (what != "empty"), (what, h.said)
+
+
+def test_files_that_can_never_be_moved_are_named_once():
+    with home(mode="auto") as h, mock.patch.object(LD, "tell", lambda *a: h.said.append(a)), mock.patch.object(LD.time, "time", lambda: h.now):
+        swapped(h)
+        h.put("opt/cinder-phoenix/mine/notes", "mine")
+        h.put("opt/.cinder-phoenix.cinder-failed.cinder-old/.cinder-phoenix", "of another app\n")
+        stays, clear = os.path.join(os.path.dirname(h.folder), ".cinder-phoenix.cinder-failed"), LD.clear
+        with mock.patch.object(LD, "clear", mock.Mock(side_effect=OSError("made up"))):
+            assert [linux.exited(h.root, "k", 139, 2) for _ in range(2)] == [0, linux.EXIT_RELAUNCH] and stays not in str(h.said)
+            for _ in range(3):
+                h.now += LD.CHECK_EVERY
+                h.look()
+                assert str(h.said).count(stays) == 1 and h.state["stuck"] == [stays], h.said
+        with mock.patch.object(LD, "in_use", lambda *f: stays in f):
+            h.look()
+            assert os.path.isdir(stays)
+        h.look()
+        assert LD.clear is clear and not os.path.exists(stays) and "stuck" not in h.state, h.beside()
+        assert h.beside() == [".cinder-phoenix.cinder-failed.cinder-old", "cinder-phoenix.kept"]
+
+
 def test_after_the_way_back_nobody_is_sent_to_the_one_that_crashed():
     """`cinder --update` would find only that one, so neither --status nor the warning names it."""
     waits = "looks for another one and tells you"

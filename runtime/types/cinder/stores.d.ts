@@ -395,5 +395,7 @@ export function channelsOnScreen(): string[];
 export function currentLogin(): { id?: string; } | null;
 /** Is it certain whose data the stores have? `false` while accounts change. */
 export function accountCertain(): boolean;
+/** Called when signing out or waiting for Discord to confirm a new or resumed session. */
+export function onLoginLost(fn: () => void): () => void;
 /** Goes up when another account signs in. Compare it before and after an `await`. */
 export function accountGeneration(): number;

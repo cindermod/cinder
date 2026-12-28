@@ -122,6 +122,19 @@ PATCHER = os.path.join(os.path.dirname(SCRIPT), "..", "patcher")
 DATA = "ä data"   # (a space and more than ASCII)
 
 
+@pytest.fixture(params=["this Cinder", "one before left_out"])
+def installed(request, monkeypatch):
+    """The Cinder that is installed: install.sh is newer than it when a release is put over it."""
+    monkeypatch.setitem(globals(), "WITHOUT", "" if request.param == "this Cinder" else """
+def crashed(st, version, patcher):
+    return st.get("crashed") == version and refused(st, version, patcher, False) is not None
+del left_out, BEFORE
+""")
+
+
+WITHOUT = ""
+
+
 def with_refusals(tmp_path, *refusals, patcher=None, updates="auto"):
     """The data folder of an installed Cinder whose own code wrote these refusals: (version, why, functions it lacks)."""
     data = tmp_path / DATA
@@ -130,6 +143,11 @@ def with_refusals(tmp_path, *refusals, patcher=None, updates="auto"):
         app.mkdir(parents=True)
         for path in [os.path.join(PATCHER, n) for n in os.listdir(PATCHER) if n.endswith(".py")] + [os.path.join(PATCHER, "..", "launcher", "updater.py")]:
             (app / os.path.basename(path)).symlink_to(os.path.realpath(path))
+        if WITHOUT:
+            module = app / "linux_discord.py"
+            text = module.read_text(encoding="utf-8")
+            module.unlink()
+            module.write_text(text + WITHOUT, encoding="utf-8")
     code = ("import json, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1] + '/app/patcher')\nimport linux, linux_discord as d\nst = {}\n"
             "for v, why, lacks in json.loads(sys.argv[2]): d.refuse(st, v, json.loads(sys.argv[3]) or linux.patcher_hash(), why, lacks)\n"
             "d.save(sys.argv[1], st)")
@@ -142,6 +160,7 @@ CRASHED = "it closed right after its start"
 
 
 @gnu_date
+@pytest.mark.usefixtures("installed")
 def test_a_discord_that_was_taken_out_again_does_not_come_back(tmp_path):
     """It crashed at its start, and the old one is back: an update keeps that one, says why, and takes the next that comes out."""
     given: typing.Dict[str, typing.Any] = with_refusals(tmp_path, ("2.0.250", CRASHED, []))
@@ -167,6 +186,7 @@ def test_a_discord_that_was_taken_out_again_does_not_come_back(tmp_path):
 
 
 @gnu_date
+@pytest.mark.usefixtures("installed")
 def test_a_refusal_counts_as_long_as_it_does_for_cinder_itself(tmp_path):
     new: typing.Dict[str, typing.Any] = {"latest": {"stable": "2.0.250"}, "state_dir": str(tmp_path / DATA)}
     found = "Cinder doesn't find settings_page in it"
@@ -202,6 +222,7 @@ def test_without_a_list_of_refusals_nothing_changes(tmp_path):
 
 
 @gnu_date
+@pytest.mark.usefixtures("installed")
 def test_a_refused_one_can_still_be_chosen(tmp_path):
     """The menu lists it and doesn't start at it. With no Discord there, there is none to keep."""
     given: typing.Dict[str, typing.Any] = with_refusals(tmp_path, ("2.0.250", CRASHED, []))
@@ -213,6 +234,7 @@ def test_a_refused_one_can_still_be_chosen(tmp_path):
 
 
 @gnu_date
+@pytest.mark.usefixtures("installed")
 def test_somebody_who_has_the_refused_one_gets_the_next(tmp_path):
     given: typing.Dict[str, typing.Any] = with_refusals(tmp_path, ("2.0.200", CRASHED, []))
     assert dated(tmp_path, 1, latest={"stable": "2.0.250"}, **given)[0] == "2.0.250 stable"
@@ -445,6 +467,7 @@ def test_a_yes_to_the_update_check_takes_the_build_it_offered(tmp_path, had, wan
     assert out.splitlines()[-1] == want
 
 
+@pytest.mark.usefixtures("installed")
 def test_the_update_check_does_not_offer_a_refused_one(tmp_path):
     tail = "state_dir=$(pwd)/'" + DATA + "'\nconf=$state_dir/install.conf\n: >\"$conf\"\ndiscord_build_now() { echo 2.0.200; }\nask_update() { echo \"asked: $1\"; return 1; }\nfact() { :; }\nrepatch() { :; }\ndo_check_update"
     new: typing.Dict[str, typing.Any] = {"action": "check", "latest": {"stable": "2.0.250"}, "phx_version": "2.0.200", "installed_version": "0.9.0+new", "tail": tail}

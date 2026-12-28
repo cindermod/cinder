@@ -60,7 +60,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits fallbackNames fileTypes host iconUtils keys lookups markdown offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -107,6 +107,8 @@
     const wrongs = new Map();       // a plugin -> when it went wrong
     const throwers = new WeakMap();   // an error -> the plugin whose code threw it (runAs)
     let thrown = null;              // the last one: also for what is no object
+    let dataTurn = 0;
+    const dataWaits = new Map();     // files of plugins that are being written: id -> what is called then
     const throwerOf = e => e !== null && typeof e === "object" ? throwers.get(e) : thrown?.e === e ? thrown.by : undefined;
     function wentWrong(name, e) {
         if (!name || !fromUser.has(name) || !byName.get(name)?.started) return;
@@ -454,9 +456,35 @@
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
     // return the value itself; `await Native.fn()` works the same.
     const helperCache = new Map();
+    // The user's own plugins have a native.ts instead, as in Vencord: its exports, which get an event (an empty object) before
+    // the arguments and answer with a promise. It is ordinary plugin code; what it can do more is "cinder/native".
+    const nativeSides = new Map();   // plugin -> the exports
+    let nativeOfFile = null;         // those of the file that is being loaded: index.tsx may ask for them before its definePlugin
+    let nativeLoad = 0;
+    let declaredNative = new Set();
+    function sideFor(plugin, load) {
+        if (nativeOfFile && load === nativeLoad && declaredNative.has(plugin) &&
+            (!byName.has(plugin) || olds.has(plugin) || replaces.has(plugin))) return nativeOfFile;
+        return nativeSides.get(plugin);
+    }
+    // A saved function follows a reload without keeping the old module alive.
+    function nativeCall(plugin, name, load) {
+        return (...args) => new Promise(done => {
+            const side = sideFor(plugin, load);
+            if (typeof side?.[name] !== "function") throw new Error("This plugin helper is no longer available.");
+            done(runAs(plugin, side[name], undefined, {}, ...args));
+        });
+    }
+    const nativeFns = plugin => new Proxy({}, { get(_, name) {
+        const now = sideFor(plugin, nativeLoad);
+        if (typeof name !== "string" || typeof now?.[name] !== "function") return undefined;
+        return nativeCall(plugin, name, nativeLoad);
+    } });
     function pluginHelpers(plugin) {
+        if (nativeSides.has(plugin) || (nativeOfFile && replaces.has(plugin))) return nativeFns(plugin);
         if (helperCache.has(plugin)) return helperCache.get(plugin);
         const names = JSON.parse(N.nativeHelpers(plugin) ?? "[]");
+        if (!names.length) return nativeFns(plugin);
         const obj = {};
         for (const name of names)
             obj[name] = (...args) => {
@@ -498,9 +526,15 @@
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
     function claim(fn, o = owner) {
-        if (typeof fn === "function" && !fnOwners.has(fn)) fnOwners.set(fn, o ?? null);
+        if (typeof fn === "function" && !fnOwners.has(fn)) { fnOwners.set(fn, o ?? null); loadingFile?.fns.push(fn); }
         return fn;
     }
+    // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
+    // file takes its place, that goes too.
+    let loadingFile = null;            // { fns, timers } between beginUser and endUser
+    const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
+    const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
+    const removed = new Set();         // (name) => {}: the shared modules' part of forget()
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
     // Calls a kept callback under the owner it was added under (null if never claimed).
@@ -532,6 +566,7 @@
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
         // by: the plugin whose code set it (an unowned timer of a shared module it called included)
         timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner });
+        loadingFile?.timers.push(id);
         N.wake();
         return id;
     }
@@ -1055,21 +1090,31 @@
         try { Object.defineProperty(p, "name", { value: name, enumerable: true, writable: false, configurable: false }); } catch { throw mistake("definePlugin: the name can't be kept"); }
         learnFile();
         const old = byName.get(name);
-        const instead = !!old && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
-        if (old && !reloading && !instead) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
+        const newer = !!staged && olds.has(name) && !staged.some(([s]) => s.name === name);
+        const instead = !!old && !newer && !reloading && !fromUser.has(name) && replaces.has(name) && replaces.get(name) === p.version;
+        if ((old && !reloading && !instead && !newer) || staged?.some(([s]) => s.name === name)) throw mistake(fromUser.has(name) || !usersOnly ? `definePlugin: duplicate plugin ${p.name}`
             : `definePlugin: duplicate plugin ${p.name}: Cinder has its own. To replace it, name and version have to stand in definePlugin as plain text, with a higher version`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
+        if (staged) { staged.push([p, hides]); return p; }
+        return place(p, hides, instead);
+    }
+    // Into the list, in the place of the one with its name.
+    function place(p, hides, instead) {
+        const old = byName.get(p.name);
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
-            if (instead) { replaces.delete(name); fromUser.add(name); defining?.push(name); }
+            if (instead) { replaces.delete(p.name); fromUser.add(p.name); defining?.push(p.name); covered.set(p.name, { own: old, native: nativeSides.get(p.name) }); }
         } else {
             plugins.push(p);
             if (usersOnly) { fromUser.add(p.name); defining?.push(p.name); }
         }
+        return enlist(p, hides);
+    }
+    function enlist(p, hides) {
         byName.set(p.name, p);
         try { checkProtects(p); } catch { console.error(`plugin ${p.name}: protects can't be read`); }
         const sends = type => handlerOf(p, "gatewaySend", type);
@@ -1080,6 +1125,49 @@
         reloading?.push(p.name);
         try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
         return p;
+    }
+
+    // A plugin of the user's whose files changed runs in place of the one from before, once its file got to its end.
+    let staged = null, olds = new Set();   // [plugin, what it hides]; the names of the ones from before
+    const covered = new Map();             // name -> Cinder's own, while one of the user's is in its place
+    // Everything that it registered and didn't take away itself.
+    function forget(name) {
+        const p = byName.get(name);
+        if (p) stopPlugin(p);
+        const sweep = (map, unwant) => { for (const [key, set] of map) for (const fn of [...set]) if (isOf(fn, name) && set.delete(fn)) unwant?.(key); };
+        sweep(fluxListeners, N.fluxUnwant); sweep(httpInterceptors, N.gatewayUnwant); sweep(gatewayInterceptors, N.gatewayUnwant);
+        for (const fn of [...messageClickListeners]) if (isOf(fn, name)) messageClickListeners.delete(fn);
+        for (const set of menuPatches.values()) for (const e of [...set]) if (e.plugin === name || isOf(e.fn, name)) set.delete(e);
+        let drawn = false;
+        for (const [id, fn] of [...decorationsFactories]) if (isOf(fn, name)) drawn = decorationsFactories.delete(id);
+        for (const [id, d] of [...memberListDecorators]) if (isOf(d.render, name)) drawn = memberListDecorators.delete(id);
+        if (drawn) N.decorationsChanged?.();
+        for (const [id, t] of [...timers]) if (t.owner === name || t.by === name) timers.delete(id);
+        for (const id of fileOf.get(name)?.timers ?? []) timers.delete(id);
+        for (const fn of removed) try { fn(name); } catch (e) { report("a plugin was taken away", e); }
+        fileOf.delete(name);
+        unread.delete(name); helperCache.delete(name);
+    }
+    function removeUser(name) {
+        const p = byName.get(name);
+        if (!p || !fromUser.has(name)) return;
+        forget(name);
+        fromUser.delete(name);
+        nativeSides.delete(name);
+        const { own, native } = covered.get(name) ?? {};
+        covered.delete(name);
+        if (own) {
+            if (native) nativeSides.set(name, native);
+            own.cinderFailed = own.cinderCut = false;
+            plugins[plugins.indexOf(p)] = own;
+            enlist(own, hideable(own));
+            return;
+        }
+        plugins.splice(plugins.indexOf(p), 1);
+        byName.delete(name);
+        hidden.delete(name);
+        colorPlugins = colorPlugins.filter(x => x !== p);
+        try { noteGuarded(); } catch { }
     }
 
     // Plugin `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` and
@@ -1332,6 +1420,7 @@
         stopping.delete(p.name); unreadHeld.delete(p.name);
         if (!p.started) return;
         p.started = false;
+        retireMessageActions(p);
         const left = timersOf(p.name);
         busy.add(p.name);
         try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
@@ -2004,6 +2093,17 @@
         return out;
     }
 
+    // A queued click on a message menu must not run a newer item's callback.
+    // Opt-in actions live only until the next message menu for this plugin.
+    const shortLivedActions = new WeakMap();
+    let nextMessageAction = 0;
+    function retireMessageActions(p) {
+        const previous = shortLivedActions.get(p);
+        if (!previous) return;
+        for (const key of previous) actions.delete(key);
+        shortLivedActions.delete(p);
+    }
+
     // One plugin's patches for the message menu of the message getMessage() gives: { hide, add } for the native
     // side, or null. Only a started plugin that has patches asks for the message.
     function messageMenuOf(p, getMessage) {
@@ -2013,6 +2113,7 @@
         const own = handlerOf(p, "contextMenus", "message");
         if (own) entries.push({ plugin: pluginName, fn: own });
         if (!entries.length) return null;
+        retireMessageActions(p);
         const message = getMessage();
         const children = STOCK_MESSAGE_GROUPS.map(g => el("MenuGroup", { children: g.map(id => ({ ...el("MenuItem", { id }), $stock: true })) }));
         const props = { message, channel: { id: message.channel_id, guild_id: message.guild_id }, navId: "message" };
@@ -2024,10 +2125,21 @@
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
         const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
+        const reserved = added.some(it => it.freshMessageAction === true)
+            ? new Set(added.map(it => cutId(String(it.id)))) : null;
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
-            const id = cutId(String(it.id));
-            setAction(`${pluginName}\0${id}`, it, pluginName);
+            const transient = it.freshMessageAction === true;
+            let id = cutId(String(it.id));
+            if (transient) {
+                do { id = "c-action-" + (++nextMessageAction).toString(36); } while (reserved.has(id));
+            }
+            const key = `${pluginName}\0${id}`;
+            if (transient) {
+                if (!shortLivedActions.has(p)) shortLivedActions.set(p, new Set());
+                shortLivedActions.get(p).add(key);
+            }
+            setAction(key, it, pluginName);
             const icon = iconName(it.icon);
             return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
@@ -2089,7 +2201,15 @@
         if (!N.contextMenuOpen?.(navId)) console.warn("[Cinder] openContextMenu: cannot open a menu here (not on this system yet, or no click on a plugin element yet)");
     }
 
+    // Delayed clicks belong to the result or role that opened the menu.
+    const transientMenus = new Map([["search-result", new Set()], ["dev-context", new Set()]]);
+    let nextNavAction = 0;
     function navMenu(navId, a, b) {
+        const recent = transientMenus.get(navId);
+        if (recent) {
+            for (const key of recent) actions.delete(key);
+            recent.clear();
+        }
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
             const open = openMenus.get(navId);
@@ -2124,10 +2244,13 @@
                     collect(children, stock, added);
                 });
                 for (const it of added) {
-                    setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
+                    const id = recent ? "nav-" + (++nextNavAction).toString(36) : String(it.id);
+                    const key = `${p.name}\0${navId}|${id}`;
+                    recent?.add(key);
+                    setAction(key, it, p.name);
                     const icon = iconName(it.icon);
                     const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                    out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
+                    out.push({ plugin: p.name, id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
                 }
             } catch (e) { report(`${p.name} context menu`, e); }
         }
@@ -2440,6 +2563,9 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        // A deferred send still belongs to the account that started it.
+        const sendGeneration = key === "req:POST /channels/:id/messages" && hostFull() && !hostHas("wait") ? globalThis.__cinder.accountGeneration?.() : undefined;
+        if (key === SLOT_KEY) Object.defineProperty(info, "sendGeneration", { value: globalThis.__cinder.accountGeneration?.() });
         if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
@@ -2462,11 +2588,11 @@
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
-        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
+        const job = { key, fns, info, sendGeneration, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
             guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
-        info.isAnswered = () => job.over;
+        info.isAnswered = () => job.over || (job.deferred === true && staleSend(job));
         // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
         // and the plugin whose listener runs now (who failed, when the time runs out).
         info.progress = v => { if (!job.over) job.partial = serial(job, v); };
@@ -2707,12 +2833,16 @@
         return { done: got.done, value: got.value, failed: got.done && !got.ok };
     }
 
+    function staleSend(job) {
+        return job.sendGeneration !== undefined && job.sendGeneration !== globalThis.__cinder.accountGeneration?.();
+    }
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
     function later(job, out) {
+        job.deferred = true;
         const n = ++laterSeq;
         const q = queueOf(job.key);
         if (!laterQueues.has(q)) laterQueues.set(q, []);
-        const entry = { n, done: false, answer: "", timer: 0 };
+        const entry = { n, done: false, answer: "", timer: 0, sendGeneration: job.sendGeneration };
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
@@ -2741,6 +2871,7 @@
         const work = job.work;
         const go = (r, failed) => {
             if (entry.done) return;   // too late: the host has its answer
+            if (staleSend(job)) return finish("CANCEL");
             job.resumed = true;
             let out;
             if (failed) report(`${who} http ${job.key}`, r);
@@ -2767,6 +2898,11 @@
         if (!list) return;
         while (list.length && list[0].done) {
             const e = list.shift();
+            // A completed send can still be queued behind a slower one.
+            if (staleSend(e)) {
+                e.answer = "CANCEL";
+                try { if (realFn("toast")) N.toast("Message not sent because the account changed. Check the account and try again.", "failure"); } catch { }
+            }
             try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
         }
         if (!list.length) laterQueues.delete(q);
@@ -2788,6 +2924,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
+        isOf, removed,
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
@@ -2948,14 +3085,53 @@
 
         // A file of the user plugins folder is run between these two calls (core/js.cpp). endUser returns
         // what describe() says about the plugins it defined.
-        // may: { name: version } of Cinder's own plugins that it replaces.
-        beginUser(may) { usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}"))); },
-        endUser() {
+        // may: { name: version } of Cinder's own plugins that it replaces. before: [name] of what it defined with its files
+        // from before, which runs until endUser("1"). After endUser("") it goes on as if nothing had been.
+        beginUser(may, before, names) {
+            declaredNative = new Set(JSON.parse(names || "[]"));
+            usersOnly = true; defining = []; replaces = new Map(Object.entries(JSON.parse(may || "{}")));
+            olds = new Set(JSON.parse(before || "[]"));
+            // A first load can also fail after definePlugin, even after naming a
+            // built-in to replace. Commit all definitions together at endUser.
+            staged = [];
+            nativeLoad++;
+            nativeOfFile = null;
+            loadingFile = { fns: [], timers: [] };
+        },
+        endUser(ok = "1") {
+            const { fns, timers: ids } = loadingFile ?? { fns: [], timers: [] };
+            loadingFile = null;
+            const next = staged;
+            staged = null;
+            if (next && ok === "1") {
+                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name); else removeUser(name);
+                for (const [p, hides] of next) {
+                    const known = olds.has(p.name);
+                    place(p, hides, !known && byName.has(p.name));
+                    if (known) defining.push(p.name);
+                }
+            }
             const names = new Set(defining ?? []);
+            const file = { fns: new WeakSet(fns), timers: ids };
+            for (const name of names) {
+                fileOf.set(name, file);
+                if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
+            }
+            nativeOfFile = null;
+            if (next && ok !== "1") {   // nothing of it stays
+                const nobody = "\x01";   // (no plugin can have this name)
+                fileOf.set(nobody, file);
+                forget(nobody);
+            }
             defining = null;
+            declaredNative.clear();
             replaces.clear();
             return JSON.stringify(JSON.parse(globalThis.__cinder.describe()).filter(p => names.has(p.name)));
         },
+        userNative(exports) { nativeOfFile = exports; },
+        // The same for a plugin in runtime/plugins (tools/build_plugins.mjs).
+        ourNative(name, exports) { nativeSides.set(name, exports); },
+        removeUsers(names) { for (const name of JSON.parse(names)) removeUser(name); },
 
         // Starts/stops plugins to match their enabled settings.
         sync() {
@@ -3453,7 +3629,16 @@
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
+        fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),
+        // A file of a plugin's own (cinder/native): "" or why it isn't written.
+        writeData: (plugin, name, data) => new Promise(done => {
+            const id = String(++dataTurn);
+            dataWaits.set(id, done);
+            if (!N.pluginData("write", plugin, name, data, id)) dataWaits.delete(id), done("the file could not be written");
+        }),
+        dataWritten(id, problem) { const done = dataWaits.get(id); dataWaits.delete(id); done?.(problem); },
         keyDown,
+        dropLoginKeys: () => dropKeyCmds("the login changed"),
         restDone: (...a) => globalThis.__cinderRestDone?.(...a),
         themeChanged,
         accountsChanged() { },   // one or two accounts are connected (cinder/accounts.js)

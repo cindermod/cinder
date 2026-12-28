@@ -25,7 +25,7 @@ auto, the default, doesn't ask, notify asks before it downloads, off downloads n
 <data>/discord.json is the state. "state" in it: "" (nothing waits), "ready" (unpacked and scanned),
 "swapping" (between the renames: start() finishes it or puts the old app back), "trial" (the new one
 is in, the old one still there)."""
-import calendar, contextlib, errno, glob, hashlib, html, json, os, re, shutil, signal, subprocess, sys, tarfile, time
+import calendar, contextlib, errno, glob, hashlib, html, itertools, json, os, re, shutil, signal, subprocess, sys, tarfile, time
 import urllib.error
 import urllib.request
 
@@ -61,6 +61,7 @@ READY, SWAPPING, TRIAL = "ready", "swapping", "trial"
 NO_NEWER = "there is no newer Discord yet"
 CLOCK = ", or this computer's clock is wrong"
 CRASHED = "it closed right after its start"
+QUIT_HUNG = 142              # 128 + SIGALRM: Discord was quitting and got stuck in it, so runtime/platform/linux/exit.cpp ended it
 BEFORE = " with another Cinder. It is tried again in the background, where the old one can come back"
 WONT_DO = "doesn't work with this Cinder"
 WAITS = "looks for another one and tells you when it is there"
@@ -232,6 +233,25 @@ def aside(folder):
     return os.path.join(d, f".{name}.cinder-old")
 
 
+def failed(folder):
+    """The names that apps which crashed get once the old one is back, until clear_failed() is through with them. (Not one of
+    beside()'s, which drop() deletes whole: the person's own files can be in it.) The first Cinder for Linux used was_failed()."""
+    d, name = os.path.split(folder)
+    first = os.path.join(d, f".{name}.cinder-failed")
+    yield first
+    for n in itertools.count(2):
+        yield f"{first}-{n}"
+
+
+def was_failed(folder):
+    return beside(folder, ".bad")
+
+
+def _same_name(a, b):
+    """For two paths in one folder. (The folder itself can be written in two ways: glob turns // into /.)"""
+    return os.path.basename(a) == os.path.basename(b)
+
+
 def in_use(*folders):
     """A program runs from one of these folders."""
     tops = tuple(os.path.realpath(f) + os.sep for f in folders)
@@ -262,7 +282,7 @@ def running_for(folder):
 def drop(folder, keep=None):
     """What a download left next to the app, except the package of the build keep."""
     for path in glob.glob(glob.escape(beside(folder)) + "*"):
-        if keep and path == package_path(folder, keep):
+        if keep and path == package_path(folder, keep) or _same_name(path, was_failed(folder)):
             continue
         if os.path.islink(path) or not os.path.isdir(path):
             with contextlib.suppress(OSError):
@@ -339,12 +359,39 @@ def clear(root, folder, path):
     return kept
 
 
-def _clear_old(root, folder, path, say):
+def _clear_old(root, folder, path, say, what="the old Discord's folder"):
     kept = clear(root, folder, path)
     if kept:
-        _log(f"kept {kept}: not everything in the old Discord's folder was Cinder's")
-        say("Cinder kept files from the old Discord's folder", f"Cinder did not put them there, or they were changed: {kept}. Look "
+        _log(f"kept {kept}: not everything in {what} was Cinder's")
+        say(f"Cinder kept files from {what}", f"Cinder did not put them there, or they were changed: {kept}. Look "
             "through it, then move or delete it yourself.")
+
+
+def clear_failed(root, st, folder, say, again=False):
+    """What is left of apps that crashed goes, but for the person's files. What can't be moved now waits for the next look.
+    again: this is that look, so what still can't be moved is said, once ("stuck" in the state)."""
+    folder = os.path.normpath(folder)
+    first, said = next(failed(folder)), st.get("stuck") if isinstance(st.get("stuck"), list) else []
+    stuck = []
+    ours = [path for path in sorted(glob.glob(glob.escape(first) + "*"))   # (else another app's, called <folder>.cinder-failed)
+            if re.fullmatch(r"(-\d+)?", path[len(first):])] + [was_failed(folder)]
+    for path in ours:
+        if not os.path.lexists(path) or in_use(path):
+            continue
+        try:
+            if not marker(path):   # (nothing says what in it is Cinder's: only an empty one goes)
+                os.rmdir(path)
+            _clear_old(root, folder, path, say, "the folder of the Discord that crashed")
+        except OSError as e:
+            _log(f"{path} is still there: {e}")
+            if again and path not in said:
+                say("Files from the Discord that crashed are still there", f"Cinder could not clear this folder: {path}. If you put files "
+                    "into Discord's folder, they are in it. Look through it, then move or delete it yourself.")
+            if again or path in said:
+                stuck.append(path)
+    st.pop("stuck", None)
+    if stuck:
+        st["stuck"] = stuck
 
 
 def package_path(folder, offer):
@@ -807,6 +854,8 @@ def _disk_full(e):
 
 def drop_all_but_ready(folder):
     for path in glob.glob(glob.escape(beside(folder)) + ".*"):
+        if _same_name(path, was_failed(folder)):
+            continue
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path, ignore_errors=True)
         else:
@@ -907,6 +956,9 @@ def _refresh(root, lx, opener, now, say, question):
         folder = own_folder(root, lx, binary)
         there = marker(folder) if folder else None
         info, mode = release_info(root), LU.mode_now(LU.config(U.Paths(root)))
+        owned = lx.install_conf(root).get("phoenix_owned")
+        if owned and os.path.isabs(owned):
+            clear_failed(root, st, owned, say, again=True)
         mind_pause(root, lx, info, binary, folder, say)
         if st.get("state") == TRIAL and folder and running_for(folder) >= lx.CRASH_SECS:
             settle(root, st, folder, say)
@@ -1313,11 +1365,11 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 settle(root, st, folder, say or tell)
                 save(root, st)
                 return False
-            if rc == 0:   # (a second Discord that handed its link to the first)
+            if rc in (0, QUIT_HUNG):   # (a second Discord that handed its link to the first; a quit)
                 return False
             t["crashes"] = t.get("crashes", 0) + 1
             save(root, st)
-            old, bad, patcher = aside(folder), beside(folder, ".bad"), lx.patcher_hash()
+            old, patcher = aside(folder), lx.patcher_hash()
             if t["crashes"] < lx.CRASH_LIMIT:
                 return False
             if not _way_back(st, t, folder, patcher, now):
@@ -1332,6 +1384,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
                 return False
             if in_use(folder, old):
                 return False
+            bad = next(path for path in failed(folder) if not os.path.lexists(path))
             os.rename(folder, bad)
             try:
                 os.rename(old, folder)
@@ -1344,8 +1397,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
             st.update(state="", error=f"Discord {t['version']} {WONT_DO} ({CRASHED})")
             save(root, st)
             write_end(root, t.get("old_end"))
-            with contextlib.suppress(OSError):
-                _clear_old(root, folder, bad, say or tell)
+            clear_failed(root, st, folder, say or tell)
             drop(folder)
             _log(f"Discord {t['version']} closed {t['crashes']} times right after its start: Discord {t['from']} is back")
             (say or tell)("The old Discord is back", f"Discord {t['version']} closed right after it started, so Cinder put Discord {t['from']} back.")
