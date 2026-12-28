@@ -72,6 +72,8 @@ fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
     for bin in bins.split_whitespace() {
         let img = Elf::open(bin, cinder_scan::finders::scan_threads(None).unwrap()).unwrap();
         let s = Scan::new(&img);
+        // From 2.0.102221 on the fields say them, and the reference maps hold those.
+        if !navmenus::item_fields(&s).unwrap().is_empty() { continue; }
         // Items of 0x220 bytes and records of 0x4b0, which all of them have.
         let item = navmenus::item_layout(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
         assert_eq!(item, ItemLayout { label: 0xb0, id: 0xc8, icon: 0x1f8, icon_2: None, disabled: 0x203, danger: 0x20e }, "{bin}");
@@ -80,5 +82,24 @@ fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
         let picker = navmenus::picker(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
         assert_eq!((picker.icon, picker.icon_2), (0x496, None), "{bin}");
         assert!(navmenus::item_fields(&s).unwrap().is_empty() && navmenus::record_fields(&s).unwrap().is_empty(), "{bin}");
+    }
+}
+
+/// 2.0.102251 lost the source file names two finders went by. The other ways to the same functions have to
+/// give the reference maps' addresses on the builds before.
+#[test]
+#[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
+fn functions_that_lost_their_file_names_are_found_without_them_too() {
+    use cinder_scan::finders::{navmenus, sites, util::Scan};
+    let bins = std::env::var("CINDER_GOLDEN_BINS").unwrap_or_default();
+    assert!(!bins.trim().is_empty(), "CINDER_GOLDEN_BINS is not set: no Phoenix binary to look in");
+    for bin in bins.split_whitespace() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/golden/linux-{}.json", &sha256(bin)[..12]));
+        let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&golden).unwrap()).unwrap();
+        let img = Elf::open(bin, cinder_scan::finders::scan_threads(None).unwrap()).unwrap();
+        let s = Scan::new(&img);
+        for (name, found) in [("menu_user_kind_build", navmenus::user_kind_by_strings(&s)), ("ui_site_chatbar_send", sites::send_by_kind(&s))] {
+            assert_eq!(Some(found.unwrap_or_else(|e| panic!("{bin}: {e:?}"))), map["symbols"][name]["rva"].as_u64(), "{name} in {bin}");
+        }
     }
 }

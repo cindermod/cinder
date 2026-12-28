@@ -361,8 +361,8 @@ own check before they ship.
 ## What changes on Linux after 2.0.102204
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
-finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either. This
-list is about Linux only.
+finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
+newer Canary builds up to 2.0.102251. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -422,8 +422,20 @@ list is about Linux only.
   the runtime reads, and keeps a second set of resolved colour tables; the state of a text field is 8 bytes longer at its end;
   `ui_field_set_value_call` takes a plain String (the 8 bytes behind it are no longer read); the rows of the server list's
   view moved behind +0x728, not its list (+0x370/+0x380).
+- **Since 2.0.102251.** Eight names were lost or wrong with the finders for 2.0.102247, and no field has another value.
+  - No panic location of `user_menu/builders.rs` is left in the function that makes a user menu's items of one kind, and it
+    took the other user menus with it. It is found as the one function with both "Mark As Read" and "make-dm-owner".
+  - The send button is made of nodes, and `composer_buttons.rs` is gone from its code. Each button of the message box is
+    handed to one function with a number for its kind. The apps button (4) says which function that is, and the builder
+    with number 5 is the send button's.
+  - The typing row is made of nodes too. The function with its strings still exists but gets the view as its first argument
+    and gives a node back, where before it wrote an element to that argument. The finder still found it, without
+    an error, and Cinder would have written to the view as soon as a plugin added something there. `ui_site_typing` is now the
+    function further up that turns the node into an element.
+  - So that this can't happen unseen again, every `ui_site_*` function has to give back its first argument, the place it
+    writes the element to. If one doesn't, that is an error.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
-  same way: this one stops connecting on 8 January 2027.
+  same way: 2.0.102218 stops connecting on 8 January 2027, and each newer build 14 days after it was made.
 
 ## Discord's own updates
 

@@ -16,8 +16,8 @@
 //!     copy per closure type, identical but for the vtable (Cinder replaces the click): all must be
 //!     the same code, and the first is taken;
 //!   - the user menu, built kind by kind (field menu_user_by_kind = 1): menu_user_kind_build, the
-//!     one function of user_menu/builders.rs referring to "Mark As Read"; the item list builder it
-//!     calls and that calls it back; menu_user_build(out, user, Option<GuildId> as (tag, id), ...),
+//!     one function of user_menu/builders.rs referring to "Mark As Read" (2.0.102251: the one referring
+//!     to it and to "make-dm-owner"); the item list builder it calls and that calls it back; menu_user_build(out, user, Option<GuildId> as (tag, id), ...),
 //!     the list builder's other caller; menu_user_collect(out, &Vec), the call taking the list
 //!     right after it is built (`lea rsi, [rsp + D]; call collect`), which the two other loops
 //!     below call too (2.0.101989's per-kind builder also collects its submenus with it).
@@ -972,8 +972,18 @@ fn handed_on(ins: &[Ins], to: &BTreeSet<u64>) -> BTreeSet<u64> {
         .collect()
 }
 
+/// The user menu's per-kind builder by two of its strings: the only function with both, on every build from
+/// 2.0.101989 on. In 2.0.102251 no panic Location of its file is left in it.
+pub fn user_kind_by_strings(s: &Scan) -> R<u64> {
+    let own = s.string_funcs("make-dm-owner");
+    one(s.string_funcs("Mark As Read").intersection(&own).copied(), "menu_user_kind_build (\"Mark As Read\" and \"make-dm-owner\")")
+}
+
 fn user_menu(s: &Scan) -> R<User> {
-    let kind = builder(s, "discord-desktop-profile/src\\nav\\user_menu\\builders.rs", "Mark As Read", "menu_user_kind_build")?;
+    let kind = match builder(s, "discord-desktop-profile/src\\nav\\user_menu\\builders.rs", "Mark As Read", "menu_user_kind_build") {
+        Err(_) => user_kind_by_strings(s)?,
+        found => found?,
+    };
     let kc = callees(s, kind)?;
     let callers_of = |f: u64| -> BTreeSet<u64> { s.call_sites(f).into_iter().filter_map(|c| s.lx_fn(c)).map(|x| x.0).collect() };
     // The item list builder, where it is a function of its own (2.0.101989; 2.0.101686 inlines it
