@@ -27,7 +27,9 @@ export default definePlugin({
 });
 ```
 
-**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file. Restart Discord again for your decision to take effect. You can then turn on the plugin.
+**Linux 1.1.0 and Windows 1.0.1**. After copying the file, restart Discord. Open Cinder Settings, then Plugins, and review the file.
+
+Restart Discord again for your decision to take effect. You can then turn on the plugin.
 
 **Windows 1.1.0**. Use **Add Plugin** to copy a file or ZIP. Move an existing file with the same name first.
 
@@ -65,7 +67,9 @@ export default definePlugin({
 
 ### Remove a plugin {since: 1.1.0}
 
-On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**. Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
+On Windows 1.1.0, click **Remove** on its page under Plugins. Check the file and the names of any other plugins that will move with it. Choose **Move Files** or **Keep It**.
+
+Cinder moves the file, ZIP or folder to `userplugins-removed` beside `userplugins`. Your settings stay. If the file contains several plugins, they all move together.
 
 To restore a plugin, check the copy in `userplugins-removed` and move it back into `userplugins`. Avoid overwriting an existing copy. Review the files again when Cinder asks.
 
