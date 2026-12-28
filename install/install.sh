@@ -4724,7 +4724,7 @@ is_data() {
    return 1
 }
 # (and the folders of it, as DATA_FOLDERS there)
-data_folders="userplugins themes plugin-types plugin-builds userplugins-removed"
+data_folders="userplugins themes plugin-types plugin-builds plugin-data userplugins-removed"
 # has_data: is something of it still in the data folder? Not the logs alone, but --purge deletes those too. (Not install.log:
 # a run of this script can have made it anew.)
 has_data() {
@@ -4763,7 +4763,7 @@ data_note() {
       return
    fi
    if [ -n "$dry_run" ]; then echo "A real run would also delete settings, plugins, themes and logs."; return; fi
-   for dn in settings.json datastore.json userplugins userplugins-removed themes; do
+   for dn in settings.json datastore.json userplugins userplugins-removed plugin-data themes; do
       if there "$state_dir/$dn"; then echo "Settings and plugins are still in $(tilde "$state_dir"): delete that folder yourself."; return; fi
    done
    echo "Settings, plugins, themes and logs were deleted."
