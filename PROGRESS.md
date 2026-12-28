@@ -214,8 +214,8 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | UserSettingsAPI | 🚫 | Patches Discord's UserSettings to expose their group and name. | Discord's web settings proto |
 | UserVoiceShow | ✅ | Shows an indicator when a user is in a Voice Channel | Ported |
 | USRBG | ❌ | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
-| ValidReply | ✅ | Fixes "Message could not be loaded" upon hovering over the reply | Ported |
-| ValidUser | ✅ | Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it) | Ported |
+| ValidReply | ✅ | Choose Load Replied Message in the message menu to fetch a missing reply preview. | Ported |
+| ValidUser | ✅ | Choose Fix Unknown Mentions in the message menu to look up missing names. | Ported |
 | VcNarrator | ✅ | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), speech-dispatcher on Linux (one SSIP connection, spd-say if its socket is missing); own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 | Contains patches for Vesktop | Vesktop only |
