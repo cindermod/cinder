@@ -527,8 +527,8 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
-// Guilds that came before READY: unchanged (early), or revealed as the account of the last login
-// (guessed: guild id -> that account's id).
+// Guilds that came before READY: unchanged (early), or revealed as the account of the last login, or
+// the one signed in when the connection was lost (guessed: guild id -> that account's id).
 const early = new Set<string>();
 const guessed = new Map<string, string>();
 
@@ -616,7 +616,8 @@ export default definePlugin({
             return any ? d : undefined;
         },
         GUILD_CREATE(d: any) { return this.onGuild(d); },
-        INITIAL_GUILD(d: any) { return this.onGuild(d); },
+        // It comes right before a READY that leaves out its channels, after a lost connection too.
+        INITIAL_GUILD(d: any) { return this.onGuild(d, true); },
         CHANNEL_CREATE(d: any) { return this.onChannel(d); },
         CHANNEL_UPDATE(d: any) { return this.onChannel(d); },
         CHANNEL_DELETE(d: any) { hidden.delete(d?.id); pending.delete(d?.id); },
@@ -658,7 +659,7 @@ export default definePlugin({
         "POST /channels/:id/threads": ({ path }: { path: string; }) => inHidden(path),
     },
 
-    onGuild(d: any) {
+    onGuild(d: any, beforeReady = false) {
         // Before READY (2.0.101989's INITIAL_GUILD) who you are isn't known yet. Phoenix keeps what
         // this frame carries, so it is changed now: as the account of the last login, when the
         // guild's members include that account (your own member comes with the guild). Otherwise
@@ -675,7 +676,7 @@ export default definePlugin({
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
         if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
-        if (!current) guessed.set(d.id, me!);
+        if (!current || beforeReady) guessed.set(d.id, me!);
         console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in a server`);
         return d;
     },
