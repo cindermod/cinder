@@ -271,6 +271,37 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     if (every && !kUnavailable) check("the full native test needs a compiler", tools.compiler, tools.why);
     if (kUnavailable || !tools.compiler) { printf("%d/%d checks passed, nothing built\n", all - bad, all); return bad ? 1 : 0; }
     check("it can build and load a small file", tools.ready(), tools.why);
+#ifndef _WIN32
+    {
+        const std::string path = getenv("PATH") ? getenv("PATH") : "";
+        const fs::path bin = dir / "bin";
+        auto program = [&](const char* name, const char* what) { save(bin / name, what); fs::permissions(bin / name, fs::perms::owner_all); };
+        // An old or broken g++ is no reason to leave another compiler out.
+        if (fs::path other; tools.name == "g++" && (on_path("clang++", &other) || on_path("c++", &other))) {
+            program("g++", "#!/bin/sh\necho 'error: too old'\nexit 1\n");
+            setenv("PATH", (bin.string() + ":" + path).c_str(), 1);
+            const Tools second = find_tools(builds, headers);
+            check("the first compiler doesn't work: the next one", second.ready() && second.name != "g++", second.name + second.why);
+            for (const char* name : {"clang++", "c++"}) fs::create_symlink("g++", bin / name);
+            const Tools none = find_tools(builds, headers);
+            check("none works: why the first of them does not", none.compiler && !none.ready() && none.name == "g++" && none.why.find("too old") != std::string::npos, none.name + none.why);
+        }
+        program("g++", "#!/bin/sh\nexit 3\n");
+        Tools silent;
+        silent.compiler = silent.sdk = silent.headers = true, silent.path = bin / "g++";
+        const std::string end = build(builds, headers, silent, "Silent", s).errors;
+        check("one that fails without a word", end == "The compiler stopped (3) and said nothing.", end);
+        fs::remove_all(bin);
+        setenv("PATH", bin.c_str(), 1);
+        check("no compiler, and a system that Cinder doesn't know", !find_tools(builds, headers).compiler && compiler_package().empty());
+        program("dnf", "");
+        check("the package to install", compiler_package() == "gcc-c++");
+        program("apt-get", "");
+        check("... on another system", compiler_package() == "g++");
+        setenv("PATH", path.c_str(), 1);
+        check("why a library isn't loaded", not_loaded(builds / "x.so", "/home/you/x.so: undefined symbol: other") == "The system says: undefined symbol: other." && not_loaded(builds / "x.so", "").empty());
+    }
+#endif
     const size_t before = count_in(builds);
     Built b = build(builds, headers, tools, "My Plugin", s);
     check("built, and the folder of the build is gone", b.ok && b.sha.size() == 64 && count_in(builds) == before + 1, b.errors);
