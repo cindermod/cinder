@@ -66,7 +66,7 @@ s.C.sync();
 check("switched on", started, ["Pushy"]);
 s.C.definePlugin({ name: "Late", enabledByDefault: true, authors: [], start() { started.push("Late"); } });
 s.C.sync();
-check("one defined later, from a timer, is a user's as well", started, ["Pushy"]);
+check("a definition after loading is neither registered nor started", [JSON.parse(s.C.describe()).some(p => p.name === "Late"), started], [false, ["Pushy"]]);
 
 // One that can't be described (its options throw when they are read) gets a line on the Plugins page all the same.
 s = await session({ errors: /Broken/ });
@@ -139,7 +139,7 @@ const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Hos
 check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);
 // g_user_files gets a plugin's files in one place, translated from what was checked (p.files), and only what comes from there runs.
 const taken = body("bool take_user_files(");
-check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem)"),
+check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting)"),
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
@@ -195,6 +195,15 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     settings.set("Mine.enabled", true); C.syncOne("Mine");
     check("the first version runs", log, ["one starts"]);
     check("... with what it registered", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`);
+    setInterval(() => log.push("pending tick"), 1);
+    C.messageClickListeners.add(C.unowned(() => log.push("stray click")));
+    C.fluxListeners.get("SOMETHING").add(C.unowned(() => log.push("pending flux")));
+    check("pending replacement does not stop enabled original", [C.endUser("1", "1"), log, has("Mine")], ["[]", [], true]);
+    check("old timer, old listener and old flux handler still run", alive(), "one flux,one heard,one tick,1");
+    C.syncOne("Mine");
+    check("refresh does not double-start the original", log, []);
+    check("old hooks remain live without a second copy", alive(), "one flux,one heard,one tick,1");
     C.beginUser("{}", `["Mine"]`); file("two");
     check("the next one waits for the end of its file", log, []);
     check("a file that breaks changes nothing", [C.endUser(""), log.length, has("Mine")], ["[]", 0, true]);
@@ -216,6 +225,47 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.beginUser(); C.definePlugin({ name: "Mine", authors: [] });
     check("... and its name is free again", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
     settings.delete("Mine.enabled");
+}
+// The loader reports an unresolved module separately from a module that completed with no definitions.
+{
+    const C = (await session()).C, events = [];
+    const names = () => JSON.parse(C.describe()).filter(p => /^Await/.test(p.name)).map(p => p.name);
+    const add = name => C.definePlugin({ name, authors: [] });
+    const waiting = () => {
+        setTimeout(() => events.push("timer"), 0);
+        C.messageClickListeners.add(C.unowned(() => { }));
+        C.fluxListeners.set("WAITING", new Set([C.unowned(() => events.push("flux"))]));
+        return C.endUser("1", "1");
+    };
+    C.beginUser();
+    check("pending file has no definition", waiting(), "[]");
+    clock++; C.tick(); C.flux("WAITING", "{}");
+    check("pending file leaves no timers, listeners or plugins", [events, C.messageClickListeners.size, names()], [[], 0, []]);
+    C.beginUser();
+    await Promise.resolve();
+    add("AwaitReady");
+    check("a resolved promise can precede definePlugin", JSON.parse(C.endUser("1", "")).map(p => p.name), ["AwaitReady"]);
+    C.beginUser("{}", '["AwaitReady"]');
+    check("a pending replacement is rejected before commit", waiting(), "[]");
+    clock++; C.tick(); C.flux("WAITING", "{}");
+    check("a failed replacement retains the previous definition only", [events, C.messageClickListeners.size, names()], [[], 0, ["AwaitReady"]]);
+    C.beginUser();
+    add("AwaitFirst");
+    check("pending after definePlugin keeps the plugin", JSON.parse(C.endUser("1", "1")).map(p => p.name), ["AwaitFirst"]);
+    C.beginUser("{}", '["AwaitReady"]');
+    add("AwaitReady");
+    check("the previous name can be retried", JSON.parse(C.endUser()).map(p => p.name), ["AwaitReady"]);
+    C.beginUser("{}", '["AwaitFirst"]');
+    check("a finished empty module still replaces the old file", [C.endUser("1", ""), names()], ["[]", ["AwaitReady"]]);
+    let release;
+    C.beginUser();
+    const later = new Promise(resolve => { release = resolve; }).then(() => add("AwaitLate"));
+    C.endUser("1", "1");
+    release();
+    await later;
+    check("an old continuation cannot register outside a load", names(), ["AwaitReady"]);
+    C.beginReload(); add("AwaitBuiltIn");
+    check("the developer reload path stays available", JSON.parse(C.endReload()), ["AwaitBuiltIn"]);
 }
 // The question is Cinder's own page's (core/user_questions.h). The code of a plugin that runs has no part in it.
 {

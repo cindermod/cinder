@@ -1,8 +1,7 @@
 // Vencord's DataStore (idb-keyval API), kept in %LOCALAPPDATA%\Cinder\datastore.json.
 // Like IndexedDB's structured clone, Maps, Sets, Dates and BigInts survive a round trip (stored
 // as tagged JSON). Values are copied on set and on get.
-// The save timer is shared by every plugin's data (cinder/timers: no plugin's stop clears it).
-import { setTimeout, clearTimeout } from "cinder/timers";
+// A batch of writes shares one handoff to the native writer. No plugin timer owns it.
 const N = globalThis.__native;
 
 let data = null;
@@ -38,22 +37,30 @@ function db() {
     return data;
 }
 
-let saveTimer = null;
+let pending = null;
 function flush() {
-    saveTimer = null;
-    N.dataSave(encode(data));
+    const batch = pending;
+    if (!batch) return;
+    pending = null;
+    // Unloading may call flush before the queued job. Report its failure to the original caller too.
+    try { N.dataSave(encode(data)); }
+    catch (error) { batch.error = error; }
 }
+// Finish before the mutation's promise resolves, even inside the last timer before a clean quit.
+// Synchronous writes share a snapshot. The native writer handles the file off the JS thread.
 function save() {
-    if (!data || saveTimer !== null || readOnly) return;
-    saveTimer = setTimeout(flush, 250);
+    if (!data || readOnly) return;
+    if (!pending) {
+        const batch = pending = {};
+        batch.done = Promise.resolve().then(() => {
+            if (pending === batch) flush();
+            if (Object.hasOwn(batch, "error")) throw batch.error;
+        });
+    }
+    return pending.done;
 }
-// Removing a file clears timers it started, including one set by stop().
-// Hand a pending save to the file writer before forgetting the timer.
-globalThis.__cinder.removed?.add(() => {
-    if (saveTimer === null) return;
-    clearTimeout(saveTimer);
-    flush();
-});
+// stop() can ask for a save without awaiting it. Deliver it before the file goes away.
+globalThis.__cinder.removed?.add(flush);
 
 const TAG = "__cinderType";
 function tag(v) {
@@ -116,7 +123,7 @@ function remove(key, store) {
 export function createStore(dbName, storeName) { return { name: `${dbName}/${storeName}` }; }
 export async function get(key, store) { return read(key, store); }
 export async function getMany(keys, store) { return keys.map(k => read(k, store)); }
-export async function set(key, value, store) { writeCopy(key, toJson(value), store); save(); }
+export async function set(key, value, store) { writeCopy(key, toJson(value), store); return save(); }
 // Reading a batch or copying a value can throw. Finish both before changing
 // any keys, since a save scheduled by an earlier call can still run.
 export async function setMany(entries, store) {
@@ -125,24 +132,24 @@ export async function setMany(entries, store) {
     if (!copies.length) return;
     const target = { name: storeOf(store).name };
     for (const [k, copy] of copies) writeCopy(k, copy, target);
-    save();
+    return save();
 }
-export async function update(key, updater, store) { writeCopy(key, toJson(updater(read(key, store))), store); save(); }
-export async function del(key, store) { if (remove(key, store)) save(); }
+export async function update(key, updater, store) { writeCopy(key, toJson(updater(read(key, store))), store); return save(); }
+export async function del(key, store) { if (remove(key, store)) return save(); }
 export async function delMany(keys, store) {
     const batch = [...keys];
     if (!batch.length) return;
     const target = { name: storeOf(store).name };
     let changed = false;
     for (const k of batch) if (remove(k, target)) changed = true;
-    if (changed) save();
+    if (changed) return save();
 }
 export async function clear(store) {
     const d = db(), name = storeOf(store).name;
     delete d[name];
     delete d.CinderNumbers[name];
     delete d.CinderNumbers.legacy[name];
-    save();
+    return save();
 }
 export async function keys(store) { return allKeys(store); }
 export async function values(store) { return allKeys(store).map(k => read(k, store)); }

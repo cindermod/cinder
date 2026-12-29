@@ -1515,7 +1515,7 @@ std::string user_error() {
 
 // Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
 // the JS lock. False too once a fault has stopped JS. problem: what went wrong with one of the user's.
-bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr) {
+bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr, bool* pending = nullptr) {
     if (g_mu.dead()) return false;
     JSValue v = js_inside(g_mu, [&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
     if (JS_IsException(v)) {
@@ -1534,6 +1534,9 @@ bool eval_entry(const std::string& name, const std::string& src, std::string* pr
         log_exception(name.c_str(), true);
         ok = false;
     }
+    // A top-level await on something that is not ready yet (a timer, a request) leaves the module
+    // pending: what comes after the await has not run. (pending: the caller says what that means.)
+    if (ok && pending && JS_PromiseState(g_ctx, v) == JS_PROMISE_PENDING) *pending = true;
     JS_FreeValue(g_ctx, v);
     return ok;
 }
@@ -1740,8 +1743,14 @@ userplugins::Host user_plugin_host() {
         // native.ts first, so that index.tsx finds its functions.
         const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
-        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
-        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : ""})), nullptr, false);
+        bool waiting = false;
+        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
+        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        // endUser discarded a pending load with no definitions, keeping any previously loaded version.
+        if (ok && waiting && (!about.is_array() || about.empty())) {
+            problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
+            return false;
+        }
         return ok;
     };
     h.loaded = [](const std::string& name) {

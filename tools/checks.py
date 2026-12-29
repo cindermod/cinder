@@ -657,7 +657,8 @@ def cargo_counts(said):
 
 def plugin_counts(what, said):
     """The Windows native runner puts its single test's numbers one line above '1 green'."""
-    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd"):
+    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd",
+                    "runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
         return ""
     lines = said.strip().splitlines()
     if len(lines) < 2 or lines[-1] != "1 green":
@@ -704,6 +705,8 @@ def run(picked, minutes, within=None):
             detail = cargo_counts(said) if kind == "cargo" else ""
             if kind == "native" and code == 0:
                 detail = plugin_counts(what, said)
+                if not detail and what in ("runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
+                    code = "missing final plugin test result"
             last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"

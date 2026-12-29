@@ -235,13 +235,15 @@ check("a deleted numeric value stays gone", await split.getMany([1, "1"]), [unde
     await reopened.delMany([]);
     await after(300);
     check("empty batches do not schedule a save", dataSaves.length, 1);
-    await reopened.setMany([[1, "first"], ["1", "string"], [1, "last"]]);
-    await reopened.delMany(["title", "title"]);
+    await Promise.all([
+        reopened.setMany([[1, "first"], ["1", "string"], [1, "last"]]),
+        reopened.delMany(["title", "title"]),
+    ]);
     await after(300);
     dataFile = dataSaves.at(-1);
     const saved = await bundle("@api/DataStore");
     check("duplicates keep their order and the key type", await saved.getMany([1, "1", "other", "title"]), ["last", "string", "keep", undefined]);
-    check("the two changes still share one write", dataSaves.length, 2);
+    check("the two synchronous calls share one write", dataSaves.length, 2);
 }
 
 // ---- notices ---------------------------------------------------------------------------------

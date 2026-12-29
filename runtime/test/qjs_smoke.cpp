@@ -383,10 +383,13 @@ int main(int argc, char** argv) {
                js("JSON.parse(__cinder.messageMenus(menuText)).length").c_str(), js("menuNames.length").c_str(),
                std::chrono::duration<double, std::milli>(t1 - t0).count() / 20, std::chrono::duration<double, std::milli>(t2 - t1).count() / 20);
         const std::string rest = js("stableMenu(menuEach())");
+        // SmokeSlow already started the user-loading phase. This file must be staged too.
+        js("__cinder.beginUser()");
         std::string err = eval_module(ctx, "plugins/smokeMenu/index.js",
             "import definePlugin from \"@utils/types\";\n"
             "export default definePlugin({ name: \"SmokeMenu\", description: \"\", authors: [], contextMenus: { message() { for (;;) {} } } });\n");
-        if (!err.empty()) { menu_failed++; printf("FAIL message menu: the test plugin: %s\n", err.c_str()); }
+        if (!err.empty()) { js("__cinder.endUser('')"); menu_failed++; printf("FAIL message menu: the test plugin: %s\n", err.c_str()); }
+        else menu_check("the test plugin registered", js("JSON.parse(__cinder.endUser()).map(p => p.name).join()"), "SmokeMenu");
         js("__cinder.sync()");
         g_deadline_ms = now_ms() + 300;
         std::string cut = js("__cinder.messageMenus(menuText)");
