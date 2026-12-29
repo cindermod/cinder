@@ -1745,12 +1745,10 @@ userplugins::Host user_plugin_host() {
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
         bool waiting = false;
         ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
-        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : ""})), nullptr, false);
-        // An await at the top of the file that is still waiting when the file has loaded, before any plugin was defined:
-        // definePlugin() has not run and nothing will run it later. Say so, instead of loading a file that defines nothing.
-        // (A file that defines its plugin first and awaits after that is fine: its plugin is there.)
+        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        // endUser discarded a pending load with no definitions, keeping any previously loaded version.
         if (ok && waiting && (!about.is_array() || about.empty())) {
-            problem = "it waits (await) at the top of the file for something that is not ready while Cinder loads it, such as a timer or a request, before it defines a plugin. Call definePlugin first and do the waiting in start().";
+            problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
             return false;
         }
         return ok;

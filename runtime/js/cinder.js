@@ -1091,6 +1091,9 @@
     let defining = null, usersOnly = false;
     let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
+        // Once user files start, only a staged load or an explicit developer reload can register a plugin.
+        // A continuation from a file that failed to load may still resume after its registrations were removed.
+        if (usersOnly && !loadingFile && !reloading) return p;
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
@@ -3143,12 +3146,15 @@
             nativeOfFile = null;
             loadingFile = { fns: [], timers: [], load: nativeLoad };
         },
-        endUser(ok = "1") {
+        endUser(ok = "1", pending = "") {
             const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
             loadingFile = null;
             const next = staged;
             staged = null;
-            if (next && ok === "1") {
+            // An empty staged list is a valid result only when evaluation has finished. Decide before
+            // replacing the old version, so a failed load uses the same cleanup as an exception.
+            const commit = ok === "1" && !(pending === "1" && next?.length === 0);
+            if (next && commit) {
                 for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name); else removeUser(name);
                 for (const [p, hides] of next) {
                     const known = olds.has(p.name);
@@ -3163,7 +3169,7 @@
                 if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
             }
             nativeOfFile = null;
-            if (next && ok !== "1") {   // nothing of it stays
+            if (next && !commit) {   // nothing of it stays
                 const nobody = "\x01";   // (no plugin can have this name)
                 fileOf.set(nobody, file);
                 forget(nobody);
