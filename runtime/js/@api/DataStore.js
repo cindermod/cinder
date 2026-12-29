@@ -102,8 +102,8 @@ function read(key, store) {
     if (typeof key === "number" && legacy(store)?.has(String(key))) key = String(key);
     return clone(bucket(store, key)?.[key]);
 }
-function write(key, value, store) {
-    bucket(store, key, true)[key] = toJson(value);
+function writeCopy(key, copy, store) {
+    bucket(store, key, true)[key] = copy;
     legacy(store)?.delete(String(key));
 }
 function remove(key, store) {
@@ -116,11 +116,27 @@ function remove(key, store) {
 export function createStore(dbName, storeName) { return { name: `${dbName}/${storeName}` }; }
 export async function get(key, store) { return read(key, store); }
 export async function getMany(keys, store) { return keys.map(k => read(k, store)); }
-export async function set(key, value, store) { write(key, value, store); save(); }
-export async function setMany(entries, store) { for (const [k, v] of entries) write(k, v, store); save(); }
-export async function update(key, updater, store) { write(key, updater(read(key, store)), store); save(); }
+export async function set(key, value, store) { writeCopy(key, toJson(value), store); save(); }
+// Reading a batch or copying a value can throw. Finish both before changing
+// any keys, since a save scheduled by an earlier call can still run.
+export async function setMany(entries, store) {
+    const copies = [];
+    for (const [k, v] of entries) copies.push([k, toJson(v)]);
+    if (!copies.length) return;
+    const target = { name: storeOf(store).name };
+    for (const [k, copy] of copies) writeCopy(k, copy, target);
+    save();
+}
+export async function update(key, updater, store) { writeCopy(key, toJson(updater(read(key, store))), store); save(); }
 export async function del(key, store) { if (remove(key, store)) save(); }
-export async function delMany(keys, store) { for (const k of keys) remove(k, store); save(); }
+export async function delMany(keys, store) {
+    const batch = [...keys];
+    if (!batch.length) return;
+    const target = { name: storeOf(store).name };
+    let changed = false;
+    for (const k of batch) if (remove(k, target)) changed = true;
+    if (changed) save();
+}
 export async function clear(store) {
     const d = db(), name = storeOf(store).name;
     delete d[name];

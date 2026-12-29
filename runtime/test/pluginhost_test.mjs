@@ -211,6 +211,39 @@ check("a numeric update preserves the old text key", await split.getMany([1, "1"
 await split.del(1);
 check("a deleted numeric value stays gone", await split.getMany([1, "1"]), [undefined, 10]);
 
+// A later entry can throw while the store copies it. Even an already scheduled
+// save must not pick up part of a rejected batch or split a legacy key.
+{
+    await after(300);
+    dataSaves = [];
+    dataFile = JSON.stringify({ VencordStore: { "1": "old", title: "before" } });
+    const batch = await bundle("@api/DataStore");
+    await batch.set("other", "keep");
+    const broken = { get text() { throw new Error("cannot read value"); } };
+    const error = p => p.then(() => "", e => e.message);
+    check("cannot copy the last value", await error(batch.setMany([[1, "new"], ["title", "after"], ["note", broken]])), "cannot read value");
+    check("a rejected batch leaves no changes", await batch.getMany([1, "1", "title"]), ["old", "old", "before"]);
+    const keys = [1, "title"];
+    Object.defineProperty(keys, 2, { get() { throw new Error("cannot read key"); } });
+    check("cannot read the last key", await error(batch.delMany(keys)), "cannot read key");
+    check("a rejected deletion leaves every key", await batch.getMany([1, "1", "title"]), ["old", "old", "before"]);
+    await after(300);
+    dataFile = dataSaves.at(-1);
+    const reopened = await bundle("@api/DataStore");
+    check("only the earlier change reached the writer", await reopened.getMany(["other", 1, "1", "title"]), ["keep", "old", "old", "before"]);
+    await reopened.setMany([]);
+    await reopened.delMany([]);
+    await after(300);
+    check("empty batches do not schedule a save", dataSaves.length, 1);
+    await reopened.setMany([[1, "first"], ["1", "string"], [1, "last"]]);
+    await reopened.delMany(["title", "title"]);
+    await after(300);
+    dataFile = dataSaves.at(-1);
+    const saved = await bundle("@api/DataStore");
+    check("duplicates keep their order and the key type", await saved.getMany([1, "1", "other", "title"]), ["last", "string", "keep", undefined]);
+    check("the two changes still share one write", dataSaves.length, 2);
+}
+
 // ---- notices ---------------------------------------------------------------------------------
 M.showNotice({ message: "first", buttonText: "ok", callback() { } });
 const popping = M.popNotice();
