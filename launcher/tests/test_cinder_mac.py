@@ -307,6 +307,7 @@ def test_login_item_and_redirect_keep_start_minimized():
     host, app = "/Applications/Discord.app", "/Applications/Cinder.app"
     item = {"Label": "com.discord.launcher", "ProgramArguments": ["/usr/bin/open", "-a", host, "--args", flag]}
     rewritten = cm.takeover.login_item_rewrite(item, [host], app)
+    assert rewritten is not None
     assert rewritten["ProgramArguments"] == ["/usr/bin/open", "-a", app, "--args", flag]
     url = "discord://-/channels/@me"
     for argv, urls in [(rewritten["ProgramArguments"][4:], []),
