@@ -13,7 +13,7 @@
  * - the response field is one line: write \n for a new line (Vencord turns \n into one too)
  */
 
-import { findOption, registerCommand, sendBotMessage, unregisterCommand } from "@api/Commands";
+import { findOption, registerCommand, sendBotMessage, unregisterCommand, type VencordCommand } from "@api/Commands";
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
@@ -50,43 +50,70 @@ export function getTags() {
 }
 
 export function getTag(name: string) {
-    return settings.store.tagsList[name] as Tag | undefined;
+    const tags = settings.store.tagsList;
+    return Object.prototype.hasOwnProperty.call(tags, name) ? tags[name] as Tag : undefined;
+}
+
+// A saved tag may outlive its registration. An import or another plugin may have taken its name.
+let active = false;
+const registered = new Map<string, VencordCommand>();
+
+function currentCommand(name: string): VencordCommand | undefined {
+    return (globalThis as any).__cinder.commands.get(name)?.command;
+}
+
+function nameTaken(name: string) {
+    // At startup Cinder registers the plugin's own /tags after start() returns.
+    const current = currentCommand(name);
+    // Multiword commands take priority over a shorter prefix, including /tags delete.
+    return /^tags(?:\s|$)/.test(name) || (current !== undefined && current !== registered.get(name));
+}
+
+function unregisterTag(name: string) {
+    const command = registered.get(name);
+    registered.delete(name);
+    if (command && command === currentCommand(name)) unregisterCommand(name);
 }
 
 export function addTag(tag: Tag) {
-    unregisterCommand(tag.name);
-
+    if (nameTaken(tag.name)) return false;
     settings.store.tagsList[tag.name] = tag;
-    registerTagCommand(tag);
+    if (active) registerTagCommand(tag);
+    return true;
 }
 
 export function removeTag(name: string) {
     delete settings.store.tagsList[name];
-    unregisterCommand(name);
+    unregisterTag(name);
 }
 
 // ---- index.ts -----------------------------------------------------------------------------------
-const ArgumentRegex = /{{(.+?)}}/g;
+const ArgumentRegex = /{{(.*?)}}/g;
+
+function tagArgument(value: string) {
+    const i = value.indexOf("=");
+    return {
+        name: (i < 0 ? value : value.slice(0, i)).trim().toLowerCase(),
+        defaultValue: i < 0 ? null : value.slice(i + 1).trim()
+    };
+}
 
 export function parseTagArguments(message: string) {
     const args = [] as { name: string, defaultValue: string | null; }[];
 
     for (const [, value] of message.matchAll(ArgumentRegex)) {
-        const [name, defaultValue] = value.split("=").map(s => s.trim());
-
-        if (!name) continue;
-        if (args.some(arg => arg.name === name)) continue;
-
-        args.push({ name: name.toLowerCase(), defaultValue: defaultValue ?? null });
+        const option = tagArgument(value);
+        if (option.name && !args.some(arg => arg.name === option.name)) args.push(option);
     }
 
     return args;
 }
 
 export function registerTagCommand(tag: Tag) {
+    if (!active || nameTaken(tag.name)) return;
     const tagArguments = parseTagArguments(tag.message);
 
-    registerCommand({
+    const command: VencordCommand = {
         name: tag.name,
         description: tag.name,
         inputType: ApplicationCommandInputType.BUILT_IN,
@@ -110,8 +137,9 @@ export function registerTagCommand(tag: Tag) {
 
             const response = tag.message
                 .replace(ArgumentRegex, (fullMatch, value: string) => {
-                    const [argName, defaultValue] = value.split("=").map(s => s.trim());
-                    return findOption(args, argName, null) ?? defaultValue ?? fullMatch;
+                    const { name, defaultValue } = tagArgument(value);
+                    if (!name) return fullMatch;
+                    return findOption(args, name, null) ?? defaultValue ?? fullMatch;
                 })
                 .replaceAll("\\n", "\n");
 
@@ -119,7 +147,10 @@ export function registerTagCommand(tag: Tag) {
             doSend(channel.id, { content: response }, false, MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id)));
             FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId: channel.id });
         },
-    }, "CustomCommands");
+    };
+    unregisterTag(tag.name);
+    registerCommand(command, "CustomCommands");
+    registered.set(tag.name, command);
 }
 
 // ---- CreateTagModal.tsx -------------------------------------------------------------------------
@@ -141,22 +172,22 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
 
     const detectedArguments = parseTagArguments(message);
     const hasReservedEphemeral = detectedArguments.some(arg => arg.name === "ephemeral");
+    const taken = nameTaken(name);
     const nameAlreadyExists = name !== initialValue.name && getTag(name);
 
-    const notice = hasReservedEphemeral
-        ? 'The argument name "ephemeral" is reserved and cannot be used.'
-        : nameAlreadyExists
-            ? `A tag with the name "${name}" already exists and will be overwritten.`
-            : undefined;
+    const notice = taken
+        ? `Another command already uses /${name}. Choose a different name.`
+        : hasReservedEphemeral
+            ? 'The argument name "ephemeral" is reserved and cannot be used.'
+            : nameAlreadyExists
+                ? `A tag with the name "${name}" already exists and will be overwritten.`
+                : undefined;
 
-    const disabled = !name || !message || hasReservedEphemeral;
+    const disabled = !name || !message || hasReservedEphemeral || taken;
     const save = () => {
-        if (isEdit && initialValue.name !== name) {
-            removeTag(initialValue.name);
-        }
-
-        const tag = { name, message };
-        addTag(tag);
+        // Check the destination again before discarding the old name.
+        if (disabled || !addTag({ name, message })) return;
+        if (isEdit && initialValue.name !== name) removeTag(initialValue.name);
         modalProps.onClose();
     };
 
@@ -220,6 +251,14 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
 }
 
 // ---- SettingsTagList.tsx ------------------------------------------------------------------------
+// The same button position can belong to a different tag after an edit or deletion.
+const revisions = new WeakMap<Tag, number>();
+let nextRevision = 0;
+function clickRevision(tag: Tag) {
+    if (!revisions.has(tag)) revisions.set(tag, ++nextRevision);
+    return revisions.get(tag);
+}
+
 export function SettingsTagList() {
     const tags = getTags();
 
@@ -231,8 +270,8 @@ export function SettingsTagList() {
                     <Card key={tag.name}>
                         <Flex alignItems="center" gap={8}>
                             <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
-                            <Button variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
-                            <Button variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
+                            <Button data-click-revision={clickRevision(tag)} variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
+                            <Button data-click-revision={clickRevision(tag)} variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
                         </Flex>
                     </Card>
                 ))}
@@ -255,11 +294,13 @@ export default definePlugin({
     settings,
 
     start() {
+        active = true;
         getTags().forEach(registerTagCommand);
     },
 
     stop() {
-        getTags().forEach(tag => unregisterCommand(tag.name));
+        active = false;
+        for (const name of registered.keys()) unregisterTag(name);
     },
 
     commands: [
