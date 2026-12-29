@@ -205,6 +205,8 @@ def team():
         if not (HERE / 'static' / photo).is_file():
             raise ValueError(f'Missing local portrait for {name}')
         links = profile_link(f'https://github.com/{handle}', f'{name} on GitHub', GITHUB)
+        if not site and handle == 'narphaaa':
+            site = 'https://narphaaa.com/'
         if site:
             links += profile_link(site, f"{name}'s website", GLOBE)
         if handle == 'InimicalPart':
