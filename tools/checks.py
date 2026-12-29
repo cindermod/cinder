@@ -266,7 +266,7 @@ def family(path):
 
 
 @functools.lru_cache(None)
-def closure(test):
+def closure(test, *, linux_updater=False):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
     language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
     A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
@@ -298,6 +298,10 @@ def closure(test):
             followed.add(f)
             dependencies = imports(f) if f in ("tools/checks.py", "tools/update_levels.py") else reaches(f, False)
             for g in dependencies:
+                # The Linux installation carries updater.py without shortcut.py.
+                # Its icons_back returns before this local import outside Windows.
+                if linux_updater and f == "launcher/updater.py" and g == WIN_SHORTCUT:
+                    continue
                 # A Python source check reads the C++ file. It does not execute the runtime's
                 # list of scripts. A script read directly by the test is still in roots.
                 if mine == "c" and kind_of(test) == "py" and family(g) == "js":
@@ -359,6 +363,15 @@ NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
 ) for name in names.split()}
 
 
+# These Linux fixtures inspect temporary installations or the patcher sources.
+# They do not walk the Windows launcher tests. Other readers still count.
+WIN_SHORTCUT = "launcher/shortcut.py"
+LINUX_LAUNCHER = {f"patcher/tests/test_linux_{name}.py" for name in (
+    "check_deadline", "crash", "discord", "launcher_starts", "modules", "replace",
+    "start_lock", "steps", "update", "whole_files",
+)}
+
+
 def comes_past(test, path, modified=()):
     """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
@@ -381,6 +394,9 @@ def comes_past(test, path, modified=()):
                 or bool(re.search(r"(^|/)(test_\w+|\w+_test)\.[^/]+$", path)))
     if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
         return True
+    if test in LINUX_LAUNCHER and path in modified and (
+            path == WIN_SHORTCUT or re.fullmatch(r"launcher/tests/test_\w+\.py", path) and path in tests()):
+        return False
     # The installation fixtures and production source walks above do not inspect
     # native test bodies. Keep the one that searches the entire runtime tree.
     if native_test and test in NATIVE_OR_DATA and test != "tools/test_mapai.py":
@@ -427,6 +443,11 @@ def pick(now, gone, modified=()):
             continue
         near = closure(t)
         hits = changed_files.intersection(near)
+        # Ignore just the shared updater's Windows import on an edit in place.
+        # Another route to the shortcut module still selects the test.
+        if (WIN_SHORTCUT in hits and WIN_SHORTCUT in modified and t in LINUX_LAUNCHER and
+                WIN_SHORTCUT not in closure(t, linux_updater=True)):
+            hits.remove(WIN_SHORTCUT)
         covered.update(hits)
         hit = min(hits, default=None)
         if hit:

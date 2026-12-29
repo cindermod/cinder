@@ -296,6 +296,53 @@ def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkey
     assert checks.comes_past("tools/test_new_reader.py", plugin)
 
 
+def test_windows_shortcut_does_not_run_the_linux_launcher(monkeypatch):
+    shortcut, updater = "launcher/shortcut.py", "launcher/updater.py"
+    tests = ["launcher/tests/test_shortcuts.py", "launcher/tests/test_uninstall_lists.py"]
+    linux = "patcher/tests/test_linux_discord.py"
+    fixtures = {"patcher/tests/test_linux_" + n + ".py" for n in
+                ("check_deadline", "crash", "discord", "launcher_starts", "modules", "replace", "start_lock", "whole_files")}
+    files = [shortcut, *tests]
+    chosen, notes = checks.pick(files, [], set(files))
+    assert not notes and not fixtures & set(chosen)
+    assert {*tests, "launcher/tests/test_icon_after_update.py", "patcher/tests/test_net.py", "tools/test_checks.py"} <= set(chosen)
+    # These two also reach shortcut.py through the installer fixtures.
+    for name in ("steps", "update"):
+        fixture = f"patcher/tests/test_linux_{name}.py"
+        assert fixture in chosen
+        assert not checks.comes_past(fixture, tests[0], set(tests))
+    # The crash test also names the updater documentation.
+    doc = "docs/updater.md"
+    assert "patcher/tests/test_linux_crash.py" in checks.pick([*files, doc], [], set(files) | {doc})[0]
+    assert linux in checks.pick([*files, updater], [], set(files) | {updater})[0]
+    assert linux in picked(shortcut)
+    assert linux in picked(gone=[shortcut])
+    assert linux in checks.pick(["patcher/linux.py"], [], {"patcher/linux.py"})[0]
+
+    # Another path to the same module still counts, including an explicit import in the test.
+    normal = checks.reaches
+    monkeypatch.setattr(checks, "reaches", lambda f, m: normal(f, m) | ({shortcut} if f == linux else set()))
+    # Read the new import without saving that artificial result in the planner's cache.
+    closure = checks.closure
+    monkeypatch.setattr(checks, "closure", lambda t, **kw: (closure.__wrapped__ if t == linux else closure)(t, **kw))
+    assert linux in checks.pick([shortcut], [], {shortcut})[0]
+
+
+def test_a_launcher_test_edit_keeps_its_readers(monkeypatch):
+    inventory = "launcher/tests/test_uninstall_lists.py"
+    linux = "patcher/tests/test_linux_discord.py"
+    for name in ("shortcuts", "uninstall_lists", "uninstall_app", "uninstall_matching"):
+        path = f"launcher/tests/test_{name}.py"
+        chosen, _ = checks.pick([path], [], {path})
+        assert {path, inventory, "tools/test_checks.py"} <= set(chosen)
+        assert linux not in chosen
+        assert linux in picked(path)   # a new file
+    monkeypatch.setattr(checks, "text", lambda _: 'for n in os.listdir(ROOT / "launcher" / "tests"):')
+    assert checks.comes_past("patcher/tests/test_new.py", path, {path})
+    monkeypatch.setattr(checks, "text", lambda _: 'for folder in os.walk(REPO):')
+    assert checks.comes_past(linux, path, {path})
+
+
 def test_native_test_body_keeps_its_scripts_and_actual_readers(monkeypatch):
     tests = ["runtime/test/translate_test.cpp", "runtime/test/user_native_test.cpp"]
     launcher, inventory = "launcher/tests/test_uninstall_lists.py", "tools/test_checks.py"
