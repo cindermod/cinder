@@ -244,6 +244,59 @@ def test_user_plugin_checks_are_additive_and_only_list_tests():
     assert levels.plan(["runtime/test/userplugins_test.mjs", "website/test_site.py"])["test_files"] == {}
 
 
+def test_windows_shortcut_checks_do_not_require_a_runtime_change():
+    for path in ["launcher/shortcut.py", "launcher/cinder.py", "launcher/updater.py"]:
+        plan = levels.plan([path])
+        assert list(plan["test_files"]) == ["L3"]
+        selected = plan["test_files"]["L3"]
+        assert {"launcher/tests/test_shortcuts.py", "launcher/tests/test_icon_after_update.py"} <= set(selected)
+        assert ("launcher/tests/test_sign_in_entry.py" in selected) == (path == "launcher/cinder.py")
+    assert levels.plan(["launcher/cinder_mac.py"])["test_files"]["L3"] == list(levels.TEST_FILES["L3"])
+
+
+def test_installer_checks_do_not_request_a_client_rebuild():
+    for path in ("installer/installer.cpp", "installer/manifest.xml",
+                 "CinderInstaller-windows-x86_64.exe", "CinderInstaller-windows-aarch64.exe"):
+        plan = levels.plan([path])
+        assert plan["level"] is None and not plan["changes"]
+        assert plan["windows_client"] == "keep published client build"
+        assert list(plan["test_files"]) == ["Windows installer"]
+        assert {"launcher/tests/test_installer_swap.py", "launcher/tests/test_uninstall_last.py",
+                "launcher/tests/test_uninstall_lists.py", "installer/tests/phoenix_test.cmd"} <= set(plan["test_files"]["Windows installer"])
+
+
+def test_windows_script_and_installer_keep_startup_and_rollback_cases():
+    script = "install/install.ps1"
+    files = levels.plan([script])["test_files"]
+    assert list(files) == ["L3"]
+    expected = {"install/tests/test_discord_startup.ps1", "install/tests/test_restore_shortcuts.ps1",
+                "install/tests/test_entry_points_last.ps1", "install/tests/test_swap_recovery.ps1",
+                "launcher/tests/test_app_swap.py", "launcher/tests/test_uninstall_lists.py"}
+    assert expected <= set(files["L3"])
+    paths = [script, "installer/installer.cpp", "launcher/cinder.py", "launcher/shortcut.py",
+             "launcher/updater.py", "runtime/plugins/updater/index.tsx", "runtime/core/updater_native.cpp"]
+    plan = levels.plan(paths)
+    assert plan == levels.plan(reversed(paths + paths))
+    assert plan["level"] == "L3" and plan["windows_client"] == "review new client build"
+    selected = [name for group in plan["test_files"].values() for name in group]
+    for path in paths:
+        for group in levels.plan([path])["test_files"].values():
+            assert set(group) <= set(selected)
+    for name in expected | {"launcher/tests/test_shortcuts.py", "runtime/test/updater_toast_test.mjs"}:
+        assert selected.count(name) == 1
+    assert all((levels.ROOT / name).is_file() for name in selected)
+
+
+def test_updater_advice_follows_the_plugin_and_its_native_input():
+    for path in ("runtime/plugins/updater/index.tsx", "runtime/plugins/updater/helper.ts", "runtime/core/updater_native.cpp"):
+        plan = levels.plan([path])
+        assert plan["level"] == "L2" and list(plan["test_files"]) == ["L2"]
+        assert {"runtime/test/updater_test.mjs", "runtime/test/updater_toast_test.mjs"} <= set(plan["test_files"]["L2"])
+    assert levels.plan(["runtime/plugins/updaterExtra/index.ts"])["test_files"]["L2"] == list(levels.TEST_FILES["L2"])
+    assert levels.plan(["launcher/tests/test_shortcuts.py", "install/tests/test_discord_startup.ps1",
+                        "installer/tests/phoenix_test.cmd", "runtime/test/updater_toast_test.mjs"])["test_files"] == {}
+
+
 def test_chat_button_checks_follow_the_shared_renderer():
     case = "runtime/test/chat_buttons_test.mjs"
     assert (levels.ROOT / case).is_file()

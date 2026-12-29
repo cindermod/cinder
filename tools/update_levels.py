@@ -147,6 +147,25 @@ def user_plugin_checks(paths):
     return ["runtime/test/" + name for name in sorted(files)]
 
 
+def startup_checks(paths, tests, extra):
+    """The installer can change without a new client. Keep its checks separate in that case."""
+    if paths & {"launcher/cinder.py", "launcher/updater.py", "launcher/shortcut.py"}:
+        tests["L3"].extend(["launcher/tests/test_shortcuts.py", "launcher/tests/test_icon_after_update.py"])
+    if "launcher/cinder.py" in paths:
+        tests["L3"].append("launcher/tests/test_sign_in_entry.py")
+    if "install/install.ps1" in paths:
+        tests["L3"].extend(["install/tests/test_discord_startup.ps1", "install/tests/test_restore_shortcuts.ps1",
+                           "install/tests/test_entry_points_last.ps1", "install/tests/test_swap_recovery.ps1",
+                           "launcher/tests/test_app_swap.py", "launcher/tests/test_uninstall_lists.py"])
+    if "Windows installer" in extra:
+        tests["Windows installer"] = ["launcher/tests/test_installer_swap.py", "launcher/tests/test_uninstall_last.py",
+                                      "installer/tests/phoenix_test.cmd"]
+        if "install/install.ps1" not in paths:
+            tests["Windows installer"].append("launcher/tests/test_uninstall_lists.py")
+    if "runtime/core/updater_native.cpp" in paths or any(p.startswith("runtime/plugins/updater/") for p in paths):
+        tests["L2"].extend(["runtime/test/updater_test.mjs", "runtime/test/updater_toast_test.mjs"])
+
+
 def map_checks(target, before, after):
     """Distinguish a replacement from the absence of a map on the new server."""
     name = target + ".json"
@@ -236,6 +255,7 @@ def plan(paths, urgent=False, indexes=None):
     if "L2" in tests:
         tests["L2"].extend(interaction_checks(paths))
         tests["L2"].extend(user_plugin_checks(paths))
+    startup_checks(paths, tests, extra)
     per_build = [map_checks(target, before, after) for target in sorted(targets)]
     withdrawn_only = bool(per_build) and all(row["action"] == "withdrawn" for row in per_build)
     checks = list(dict.fromkeys(check for level in sorted(by_level)
