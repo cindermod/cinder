@@ -1040,10 +1040,9 @@ def wait_for_turn(a, take):
         return False
     name = pick_build(a.source, load_config())
     src = os.path.join(a.source, name) if name else None
-    exe = discord_exe(a)
-    if exe:     # it is open: this click is for the Discord there is
+    if discord_exe(a):     # this click is for the Discord that is open
         if a.discord_args or not just_opened():
-            send_links(a, [a.discord_args], exe)
+            send_links(a, [a.discord_args], show=True)
         return False
     if a.stock and src:     # asked for already, and it needs nothing the other start is doing
         start_stock(src, a, "--stock, while another start is busy")
@@ -1800,10 +1799,10 @@ def _open_discord(a, exe, called=None, made=None):
     return False
 
 
-def send_links(a, links, exe=None):
+def send_links(a, links, *, show=False):
     """Hand these arguments (a link each) to the Discord that is open: its own exe, started again,
-    passes them on and ends. With exe also without arguments: Discord then shows itself."""
-    links = [args for args in links if args or exe]
+    passes them on and ends. With show, an empty argument list brings Discord to the front."""
+    links = [args for args in links if args or show]
     if not links:
         return
     with opening() as ours:     # one that is being opened right now counts as just opened then
@@ -1811,20 +1810,18 @@ def send_links(a, links, exe=None):
             log.info("another start is still opening Discord: the link is kept for it")
             keep_links(links)
             return
-        exe = exe or discord_exe(a)
+        # A Discord seen before open.lock can have crashed or been replaced while we waited.
+        exe = discord_exe(a)
         new = exe and just_opened()
     if new:
         time.sleep(READY_SECS)
         exe = discord_exe(a)
-        if exe is None:     # it crashed meanwhile: its exe would be a Discord nobody watches
-            log.warning("Discord closed before it could take a link: kept for the next one")
-            keep_links(links)
-            return
+    if exe is None:     # starting the old exe would open another Discord nobody watches
+        log.warning("Discord closed before it could take the click")
+        keep_links(links)
+        return
     for args in links:
-        if exe:
-            start_detached(exe, args)
-        else:
-            log.warning("no Discord is open for %s", " ".join(args))
+        start_detached(exe, args)
 
 
 def leave_link(a):
@@ -1860,9 +1857,8 @@ def take_links():
 def pass_on_links(a):
     """Give the Discord that is open the links other starts left. Without one they stay where they are: the start that
     has the waiting window goes on when this one failed, and passes them on once Discord is open."""
-    exe = discord_exe(a) if load_state().get("links") else None
-    if exe:
-        send_links(a, take_links(), exe)
+    if load_state().get("links") and discord_exe(a):
+        send_links(a, take_links())
 
 
 def stock_now(src, a):
