@@ -440,6 +440,34 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     const says = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
     check("... the rest says what it wanted", [says(() => electron.clipboard.readText()), says(() => electron.shell.openPath("C:\\"))], ["This plugin wants to read your clipboard, or put more than text on it. Cinder doesn't allow that.", "This plugin wants to open files and programs on this computer. Cinder doesn't allow that."]);
 }
+// Automatically checking an installed plugin must wait for a visible update preview.
+{
+    const key = "cinder-plugin-link", calls = [];
+    let opened = 0;
+    const s = await session({ has: {
+        modalOpen: () => { opened++; return true; },
+        userPluginFetch: (url, name) => { calls.push([url, name]); return ""; },
+    } });
+    s.C.askLink("First", "First"); await s.long();
+    check("taking the window does not download the update", calls, []);
+    s.C.modalClosed(key);
+    check("try the dropped window again", opened, 2);
+    s.C.modalClosed(key);
+    check("no download when neither window appeared", calls, []);
+    ok("explain how to add the plugin without the window", s.toasts.some(t => t.includes("Add Plugin")));
+    calls.length = 0;
+    s.C.askLink("Second", "Second"); await s.long();
+    s.C.modalClosed(key);
+    check("a reopened update waits for the frame too", calls, []);
+    const initial = JSON.parse(s.slots.get("modal:" + key));
+    const cancel = nodes(initial).find(n => n.click && text(n).trim() === "Cancel");
+    s.C.modalDrawn(key); s.C.modalDrawn(key); await s.long();
+    check("start one check for the displayed update", calls, [["", "Second"]]);
+    ok("Cancel is available from the first frame", !!cancel);
+    if (cancel) s.C.uiClick(cancel.click, 0);
+    check("closing the visible window clears the download", calls, [["", "Second"], ["", ""]]);
+}
+
 // A plugin from a link: nothing goes into the folder before everything in it could be seen.
 {
     const s = await session([]), calls = [];
@@ -450,6 +478,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
         userPluginReview: () => { calls.push(["take"]); return true; },
     });
     const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const button = label => nodes(l.tree()).find(x => x.click && text(x).trim() === label)?.click;
     const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
     s.C.askLink("", ""); await s.long();
     ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
@@ -461,14 +490,32 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     click(l, "Download"); await s.long();
     ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
     why = "";
+    const download = button("Download");
     click(l, "Download"); await s.long();
     ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    const cancel = button("Cancel");
+    ok("another Download click cannot turn into Cancel", download && cancel && cancel !== download);
     s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
     ok("every file is listed", ["Add a.zip?", "index.tsx (300 display rows)", "b.ts (1 display row)", "Cinder asks before running new or changed code"].every(t => text(l.tree()).includes(t)));
+    ok("a late Cancel cannot expand a file", button("Show") && cancel !== button("Show"));
     click(l, "Show"); await s.long();
     ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    const next = button("Next page");
     click(l, "Next page"); await s.long();
     ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("Next page"));
+    s.C.uiClick(next, 0); await s.long();
+    ok("a late Next page cannot go back a page", text(l.tree()).includes("index.tsx from 200"));
+
+    // While the first file is expanded, Show for b.ts occupies the position
+    // that Review in Plugins will have once the first file is collapsed.
+    const show = button("Show");
+    ok("the second file has a Show button", !!show);
+    click(l, "Hide"); await s.long();
+    s.C.uiClick(show, 0); await s.long();
+    ok("a click for the second file leaves the list open", !!button("Review in Plugins"));
+    const review = button("Review in Plugins");
+    await s.long();
+    check("an ordinary redraw keeps the same action", button("Review in Plugins"), review);
     check("no request for native review yet", calls.some(c => c[0] === "take"), false);
     click(l, "Review in Plugins", 2); await s.long();
     check("... once", calls.filter(c => c[0] === "take").length, 1);
