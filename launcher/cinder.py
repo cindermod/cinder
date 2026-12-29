@@ -365,7 +365,9 @@ def _read_json(path, encoding="utf-8"):
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
     "stock_started": {"at", "pid", "born"}, "told": session, "opened_at", "starting_at" and "stock_wish": seconds, "links": [[time, args]]
-    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none" (update_opens), "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
+    (leave_link), "update_click": pid (only_waits), "applier": pid, "applier_at" and "update_wish": seconds, or "none"
+    (update_opens), "update_visible": an explicit open, "update_start": {version, at, visible_pid if clicked},
+    "applier_says": pid (after_install)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     return _whole_state(_read_json(path or STATE_PATH)[0])
 
 
@@ -3336,6 +3338,8 @@ def update_opens(a, paths):
         if st.get("applier") not in pids:
             return False
         now = st["update_wish"] = time.time()
+        if list(a.discord_args or ()) != ["--start-minimized"]:
+            st["update_visible"] = True
         if a.discord_args:
             st["links"] = [*left_links(st), [now, list(a.discord_args)]][-10:]
         return True
@@ -3392,6 +3396,8 @@ def install_before_start(a, argv):
             if isinstance(last, dict) and last.get("version") == mark["version"] and isinstance(last.get("at"), (int, float)) \
                     and 0 <= now - last["at"] < updater.RETRY_EVERY:
                 return False
+            if list(a.discord_args or ()) != ["--start-minimized"]:
+                mark["visible_pid"] = os.getpid()
             update_state(lambda st: st.__setitem__("update_start", mark))
             if load_state().get("update_start") != mark:
                 return False
@@ -3481,6 +3487,36 @@ def after_install(a, paths, refused):
         update_state(lambda st: st.get("applier_says") == os.getpid() and st.pop("applier_says"))
 
 
+def take_start_minimized(st, a):
+    """Use a queued sign-in flag on the first launch, before Discord can show its window.
+    The previous launcher can have left it while handing over this update (install_before_start).
+    A click during installation has its own timestamp in update_wish. Never promote other arguments."""
+    started = st.get("applier_at")
+    if not isinstance(started, (float, int)):
+        return False
+    mark = st.get("update_start")
+    visible = st.get("update_visible")
+    if a.restart and isinstance(mark, dict) and mark.get("version") == a.apply_update:
+        at = mark.get("at")
+        if isinstance(at, (int, float)) and 0 <= started - at <= updater.LAUNCHER_ENDS:
+            started = at
+            visible = visible or mark.get("visible_pid") == a.wait_pid and a.wait_pid is not None
+    links = left_links(st)
+    flags = [e for e in links if e[0] >= started and e[1] == ["--start-minimized"]]
+    if not flags:
+        return False
+    st["links"] = [e for e in links if e not in flags]
+    if not st["links"]:
+        st.pop("links")
+    # A user opening the app or following a link should still get a visible window.
+    if visible or len(links) != len(flags):
+        return False
+    if "update_wish" in st:
+        # A legacy bare start leaves no link. A single flag for a later request cannot hide it.
+        return (not a.restart or len(flags) > 1) and any(e[0] == st["update_wish"] for e in flags)
+    return a.restart
+
+
 def apply_update(a):
     """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
     --if-missing: by the RunOnce entry of a swap that was cut short)."""
@@ -3501,21 +3537,29 @@ def apply_update(a):
     def wished(st):
         return st.get("update_wish", "none") != "none"
 
+    minimized = False
+
+    def start(exe, args):
+        # The watcher keeps its own arguments. A refused start retries with the same flag.
+        return start_detached(exe, ["--", "--start-minimized"] if minimized and not args else args)
+
     def opens():
         def take(st):
+            nonlocal minimized
+            minimized = take_start_minimized(st, a)
             asked = wished(st) or a.restart and st.get("update_wish") != "none"
-            for k in ("applier", "applier_at", "update_wish"):
+            for k in ("applier", "applier_at", "update_wish", "update_visible"):
                 st.pop(k, None)
             return asked
         return update_state(take)
 
     def starts(st):
-        for k in ("update_wish", "applier_says"):   # (from before: of another install)
+        for k in ("update_wish", "update_visible", "applier_says"):   # (from before: of another install)
             st.pop(k, None)
         st.update(applier=os.getpid(), applier_at=time.time())
     update_state(starts)
     try:
-        return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start_detached,
+        return with_window(lambda: updater.apply_update(paths, a.apply_update, run=run, start=start,
                                                         wait=lambda: updater.wait_pid(a.wait_pid), restart=opens,
                                                         discord_build=a.discord_build, roll_back_only=a.roll_back, clicks=waiting_clicks,
                                                         not_opened=lambda: refused.append(True)),
