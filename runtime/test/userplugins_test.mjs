@@ -463,6 +463,68 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     check("removing the callback keeps notification history", history, ["before removal"]);
 }
 
+// The same renderer can be mounted in both positions and shared by two plugins.
+{
+    const drawn = new Map();
+    let now = 1000, enabled = true;
+    const C = bootCinder({
+        now: () => now, pluginEnabled: () => enabled,
+        uiSet: (slot, json) => drawn.set(slot, json)
+    });
+    const [bar] = await bundle(["@api/ServerList"]);
+    const renderer = () => C.h("text", {}, C.currentOwner() || "File");
+    const { Above, In } = bar.ServerListRenderPosition;
+    const add = slot => bar.addServerListElement(slot, renderer);
+    const remove = slot => bar.removeServerListElement(slot, renderer);
+    function start(name, slot) {
+        C.beginUser();
+        C.definePlugin({ name, authors: [], start() { add(slot); }, stop() { remove(slot); } });
+        C.endUser();
+        C.syncOne(name);
+    }
+    const show = async () => {
+        C.uiSchedule();
+        for (let i = 0; i < 3; i++) { now += 300; C.tick(); await new Promise(setImmediate); }
+        return ["serverlist-above", "serverlist-in"].map(slot => (drawn.get(slot) ?? "").match(/Pine|Fir|File/g) ?? []);
+    };
+    start("Fir", Above);
+    C.runAs("Fir", () => add(In));
+    check("one function in both positions", await show(), [["Fir"], ["Fir"]]);
+    C.runAs("Fir", () => remove(Above));
+    check("remove only the first position", await show(), [[], ["Fir"]]);
+    C.runAs("Fir", () => remove(In));
+    check("remove the other position too", await show(), [[], []]);
+    C.runAs("Fir", () => { add(In); add(In); });
+    check("repeating the registration does not duplicate it", await show(), [[], ["Fir"]]);
+    start("Pine", In);
+    check("shared callback with two owners", await show(), [[], ["Fir", "Pine"]]);
+    C.runAs("Fir", () => remove(In));
+    check("the surviving renderer is the other plugin's", await show(), [[], ["Pine"]]);
+    enabled = false; C.syncOne("Pine");
+    check("stop removes the live registration", await show(), [[], []]);
+    enabled = true; C.syncOne("Pine");
+    check("enable restores one copy", await show(), [[], ["Pine"]]);
+    C.removeUsers('["Fir","Pine"]');
+    check("nothing left after removal", await show(), [[], []]);
+
+    function load(before, success) {
+        C.beginUser("{}", before);
+        add(Above);
+        C.definePlugin({ name: "Oak", authors: [], stop() { remove(Above); } });
+        C.endUser(success ? "1" : "");
+        if (success) C.syncOne("Oak");
+    }
+    load("[]", true);
+    check("file-level registration", await show(), [["File"], []]);
+    load('["Oak"]', false);
+    check("failed reload leaves the original", await show(), [["File"], []]);
+    load('["Oak"]', true);
+    check("old stop leaves the new file", await show(), [["File"], []]);
+    C.runAs("Oak", () => remove(Above));
+    check("explicit removal of the file registration", await show(), [[], []]);
+    C.removeUsers('["Oak"]');
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
