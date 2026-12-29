@@ -11,13 +11,13 @@ static int total, bad;
 static void check(const char* name, bool ok) { total++; if (!ok) bad++; printf("%s  %s\n", ok ? "ok  " : "FAIL", name); }
 
 // ---- the rest of Cinder: a plugin listens to everything
-struct Told { std::string key, body; };
+struct Told { std::string key, body, request_id; };
 static std::vector<Told> g_told;
 static std::string g_url_answer, g_log;
 void vp_log(const char* f, ...) { char b[512]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_log += std::string(b) + "\n"; }
 bool cinder_js_wants(const std::string& key) { return key.compare(0, 6, "block:") != 0; }
-std::string cinder_js_http(const std::string& key, const std::string&, int, const std::string& body, const std::string&, const std::string&) {
-    g_told.push_back({key, body});
+std::string cinder_js_http(const std::string& key, const std::string&, int, const std::string& body, const std::string&, const std::string& request_id) {
+    g_told.push_back({key, body, request_id});
     return key.compare(0, 4, "url:") == 0 ? g_url_answer : std::string();
 }
 bool cinder_js_starting() { return false; }
@@ -41,8 +41,9 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
     if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->ExceptionInformation[1] >= (ULONG_PTR)g_locked && r->ExceptionInformation[1] < (ULONG_PTR)g_locked + 4096) g_reads++;
     return EXCEPTION_CONTINUE_SEARCH;
 }
+static bool g_bodyless;
 static void* __fastcall fake_encode(int64_t* out, void*, void*) {
-    out[0] = -1; out[1] = 1;   // Ok(a body)
+    out[0] = -1; out[1] = g_bodyless ? 0 : 1;
     out[2] = 0; out[3] = (int64_t)g_locked; out[4] = 100; out[5] = 0;
     return out;
 }
@@ -81,6 +82,24 @@ int main() {
     g_state_off = 256;
     request(tag("POST"), "/users/@me/channels");
     check("a request for plugins: both texts are read", g_reads >= 2);
+    for (const Told& t : g_told) check("ordinary request has no pairing ID", t.request_id.empty());
+    auto pair = [](const char* method, const char* path) {
+        request(tag(method), path);
+        std::string sent, received;
+        for (const Told& t : g_told) {
+            if (t.key.compare(0, 4, "req:") == 0) sent = t.request_id;
+            if (t.key.compare(0, 4, "res:") == 0) received = t.request_id;
+        }
+        check("request and reply share a nonempty ID", !sent.empty() && sent == received);
+        return sent;
+    };
+    pair("POST", "/invites/12345");
+    auto first = pair("POST", "/invites/test");
+    check("two uses of the same invite have different IDs", first != pair("POST", "/invites/test"));
+    g_bodyless = true;
+    pair("PUT", "/guilds/11/members/@me");
+    g_bodyless = false;
+    pair("POST", "/channels/22/attachments");
     check("a sign-in: nothing told, neither text read", request(tag("POST"), "/auth/login").empty() && g_reads == 0);
     check("... written in another way", request(tag("POST"), "/%61uth/login").empty() && g_reads == 0);
     check("a changed account: the same", request(tag("PATCH"), "/users/@me").empty() && g_reads == 0);

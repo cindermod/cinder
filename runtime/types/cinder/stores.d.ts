@@ -179,6 +179,9 @@ export const RelationshipStore: FluxStore & {
     getMutableRelationships(): Map<string, RelationshipType>;
 };
 
+/** A validated join update. Wait for the same login to be confirmed before changing any preferences. */
+export function readOwnGuildJoinRequest(event: unknown): { guildId: string; status?: string; confirmed(): boolean } | undefined;
+
 /** Own pending applications observed since sign-in. A missing initial list is not fetched separately. */
 export const UserGuildJoinRequestStore: FluxStore & {
     computeGuildIds(): string[];

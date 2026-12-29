@@ -68,7 +68,7 @@ uint32_t g_state_off = 0;   // generator state byte of the request future (0 = n
 uint32_t g_future_size = 0;
 const void* g_static_vtable = nullptr;
 
-struct Req { std::string method, path, route; bool blocked = false; std::string upload_id; };
+struct Req { std::string method, path, route; bool blocked = false; std::string request_id; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;
 thread_local const Req* t_cur = nullptr;
@@ -150,10 +150,7 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
-            if (r.route == "POST /channels/:id/attachments") {
-                static std::atomic<uint64_t> next_upload{0};
-                r.upload_id = std::to_string(++next_upload);
-            }
+            r.request_id = cinder_http_request_id(r.route);
             std::string bkey = "block:" + r.route;
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.path, 0, std::string()) == "BLOCK";
             log_route(r.blocked ? "blocked" : "request", r.route, 0);
@@ -182,7 +179,7 @@ void hook_poll(int64_t* out, uint8_t* self, void* cx) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = cinder_js_http(key, req->path, status, text, {}, req->upload_id);
+                std::string res = cinder_js_http(key, req->path, status, text, {}, req->request_id);
                 if (!res.empty()) set_bytes(body, res);
             }
         }
@@ -208,13 +205,13 @@ void hook_encode(int64_t* out, void* json, void* opts) {
     const bool logout = token_guard::key_is_logout(key, req->path);   // told, without its body
     if (!logout && token_guard::key_is_private(key, req->path)) return;   // (its body isn't even copied)
     if ((uint8_t)out[1] != 1 || logout) {   // no body (or a stream): handlers only observe the request
-        cinder_js_http(key, req->path, 0, std::string());
+        cinder_js_http(key, req->path, 0, std::string(), {}, req->request_id);
         return;
     }
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return;
-    std::string res = cinder_js_http(key, req->path, 0, text, {}, req->upload_id);
+    std::string res = cinder_js_http(key, req->path, 0, text, {}, req->request_id);
     if (!res.empty()) set_bytes(body, res);
 }
 
