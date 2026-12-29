@@ -2589,7 +2589,7 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked, uploadId) {
+    function httpBody(key, path, status, text, asked, requestId) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2608,7 +2608,10 @@
         // A deferred send still belongs to the account that started it.
         const sendGeneration = key === "req:POST /channels/:id/messages" && hostFull() && !hostHas("wait") ? globalThis.__cinder.accountGeneration?.() : undefined;
         if (key === SLOT_KEY) Object.defineProperty(info, "sendGeneration", { value: globalThis.__cinder.accountGeneration?.() });
-        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
+        if (requestId) {
+            if (route === "POST /channels/:id/attachments") info.uploadId = requestId;
+            else if (route === "POST /invites/:code" || route === "POST /invites/:id" || route === "PUT /guilds/:id/members/@me") info.joinId = requestId;
+        }
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -3353,10 +3356,10 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked, uploadId) {
+        http(key, path, status, text, asked, requestId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked, uploadId);
+            return httpBody(key, path, status, text, asked, requestId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open

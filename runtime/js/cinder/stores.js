@@ -1583,13 +1583,13 @@ export const RelationshipStore = {
 
 // Pending applications the signed-in account has actually seen. A READY can omit
 // guild_join_requests. There is no separate fetch and no saved list from an earlier login.
-function noteJoinRequest(d, removed = false, initial = false) {
+function ownJoinRequest(d, removed = false) {
     // A resume can replay missed changes before RESUMED. Accept only the
     // known session of this account. Readers still see nothing until confirmation.
     const replay = !login && !!resuming?.id && resuming.id === accountId && N.changesHeld?.() !== true;
     if (!d || (!replay && !accountCertain())) return;
     const r = d.request ?? d;
-    const id = r.guild_id ?? d.guild_id ?? d.guildId;
+    const id = r.guild_id ?? r.guildId ?? d.guild_id ?? d.guildId;
     if (typeof id !== "string" || !/^[1-9]\d{0,19}$/.test(id)) return;
     if ([r.guildId, d.guild_id, d.guildId].some(g => g != null && g !== id)) return;
     // A reviewer can also see other people's requests for the same server.
@@ -1597,6 +1597,20 @@ function noteJoinRequest(d, removed = false, initial = false) {
     if (!owners.length || owners.some(u => u !== accountId)) return;
     const status = r.status ?? d.status;
     if (!removed && d.status != null && status !== d.status) return;
+    return { id, status, replay };
+}
+// A plugin may see an approval while a known session catches up. Don't expose an
+// unconfirmed login. The check stays bound to this exact resume, even after a retry.
+export function readOwnGuildJoinRequest(d) {
+    const join = ownJoinRequest(d);
+    if (!join) return;
+    const session = login ?? resuming;
+    return { guildId: join.id, status: join.status, confirmed: () => login === session && accountCertain() };
+}
+function noteJoinRequest(d, removed = false, initial = false) {
+    const join = ownJoinRequest(d, removed);
+    if (!join) return;
+    const { id, status, replay } = join;
     const was = pendingJoins.has(id);
     if (removed || status === "APPROVED" || status === "REJECTED" || status === "WITHDRAWN") pendingJoins.delete(id);
     else if (status === "PENDING" && (initial || !guilds.has(id))) pendingJoins.add(id);
