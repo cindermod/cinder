@@ -41,10 +41,14 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS* e) {
     if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->ExceptionInformation[1] >= (ULONG_PTR)g_locked && r->ExceptionInformation[1] < (ULONG_PTR)g_locked + 4096) g_reads++;
     return EXCEPTION_CONTINUE_SEARCH;
 }
-static bool g_bodyless;
+// Callback tests need readable bodies. Keep the read-count tests on the inaccessible page.
+static const uint8_t kJson[] = { '{', '}' };
+static bool g_readable, g_bodyless;
+static const uint8_t* fake_bytes() { return g_readable ? kJson : g_locked; }
+static size_t fake_size() { return g_readable ? sizeof kJson : 100; }
 static void* __fastcall fake_encode(int64_t* out, void*, void*) {
     out[0] = -1; out[1] = g_bodyless ? 0 : 1;
-    out[2] = 0; out[3] = (int64_t)g_locked; out[4] = 100; out[5] = 0;
+    out[2] = 0; out[3] = (int64_t)fake_bytes(); out[4] = fake_size(); out[5] = 0;
     return out;
 }
 static const char* g_sent_path;
@@ -56,7 +60,7 @@ static void* __fastcall fake_poll(int64_t* out, uint8_t* self, void*) {
     memset(out, 0, 0x88);   // Ready(Ok(200, a body))
     *(uint16_t*)((uint8_t*)out + 0x60) = 200;
     uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
-    b[1] = (uint64_t)g_locked; b[2] = 100;
+    b[1] = (uint64_t)fake_bytes(); b[2] = fake_size();
     return out;
 }
 static std::string request(int method, const std::string& path) {   // from its first poll to its answer; the keys that were told
@@ -82,17 +86,24 @@ int main() {
     g_state_off = 256;
     request(tag("POST"), "/users/@me/channels");
     check("a request for plugins: both texts are read", g_reads >= 2);
-    for (const Told& t : g_told) check("ordinary request has no pairing ID", t.request_id.empty());
-    auto pair = [](const char* method, const char* path) {
+    g_readable = true;
+    auto pair = [](const char* method, const char* path, bool paired = true) {
         request(tag(method), path);
-        std::string sent, received;
+        const Told *sent = nullptr, *received = nullptr;
         for (const Told& t : g_told) {
-            if (t.key.compare(0, 4, "req:") == 0) sent = t.request_id;
-            if (t.key.compare(0, 4, "res:") == 0) received = t.request_id;
+            if (t.key.compare(0, 4, "req:") == 0) sent = &t;
+            if (t.key.compare(0, 4, "res:") == 0) received = &t;
         }
-        check("request and reply share a nonempty ID", !sent.empty() && sent == received);
-        return sent;
+        check("both callbacks ran with the expected bodies",
+              sent && received && sent->body == (g_bodyless ? "" : "{}") && received->body == "{}");
+        if (!sent || !received) return std::string();
+        if (paired)
+            check("request and reply share a nonempty ID", !sent->request_id.empty() && sent->request_id == received->request_id);
+        else
+            check("ordinary request and reply have no pairing ID", sent->request_id.empty() && received->request_id.empty());
+        return sent->request_id;
     };
+    pair("POST", "/users/@me/channels", false);
     pair("POST", "/invites/12345");
     auto first = pair("POST", "/invites/test");
     check("two uses of the same invite have different IDs", first != pair("POST", "/invites/test"));
@@ -100,6 +111,7 @@ int main() {
     pair("PUT", "/guilds/11/members/@me");
     g_bodyless = false;
     pair("POST", "/channels/22/attachments");
+    g_readable = false;
     check("a sign-in: nothing told, neither text read", request(tag("POST"), "/auth/login").empty() && g_reads == 0);
     check("... written in another way", request(tag("POST"), "/%61uth/login").empty() && g_reads == 0);
     check("a changed account: the same", request(tag("PATCH"), "/users/@me").empty() && g_reads == 0);
