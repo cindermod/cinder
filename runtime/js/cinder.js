@@ -536,9 +536,15 @@
     }
     // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
     // file takes its place, that goes too.
-    let loadingFile = null;            // { fns, timers } between beginUser and endUser
+    let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
     const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
     const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
+    // A badge or an override can be added without a callback, or with a
+    // callback shared by several plugins. Track who added the entry itself.
+    // Plugin names are strings. A file being evaluated has a number, so a
+    // failed edit can be removed without touching the previous version.
+    const registrationSource = () => owner ?? loadingFile?.load ?? null;
+    const registeredBy = (source, name) => source === name || (typeof source === "number" && source === fileOf.get(name)?.load);
     const removed = new Set();         // (name) => {}: the shared modules' part of forget()
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
@@ -2960,7 +2966,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        isOf, removed,
+        isOf, removed, registrationSource, registeredBy,
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
@@ -3132,10 +3138,10 @@
             staged = [];
             nativeLoad++;
             nativeOfFile = null;
-            loadingFile = { fns: [], timers: [] };
+            loadingFile = { fns: [], timers: [], load: nativeLoad };
         },
         endUser(ok = "1") {
-            const { fns, timers: ids } = loadingFile ?? { fns: [], timers: [] };
+            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
             loadingFile = null;
             const next = staged;
             staged = null;
@@ -3148,7 +3154,7 @@
                 }
             }
             const names = new Set(defining ?? []);
-            const file = { fns: new WeakSet(fns), timers: ids };
+            const file = { fns: new WeakSet(fns), timers: ids, load };
             for (const name of names) {
                 fileOf.set(name, file);
                 if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);

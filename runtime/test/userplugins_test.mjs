@@ -363,6 +363,106 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     settings.delete("Saver.enabled");
 }
 
+// File registrations belong to one load, even if a failed edit used the same
+// paths and the same callbacks. No plugin here relies on its own cleanup.
+{
+    let assets = {}, quotes = {};
+    const notes = new Map(), clicks = [], seen = [];
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => true,
+        assetOverrides: data => { if (data) assets = JSON.parse(data); return true; },
+        loadingQuotes: data => { if (data) quotes = JSON.parse(data); return true; },
+        notify: (title, body, id) => notes.set(title, id)
+    });
+    const [badges, art, tips, alerts] = await bundle(["@api/Badges", "@api/Assets", "@api/LoadingQuotes", "@api/Notifications"]);
+    function record() { seen.push([this, C.currentOwner()]); return true; }
+    function add(id, tag) {
+        const badge = { id: tag, shouldShow: record };
+        badges.addProfileBadge(badge);
+        badges.addProfileBadge(badge);
+        art.addAssetOverride(id, { data: tag });
+        tips.setLoadingQuotes(id, [tag]);
+        alerts.showNotification({ title: tag, noPersist: true, onClick: () => clicks.push(tag) });
+    }
+    function load(name, tag, before = "[]", success = true) {
+        C.beginUser("{}", before);
+        add(name + "File", tag + "F");
+        C.definePlugin({ name, authors: [], start() { add(name, tag); }, stop() { add(name, tag + "S"); } });
+        C.endUser(success ? "1" : "");
+        if (success) C.syncOne(name);
+    }
+    function checkActive(label, tags) {
+        seen.length = 0;
+        const want = [...tags].sort();
+        check(label + " badges", badges._getBadges({ userId: "7" }).map(b => b.id).sort(), want);
+        check(label + " badge callbacks", seen.map(([b]) => b.id).sort(), want);
+        check(label + " badge owners", seen.every(([b, owner]) => owner === (b.id.endsWith("F") ? null : b.id === "other" ? "Elm" : "Oak")), true);
+        check(label + " overrides", Object.values(assets).map(a => a.data).sort(), want);
+        check(label + " loading tips", Object.values(quotes).flatMap(q => q.quotes).sort(), want);
+    }
+    const names = '["Oak"]';
+    load("Oak", "old");
+    load("Elm", "other");
+    checkActive("initial", ["oldF", "old", "otherF", "other"]);
+    load("Oak", "bad", names, false);
+    checkActive("failed edit leaves previous entries", ["oldF", "old", "otherF", "other"]);
+    load("Oak", "new", names);
+    checkActive("successful edit drops the old entries", ["newF", "new", "otherF", "other"]);
+    C.removeUsers(names);
+    checkActive("removal keeps the other file", ["otherF", "other"]);
+    const titles = ["badF", "old", "oldF", "oldS", "new", "newF", "newS", "other", "other"];
+    ok("all test notifications were shown", titles.every(t => notes.get(t)));
+    for (const t of titles) C.notificationClick(notes.get(t));
+    check("only the present notification handles its click once", clicks, ["other"]);
+    C.removeUsers('["Elm"]');
+    checkActive("no entries after removing both files", []);
+}
+
+// An explicit stop can remove an entry made at file scope, even when
+// the incoming file has already provided a new value with the same id.
+{
+    let enabled = true, art, tips;
+    const history = [];
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => enabled,
+        assetOverrides: data => { if (data) art = JSON.parse(data); return true; },
+        loadingQuotes: data => { if (data) tips = JSON.parse(data); return true; },
+        notifLogAdd: data => history.push(JSON.parse(data).title),
+        notify: () => {}
+    });
+    const [assets, quotes, alerts] = await bundle(["@api/Assets", "@api/LoadingQuotes", "@api/Notifications"]);
+    const state = () => [art["sample.svg"]?.data, tips.Example?.quotes[0]];
+    function put(tag) {
+        assets.addAssetOverride("sample.svg", { data: tag });
+        quotes.setLoadingQuotes("Example", [tag]);
+    }
+    function load(tag, before) {
+        C.beginUser("{}", before);
+        put(tag);
+        C.definePlugin({ name: "Color", authors: [], stop() {
+            assets.removeAssetOverride("sample.svg");
+            quotes.removeLoadingQuotes("Example");
+        } });
+        C.endUser();
+        C.syncOne("Color");
+    }
+    const names = '["Color"]';
+    C.runAs("Other", () => put("other"));
+    load("one", "[]");
+    check("file level wins", state(), ["one", "one"]);
+    enabled = false; C.syncOne("Color");
+    check("explicit stop uncovers the other provider", state(), ["other", "other"]);
+    enabled = true; C.syncOne("Color");
+    C.runAs("Color", () => put("restart"));
+    check("publishing again after restart", state(), ["restart", "restart"]);
+    load("new", names);
+    check("stop of the old plugin left the new source alone", state(), ["new", "new"]);
+    C.runAs("Color", () => alerts.showNotification({ title: "before removal", onClick() {} }));
+    C.removeUsers(names);
+    check("removing the file restores the other provider", state(), ["other", "other"]);
+    check("removing the callback keeps notification history", history, ["before removal"]);
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
