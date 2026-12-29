@@ -43,9 +43,13 @@ function flush() {
     saveTimer = null;
     N.dataSave(encode(data));
 }
+// A change goes to the native file writer on the next timer turn, not after a delay: that writer
+// keeps only the newest text, writes it off this thread and flushes it at exit, so waiting here
+// gained nothing but a window in which a clean quit lost the change (the timer never ran).
+// Changes made in the same turn still share one save.
 function save() {
     if (!data || saveTimer !== null || readOnly) return;
-    saveTimer = setTimeout(flush, 250);
+    saveTimer = setTimeout(flush, 0);
 }
 // Removing a file clears timers it started, including one set by stop().
 // Hand a pending save to the file writer before forgetting the timer.
