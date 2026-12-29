@@ -730,7 +730,9 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
 
 def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
     for name, result in (("translate_test", "738/738 passed, 136/136 plugins match, 172 files, 26544 lines, 83.0 ms/1k lines, first file 20 ms"),
-                         ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total")):
+                         ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total"),
+                         ("native_plugins_test", "6/6 checks passed, exit marker on every normal start"),
+                         ("user_await_test", "9/9 checks passed, user plugin await")):
         path = "runtime/test/" + name + ".cmd"
         log = f"green      {name:<28}   20.0 s  {result}\n1 green\n"
         assert checks.plugin_counts(path, log) == result
@@ -741,6 +743,11 @@ def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
         monkeypatch.setattr(checks, "start", lambda *args, log=log: (0, log))
         assert checks.run([path], 1) == ([], [])
         assert result in capsys.readouterr().out
+        if name in ("native_plugins_test", "user_await_test"):
+            incomplete = log.replace(result, "stopped before the final check")
+            monkeypatch.setattr(checks, "start", lambda *args, out=incomplete: (0, out))
+            assert checks.run([path], 1) == ([f"{path}: missing final plugin test result"], [])
+            assert "FAILED" in capsys.readouterr().out
 
 
 def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):

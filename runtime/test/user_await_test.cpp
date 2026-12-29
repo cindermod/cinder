@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
         "Waiting.js can't start: a top-level await is still pending before definePlugin. Call definePlugin first and wait in start()."));
     CHECK(empty && empty->file_name && !empty->part && !empty->note);
     CHECK(!plugin("Ready.js") && !plugin("First.js"));
-    std::printf("User plugin await: %d checks, %d failed\n", checks, failed);
+    std::printf("%d/%d checks passed, user plugin await\n", checks - failed, checks);
     std::fflush(stdout);
     std::_Exit(failed ? 1 : 0);   // The runtime has background threads.
 }

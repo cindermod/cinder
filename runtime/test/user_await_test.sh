@@ -10,4 +10,6 @@ link=$(sed 's# -shared -o out/libcinder\.so # #' out/obj/link)
 ${CXX:-g++} -std=c++20 -O1 -g -Wall -pthread -I. -Iplatform/linux/include -Ithird_party/minhook/include -Ithird_party/json -c test/user_await_test.cpp -o "$dir/test.o"
 sh -c "$link \"\$1\" -o \"\$2\"" link "$dir/test.o" "$dir/user_await_test"
 unset CINDER_TARGET
-"$dir/user_await_test" "$dir"
+"$dir/user_await_test" "$dir" > "$dir/result.log" || { cat "$dir/result.log"; exit 1; }
+cat "$dir/result.log"
+grep -Fxq '9/9 checks passed, user plugin await' "$dir/result.log" || { echo 'Missing final await check'; exit 1; }

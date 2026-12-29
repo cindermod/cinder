@@ -195,6 +195,15 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     settings.set("Mine.enabled", true); C.syncOne("Mine");
     check("the first version runs", log, ["one starts"]);
     check("... with what it registered", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`);
+    setInterval(() => log.push("pending tick"), 1);
+    C.messageClickListeners.add(C.unowned(() => log.push("stray click")));
+    C.fluxListeners.get("SOMETHING").add(C.unowned(() => log.push("pending flux")));
+    check("pending replacement does not stop enabled original", [C.endUser("1", "1"), log, has("Mine")], ["[]", [], true]);
+    check("old timer, old listener and old flux handler still run", alive(), "one flux,one heard,one tick,1");
+    C.syncOne("Mine");
+    check("refresh does not double-start the original", log, []);
+    check("old hooks remain live without a second copy", alive(), "one flux,one heard,one tick,1");
     C.beginUser("{}", `["Mine"]`); file("two");
     check("the next one waits for the end of its file", log, []);
     check("a file that breaks changes nothing", [C.endUser(""), log.length, has("Mine")], ["[]", 0, true]);
