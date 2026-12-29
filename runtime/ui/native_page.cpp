@@ -512,7 +512,7 @@ const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCr
 struct Credit { const char* name; uint64_t user; const char* role; const char* github; const char* website; };
 const Credit kCredits[] = {
     {"Inimi", 301062520679170066ull, "Creator", "InimicalPart", "https://inimi.dev"},
-    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", nullptr},
+    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", "https://narphaaa.com/"}, // private-check: ok, unchanged public contributor ID
     {"Ray", 818473146986004500ull, "Contributor", "1rb", nullptr},
     {"SoulThread", 514961805517258772ull, "Contributor", "soulthread2597", "https://soulthread.dev"},
 };
