@@ -556,7 +556,8 @@ function schedule(soon, type, d) {
 // From the native side: an element with onClick was clicked.
 // button: 0 left, 2 any other (right), 3 the pointer came in, 4 it left. As in the browser, onClick
 // is the left button only and a right-click goes to onContextMenu.
-C.uiClick = (id, button) => {
+// mods: the keys held during a press (1 ctrl, 2 shift, 4 alt, 8 the Windows key), none on macOS.
+C.uiClick = (id, button, mods = 0) => {
     const h = clickFns.get(+id);
     if ((+button === 3 || +button === 4) && h?.hkey) {
         if ((+button === 3) === hovered.has(h.hkey)) return;   // no change
@@ -569,7 +570,10 @@ C.uiClick = (id, button) => {
     }
     try {
         if ((+button === 0 || +button === 2) && h.current && !h.current()) return schedule(true);
-        C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
+        C.runAs(h.owner, fn, undefined, {
+            button: +button === 2 ? 2 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
+            preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,
+        });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);
 };

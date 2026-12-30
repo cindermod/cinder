@@ -921,6 +921,10 @@ float ui_inject_dm_height(uint64_t channel) {
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+int ui_inject_held_mods() {
+    auto held = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
+    return (held(VK_CONTROL) ? 1 : 0) | (held(VK_SHIFT) ? 2 : 0) | (held(VK_MENU) ? 4 : 0) | (held(VK_LWIN) || held(VK_RWIN) ? 8 : 0);
+}
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }

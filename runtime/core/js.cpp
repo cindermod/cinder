@@ -709,8 +709,9 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (!listening) {
         listening = true;
         ui_inject_set_click_listener([](uint64_t id, int button) {
-            std::string i = std::to_string(id), b = std::to_string(button);
-            post([i, b] { call_cinder("uiClick", {i, b}); });
+            const int mods = button == 0 || button == 2 ? ui_inject_held_mods() : 0;   // now: JS runs later
+            std::string i = std::to_string(id), b = std::to_string(button), m = std::to_string(mods);
+            post([i, b, m] { call_cinder("uiClick", {i, b, m}); });
         });
         native_tree_set_input_listener([](const std::string& id, const std::string& text) {
             post([id, text] { call_cinder("uiInput", {id, text}); });
