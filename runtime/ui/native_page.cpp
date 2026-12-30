@@ -305,6 +305,7 @@ int notif_style() {
 }
 std::weak_ptr<const std::string> g_remove_ask;   // UI thread, expires with the displayed removal identity
 uint64_t g_remove_since = 0;
+bool g_remove_reveal = false;   // only until the dialog has shown both choices
 uint32_t g_review_shown = 0;
 uint64_t g_review_since = 0;
 // The question belongs to the definition that opened it, even when a replacement has the same name.
@@ -1144,12 +1145,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (!p || !p->removal || p->gone) return;
         if (opt_of(a) == 0) {
             g_remove_ask = p->removal;
+            g_remove_reveal = true;
             g_remove_since = plat::now_ms();
         } else {
             if (g_remove_ask.lock() != p->removal) return;
             if (opt_of(a) == 1 && plat::now_ms() - g_remove_since < (uint64_t)userplugins::kReadMs)
                 return tell_user("Read the list of affected files first, then choose Move Files again.");
             g_remove_ask.reset();
+            g_remove_reveal = false;
             if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, *p->removal);
         }
         redraw_after_change(app);
@@ -1693,10 +1696,25 @@ bool scroll_read(const uint8_t* h, float v[3]) {
     return true;
 }
 
-// Back to the top (not while gpui has the offset borrowed).
+// Only change the offset while gpui has neither it nor its handle borrowed.
+uint8_t* writable_scroll_offset(uint8_t* h) {
+    if (!h || *(int64_t*)(h + 0x10) != 0) return nullptr;
+    uint8_t* off = *(uint8_t**)(h + 0x40);
+    return off && *(int64_t*)(off + 0x10) == 0 ? off : nullptr;
+}
+
 void scroll_to_top(uint8_t* h) {
-    uint8_t* off = h ? *(uint8_t**)(h + 0x40) : nullptr;
-    if (off && *(int64_t*)(off + 0x10) == 0) memset(off + 0x18, 0, 8);
+    if (uint8_t* off = writable_scroll_offset(h)) memset(off + 0x18, 0, 8);
+}
+
+bool scroll_to_end(uint8_t* h) {
+    uint8_t* off = writable_scroll_offset(h);
+    if (!off) return false;
+    // The last layout's maximum does not include the new question. At prepaint gpui
+    // clamps this to the new end (zero if everything fits).
+    const float y = -1'000'000.0f;
+    memcpy(off + 0x1c, &y, sizeof y);
+    return true;
 }
 
 // The box scrolls with the handle's offset; gpui fills in its bounds and max offset at prepaint.
@@ -2896,7 +2914,7 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
     if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 
-void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
+void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = nullptr) {
     bool reopened;
     { std::lock_guard<std::mutex> lk(g_expand_mu); reopened = g_pages.take_refresh(i); }
     if (reopened) {
@@ -3007,6 +3025,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
             add_button(choices, pooled(std::string("cinder-keep-") + p.name), "Keep It", action(K_REMOVE, i, 2), {});
             add_button(choices, pooled(std::string("cinder-move-") + p.name), "Move Files", action(K_REMOVE, i, 1), {BV_SECONDARY});
             add_div(box, choices);
+            if (g_remove_reveal && scroll_to_end(scroll)) g_remove_reveal = false;
         }
         add_div(c, box);
     }
@@ -3050,7 +3069,7 @@ void plugin_modal(DivBuf& root, const PluginDef& p, size_t i) {
     st_box(body, 0, 0, 20, 24);
     ScrollState& s = g_scrolls[modal_key(p)];
     st_scroll_tracked(body, "cinder-plugin-modal", s);
-    plugin_body(body, p, i);
+    plugin_body(body, p, i, s.h);
     scroll_area(area, body, s, themes_token(g_app, "scrollbar-thin-thumb", 0x1a1a1eff));
     add_div(root, area);
 }
