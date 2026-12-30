@@ -88,6 +88,7 @@ function readStyle(type, p, s) {
     if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
     else if (ov === "hidden" || ov === "clip") st.clip = 1;
     if (s.textAlign === "center") st.center = 1;
+    if (String(s.flexShrink) === "0") st.fixed = 1;   // keeps its size where there is too little room
     if (JUSTIFY[s.justifyContent] !== undefined) st.justify = JUSTIFY[s.justifyContent];
     if (ALIGN[s.alignItems] !== undefined) st.align = ALIGN[s.alignItems];
     const r = px(s.borderRadius);
