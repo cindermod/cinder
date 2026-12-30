@@ -8512,6 +8512,40 @@ def _value_flow(img, beg, end, seeds):
     return [(a, m, o) for a, _, m, o in ins], {ins[k][0]: st for k, st in before.items()}
 
 
+def sym_idle_state_set(img):
+    """CustomIdle's "remain in idle": presence.rs's set_idle(out, &client, state, reason): state 1 idle, 0 active
+    again, 2 as it was. The idle timer's poll calls it with what its comparison gave (`cmp elapsed,
+    timeout; adc state, 1`) and reason 0: the first call after that comparison, with
+    `mov r8d, state; xor r9d, r9d` right before it. The function must look at the state in r8 that way itself
+    (`cmp r8b, 2` on the register it keeps it in). Input calls it with 0 and reason 1.
+    0xc7b6ee0 on 2.0.102170."""
+    import re
+    timer = _idle_timer(img)
+    beg, end = img.func_of(timer["poll"])
+    ins = [(i.address, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+    hits = set()
+    for k, (_, m, o) in enumerate(ins):
+        ma = re.fullmatch(r"(r1[0-5]|r[89])b, 1", o)
+        if m != "adc" or not ma or ins[k - 1][1] != "cmp":
+            continue
+        for j in range(k + 1, min(k + 24, len(ins))):
+            if ins[j][1] != "call":
+                continue
+            before = [(x[1], x[2]) for x in ins[j - 3:j]]
+            if ("mov", f"r8d, {ma.group(1)}d") in before and ("xor", "r9d, r9d") in before and ins[j][2].startswith("0x"):
+                hits.add(int(ins[j][2], 16))
+            break
+    fn = _one(sorted(hits), "idle_state_set: the call with the idle timer's result")
+    beg, end = img.func_of(fn)
+    if beg != fn:
+        raise PatchError(f"idle_state_set: {fn:#x} is inside the function at {beg:#x}")
+    head = [(i.mnemonic, i.op_str) for i in img.disasm(beg, end)][:80]
+    kept = [re.fullmatch(r"(r1[0-5]|r[89])d, r8d", o) for m, o in head if m == "mov"]
+    if not any(m and ("cmp", f"{m.group(1)}b, 2") in head for m in kept):
+        raise PatchError(f"idle_state_set: {fn:#x} doesn't tell state 2 (as it was) apart")
+    return fn
+
+
 def _idle_timer(img):
     """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
     spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
@@ -9915,6 +9949,7 @@ def sym_experiment_eval_bool(img):
 SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
 # CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
 SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
+SYMBOLS.append(("idle_state_set", sym_idle_state_set, "discord.exe"))
 
 
 def _workspace_hooks(img):

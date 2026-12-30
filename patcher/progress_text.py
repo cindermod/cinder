@@ -250,6 +250,7 @@ DESCRIPTIONS = {
     "jump_rejection_for_message": "the unblock-to-jump check",
     "experiment_eval_bool": "the experiment check",
     "idle_timer_poll": "the idle timer",
+    "idle_state_set": "going idle and coming back",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
