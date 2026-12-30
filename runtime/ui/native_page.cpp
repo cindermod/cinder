@@ -1075,7 +1075,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.since < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
         g_live_ask = {};
         if (opt_of(a) == 1) cinder_user_plugin_live(p->name, true);
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     }
 #ifndef __APPLE__
@@ -1134,7 +1134,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     }
     if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings, 2 and 3: the answer to the question
-        if (opt_of(a) == 1) { if (!cinder_dev_mode()) return; native_plugins::check_again(); native_page_request_redraw(); }
+        if (opt_of(a) == 1) { if (!cinder_dev_mode()) return; native_plugins::check_again(); redraw_after_change(app); }
         else if (p && p->file && opt_of(a) == 3 && plat::now_ms() - g_cpp_ask < (uint64_t)userplugins::kReadMs) tell_user("That was quick. Read it first, then click again.");
         else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
         return;
@@ -1151,7 +1151,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             g_remove_ask.reset();
             if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, *p->removal);
         }
-        native_page_request_redraw();
+        redraw_after_change(app);
         return;
     }
     if (kind_of(a) == K_EXPAND) {

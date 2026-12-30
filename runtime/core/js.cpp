@@ -1895,11 +1895,19 @@ void load_user_plugins(const std::filesystem::path& dir, int& loaded, int& faile
 // ---- the question before a file of the user's runs (core/user_questions.h, drawn by ui/native_page.cpp) ----
 userplugins::Questions g_user_questions;
 std::map<std::string, std::string> g_own_protects;   // what Cinder's own plugins protect, read before any file of the user's runs
+// What the plugin pages show changed on this thread, after the click that asked for it was drawn. An open modal's view is
+// cached on Windows, so a new frame alone would keep showing the old state.
+void refresh_plugin_pages() {
+#ifdef _WIN32
+    modal_refresh_soon();
+#endif
+    native_page_request_redraw();
+}
 void user_questions_changed() {
     if (g_user_questions.set(g_user_plugins.questions(), [](const std::string& name) {
             const auto it = g_own_protects.find(name);
             return it == g_own_protects.end() ? std::string() : it->second;
-        })) native_page_request_redraw();
+        })) refresh_plugin_pages();
 }
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
@@ -2197,7 +2205,7 @@ void list_plugins(bool start) {
             for (JsPlugin& j : g_js_plugins) if (j.name == it->first) j = JsPlugin{it->first, false, false, false, {}, {}, {}, false};
             it = g_listed.erase(it);
         }
-        native_page_request_redraw();
+        refresh_plugin_pages();
         return;
     }
     std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2707,7 +2715,7 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }
-    native_page_request_redraw();
+    refresh_plugin_pages();
     return JS_TRUE;
 }
 }  // namespace
@@ -2723,7 +2731,7 @@ void cinder_download_answer(uint32_t id, bool save) {
             g_download = {};
         }
         const user_link::Got got = g_review_bytes.answer(id, save);
-        native_page_request_redraw();
+        refresh_plugin_pages();
         if (!save || got.bytes.empty() || !got.problem.empty()) return;
         const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, write_dev_file,
                                           got.previous.empty() ? nullptr : &got.previous);
