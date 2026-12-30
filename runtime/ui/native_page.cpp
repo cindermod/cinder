@@ -1246,7 +1246,16 @@ constexpr size_t kPosition = 0x275, kInset = 0x1c8;
 // seen in mana's Scroll component (0x98d8050), which gives its div the id "mana-scroll" when it has
 // none. gpui keeps a scrolled element's offset in element state, which needs an id.
 size_t kElementId = 0x390;   // Linux: field ui_element_id (0 when unknown: no scrolling)
-size_t kA11yLabel = 0, kA11yRole = 0;   // Linux: fields a11y_label and a11y_role (0 when unknown)
+size_t kA11yLabel = 0, kA11yRole = 0;   // Linux, Windows: fields a11y_label and a11y_role (0 when unknown)
+void read_a11y() {
+    const int64_t label = cinder_field_opt("a11y_label", 0), role = cinder_field_opt("a11y_role", 0);
+    if (kElementId && label > 0 && label < 0x400 && label % 8 == 0 && role >= 0x400 && role < 0x1000) {
+        kA11yLabel = (size_t)label;
+        kA11yRole = (size_t)role;
+    } else {
+        vp_log("native page: a11y_label and a11y_role not found on this build, screen readers get no names for plugins' buttons");
+    }
+}
 // gpui Window: viewport_size (Size<Pixels>, two f32) — Linux: field ui_window_viewport (0: unknown).
 size_t kViewport = 0;
 // Interactivity: tracked_scroll_handle (Option<ScrollHandle>, null = None) — Linux and Windows:
@@ -3424,13 +3433,7 @@ bool lx_dims() {
     };
     int64_t eid = cinder_field("ui_element_id", -1);
     kElementId = eid > 0 && eid < 0x1000 ? (size_t)eid : 0;
-    int64_t label = cinder_field_opt("a11y_label", 0), role = cinder_field_opt("a11y_role", 0);
-    if (kElementId && label > 0 && label < 0x400 && label % 8 == 0 && role >= 0x400 && role < 0x1000) {
-        kA11yLabel = (size_t)label;
-        kA11yRole = (size_t)role;
-    } else {
-        vp_log("native page: a11y_label and a11y_role not found on this build, screen readers get no names for plugins' buttons");
-    }
+    read_a11y();
     int64_t vp = cinder_field("ui_window_viewport", -1);
     kViewport = vp > 0 && vp < 0x40000 ? (size_t)vp : 0;
     int64_t sh = cinder_field("ui_scroll_handle", -1);
@@ -3497,6 +3500,7 @@ bool win_dims() {
         if (eid == kNoField) vp_log("native page: the element id offset is unknown on this build, element trees do not scroll");
         else vp_log("native page: element id offset %#llx not usable (style box %#zx), element trees do not scroll", (long long)eid, kStyleBox);
     }
+    read_a11y();
     // Scrollbars, on builds whose map has both. Without them everything scrolls as it did, unseen.
     int64_t sh = cinder_field_opt("ui_scroll_handle", 0);
     g_scroll_new = (ScrollNew)cinder_symbol_opt("scroll_handle_new");

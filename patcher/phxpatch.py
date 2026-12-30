@@ -9687,6 +9687,72 @@ DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
 SYMBOLS.append(("ui_field_state_new_multi", sym_ui_field_state_new_multi, "discord.exe"))
 
 
+_A11Y_NAMES = (0x13, 0xf, 0x10, 0x19)     # accesskit's AuthorId, Label, Description, RoleDescription
+
+
+def _win_a11y(img):
+    """{"a11y_label", "a11y_role"}: where gpui's Interactivity keeps what a screen reader is told, as
+    scanner/src/finders/access.rs finds it on Linux. Interactivity::write_a11y sets four properties from four
+    SharedStrings in a row, each only when its first byte isn't 0xff (None): `cmp byte ptr [r + X], 0xff` ... `mov dl,
+    property; call set`. Its callers in gpui's prepaint read the role, for which 0xff and 0xe (GenericContainer) are
+    none, after testing the same element's id (reloaded in between on canary 2.0.102244)."""
+    import re
+    got = img.__dict__.get("_a11y")
+    if got is not None:
+        return got
+    d, writers = _text_bytes(img), None
+    for prop in _A11Y_NAMES:                                       # mov dl, property; call set
+        here = set()
+        for m in re.finditer(re.escape(bytes([0xb2, prop, 0xe8])), d):
+            try:
+                here.add(img.func_of(img.text_rva + m.start())[0])
+            except PatchError:
+                pass
+        writers = here if writers is None else writers & here
+
+    def names(f):
+        ins, out, targets = img.disasm(*img.func_of(f)), {}, set()
+        guard = None
+        for k, x in enumerate(ins[:-1]):
+            m = re.match(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 0xff$", x.op_str) if x.mnemonic == "cmp" else None
+            if m:
+                guard = (m[1], int(m[2], 16))
+            m = re.match(r"^dl, (0x[0-9a-f]+|\d+)$", x.op_str) if x.mnemonic == "mov" else None
+            if m and int(m[1], 0) in _A11Y_NAMES and ins[k + 1].mnemonic == "call":
+                if guard is None or int(m[1], 0) in out:
+                    return None
+                out[int(m[1], 0)] = guard
+                targets.add(ins[k + 1].op_str)
+                guard = None
+        if set(out) != set(_A11Y_NAMES) or len(targets) != 1 or len({r for r, _ in out.values()}) != 1:
+            return None
+        at = [out[p][1] for p in _A11Y_NAMES]
+        return at[1] if at == [at[0] + 0x18 * i for i in range(4)] else None
+
+    found = {(f, n) for f in writers if (n := names(f)) is not None}
+    write, label = _one(found, "a11y_label: Interactivity::write_a11y")
+    eid, roles, n = _win_element_id(img), set(), 0
+    for c in {img.func_of(s)[0] for s in _call_sites(img, write)}:
+        ins = img.disasm(*img.func_of(c))
+        if not any(x.mnemonic == "cmp" and re.match(rf"^byte ptr \[r\w+ \+ {eid:#x}\], 0xff$", x.op_str) for x in ins):
+            continue
+        for k, x in enumerate(ins):
+            m = re.match(r"^(e\w+), byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "movzx" else None
+            tested = {y.op_str for y in ins[k + 1:k + 9] if y.mnemonic == "cmp"} if m else ()
+            if m and f"{m[1]}, 0xe" in tested and f"{m[1]}, 0xff" in tested:
+                roles.add(int(m[2], 16))
+                n += 1
+    role = _one(roles, "a11y_role")
+    if n < 2 or not 0 < label < 0x400 or label % 8 or not 0x400 <= role < 0x1000:
+        raise PatchError(f"a11y: label {label:#x}, role {role:#x} read by {n} callers of write_a11y")
+    img._a11y = {"a11y_label": label, "a11y_role": role}
+    return img._a11y
+
+
+DERIVED_FIELDS["a11y_label"] = lambda img: _win_a11y(img)["a11y_label"]
+DERIVED_FIELDS["a11y_role"] = lambda img: _win_a11y(img)["a11y_role"]
+
+
 # Leyline's TextArea, the box of several lines (TextInput draws one line and doesn't take Enter, whatever its
 # FieldState allows). The size and offsets are those of 2.0.102170 and canary 2.0.102244; the runtime
 # (native_page.cpp, TextArea) writes the rows itself, so a TextArea of another layout is refused.
