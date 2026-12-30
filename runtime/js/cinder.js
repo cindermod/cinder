@@ -3566,11 +3566,18 @@
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
-        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
-        messageReplyName(answeredJson, name, replyJson) {
-            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name. without:
+        // a plugin whose part the host does itself (the time, on a PC).
+        messageReplyName(answeredJson, name, replyJson, without) {
+            if (!plugins.some(p => p.name !== without && can(p, "messageReplyName"))) return "";
+            let answered = JSON.parse(answeredJson);
+            const reply = JSON.parse(replyJson), C = globalThis.__cinder;
+            if (!answered.channel_id) answered = { ...C.findMessage?.(answered.id), ...answered };
+            const user = answered.author?.id && !answered.author.username ? C.userById?.(answered.author.id) : undefined;
+            if (user) answered.author = { ...user, ...answered.author };
+            if (answered.channel_id) answered.guild_id ??= C.channelGuild?.(answered.channel_id) ?? undefined;
             for (const p of plugins) {
-                if (!can(p, "messageReplyName")) continue;
+                if (p.name === without || !can(p, "messageReplyName")) continue;
                 try {
                     const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);

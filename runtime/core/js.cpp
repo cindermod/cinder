@@ -3209,6 +3209,20 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     return true;
 }
 
+// The name above a reply (plugins/replyTimestamp/native.cpp), of the message it answers: plugins' messageReplyName. "" keeps
+// Phoenix's. ReplyTimestamp itself is left out: its time is added there. As above, false when JS is busy.
+bool cinder_js_message_reply_name(uint64_t answered_id, uint64_t author_id, uint64_t reply_id, const std::string& name, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    const std::string id = std::to_string(answered_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    if (author_id && !message.contains("author")) message["author"] = {{"id", std::to_string(author_id)}};
+    JsScope js(20);
+    out = call_cinder("messageReplyName", {message.dump(), name, json{{"id", std::to_string(reply_id)}}.dump(), "ReplyTimestamp"});
+    return true;
+}
+
 // The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
 // Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {

@@ -29,6 +29,7 @@ export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAux
     return C.h(Tooltip, { text: tooltip }, tp => ({
         type: "div",
         props: {
+            hoverBackground: "var(--background-modifier-hover, #3f4147)",
             ...buttonProps,
             "aria-label": tooltip,
             style: { padding: 4, borderRadius: 4, color: "var(--interactive-normal, #b5bac1)", ...buttonProps?.style },

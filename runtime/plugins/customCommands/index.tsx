@@ -201,7 +201,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
             </ModalHeader>
             <ModalContent>
                 <Flex flexDirection="column" gap={12}>
-                    {notice && <Paragraph style={{ color: "var(--text-danger, #f23f43)" }}>{notice}</Paragraph>}
+                    {notice && <Card variant="danger" defaultPadding><Paragraph>{notice}</Paragraph></Card>}
 
                     <section>
                         <Heading className={Margins.bottom8}>Name</Heading>
@@ -218,7 +218,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
                             <Heading className={Margins.bottom8}>Detected Arguments</Heading>
                             {detectedArguments.map(arg => (
                                 <Paragraph key={arg.name}>
-                                    {`— ${arg.name}${arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}`}
+                                    {"— "}<strong>{arg.name}</strong>{arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}
                                 </Paragraph>
                             ))}
                         </section>
@@ -230,10 +230,10 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
                     {showGuide && (
                         <Flex flexDirection="column" gap={12}>
                             <Paragraph>
-                                {"Your response can include variables wrapped in double curly braces which will become command arguments, for example `Hello {{user}}`."}
+                                {"Your response can include variables wrapped in double curly braces which will become command arguments, for example \"Hello {{user}}\"."}
                             </Paragraph>
                             <Paragraph>
-                                {"You can specify arguments with default values by using an equals sign, for example `Hello {{user = pal}}`."}
+                                {"You can specify arguments with default values by using an equals sign, for example \"Hello {{user = pal}}\"."}
                             </Paragraph>
                             <Paragraph>{`Example Command response: ${EXAMPLE_RESPONSE}`}</Paragraph>
                             <Paragraph>{"Example usage: /greet user:@Clyde"}</Paragraph>
@@ -267,7 +267,7 @@ export function SettingsTagList() {
             <Heading tag="h4">Registered Tags</Heading>
             <Flex flexDirection="column" gap="0.5em" className={Margins.top8}>
                 {tags.map(tag => (
-                    <Card key={tag.name}>
+                    <Card key={tag.name} defaultPadding>
                         <Flex alignItems="center" gap={8}>
                             <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
                             <Button data-click-revision={clickRevision(tag)} variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>

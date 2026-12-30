@@ -57,6 +57,7 @@ void cinder_hooks_unit_end() { if (g_api) g_api->hook_unit(1); }
 void cinder_hooks_unit_fail() { if (g_api) g_api->hook_unit(2); }
 void cinder_hooks_when_out(void* target, void (*fn)()) { if (g_api) g_api->hook_when_out(target, fn); }
 void* make_prehook_stub(void* cb, uintptr_t ctx, void** slot) { return g_api ? g_api->prehook(cb, ctx, slot) : nullptr; }
+void* make_return_stub(void* cb, void* ret, void** slot) { return g_api ? g_api->return_stub(cb, ret, slot) : nullptr; }
 static MH_STATUS minhook(int what, void* target, void* detour = nullptr, void** orig = nullptr) {
     return g_api ? (MH_STATUS)g_api->minhook(what, target, detour, orig) : MH_ERROR_NOT_INITIALIZED;
 }
@@ -116,6 +117,9 @@ void cinder_smolstr_drop(void* s) { if (g_api) g_api->smolstr_drop(s); }
 void* native_alloc(size_t size, size_t align) { return g_api ? g_api->alloc(size, align) : nullptr; }
 void native_page_request_redraw() { if (g_api) g_api->redraw(); }
 int cinder_clock_hours() { return g_api ? g_api->clock_hours() : 0; }
+bool cinder_js_message_reply_name(uint64_t answered, uint64_t author, uint64_t reply, const std::string& name, std::string& out) {
+    return g_api && g_api->reply_name(answered, author, reply, name.data(), name.size(), take, &out);
+}
 
 #ifdef __linux__
 // Cinder's own functions, by name: a fault inside SEH_TRY has to end in the one handler there is.

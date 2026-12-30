@@ -25,11 +25,12 @@ function viewServerProfileItem() {
     const channel = getCurrentChannel();
     const guildId = channel?.guild_id ?? channel?.getGuildId?.();
     if (!me) return null;
-    if (!guildId) return <Menu.MenuItem id="vc-ap-view-alternate-popout" label="View Server Profile" disabled action={() => { }} />;
+    if (!guildId) return <Menu.MenuItem id="vc-ap-view-alternate-popout" label="View Server Profile" icon="UserCircle" disabled action={() => { }} />;
     return (
         <Menu.MenuItem
             id="vc-ap-view-alternate-popout"
             label="View Server Profile"
+            icon="UserCircle"
             freshNavAction
             // Run by Cinder inside the click: Phoenix's profile view of you in that server.
             phoenixAction={{ type: "openUserProfile", userId: me.id, guildId, channelId: channel.id }}

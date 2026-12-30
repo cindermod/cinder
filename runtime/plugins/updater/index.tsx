@@ -289,7 +289,7 @@ function Notes({ view }: { view: View; }) {
     // (headings bold, list dashes kept).
     const lines = (view.notes ?? "").split(/\r?\n/).filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()));
     return (
-        <Card className={Margins.top16}>
+        <Card defaultPadding className={Margins.top16}>
             <Heading tag="h5">{`What's new in Cinder ${view.latest}`}</Heading>
             <Flex flexDirection="column" gap={2} className={Margins.top8}>
                 {lines.map((l, i) => /^#+\s/.test(l)

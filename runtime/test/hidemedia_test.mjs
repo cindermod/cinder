@@ -170,4 +170,19 @@ await Plugin.start();
 await click(msg("14"));
 check("a removal while disabled survives re-enabling and showing", mediaFields(injected.at(-1).d), NONE);
 
+// Pinned messages and search results are fetched on their own.
+gw("MESSAGE_CREATE", msg("15", media));
+await click(msg("15", media));
+const got = (route, path, body) => { const r = C.http(`res:GET ${route}`, path, 200, JSON.stringify(body)); return r ? JSON.parse(r) : body; };
+const pair = () => [msg("15", media), msg("16", media)];
+const count = l => l.map(m => m.attachments.length);
+check("pins: the hidden one without media", [
+    count(got("/channels/:id/messages/pins", "/channels/c1/messages/pins", { items: pair().map(message => ({ message })) }).items.map(i => i.message)),
+    count(got("/channels/:id/pins", "/channels/c1/pins", pair())),
+], [[0, 1], [0, 1]]);
+check("search: the hidden one without media", ["guilds", "channels"].map(k =>
+    count(got(`/${k}/:id/messages/search`, `/${k}/c1/messages/search`, { messages: pair().map(m => [m]) }).messages.flat())), [[0, 1], [0, 1]]);
+await click(msg("15"));
+check("show after a search: the media back", mediaFields(injected.at(-1).d), media);
+
 done();

@@ -60,7 +60,7 @@ const settings = definePluginSettings({
     replace: {
         type: OptionType.COMPONENT,
         component: () => (
-            <>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 <TextReplaceTesting />
                 <TextReplace
                     title="Simple Replacements"
@@ -73,7 +73,7 @@ const settings = definePluginSettings({
                     ruleKey="regexRules"
                     isRegex
                 />
-            </>
+            </div>
         )
     },
     stringRules: {
@@ -152,7 +152,7 @@ function renderFindError(find: string) {
 function TextRow({ id, label, description, value, onChange }: { id: string; label: string; description: string; value: string; onChange(value: string): void; }) {
     return (
         <Flex alignItems="center" gap={16}>
-            <div style={{ width: 120 }}>
+            <div style={{ width: 120, flexShrink: 0 }}>
                 <TooltipContainer text={description}>
                     <Span weight="medium" size="md">{label}</Span>
                 </TooltipContainer>
@@ -280,7 +280,7 @@ function TextReplace({ title, description, ruleKey, isRegex = false }: { title: 
                     />
                 </div>
             </div>
-            <Flex flexDirection="column" gap={8} style={{ paddingBottom: 20 }}>
+            <Flex flexDirection="column" gap={8} style={{ paddingTop: 8, paddingBottom: 20 }}>
                 {!filteredRules.length && searchQuery && (
                     <Paragraph>No rules match your search criteria.</Paragraph>
                 )}
