@@ -37,7 +37,7 @@ export async function client() {
     });
     const [{ default: Plugin }, S] = await bundle(["plugins/volumeBooster/index.ts", "plugins/volumeBooster/sync.ts"]);
     C.sync();
-    // Promises settle, then time passes (the DataStore saves 250 ms after a change).
+    // Promises settle, then time passes.
     const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick(); };
     await flush();
     const c = {

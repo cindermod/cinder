@@ -38,7 +38,7 @@ async function session(names) {
             await flush();
         },
         said: () => said.splice(0),
-        // what is on disk, once DataStore has written it (250 ms after a change)
+        // what is on disk, once DataStore has written it
         kept: async () => { now += 1000; C.tick?.(); await flush(); return JSON.parse(data).VencordStore["relationship-notifier-friends-1"]; },
     };
 }

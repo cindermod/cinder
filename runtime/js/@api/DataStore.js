@@ -1,8 +1,6 @@
 // Vencord's DataStore (idb-keyval API), kept in %LOCALAPPDATA%\Cinder\datastore.json.
 // Like IndexedDB's structured clone, Maps, Sets, Dates and BigInts survive a round trip (stored
 // as tagged JSON). Values are copied on set and on get.
-// The save timer is shared by every plugin's data (cinder/timers: no plugin's stop clears it).
-import { setTimeout } from "cinder/timers";
 const N = globalThis.__native;
 
 let data = null;
@@ -28,13 +26,16 @@ function db() {
     return data;
 }
 
-let saveTimer = null;
+// The file writer gets a change before the call that made it returns, and writes on a thread of its own. No timer in
+// between: Discord can quit before it runs, and at the end only what the writer has is written. Changes made in one go
+// share one save.
+let saving = null;
 function save() {
-    if (saveTimer || readOnly) return;
-    saveTimer = setTimeout(() => {
-        saveTimer = null;
+    if (readOnly) return;
+    return saving ??= Promise.resolve().then(() => {
+        saving = null;
         N.dataSave(encode(data));
-    }, 250);
+    });
 }
 
 const TAG = "__cinderType";
@@ -73,12 +74,12 @@ function bucket(store, create) {
 export function createStore(dbName, storeName) { return { name: `${dbName}/${storeName}` }; }
 export async function get(key, store) { return clone(bucket(store, false)?.[key]); }
 export async function getMany(keys, store) { const b = bucket(store, false); return keys.map(k => clone(b?.[k])); }
-export async function set(key, value, store) { bucket(store, true)[key] = toJson(value); save(); }
-export async function setMany(entries, store) { const b = bucket(store, true); for (const [k, v] of entries) b[k] = toJson(v); save(); }
-export async function update(key, updater, store) { const b = bucket(store, true); b[key] = toJson(updater(clone(b[key]))); save(); }
-export async function del(key, store) { const b = bucket(store, false); if (b && key in b) { delete b[key]; save(); } }
-export async function delMany(keys, store) { const b = bucket(store, false); if (b) { for (const k of keys) delete b[k]; save(); } }
-export async function clear(store) { delete db()[storeOf(store).name]; save(); }
+export async function set(key, value, store) { bucket(store, true)[key] = toJson(value); return save(); }
+export async function setMany(entries, store) { const b = bucket(store, true); for (const [k, v] of entries) b[k] = toJson(v); return save(); }
+export async function update(key, updater, store) { const b = bucket(store, true); b[key] = toJson(updater(clone(b[key]))); return save(); }
+export async function del(key, store) { const b = bucket(store, false); if (b && key in b) { delete b[key]; return save(); } }
+export async function delMany(keys, store) { const b = bucket(store, false); if (b) { for (const k of keys) delete b[k]; return save(); } }
+export async function clear(store) { delete db()[storeOf(store).name]; return save(); }
 export async function keys(store) { return Object.keys(bucket(store, false) ?? {}); }
 export async function values(store) { return Object.values(bucket(store, false) ?? {}).map(clone); }
 export async function entries(store) { return Object.entries(bucket(store, false) ?? {}).map(([k, v]) => [k, clone(v)]); }
