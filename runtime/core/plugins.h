@@ -33,6 +33,8 @@ struct PluginOption {
     // may have wanted (definePluginSettings' ifUnreadable). Not set: the default.
     std::optional<nlohmann::json> unreadable = {};
     std::optional<double> minimum = {}, maximum = {};  // NUMBER editor limits, including zero
+    const char* title = nullptr;            // the plugin's own name for it (displayName); without one it comes from the key
+    const char* placeholder = nullptr;      // what an empty text field says
 };
 
 // Whether a saved value can be the option's. js/cinder.js (optionFits) says the same of what a plugin's own store

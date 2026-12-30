@@ -287,7 +287,7 @@ struct OptRow {
 };
 
 std::wstring option_title(const PluginOption& o, bool disabled) {
-    auto title = title_of(o.key);
+    auto title = o.title && *o.title ? widen(o.title) : title_of(o.key);
     if (disabled && !o.unavailable) title += L" (disabled)";
     return title;
 }

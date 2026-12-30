@@ -2158,6 +2158,8 @@ void list_plugins(bool start) {
                 opt.maximum = opt.markers.back();
             }
             opt.unavailable = o.value("unavailable", false);
+            if (o.contains("title") && o["title"].is_string()) opt.title = keep(o["title"].get<std::string>());
+            if (o.contains("placeholder") && o["placeholder"].is_string()) opt.placeholder = keep(o["placeholder"].get<std::string>());
             if (o.contains("ifUnreadable")) opt.unreadable = o["ifUnreadable"];
             d.options.push_back(std::move(opt));
         }

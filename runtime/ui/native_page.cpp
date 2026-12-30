@@ -1478,6 +1478,9 @@ std::string title_of(const char* key) {
     return r;
 }
 
+// The plugin's own name for a setting ("ID List"), else one made from its key.
+std::string title_of(const PluginOption& o) { return o.title && *o.title ? o.title : title_of(o.key); }
+
 std::string json_text(const nlohmann::json& v) {
     if (v.is_string()) return v.get<std::string>();
     if (v.is_null()) return "";
@@ -1536,8 +1539,8 @@ void add_select(DivBuf& parent, const std::string& id, const std::string& label,
 // 8px from a heading to its content, 16px between groups, 20px around the lines between sections.
 // Colours come from the active theme, read once per build, so the pages follow light/dark and
 // Cinder themes; the fallbacks are Phoenix's dark theme.
-struct Look { uint32_t text, muted, card, line, warn_bg, warn_line; };
-Look g_look{0xf3f3f4ff, 0xabacb2ff, 0x97979f14, 0x97979f33, 0xf8a30014, 0xfcb529ff};
+struct Look { uint32_t text, muted, card, line, warn_bg, warn_line, warn_text; };
+Look g_look{0xf3f3f4ff, 0xabacb2ff, 0x97979f14, 0x97979f33, 0xf8a30014, 0xfcb529ff, 0xfcb529ff};
 void read_look(void* app) {
     g_look.text = themes_token(app, "text-default", 0xf3f3f4ff);
     g_look.muted = themes_token(app, "text-muted", 0xabacb2ff);
@@ -1545,6 +1548,7 @@ void read_look(void* app) {
     g_look.line = themes_token(app, "border-normal", 0x97979f33);
     g_look.warn_bg = themes_token(app, "background-feedback-mod-warning", 0xf8a30014);
     g_look.warn_line = themes_token(app, "border-feedback-warning", 0xfcb529ff);
+    g_look.warn_text = themes_token(app, "text-feedback-warning", 0xfcb529ff);   // the border's colour is too dark to read
 }
 
 // macOS writes only the StyleRefinement fields checked on its build (docs/mac-ui-abi.md: text
@@ -1826,8 +1830,9 @@ void grid_filler(DivBuf& r) {
 void text_block(DivBuf& parent, const char* title, const char* desc) {
     DivBuf b;
     stack(b, 2);
-    if (title && *title) add_label(b, title, 15, 600, g_look.text);
-    if (desc && *desc) add_label(b, desc, 13, 0, g_look.muted);
+    // The sizes of Phoenix's own switch rows, which stand between these.
+    if (title && *title) add_label(b, title, 16, 600, g_look.text);
+    if (desc && *desc) add_label(b, desc, 14, 0, g_look.muted);
     add_div(parent, b);
 }
 
@@ -1892,7 +1897,7 @@ void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOptio
     }
     DivBuf b;
     stack(b, 8);
-    text_block(b, pooled(title_of(o.key)), o.description);
+    text_block(b, pooled(title_of(o)), o.description);
     select_box(b, 0, false, std::string("cinder-op-") + p.name + "-" + o.key, labels, picked, {action(K_SELECT, pi, oi), p.revision});
     add_div(parent, b);
 }
@@ -1901,7 +1906,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
 
 // One option, as in Vencord's plugin modal: switches as a row, everything else a label over its control.
 void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi, bool disabled) {
-    std::string title = title_of(o.key);
+    std::string title = title_of(o);
     std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
     if (disabled) {
         // Vencord greys the control out; here the value is shown as muted text, with no control. One that isn't on
@@ -1938,7 +1943,13 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
         DivBuf c;
         hrow(c, 8);
         add_button(c, pooled(id + "-dec"), "-", {action(K_DEC, pi, oi), p.revision});
-        add_label(c, pooled(json_text(option_value(p, o))), 14, 600, g_look.text);
+        DivBuf now;   // always as wide, so + stays where it is while the value changes
+        hrow(now, 0);
+        st_width(now, 48, false);
+        st_no_shrink(now);
+        if (uint8_t* S = style_of(now)) S[kJustify] = 4;   // center
+        add_label(now, pooled(json_text(option_value(p, o))), 14, 600, g_look.text);
+        add_div(c, now);
         add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
         add_div(b, c);
         // A slider with bounds also accepts values between markers. Reuse the number editor's validation.
@@ -2070,7 +2081,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     }
     InputBuf a, b;
     fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
-    SStr ph = sstr(!o.markers.empty() ? "Exact value" : o.description && *o.description ? o.description : "");
+    SStr ph = sstr(!o.markers.empty() ? "Exact value" : o.placeholder ? o.placeholder : numeric ? "Enter a number" : "Enter a value");
     fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
     DivBuf t;
     fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
@@ -2692,9 +2703,9 @@ void add_component(DivBuf& root, const PluginDef& p, const char* key) {
 
 // What a plugin's definition says about security and privacy, a line each under its description.
 void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
-    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_line);
+    for (const char* t : p.security) add_label(d, t, size, 0, g_look.warn_text);
     if (cinder_setting_bool("Cinder", "privacyNotes", true))
-        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_line);
+        for (const char* t : p.privacy) add_label(d, t, size, 0, g_look.warn_text);
 }
 
 // A name is one line on its card: a plugin's own can be as long as it likes.
@@ -2719,7 +2730,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     else add_switch_only(head, intern(std::string("cinder-pl-") + p.name).c_str(), enabled, {action(K_ENABLE, i), p.revision});
     add_div(c, head);
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
-    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_line);
+    if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
@@ -2730,10 +2741,11 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
 void plugin_head(DivBuf& c, const PluginDef& p, size_t i) {
     DivBuf head, name;
     hrow(head, 8);
+    if (uint8_t* S = style_of(head)) S[kAlignItems] = 2;   // flex-start: the X stays at the top beside a long description
     stack(name, 4);
     st_grow(name);
     add_label(name, shown_name(p), 20, 700, g_look.text);
-    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_line);
+    if (p.unchecked) add_label(name, p.unchecked, 13, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(name, p.description, 14, 0, g_look.text);
     add_plugin_notes(name, p, 13);
     add_div(head, name);

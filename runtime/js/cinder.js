@@ -3109,6 +3109,8 @@
             // A BigInt (Vencord's OptionType.BIGINT), or a value that contains itself, isn't JSON.
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
+            // A short text of the plugin's own for a setting. Anything else there counts as nothing.
+            const words = v => typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 100) : undefined;
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
             const shown = (p, key, type) => {
@@ -3174,6 +3176,7 @@
                         key, type: shown(p, key, d.type), description: String(d.description ?? ""), default: plain(defaultOf(d)),
                         ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
+                        title: words(d.displayName), placeholder: words(d.placeholder),
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         min: d.type === OptionType.NUMBER && Number.isFinite(d.min) ? d.min : undefined,
                         max: d.type === OptionType.NUMBER && Number.isFinite(d.max) ? d.max : undefined,
