@@ -38,6 +38,7 @@ const settings = definePluginSettings({
         displayName: "ID List",
         description: "Comma-separated IDs. Whitelist allows ignored types. Blacklist hides matches.",
         default: "",
+        multiline: true,
         ifUnreadable: null,
     },
     importCustomRPC: {
@@ -88,7 +89,8 @@ const settings = definePluginSettings({
     },
 });
 
-const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+// A line of its own separates as well: the box for the ids has several.
+const list = (s: string) => s.split(/[,\n]/).map(x => x.trim().toLowerCase()).filter(Boolean);
 
 function ImportCustomRPC() {
     const mode: FilterMode = settings.store.listMode;

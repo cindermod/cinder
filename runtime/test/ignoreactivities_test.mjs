@@ -102,6 +102,9 @@ if (Plugin.settings.def.importCustomRPC?.component) {
     const apps = [appA, appB].map((id, i) => ({ name: "Game " + i, type: 0, application_id: id }));
     check("whitelist overrides ignored type", presence(apps), ["Game 0"]);
     check("whitelist at startup", identify(apps), ["Game 0"]);
+    set("idsList", appB + "\n" + appA);
+    check("ids on lines of their own", presence(apps), ["Game 0", "Game 1"]);
+    set("idsList", appA);
     const stale = button();
     set("listMode", 1);
     set("ignorePlaying", false);
