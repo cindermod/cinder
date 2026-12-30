@@ -9539,6 +9539,68 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
+
+
+def _rail(img):
+    """The server list's own list, whose items keep the height they were measured with (runtime/ui/rail_heights.cpp).
+    The same code as on Linux (scanner/src/finders/rail.rs):
+
+      render      RailView's render, (out, RailView, window, cx): the one function with "rail-list" and "rail-scroll".
+      remeasure   gpui's ListState::remeasure(&self), which forgets every height. The function with
+                  "rail-measured-density" calls it when the density setting changed: `lea rcx, [RailView + a]; call`,
+                  there `add rcx, b; jmp`.
+      list        a + b, the ListState in the RailView: a pointer to {counts, RefCell flag +0x10, state}."""
+    import re
+    got = img.__dict__.get("_rail_found")
+    if got is not None:
+        return got
+
+    def head(rva, size):
+        return list(img.disasm(rva, rva + size))
+
+    def remeasure(f):
+        """(function, b) if f is that thunk and ends where the RefCell is checked first."""
+        ins = head(f, 0x10)
+        m = ins and ins[0].mnemonic == "add" and re.match(r"^rcx, (0x[0-9a-f]+|\d+)$", ins[0].op_str)
+        if not m or len(ins) < 2:
+            return None
+        jump, to = ins[1], None
+        for _ in range(4):
+            if jump.mnemonic != "jmp" or not jump.op_str.startswith("0x"):
+                break
+            to = int(jump.op_str, 16)
+            jump = head(to, 8)[0]
+        if to is None:
+            return None
+        ins = head(to, 0x40)
+        for k, x in enumerate(ins[:-2]):
+            r = re.match(r"^(r\w+), qword ptr \[rcx\]$", x.op_str) if x.mnemonic == "mov" else None
+            if r:
+                ok = (ins[k + 1].mnemonic, ins[k + 1].op_str) == ("cmp", f"qword ptr [{r[1]} + 0x10], 0") and ins[k + 2].mnemonic == "jne"
+                return (to, int(m[1], 0)) if ok else None
+        return None
+
+    beg, end = img.func_of(_one(_string_funcs(img, "rail-measured-density"), "the server list's density check"))
+    ins, hits = list(img.disasm(beg, end)), set()
+    for x, y in zip(ins, ins[1:]):
+        m = re.match(r"^rcx, \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "lea" else None
+        if m and y.mnemonic == "call" and y.op_str.startswith("0x"):
+            found = remeasure(int(y.op_str, 16))
+            if found:
+                hits.add((found[0], int(m[1], 16) + found[1]))
+    f, at = _one(hits, "ListState::remeasure")
+    render = _one(_string_funcs(img, "rail-list") & _string_funcs(img, "rail-scroll"), "the server list's render")
+    if _stack_args(img, render) != 4:
+        raise PatchError(f"the server list's render {render:#x} does not take four arguments")
+    if not any(re.search(rf"\[r(?!bp|sp)\w+ \+ {at:#x}\]$", x.op_str) for x in img.disasm(*img.func_of(render))):
+        raise PatchError(f"the server list's render does not use the list at {at:#x}")
+    got = img.__dict__["_rail_found"] = {"render": render, "remeasure": f, "list": at}
+    return got
+
+
+SYMBOLS.append(("rail_render", lambda img: _rail(img)["render"], "discord.exe"))
+SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
+DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).

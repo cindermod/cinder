@@ -175,8 +175,8 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
-        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
-        ("rail_remeasure", "l", ""),
+        ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),

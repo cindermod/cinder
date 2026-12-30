@@ -1,8 +1,8 @@
-// platform/linux/rail_heights.cpp: the server list measures its items again when a plugin's part in it changed. Build and
+// ui/rail_heights.cpp: the server list measures its items again when a plugin's part in it changed. Build and
 // run test/rail_heights_test.sh from runtime/.
 #include <cstdio>
 #include <cstring>
-#include "platform/linux/rail_heights.cpp"
+#include "ui/rail_heights.cpp"
 
 static bool g_have = true;
 static int64_t g_offset = 0x370;
@@ -36,10 +36,12 @@ void modal_redraw_note_rail(const void* cx) { g_noted = cx; }
 static void *g_window_seen = nullptr, *g_app_seen = nullptr;
 static int g_captured_before = -1;
 void modal_capture(void* window, void* app) { g_window_seen = window; g_app_seen = app; if (g_captured_before < 0) g_captured_before = g_renders; }
+#ifndef _WIN32
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 void CinderFaultGuard::caught() noexcept {}
 void CinderFaultGuard::stopped() noexcept {}
+#endif
 
 static int g_bad = 0;
 static void check(const char* name, bool ok) { if (!ok) { g_bad++; printf("FAIL %s\n", name); } }
@@ -59,7 +61,9 @@ int main() {
     auto render = [&] { return ((RailRender)g_detour)(&out, rail, (void*)2, g_context); };
 
     check("Phoenix's render gets its arguments and answers", render() == &out && g_rail_seen == rail);
+#ifdef __linux__
     check("the view that draws a changed part is known", g_noted == g_context);
+#endif
     check("Cinder's windows can open from the first one on", g_window_seen == (void*)2 && g_app_seen == &g_app_there && g_captured_before == 0);
     check("no part: nothing is measured again", h.home == 40 && g_remeasures == 0);
     g_part = std::make_shared<const nlohmann::json>(nlohmann::json{{"type", "div"}});

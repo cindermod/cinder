@@ -1023,7 +1023,7 @@ void modal_redraw_note_pane(void* cx) {
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_pane.store(id, std::memory_order_relaxed);
 }
-// The same two for the plugins' part of the server list, which a forced frame draws as it was (platform/linux/rail_heights.cpp).
+// The same two for the plugins' part of the server list, which a forced frame draws as it was (ui/rail_heights.cpp).
 bool modal_redraw_rail() {
     if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_rail.load(std::memory_order_relaxed)) return false;
     g_rail_due = true;

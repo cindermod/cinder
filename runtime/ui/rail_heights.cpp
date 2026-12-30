@@ -4,13 +4,14 @@
 // the first server's icon, or left a gap.
 //
 // So the first render of the server list with another part has the list forget its heights, as Discord does when the
-// density setting changes (scanner/src/finders/rail.rs): rail_render(out, RailView, window, cx) runs before the list
-// measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
+// density setting changes (Linux: scanner/src/finders/rail.rs, Windows: patcher/phxpatch.py _rail):
+// rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
 // cx is the RailView's Context, which says which view a changed part has to be drawn in. The App is the first thing in it.
 //
 // The server list is also the first thing drawn after the sign-in on every page. Cinder's own windows need the Window and
 // the App from a render: without this one they waited for the first chat, and what opens by itself at the start (the
 // welcome) gave up on the Friends page.
+#ifndef __APPLE__   // (not looked for there yet)
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -48,7 +49,9 @@ bool forget_heights(uint8_t* list) {
 }
 
 void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+#ifdef __linux__
     modal_redraw_note_rail(cx);
+#endif
     modal_capture(window, *(void**)cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");
@@ -71,3 +74,4 @@ void rail_heights_install() {
     if (!cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render))
         vp_log("server list: hook failed, plugins' parts there may lie over an icon");
 }
+#endif
