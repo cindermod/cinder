@@ -1900,7 +1900,7 @@ std::map<std::string, std::string> g_own_protects;   // what Cinder's own plugin
 // cached on Windows, so a new frame alone would keep showing the old state.
 void refresh_plugin_pages() {
 #ifdef _WIN32
-    modal_refresh_soon();
+    modal_refresh_change_soon();
 #endif
     native_page_request_redraw();
 }

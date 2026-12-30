@@ -480,6 +480,7 @@ HHOOK g_wheel_hook = nullptr;
 constexpr ULONGLONG kClickRedrawMs = 300;   // redraws after a click, every kClickTickMs
 constexpr UINT kClickTickMs = 16;
 ULONGLONG g_click_until = 0;   // UI thread
+std::atomic<bool> g_settle{false};   // a switch moves with the next refresh of the modal (modal_refresh_change_soon)
 bool g_click_changed = false;  // UI thread: the click changed something in the modal (modal_refresh_from_event)
 LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE && g_modal_open.load(std::memory_order_relaxed)) {
@@ -555,6 +556,7 @@ void stop_poll() {
     KillTimer(g_msg_hwnd, kPollTimer);
     KillTimer(g_msg_hwnd, kClickTimer);
     g_click_changed = false;
+    g_settle = false;
     KillTimer(g_msg_hwnd, kRefreshTimer);
     g_refresh_gate.drop();
 }
@@ -583,6 +585,11 @@ void refresh_open_modal(HWND hwnd) {
     if (app && g_refresh_win && !refresh_guarded(app)) {
         g_refresh_win = nullptr;
         vp_log("modal: refreshing the windows faulted, an open modal redraws on input only");
+    }
+    // From this refresh on, which may have waited for its turn. Once: the last refresh does not ask again.
+    if (g_settle.exchange(false)) {
+        g_click_changed = true;
+        if (!g_click_pending.exchange(true) && !PostMessageW(hwnd, kMsgClick, 0, 0)) g_click_pending = false;
     }
     native_page_request_redraw();
 }
@@ -982,6 +989,12 @@ bool modal_refresh_soon() {
         return false;
     }
     return open;
+}
+// The same when a switch may have changed with no event of its own (a permission given, a plugin started): redrawn until it
+// has settled, and built once more then, as after a click.
+bool modal_refresh_change_soon() {
+    if (g_modal_open.load(std::memory_order_relaxed)) g_settle = true;
+    return modal_refresh_soon();
 }
 // From any thread: what plugins add to Phoenix's own rows changed (a member list icon switched on). Those rows are in
 // cached views as well, which a forced frame draws as they were. At most every RefreshGate::kGapMs. False: not possible
