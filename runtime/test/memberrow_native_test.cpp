@@ -87,7 +87,8 @@ static Color draw(Color theirs) {
 }
 static bool same(const Color& a, const Color& b) { return !memcmp(&a, &b, sizeof a); }
 
-int main() {
+int main(int argc, char**) {
+    const bool wide_run = argc > 1;   // the check that turns colours off for good is once per run: a second one for the other reason
     const Color none{}, pink{1, 0.95f, 0.8f, 0.6f, 0.5f};
     // A builder that doesn't copy the colour from there.
     CHECK(member_row_install() && !member_row_colors_on());
@@ -125,9 +126,13 @@ int main() {
 
     // Something else is there: Discord's stays, for good.
     g_rgb = 0x57f287, g_gen++;
-    const Color odd{7, 1, 1, 1, 1}, wide{1, 4.0f, 1, 1, 1};
-    CHECK(same(draw(odd), odd) && g_log.find("unexpected name colour (7)") != std::string::npos);
-    CHECK(same(draw(none), none) && same(draw(wide), wide));
+    // (no other kind of value, or a hue that is none). Names still come, and colours aren't asked for any more.
+    const Color odd = wide_run ? Color{1, 4.0f, 1, 1, 1} : Color{7, 1, 1, 1, 1};
+    g_rename = "bob", asked = g_asked;
+    CHECK(member_row_colors_on());
+    CHECK(same(draw(odd), odd) && g_log.find(wide_run ? "unexpected name colour (1)" : "unexpected name colour (7)") != std::string::npos);
+    CHECK(g_asked == asked && !memcmp(g_seen + 0x241, "bob", 3) && !member_row_colors_on());
+    CHECK(same(draw(none), none));
     printf("%d/%d checks passed\n", g_checks - g_fail, g_checks);
     return g_fail != 0;
 }

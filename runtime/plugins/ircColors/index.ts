@@ -121,6 +121,9 @@ export default definePlugin({
     start: redraw,
     stop: redraw,
 
+    // Nothing else painted is asked about.
+    roleHeaderNames: () => [],
+
     userColor(kind: string, { channelId, userId, colored }: { channelId?: string; userId?: string; colored?: boolean; }) {
         if (kind !== "author" && !(kind === "memberList" && settings.store.memberListColors) || !userId) return;
         const { lightness, saturation, seed, applyColorOnlyInDms, applyColorOnlyToUsersWithoutColor } = settings.store;

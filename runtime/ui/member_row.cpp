@@ -112,7 +112,7 @@ Deco decoration_for(u64 guild, u64 user, bool owner, const std::string& shown, b
     int32_t rgb = -1;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_member_decoration(guild, user, owner, text) && cinder_js_row_name(guild, 0, user, shown, name) &&
-                 (!g_color_on || cinder_js_row_color(guild, user, shown, colored, &rgb));
+                 (!g_color_on || g_color_failed || cinder_js_row_color(guild, user, shown, colored, &rgb));
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) {
         auto it = g_decos.find(k);
@@ -229,7 +229,7 @@ u64 __fastcall h2(ARGS12) { before(2, a2); return g_o[2](PASS12); }
 }  // namespace
 
 // Whether plugins' colours are in ("color.memberRow").
-bool member_row_colors_on() { return g_color_on && g_o[1]; }
+bool member_row_colors_on() { return g_color_on && !g_color_failed && g_o[1]; }
 bool member_row_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
