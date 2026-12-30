@@ -433,7 +433,6 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_role",
     "a11y_node_role",
     "rail_list",
-    "channel_row_view",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",
