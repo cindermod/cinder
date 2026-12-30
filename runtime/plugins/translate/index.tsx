@@ -337,14 +337,21 @@ const shown = new Map<string, TranslationValue & { of: string; }>();
 // before the plugin was turned off show nothing any more.
 const waiting = new Map<string, object>();
 
-const contentNow = (message: any) => getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+function contentNow(message: any): string | undefined {
+    const current = MessageStore.getRawMessage(message.channel_id, message.id) ?? message;
+    // An ID-only row can't tell us whether the caption changed. An explicit empty string can.
+    return getMessageContent(current) || (current.content === undefined ? undefined : "");
+}
 
-async function translateMessage(id: string, content: string) {
+async function translateMessage(message: any, content: string) {
+    const { id } = message;
     const click = {};
     waiting.set(id, click);
     try {
         const translation = await translate("received", content);
         if (waiting.get(id) !== click) return;
+        const current = contentNow(message);
+        if (current !== undefined && current !== content) return;
         shown.set(id, { ...translation, of: content });
         UiUpdate();
     } finally {
@@ -364,7 +371,10 @@ function TranslationAccessory({ message }: { message: any; }) {
     const translation = shown.get(message.id);
     if (!translation) return null;
     const content = contentNow(message);
-    if (content && content !== translation.of) return null;
+    if (content !== undefined && content !== translation.of) {
+        shown.delete(message.id);
+        return null;
+    }
     return (
         <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
             <span>{translation.text}</span>
@@ -400,7 +410,7 @@ export default definePlugin({
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
                     freshMessageAction
-                    action={() => translateMessage(message.id, content)} />
+                    action={() => translateMessage(message, content)} />
             ));
         },
     },

@@ -140,6 +140,31 @@ let clicked = item(m).action();
 out.shift()("one"); await clicked;
 check("a translation is shown", drawn(m).includes("one"), true);
 check("after an edit it isn't", drawn(text("60", "deux")), "");
+
+// A missing content field is not an edit to an empty caption.
+const caption = { ...text("61", "un"), attachments: [{ id: "123", filename: "image.png" }] };
+C.storeFeed("MESSAGE_CREATE", caption);
+clicked = item(caption).action();
+out.shift()("one"); await clicked;
+C.storeFeed("MESSAGE_UPDATE", { id: "61", channel_id: "1", pinned: true });
+check("an update without the caption keeps its translation", drawn(caption).includes("one"), true);
+C.storeFeed("MESSAGE_UPDATE", text("61", ""));
+check("deleting the caption hides its translation even on the old row", drawn(caption), "");
+check("an ID-only row can't bring the old translation back", drawn({ id: "61" }), "");
+
+C.storeFeed("MESSAGE_UPDATE", text("61", "deux"));
+clicked = item(caption).action();
+C.storeFeed("MESSAGE_UPDATE", text("61", ""));
+out.shift()("two"); await clicked;
+check("a reply after the caption was deleted is dropped", drawn({ id: "61" }), "");
+
+const forward = { ...text("62", ""), message_snapshots: [{ message: { content: "trois" } }] };
+clicked = item(forward).action();
+out.shift()("three"); await clicked;
+check("a forwarded message with an empty caption still has text", drawn(forward).includes("three"), true);
+check("a row that only has an id still shows a valid translation", drawn({ id: "62" }).includes("three"), true);
+check("the row itself can report the empty edit", drawn(text("62", "")), "");
+
 const first = item(m).action(), second = item(m).action();
 out[1]("newer"); await second;
 out[0]("older"); await first; out.length = 0;
