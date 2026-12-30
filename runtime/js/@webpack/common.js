@@ -142,7 +142,12 @@ export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useR
 export function TextInput({ value, defaultValue, onChange, placeholder, name, id, inputRevision, type, style }) {
     return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, inputRevision, style, onChange: e => onChange?.(e.currentTarget.value, name) });
 }
-export function TextArea(props) { return TextInput({ ...props, type: "text" }); }
+/** @param {Parameters<typeof TextInput>[0] & { rows?: number }} props */
+export function TextArea({ rows, ...props }) {
+    return C.h("textarea", { ...TextInput(props).props, type: undefined, rows });
+}
+// Cinder's own: whether a TextArea has several lines here. Else it has one, which keeps no line breaks.
+export const textAreaKeepsLines = () => N.largeText?.() === true;
 export const moment = undefined;
 // No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
 export const useStateFromStores = (stores, getState) => getState();

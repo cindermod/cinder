@@ -30,7 +30,7 @@ const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
 let now = 1000;
-let enabled = true;
+let enabled = true, largeText = false;
 const C = bootCinder({
     now: () => now, pluginEnabled: name => name !== "CustomCommands" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -41,6 +41,7 @@ const C = bootCinder({
     },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
+    largeText: () => largeText,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
 }, { allowErrors: /executing command "greet" \(a text\)$/ });   // a command run without its required option
@@ -208,6 +209,29 @@ click(modal, "Save");
 check("a conflict at save preserves the tag and command", [tags().mine?.message, tags().late, C.commands.get("late")?.plugin], ["keep me", undefined, "Other"]);
 if (slotOf("modal:")) click(slotOf("modal:"), "Cancel");
 removeTag("mine"); removeTag("late"); unregisterCommand("late");
+
+// ---- a response of several lines ------------------------------------------------------------------
+const EXAMPLE = "Hello {{user}}! I am feeling {{mood = great}}.";
+addTag({ name: "lines", message: "one\\ntwo" });
+tick();
+editOf("lines");
+modal = slotOf("modal:");
+check("one line only: a new line is shown as \\n", [input(modal, EXAMPLE).v, input(modal, EXAMPLE).rows, input(modal, "greet").rows], ["one\\ntwo", 3, undefined]);
+click(modal, "Cancel");
+largeText = true;
+editOf("lines");
+modal = slotOf("modal:");
+check("several lines: a new line is one", input(modal, EXAMPLE).v, "one\ntwo");
+type(modal, EXAMPLE, "one\ntwo\nthree");
+click(modal, "Save");
+r = await run("/lines");
+check("... and is sent as one", [tags().lines.message, r.sent], ["one\ntwo\nthree", ["one\ntwo\nthree"]]);
+largeText = false;
+editOf("lines");
+modal = slotOf("modal:");
+check("a build with one line keeps them too", input(modal, EXAMPLE).v, "one\\ntwo\\nthree");
+click(modal, "Cancel");
+removeTag("lines");
 
 Plugin.stop();
 addTag({ name: "asleep", message: "saved" });

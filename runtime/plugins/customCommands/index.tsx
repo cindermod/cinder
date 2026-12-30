@@ -10,7 +10,7 @@
  * - commands run when typed in full ("/greet user:@Clyde mood:sad", see @api/Commands); Phoenix's
  *   command picker does not list them
  * - the response is not sent as a reply: Phoenix keeps its reply state to itself
- * - the response field is one line: write \n for a new line (Vencord turns \n into one too)
+ * - on Linux and macOS the response field is one line: write \n for a new line (Vencord turns \n into one too)
  */
 
 import { findOption, registerCommand, sendBotMessage, unregisterCommand, type VencordCommand } from "@api/Commands";
@@ -26,7 +26,7 @@ import { sendMessage } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
-import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, TextInput, useState } from "@webpack/common";
+import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, textAreaKeepsLines, TextInput, useState } from "@webpack/common";
 
 export interface Tag {
     name: string;
@@ -164,8 +164,8 @@ const EXAMPLE_RESPONSE = "Hello {{user}}! I am feeling {{mood = great}}.";
 
 function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; modalProps: { onClose(): void; }; }) {
     const [name, setName] = useState(initialValue.name);
-    // Vencord shows saved "\n" as new lines; Phoenix's field is one line, so they stay "\n" here.
-    const [message, setMessage] = useState(initialValue.message);
+    // As Vencord, a saved "\n" is a new line here, unless the field has only one.
+    const [message, setMessage] = useState(textAreaKeepsLines() ? initialValue.message.replaceAll("\\n", "\n") : initialValue.message.replaceAll("\n", "\\n"));
     const [showGuide, setShowGuide] = useState(false);
 
     const isEdit = Boolean(initialValue.name);
@@ -361,7 +361,7 @@ export default definePlugin({
 
                     case "list": {
                         const content = getTags()
-                            .map(tag => `\`${tag.name}\`: ${tag.message.slice(0, 72).replaceAll("\\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
+                            .map(tag => `\`${tag.name}\`: ${tag.message.slice(0, 72).replaceAll("\\n", " ").replaceAll("\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
                             .join("\n");
 
                         sendBotMessage(ctx.channel.id, {

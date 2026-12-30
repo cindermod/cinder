@@ -540,6 +540,8 @@ JSValue n_pointer_inside(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     int in = plat::pointer_inside();
     return in == -2 ? JS_NULL : in < 0 ? JS_UNDEFINED : JS_NewBool(ctx, in == 1);
 }
+// largeText(): whether a <textarea> has several lines here (else one, which keeps no line breaks).
+JSValue n_large_text(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, native_tree_large_text()); }
 #ifndef __APPLE__
 // hoverEnd(): the pointer left the window with no move event: no plugin element is hovered.
 JSValue n_hover_end(JSContext*, JSValueConst, int, JSValueConst*) {
@@ -1371,7 +1373,7 @@ void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},

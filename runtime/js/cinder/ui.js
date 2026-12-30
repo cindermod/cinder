@@ -264,6 +264,7 @@ function convert(node, out, clicks, target) {
             inputFns.set(id, { fn, owner: C.currentOwner() });
         }
         const n = { t: "input", id, ph: String(p.placeholder ?? ""), st: styleOf(type, p) };
+        if (type === "textarea") n.rows = Number(p.rows) >= 1 ? Math.min(Math.floor(p.rows), 15) : 3;
         if (revised) {
             const scope = inputPrefix.startsWith("setting:") ? inputPrefix.slice(0, inputPrefix.lastIndexOf("@")) : inputPrefix;
             n.field = scope + ":" + p.id;

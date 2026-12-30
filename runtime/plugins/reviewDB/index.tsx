@@ -784,7 +784,7 @@ function ReviewInput({ profileId, name, isAuthor, refetch, draft }: {
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <div style={{ flexGrow: 1 }}>
-                    <TextArea id={`review-draft-${draft.generation}`} value={text} onChange={setText}
+                    <TextArea rows={1} id={`review-draft-${draft.generation}`} value={text} onChange={setText}
                         placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
                 </div>
                 <Button data-click-revision={revision} size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>

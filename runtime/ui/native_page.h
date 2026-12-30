@@ -55,6 +55,8 @@ bool native_page_layers();
 void native_tree_set_context(void* app, void* window);
 // The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
+// Whether an input with "rows" is a box of several lines on this build; else it has one line and keeps no line breaks.
+bool native_tree_large_text();
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
 // An empty box, for a caller that has to leave an element whatever happens: also works after a fault

@@ -2152,6 +2152,15 @@ const TextArea& text_area() {
     static const TextArea t;
     return t;
 }
+// out: `box` with the field in it. From min_rows to 15 lines, as in Discord's own dialogs; then it scrolls.
+void add_text_area(DivBuf& out, DivBuf& box, InputBuf& a, InputBuf& b, const void* entity, SStr& ph, uint8_t min_rows) {
+    text_area().make(a.b, entity);
+    text_area().placeholder(b.b, a.b, &ph);
+    const uint8_t rows[] = {1, min_rows, 1, 15};
+    static_assert(TextArea::kMaxRows == TextArea::kMinRows + 2);
+    memcpy(b.b + TextArea::kMinRows, rows, sizeof rows);
+    text_area().child(out.b, box.b, b.b);
+}
 #endif
 
 // Adds the option's text field; false when this build has no way to set a field's text.
@@ -2204,12 +2213,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     DivBuf t;
 #ifdef _WIN32
     if (o.multiline && text_area()) {
-        text_area().make(a.b, f->entity);
-        text_area().placeholder(b.b, a.b, &ph);
-        const uint8_t rows[] = {1, 3, 1, 15};   // from 3 to 15 lines, as in Discord's own dialogs; then it scrolls
-        static_assert(TextArea::kMaxRows == TextArea::kMinRows + 2);
-        memcpy(b.b + TextArea::kMinRows, rows, sizeof rows);
-        text_area().child(t.b, root.b, b.b);
+        add_text_area(t, root, a, b, f->entity, ph, 3);
     } else
 #endif
     {
@@ -3938,6 +3942,15 @@ int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div
 }
 
 // A layer ("layer" in a node's style: gpui's deferred) can be drawn over what clips its parent.
+// Whether a <textarea> gets a box of several lines here.
+bool native_tree_large_text() {
+#ifdef _WIN32
+    return g_text_fields && text_area();
+#else
+    return false;
+#endif
+}
+
 bool native_page_layers() { return g_ready && g_fn[F_DEFERRED_ANY] != nullptr; }
 
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
@@ -4291,7 +4304,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // the field's text with the last text reported: a change is typing and goes to the listener (JS
 // onChange); a "v" from JS that differs from both is pushed into the field (a controlled value).
 // Needs the App and Window of the render (native_tree_set_context); without them the placeholder
-// is drawn as text.
+// is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
 struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
@@ -4314,11 +4327,17 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
     // A controlled input can keep one field across profiles. Its listener
     // changes on each switch, so pending edits belong to the previous form.
     const std::string field = has_v ? n.value("field", std::string()) : std::string();
-    TreeInput*& f = g_tree_inputs[field.empty() ? id : field];
+    const int rows = native_tree_large_text() ? std::clamp(n.value("rows", 0), 0, 15) : 0;
+    // A field's state is for one line or for several, so each kind has its own.
+    TreeInput*& f = g_tree_inputs[(rows ? "\n" : "") + (field.empty() ? id : field)];
     const bool created = !f;
     if (created) {
         f = new TreeInput{};
-        fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
+        FieldNew make = fn<FieldNew>(F_FIELD_NEW);
+#ifdef _WIN32
+        if (rows) make = text_area().state;
+#endif
+        make(f->entity, app, g_tree_window);
         WATCH_FIELD(f->entity);
     }
     if (created || (!field.empty() && f->listener != id)) {
@@ -4351,12 +4370,18 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         }
     }
     InputBuf a, b;
-    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
     SStr phs = tree_text(ph);
-    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
     DivBuf box, t;
     column(box, 0);
-    fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+#ifdef _WIN32
+    if (rows) add_text_area(t, box, a, b, f->entity, phs, (uint8_t)rows);
+    else
+#endif
+    {
+        fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+        fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &phs);
+        fn<DivChild>(F_CHILD_INPUT)(t.b, box.b, b.b);
+    }
     memcpy(box.b, t.b, kDiv);
     const nlohmann::json& st = n.contains("st") && n["st"].is_object() ? n["st"] : kEmpty;
     tree_style(box, st);
