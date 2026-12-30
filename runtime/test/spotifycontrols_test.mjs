@@ -292,5 +292,18 @@ await ready("B");
 check("the next account doesn't wait for that", fetches.map(f => f.token), ["tok-accB"]);
 S.stop();
 
+
+// ---- pausing keeps the time played since the last poll
+S.stop(); fetches.length = 0;
+S.start();
+await answerPoll(player(true));
+now += 2500;
+const heard = S.position;
+S.setPlaying(false);
+check("paused 2.5 s after a poll: at 3.5 s, so Previous restarts the track", [heard, S.position], [3500, 3500]);
+S.setPlaying(true);
+check("and goes on from there", S.position, 3500);
+S.stop();
+
 Date.now = realNow;
 done();
