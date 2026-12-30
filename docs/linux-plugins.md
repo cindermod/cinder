@@ -71,7 +71,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | CallTimer | What it changes inside Discord |
 | CustomIdle | What it changes inside Discord |
 | CustomRPC | Pictures in what Cinder shows: avatars, icons and previews |
-| EditUsers | The author’s name on a message; the name in the line above a reply, of the message it answers |
+| EditUsers | The author’s name on a message; the name in the line above a reply, of the message it answers; the colour of the author’s name on a message; the colour of a name in the member list |
 | ExpressionManager | Pictures in what Cinder shows: avatars, icons and previews |
 | FakeNitro | Keep a typed message from being sent; stop a message the user sent before it goes out, the message box kept as it was |
 | FakeProfileThemes | Pictures in what Cinder shows: avatars, icons and previews |

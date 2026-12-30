@@ -83,9 +83,9 @@ check("nobody is edited: Discord's names", [above("Alice"), above("Nick"), reply
 open("2");
 ok("the menu opens the window for that user", text(tree()).includes("Edit User alice"));
 type(0, "  Ally ");
-type(1, "she/her");
+type(2, "she/her");
 click("Save");
-check("saved, without the spaces around it", users(), { 2: { username: "Ally", pronouns: "she/her", flags: 0 } });
+check("saved, without the spaces around it", users(), { 2: { username: "Ally", usernameColor: "", pronouns: "she/her", flags: 0 } });
 check("the window closes and Discord is drawn again", [tree(), redraws > 0], [null, true]);
 check("the name above messages and replies", [above("Alice"), above("Nick"), reply("Alice")], ["Ally", "Ally", "Ally"]);
 for (const c of [{ id: "7", type: 1, recipients: [{ id: "2", username: "alice", global_name: "Alice" }] }, { id: "8", type: 3, name: "Alice", recipients: [{ id: "2", username: "alice" }, { id: "3", username: "bob" }] }])
@@ -112,12 +112,36 @@ check("hide server nicknames: the display name", [above("Nick"), above("Alice"),
 save("2", { username: "Ally", flags: 3 });
 check("hidden, with an override: the override", above("Nick"), "Ally");
 
+// ---- The name's colour ----
+const RED = String(0xff0000);
+const colorAbove = (colored = "") => C.authorColor(JSON.stringify({ id: "9", channel_id: "7", author }), "Alice", colored);
+const colorInList = (colored = "", id = "2") => C.rowColor("5", id, "Alice", colored);
+check("no colour: Discord's", [colorAbove(), colorInList()], ["", ""]);
+open("2");
+type(1, "reddish");
+ok("what isn't a colour: it says so", text(tree()).includes("This isn't a color."));
+click("Save");
+ok("... and isn't saved", tree() && !users()[2].usernameColor);
+type(1, " #F00 ");
+ok("a colour: nothing to complain about", !text(tree()).includes("This isn't a color."));
+click("Save");
+check("saved as Vencord saves it", users()[2].usernameColor, "ff0000");
+check("above messages and in the member list", [colorAbove(), colorInList()], [RED, RED]);
+check("not over a role's colour, nor on somebody else", [colorAbove("1"), colorInList("1"), colorInList("", "3")], ["", "", ""]);
+save("2", { usernameColor: "ff0000", flags: 64 });
+check("over it, with that switch", [colorAbove("1"), colorInList("1")], [RED, RED]);
+check("nowhere else", C.userColor("voice", "5", "2", "Alice"), "");
+save("2", { usernameColor: "000000" });
+check("black is a colour too", colorAbove(), String(0x010101));
+save("2", { usernameColor: 5 });
+check("a saved value that is none", colorAbove(), "");
+
 // ---- Settings from Vencord, and undoing it ----
 save("2", { username: "Ally", usernameColor: "ff0000", flags: 65 });
 open("2");
 type(0, "Al");
 click("Save");
-check("Vencord's other fields are kept", users()[2], { username: "Al", pronouns: "", flags: 65, usernameColor: "ff0000" });
+check("Vencord's other fields are kept", users()[2], { username: "Al", usernameColor: "ff0000", pronouns: "", flags: 65 });
 open("2");
 click("Reset All");
 click("Save");
