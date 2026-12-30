@@ -969,6 +969,8 @@ void modal_refresh_from_event(void* app) {
     if (!app || !g_refresh_win || !g_modal_open.load(std::memory_order_relaxed)) return;
     g_click_changed = true;
     g_refresh_win(app);
+    // Without a mouse button too (the keyboard, a screen reader): the redraws until it has settled.
+    if (!g_click_pending.exchange(true) && !PostMessageW(g_msg_hwnd, kMsgClick, 0, 0)) g_click_pending = false;
 }
 // From any thread: something shown in the open modal changed with no input (a picture arrived, a
 // component's tree is new). native_page_request_redraw alone forces a frame, in which the modal's
