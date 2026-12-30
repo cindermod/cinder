@@ -395,7 +395,7 @@ export default definePlugin({
     hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
-    // soon as the delete request succeeds, so tell the native side to add it back.
+    // soon as the delete request succeeds, so tell the native side to keep it, or to add it back.
     // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
     httpResponse: {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {

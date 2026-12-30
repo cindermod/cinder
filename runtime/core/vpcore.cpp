@@ -921,6 +921,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); cinder_feature_try({"message.click", "slot.message"}, click_actions_install); }
+#ifdef _WIN32
+    { extern void msglog_keep_own_install(); msglog_keep_own_install(); }   // plugins/messageLogger/native.cpp
+#endif
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.

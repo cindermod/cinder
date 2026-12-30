@@ -9875,6 +9875,35 @@ def sym_member_list_view(img):
     return _one(hits, "member_list_view")
 
 
+def sym_message_deleted_remove(img):
+    """What takes a message out of Phoenix's own list once the user's delete request succeeded: (app, channel, message),
+    runtime/plugins/messageLogger/native.cpp. A small function: it drops the message (the only call that is still given
+    all three), tells the channel's views (a key of kind 9 with the channel) and sends an event without fields, whose
+    tag is a niche value (0x800000000000000e)."""
+    import re
+    fs = set()
+    for m in re.finditer(rb"[\x48\x49][\xb8-\xbf]\x0e\x00\x00\x00\x00\x00\x00\x80", _text_bytes(img), re.S):
+        try:
+            beg, end = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if end - beg <= 0x180:
+            fs.add((beg, end))
+    hits = set()
+    for beg, end in fs:
+        ins = [(x.mnemonic, x.op_str) for x in img.disasm(beg, end)]
+        kept = {m[2]: m[1] for n, o in ins[:12] if n == "mov" and (m := re.match(r"(r\w+), (rcx|rdx|r8)$", o))}
+        if len(kept) != 3:
+            continue
+        again = [("mov", f"{to}, {kept[to]}") for to in ("rcx", "rdx", "r8")]
+        whole = sum(n == "call" and set(again) <= set(ins[max(0, k - 3):k]) for k, (n, _) in enumerate(ins))
+        kind = next((k for k, (n, o) in enumerate(ins) if n == "mov" and re.match(r"byte ptr \[r[sb]p.*\], 9$", o)), None)
+        if whole == 1 and kind is not None and ins[kind + 1][0] == "mov" and ins[kind + 1][1].endswith(f"], {kept['rdx']}") and \
+                sum(n == "call" for n, _ in ins) == 4:
+            hits.add(beg)
+    return _one(hits, "message_deleted_remove")
+
+
 def _channel_row(img):
     """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
     view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
@@ -9928,6 +9957,7 @@ DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
+SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).

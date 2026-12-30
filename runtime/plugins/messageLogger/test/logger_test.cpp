@@ -186,6 +186,28 @@ int main() {
     msglog_mark_own_delete("114");
     json od = parse(del("114"));
     check(od["t"] == "MESSAGE_CREATE" && od["d"]["content"] == "mine3", "own delete: added back, content exactly Discord's");
+    // Where Phoenix can be kept from dropping its copy (native.cpp), the message is marked in its place
+    msglog_set_keeps_own(true);
+    create("170", "41", "old"); create("171", "41", "older"); create("172", "41", "bot", true); create("173", "42", "other's");
+    msglog_mark_own_delete("170");
+    check(msglog_keep_own("170") && parse(del("170"))["t"] == "MESSAGE_UPDATE", "own delete, the answer first: kept, marked in place");
+    msglog_mark_own_delete("171");
+    check(parse(del("171"))["t"] == "MESSAGE_UPDATE" && msglog_keep_own("171"), "own delete, the gateway first: the same");
+    msglog_mark_own_delete("172");
+    check(!msglog_keep_own("172") && del("172").empty(), "own delete of an ignored message: it goes");
+    msglog_mark_own_delete("174");
+    check(!msglog_keep_own("174"), "own delete of a message not seen yet: it goes");
+    create("174", "41", "late");
+    check(parse(del("174"))["t"] == "MESSAGE_CREATE", "and is added back once it is known");
+    check(!msglog_keep_own("173"), "a message nobody deleted is not held");
+    settings(R"("logDeletes":false)");
+    create("175", "41", "x");
+    msglog_mark_own_delete("175");
+    check(!msglog_keep_own("175") && del("175").empty(), "logDeletes=false: it goes");
+    settings("");
+    for (const char* id : {"170", "171", "174"}) msglog_clear_history(id);
+    check(!msglog_keep_own("170"), "a cleared one is not held any more");
+    msglog_set_keeps_own(false);
 
     // bots are ignored by default
     create("115", "50", "b1", true);
