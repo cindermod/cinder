@@ -205,7 +205,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | TextReplace | ✅ | Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server | Vencord's rules and editor; Move Up/Down instead of dragging |
 | ThemeAttributes | 🚫 | Adds data attributes to various elements for theming purposes | CSS only |
 | ToneIndicators | ✅ | Show what tone indicators like /srs, /gen, etc. mean, under the message they are in. | Not in Vencord: A line under the message instead of a tooltip. From Equicord; not checked live yet |
-| Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Click the Translate button to open language settings. Right-click it to toggle Auto Translate. |
+| Translate | ✅ | Translate messages with Google Translate, DeepL or Kagi. | Click the Translate button to open language settings. Shift-click (not on macOS) or right-click it to toggle Auto Translate. |
 | TypingIndicator | ⚠️ | Show who is typing with avatars or dots beside supported channel names. | Dots on voice rows; text rows mostly miss typing; not on macOS |
 | TypingTweaks | ⚠️ | Show avatars and role colours in the typing indicator | Role colours, avatars, several-typers text with avatars and, on Windows, role colours on its names (not checked live yet); only colours on macOS |
 | Unindent | ✅ | Trims leading indentation from codeblocks | Ported |

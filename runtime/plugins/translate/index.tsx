@@ -9,9 +9,8 @@
  * "Translate" in the message menu shows the translation under the message (Vencord's
  * TranslationAccessory, drawn in Phoenix's message row), with Dismiss to hide it.
  * The chat bar button opens Vencord's Translate modal (the four languages and Auto Translate); a
- * right-click toggles Auto Translate, and the first time it is turned on Vencord's notice explains
- * it. Not on Cinder: Shift+click (Phoenix does not pass modifier keys to plugin elements) and the
- * "Auto Translate Enabled" tooltip.
+ * Shift-click (not on macOS) or a right-click toggles Auto Translate, and the first time it is turned
+ * on Vencord's notice explains it.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
@@ -24,7 +23,8 @@ import { Divider } from "@components/Divider";
 import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
-import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useMemo } from "@webpack/common";
+import { TooltipContainer } from "@components/TooltipContainer";
+import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useEffect, useMemo, useState } from "@webpack/common";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
 
@@ -76,8 +76,13 @@ const settings = definePluginSettings({
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. Right-click the Translate button to turn this on or off.",
+        description: "Automatically translate your messages before sending. Shift-click or right-click the Translate button to turn this on or off.",
         default: false,
+    },
+    showAutoTranslateTooltip: {
+        type: OptionType.BOOLEAN,
+        description: "Show a tooltip on the chat bar button when a message is translated automatically",
+        default: true,
     },
     manageTranslateSettings: {
         type: OptionType.COMPONENT,
@@ -313,8 +318,17 @@ function AutoTranslateConfirmModal(props: any) {
     );
 }
 
+// Vencord's "Auto Translate Enabled" above the button, for two seconds after a message was translated.
+let setShouldShowTranslateEnabledTooltip: undefined | ((show: boolean) => void);
+let tooltipTimeout: ReturnType<typeof setTimeout> | undefined;
+
 const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     const { autoTranslate } = settings.use(["autoTranslate"]);
+    const [shouldShowTranslateEnabledTooltip, setter] = useState(false);
+    useEffect(() => {
+        setShouldShowTranslateEnabledTooltip = setter;
+        return () => { setShouldShowTranslateEnabledTooltip = undefined; };
+    }, []);
     if (!isMainChat) return null;
     const toggle = () => {
         const newState = !autoTranslate;
@@ -322,12 +336,15 @@ const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
         if (newState && !settings.store.dismissedAutoTranslateAlert)
             openModal(props => <AutoTranslateConfirmModal {...props} />);
     };
-    return (
-        <ChatBarButton tooltip="Open Translate Modal" onClick={openTranslateModal} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
+    const button = (
+        <ChatBarButton tooltip="Open Translate Modal" onClick={e => e.shiftKey ? toggle() : openTranslateModal()} onContextMenu={toggle} buttonProps={{ "aria-haspopup": "dialog" }}>
             {/* Vencord colours the icon green while Auto Translate is on */}
             <TranslateIcon color={autoTranslate ? "var(--status-positive, #23a55a)" : "var(--interactive-normal, #b5bac1)"} />
         </ChatBarButton>
     );
+    if (shouldShowTranslateEnabledTooltip && settings.store.showAutoTranslateTooltip)
+        return <TooltipContainer text="Auto Translate Enabled" forceOpen>{button}</TooltipContainer>;
+    return button;
 };
 
 // message id -> its translation, while shown (Vencord's TranslationAccessory state), and the text it is of: once the
@@ -431,10 +448,14 @@ export default definePlugin({
     onBeforeMessageSend(_, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
+        setShouldShowTranslateEnabledTooltip?.(true);
+        clearTimeout(tooltipTimeout);
+        tooltipTimeout = setTimeout(() => setShouldShowTranslateEnabledTooltip?.(false), 2000);
         return translate("sent", message.content).then(trans => { message.content = trans.text; });
     },
 
     stop() {
+        clearTimeout(tooltipTimeout);
         waiting.clear();
         shown.clear();
     },
