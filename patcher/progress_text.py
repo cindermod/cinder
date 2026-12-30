@@ -189,7 +189,7 @@ DESCRIPTIONS = {
     # Inline decorations
     "header_time_build": "the message timestamp",
     "header_author_name": "the message author's name",
-    "member_list_item": "the member list's items",
+    "member_list_view": "the member list",
     "channel_list_row": "the channel list's rows",
     "member_row_a": "the member list row, part 1",
     "member_row_b": "the member list row, part 2",

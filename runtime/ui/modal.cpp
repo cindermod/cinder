@@ -600,7 +600,7 @@ void refresh_open_modal(HWND hwnd) {
 // list keep what they built through a refresh of all windows, so those are told by the entities they show.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
-std::atomic<uint64_t> g_rail{0}, g_members[2]{}, g_channels{0};   // entity ids, as last drawn; 0: not drawn yet
+std::atomic<uint64_t> g_rail{0}, g_members{0}, g_channels{0};   // the views' ids, as last drawn; 0: not drawn yet
 bool notify_guarded(void* app, uint64_t id) {
     SEH_TRY { g_notify(app, (uint32_t)id, (uint32_t)(id >> 32)); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -611,7 +611,7 @@ void notify_view(void* app, const std::atomic<uint64_t>& at) {
     vp_log("redraw: App::notify faulted, what plugins add to lists shows when Phoenix builds them again");
 }
 void notify_views(void* app) {
-    for (std::atomic<uint64_t>* at : {&g_rail, &g_members[0], &g_members[1], &g_channels}) notify_view(app, *at);
+    for (std::atomic<uint64_t>* at : {&g_rail, &g_members, &g_channels}) notify_view(app, *at);
 }
 // The channel list alone (modal_redraw_channels): people type all the time, which is no reason to draw every view anew.
 void refresh_channels(HWND hwnd) {
@@ -971,16 +971,13 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 }
 
 #ifdef _WIN32
-// From the renders (UI thread): the server list's Context, its view's id after the App; the member list's two entities.
+// From the renders (UI thread): the server list's and the member list's Context, the view's id after the App.
 void modal_redraw_note_rail(const void* cx) {
     uint64_t id;
     memcpy(&id, (const uint8_t*)cx + 8, 8);
     g_rail.store(id, std::memory_order_relaxed);
 }
-void modal_note_member_list(uint64_t model, uint64_t retained) {
-    g_members[0].store(model, std::memory_order_relaxed);
-    g_members[1].store(retained, std::memory_order_relaxed);
-}
+void modal_note_member_list(uint64_t view) { g_members.store(view, std::memory_order_relaxed); }
 void modal_note_channel_list(uint64_t view) { g_channels.store(view, std::memory_order_relaxed); }
 // From any thread: what plugins make of channel names changed. Phoenix builds the list's text rows once and keeps them, so
 // the list's view is told; at most every RefreshGate::kGapMs. False: not possible here, the caller asks for a frame.

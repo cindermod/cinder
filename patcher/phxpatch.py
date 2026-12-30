@@ -9722,37 +9722,33 @@ def sym_ui_app_notify(img):
     return _one(found, "ui_app_notify")
 
 
-def sym_member_list_item(img):
-    """What builds one item of the server's member list (mana_member_list.rs), around member_row_b:
-    ({&Entity<MemberListModel>, &Entity<MemberListRetained>}, which, .., app). Both are read through the entity
-    map first (`mov rax, [self]` and `[self + 8]`, `mov edx, [rax]; mov r8d, [rax + 4]; call ui_entity_map_get`),
-    which is how gpui knows whom to draw anew when one changes (runtime/ui/member_row.cpp)."""
+def sym_member_list_view(img):
+    """The render of the view the server's member list is in: (the view, its Context) -> element. The Context has the App
+    first, the view's own id after it, and that id is what gpui needs to draw the list anew (runtime/ui/member_row.cpp).
+    The view holds what it shows as an Rc<dyn ..> (data and vtable next to each other) and starts with two calls through
+    it, slot 6 (+0x30) and then slot 3 (+0x18), each with the App (canary 2.0.102244: a third between them); nothing else in the app starts like that."""
     import re
-    row, get = _member_rows(img)["b"], _symbol_any(img, "ui_entity_map_get")
-    near = {row}
-    for _ in range(3):
-        near |= {c for f in near for c in _callers(img, f)}
-    hits = set()
-    for f in near:
-        if _stack_args(img, f) != 4 or not _puts_guild_id(img, f, row):
+    dyn = rb"\x48\x8b[\x40-\x7f]\x10\x48\x8b[\x40-\x7f]\x30\x48\xff[\xc8-\xcf]\x48\x83[\xe0-\xe7]\xf0"
+    fs = set()
+    for m in re.finditer(dyn, _text_bytes(img), re.S):
+        try:
+            fs.add(img.func_of(img.text_rva + m.start())[0])
+        except PatchError:
             continue
-        ins, me, ids, k = list(img.disasm(*img.func_of(f)))[:80], {"rcx"}, [], 0
-        while k < len(ins) - 1:
-            x = ins[k]
-            m = re.match(r"^(r\w+), rcx$", x.op_str) if x.mnemonic == "mov" else None
-            if m and not ids:
-                me.add(m[1])
-            m = re.match(r"^rax, qword ptr \[(r\w+)( \+ 8)?\]$", x.op_str) if x.mnemonic == "mov" else None
-            if m and m[1] in me:
-                rest = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 7]]
-                if ("mov", "edx, dword ptr [rax]") in rest and ("mov", "r8d, dword ptr [rax + 4]") in rest and \
-                        ("call", f"{get:#x}") in rest:
-                    ids.append(8 if m[2] else 0)
-                    me.discard("rcx")
-            k += 1
-        if ids == [0, 8]:
+    hits = set()
+    for f in fs:
+        beg, end = img.func_of(f)
+        ins = [(x.mnemonic, x.op_str) for x in img.disasm(beg, min(end, beg + 0x200))]
+        me = next((x for m, o in ins if m == "mov" and (x := re.match(r"rcx, qword ptr \[rcx \+ (0x[0-9a-f]+)\]$", o))), None)
+        cx = next((x[1] for m, o in ins if m == "mov" and (x := re.match(r"(r\w+), rdx$", o))), None)
+        if not me or not cx:
+            continue
+        vtable = re.compile(rf"rax, qword ptr \[r\w+ \+ {int(me[1], 16) + 8:#x}\]$")
+        slots = [x[1] for m, o in ins if m == "mov" and (x := re.match(r"rax, qword ptr \[rax \+ (0x18|0x30)\]$", o))]
+        if slots == ["0x30", "0x18"] and sum(m == "mov" and bool(vtable.match(o)) for m, o in ins) >= 2 and \
+                ("mov", f"rdx, qword ptr [{cx}]") in ins:
             hits.add(f)
-    return _one(hits, "member_list_item")
+    return _one(hits, "member_list_view")
 
 
 def _channel_row(img):
@@ -9806,7 +9802,7 @@ DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
 
 
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
-SYMBOLS.append(("member_list_item", sym_member_list_item, "discord.exe"))
+SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item

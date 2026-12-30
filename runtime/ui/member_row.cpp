@@ -29,7 +29,7 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
-void modal_note_member_list(uint64_t model, uint64_t retained);   // ui/modal.cpp
+void modal_note_member_list(uint64_t view);   // ui/modal.cpp
 void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
@@ -153,16 +153,16 @@ void before(int which, u64 props) {
     decorate(p, guild, user);
 }
 
-// The member list keeps its items until an entity they read changes. What a plugin changed is none of those: a refresh of
-// all windows did not build them again either (seen on 2.0.102170). So Cinder says for the two entities what Phoenix says
-// after a change of its own (App::notify, ui/modal.cpp).
-using item_t = void* (__fastcall*)(void* const* self, void* which, void* a3, void* app);
-item_t g_item;
-void* __fastcall item_hook(void* const* self, void* which, void* a3, void* app) {
-    u64 pair[2], ids[2];
-    if (guarded_copy(pair, self, sizeof pair) && guarded_copy(&ids[0], (const void*)pair[0], 8) && guarded_copy(&ids[1], (const void*)pair[1], 8))
-        modal_note_member_list(ids[0], ids[1]);
-    return g_item(self, which, a3, app);
+// The list is in a view of its own, which gpui draws as it was until somebody says it changed (App::notify, ui/modal.cpp).
+// What a plugin changed says that to nobody, and a refresh of all windows did not build the rows again either (seen on
+// 2.0.102170), nor did telling the entities the rows read, which are not views. So the view's own id is kept: it is in the
+// Context its render gets, after the App.
+using view_t = void* (__fastcall*)(void* self, void* cx);
+view_t g_view;
+void* __fastcall view_hook(void* self, void* cx) {
+    u64 id;
+    if (guarded_copy(&id, (const uint8_t*)cx + 8, sizeof id)) modal_note_member_list(id);
+    return g_view(self, cx);
 }
 
 u64 __fastcall h0(ARGS12) { before(0, a2); return g_o[0](PASS12); }
@@ -183,7 +183,7 @@ bool member_row_install() {
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
     }
     vp_log("member row: %d/3 hooks", ok);
-    if (!cinder_symbol_opt("member_list_item") || !cinder_hook("member_list_item", (void*)&item_hook, (void**)&g_item))
-        vp_log("member row: the list's items not found, what plugins add shows when Phoenix builds a row again");
+    if (!cinder_symbol_opt("member_list_view") || !cinder_hook("member_list_view", (void*)&view_hook, (void**)&g_view))
+        vp_log("member row: the list's view not found, what plugins add shows when Phoenix builds a row again");
     return ok > 0;
 }
