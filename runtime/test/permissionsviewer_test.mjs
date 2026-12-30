@@ -130,4 +130,18 @@ check("current profile uses the saved order", labels(), ["@everyone", "Creek", "
 await answer(await lookup("5"), 404);
 ok("current missing member gives feedback", notices.length === 1 && notices[0].includes("not a member"));
 check("all requests handled", requests, []);
+
+// ---- what a permission allows ---------------------------------------------------------------------
+const nodesOf = t => [t, ...(t?.c ?? []).flatMap(nodesOf)];
+const explains = () => shown().includes("Read messages sent earlier.");
+const info = title => nodesOf(modal()).find(n => n.click && n.al === "What " + title + " allows");
+click("8");
+await settle();
+check("explanations start hidden", [explains(), !!info("View Channels"), !!info("Read Message History")], [false, true, true]);
+C.uiClick(info("Read Message History").click, 0); await settle();
+ok("one click shows it", explains());
+C.uiClick(info("View Channels").click, 0); await settle();
+check("another one takes its place", [explains(), shown().includes("See channels, except private ones.")], [false, true]);
+C.uiClick(info("View Channels").click, 0); await settle();
+ok("a second click hides it", !shown().includes("See channels, except private ones."));
 done();

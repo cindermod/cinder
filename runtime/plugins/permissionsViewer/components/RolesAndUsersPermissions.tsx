@@ -43,6 +43,61 @@ const TITLES: Record<string, string> = {
     MANAGE_OFFICIAL_MESSAGES: "Manage Official Messages",
 };
 
+// What each allows, in Cinder's own words: Discord's explanations aren't within reach.
+const EXPLANATIONS: Record<string, string> = {
+    CREATE_INSTANT_INVITE: "Invite new people to the server.",
+    KICK_MEMBERS: "Remove members from the server. They can come back with a new invite.",
+    BAN_MEMBERS: "Remove members for good, and see and undo bans.",
+    ADMINISTRATOR: "Has every permission and gets past every channel's own rules. Give it with care.",
+    MANAGE_CHANNELS: "Create, edit and delete channels.",
+    MANAGE_GUILD: "Change the server's name and settings, see its invites and add apps.",
+    ADD_REACTIONS: "Add new reactions to a message. Without it, members can still use reactions that are there.",
+    VIEW_AUDIT_LOG: "See who changed what in the server.",
+    PRIORITY_SPEAKER: "Be heard more easily: others get quieter while this member talks with the priority key.",
+    STREAM: "Share video, the screen or a game in voice channels.",
+    VIEW_CHANNEL: "See channels, except private ones.",
+    SEND_MESSAGES: "Send messages in text channels, and create posts in forums.",
+    SEND_TTS_MESSAGES: "Send messages that are read aloud to everyone looking at the channel.",
+    MANAGE_MESSAGES: "Delete other members' messages and remove their link previews.",
+    EMBED_LINKS: "Show previews of the links this member posts.",
+    ATTACH_FILES: "Upload files and media.",
+    READ_MESSAGE_HISTORY: "Read messages sent earlier.",
+    MENTION_EVERYONE: "Notify everyone with @everyone and @here, and mention every role.",
+    USE_EXTERNAL_EMOJIS: "Use emoji from other servers. Needs Nitro.",
+    VIEW_GUILD_ANALYTICS: "See the server's statistics.",
+    CONNECT: "Join voice channels and hear others.",
+    SPEAK: "Talk in voice channels.",
+    MUTE_MEMBERS: "Mute other members in voice channels for everyone.",
+    DEAFEN_MEMBERS: "Keep other members from hearing or talking in voice channels.",
+    MOVE_MEMBERS: "Move members to another voice channel or disconnect them.",
+    USE_VAD: "Talk without holding a key. Without it, push-to-talk is needed.",
+    CHANGE_NICKNAME: "Change the own nickname in this server.",
+    MANAGE_NICKNAMES: "Change other members' nicknames.",
+    MANAGE_ROLES: "Create, edit and give roles below their own highest one.",
+    MANAGE_WEBHOOKS: "Create, edit and delete webhooks, which post messages from other apps.",
+    MANAGE_GUILD_EXPRESSIONS: "Edit and remove the server's emoji, stickers and sounds.",
+    USE_APPLICATION_COMMANDS: "Use the commands of apps.",
+    REQUEST_TO_SPEAK: "Ask to speak in stage channels.",
+    MANAGE_EVENTS: "Edit and cancel events.",
+    MANAGE_THREADS: "Rename, close and delete threads, and see private ones.",
+    CREATE_PUBLIC_THREADS: "Create threads that everyone in the channel can see.",
+    CREATE_PRIVATE_THREADS: "Create threads that only invited members can see.",
+    USE_EXTERNAL_STICKERS: "Use stickers from other servers. Needs Nitro.",
+    SEND_MESSAGES_IN_THREADS: "Send messages in threads and forum posts.",
+    USE_EMBEDDED_ACTIVITIES: "Use Activities.",
+    MODERATE_MEMBERS: "Time members out, so that they can't write, react or talk for a while.",
+    VIEW_CREATOR_MONETIZATION_ANALYTICS: "See the statistics of server subscriptions.",
+    USE_SOUNDBOARD: "Play sounds from the server's soundboard.",
+    CREATE_GUILD_EXPRESSIONS: "Add emoji, stickers and sounds, and edit or remove their own.",
+    CREATE_EVENTS: "Create events, and edit or cancel their own.",
+    USE_EXTERNAL_SOUNDS: "Play soundboard sounds from other servers. Needs Nitro.",
+    SEND_VOICE_MESSAGES: "Send voice messages.",
+    SET_VOICE_CHANNEL_STATUS: "Set and edit the status of voice channels.",
+    SEND_POLLS: "Create polls.",
+    USE_EXTERNAL_APPS: "Let apps this member added to their account answer where everyone can see it. Without it, only the member sees the answer.",
+    PIN_MESSAGES: "Pin and unpin messages.",
+    BYPASS_SLOWMODE: "Send messages without waiting for slowmode.",
+};
 
 function roleColor(role: any) {
     if (role?.colorString) return role.colorString;
@@ -52,6 +107,8 @@ function roleColor(role: any) {
 function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, header }: { permissions: any[]; guild: any; modalProps: any; header: string; }) {
     const [selectedItemIndex, selectItem] = useState(0);
     const selectedItem = permissions[selectedItemIndex];
+    // Vencord shows the explanation in a tooltip. Cinder's has one line, too short for these.
+    const [explained, explain] = useState<string | null>(null);
 
     const roles = GuildRoleStore.getRolesSnapshot(guild.id);
 
@@ -137,11 +194,22 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                             if (overrideType === "default") return null;
 
                             return (
-                                <div key={name} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "6px 8px" }}>
+                                <div key={name} style={{ display: "flex", flexDirection: "column", flexShrink: 0 }}>
+                                <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: "6px 8px" }}>
                                     {overrideType === "allowed"
                                         ? <span style={{ color: "#23a55a", fontWeight: 700 }}>✓</span>
                                         : <span style={{ color: "#f23f43", fontWeight: 700 }}>✕</span>}
-                                    <Paragraph size="md">{TITLES[name] ?? name}</Paragraph>
+                                    <div style={{ flexGrow: 1 }}><Paragraph size="md">{TITLES[name] ?? name}</Paragraph></div>
+                                    {EXPLANATIONS[name] && (
+                                        <div aria-label={`What ${TITLES[name]} allows`} style={{ color: "var(--interactive-normal)", padding: "0 4px" }}
+                                            onClick={() => explain(explained === name ? null : name)}><span>ⓘ</span></div>
+                                    )}
+                                </div>
+                                {explained === name && (
+                                    <div style={{ padding: "0 8px 8px 34px" }}>
+                                        <Paragraph size="sm" style={{ color: "var(--text-muted, #949ba4)" }}>{EXPLANATIONS[name]}</Paragraph>
+                                    </div>
+                                )}
                                 </div>
                             );
                         })}
