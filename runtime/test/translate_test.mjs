@@ -128,4 +128,26 @@ reset(); answers.push(google("en", "bonjour"));
 await Translate.onBeforeMessageSend("1", msg);
 check("Auto Translate: sent translated, with the sent languages", [msg.content, requests[0].url], ["bonjour", googleUrl("auto", "fr", "hello")]);
 
+// ---- translations that no longer fit
+const text = (id, content) => ({ id, channel_id: "1", content });
+const drawn = m => { const a = Translate.renderMessageAccessory({ message: m }); const out = a && typeof a.type === "function" ? a.type(a.props) : a; return out ? JSON.stringify(out) : ""; };
+const item = m => { const kids = [{ type: "MenuItem", props: { id: "copy-text" } }]; Translate.contextMenus.message(kids, { message: m }); return kids[1].props; };
+const out = [];
+const direct = globalThis.fetch;
+globalThis.fetch = () => new Promise(done => out.push(t => done({ ok: true, status: 200, json: async () => ({ sourceLanguage: "fr", translation: t }) })));
+const m = text("60", "un");
+let clicked = item(m).action();
+out.shift()("one"); await clicked;
+check("a translation is shown", drawn(m).includes("one"), true);
+check("after an edit it isn't", drawn(text("60", "deux")), "");
+const first = item(m).action(), second = item(m).action();
+out[1]("newer"); await second;
+out[0]("older"); await first; out.length = 0;
+check("two at once, answered the other way round: the later click's", [drawn(m).includes("newer"), drawn(m).includes("older")], [true, false]);
+clicked = item(m).action();
+Translate.stop();
+out.shift()("late"); await clicked;
+check("answered after the plugin was turned off: not shown", drawn(m), "");
+globalThis.fetch = direct;
+
 done();

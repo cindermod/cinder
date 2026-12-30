@@ -330,15 +330,30 @@ const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     );
 };
 
-// message id -> its translation, while shown (Vencord's TranslationAccessory state)
-const shown = new Map<string, TranslationValue>();
+// message id -> its translation, while shown (Vencord's TranslationAccessory state), and the text it is of: once the
+// message is edited it is not shown any more.
+const shown = new Map<string, TranslationValue & { of: string; }>();
+// message id -> the newest Translate click that waits for its answer. An older one, one from before Dismiss and one from
+// before the plugin was turned off show nothing any more.
+const waiting = new Map<string, object>();
 
-function showTranslation(id: string, t: TranslationValue) {
-    shown.set(id, t);
-    UiUpdate();
+const contentNow = (message: any) => getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+
+async function translateMessage(id: string, content: string) {
+    const click = {};
+    waiting.set(id, click);
+    try {
+        const translation = await translate("received", content);
+        if (waiting.get(id) !== click) return;
+        shown.set(id, { ...translation, of: content });
+        UiUpdate();
+    } finally {
+        if (waiting.get(id) === click) waiting.delete(id);
+    }
 }
 
 function hideTranslation(id: string) {
+    waiting.delete(id);
     shown.delete(id);
     UiUpdate();
 }
@@ -348,6 +363,8 @@ const UiUpdate = () => (globalThis as any).__cinder.uiSchedule?.();
 function TranslationAccessory({ message }: { message: any; }) {
     const translation = shown.get(message.id);
     if (!translation) return null;
+    const content = contentNow(message);
+    if (content && content !== translation.of) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
             <span>{translation.text}</span>
@@ -376,17 +393,14 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id) return;
-            const content = getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+            const content = contentNow(message);
             if (!content) return;
             const group = findGroupChildrenByChildId("copy-text", children);
             if (!group) return;
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
                     freshMessageAction
-                    action={async () => {
-                        const trans = await translate("received", content);
-                        showTranslation(message.id, trans);
-                    }} />
+                    action={() => translateMessage(message.id, content)} />
             ));
         },
     },
@@ -411,6 +425,7 @@ export default definePlugin({
     },
 
     stop() {
+        waiting.clear();
         shown.clear();
     },
 });
