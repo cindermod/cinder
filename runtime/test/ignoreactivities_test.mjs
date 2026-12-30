@@ -63,7 +63,9 @@ check("IDENTIFY: nothing ignored, unchanged", C.intercept("send:2", JSON.stringi
 // Import reads the selected profile on click. It does not need to start CustomRPC.
 const appA = "1".repeat(18), appB = "2".repeat(18);
 const rpc = (k, v) => stored.set("CustomRPC." + k, JSON.stringify(v));
-const button = () => C.h(Plugin.settings.def.importCustomRPC.component, {});
+const panel = () => C.h(Plugin.settings.def.importCustomRPC.component, {});
+const buttonIn = node => node?.props?.onClick ? node : [node?.props?.children].flat().map(n => n?.props && buttonIn(n)).find(Boolean);
+const button = () => buttonIn(panel());
 const click = (node = button()) => {
     toasts.length = 0;
     node.props.onClick();

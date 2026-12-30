@@ -14,9 +14,10 @@
 
 import { definePluginSettings, Settings } from "@api/Settings";
 import { Button } from "@components/Button";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { showToast } from "@webpack/common";
+import { React, showToast } from "@webpack/common";
 
 const enum FilterMode { Whitelist, Blacklist }
 
@@ -93,8 +94,7 @@ function ImportCustomRPC() {
     const mode: FilterMode = settings.store.listMode;
     const target = mode === FilterMode.Whitelist ? "whitelist" : mode === FilterMode.Blacklist ? "blacklist" : null;
     const warn = (text: string) => showToast({ text, variant: "critical" });
-    return Button({
-        variant: "secondary",
+    const button = Button({
         // Retire native clicks when switching between hiding and allowing a game.
         "data-click-revision": mode,
         children: target ? `Import CustomRPC ID into ${target}` : "Import CustomRPC ID",
@@ -123,6 +123,10 @@ function ImportCustomRPC() {
             showToast({ text: `Added the CustomRPC ID to the ${target}.`, variant: "success" });
         }
     });
+    return React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+        Paragraph({ children: "Import the application id of the CustomRPC plugin to the filter list" }),
+        // A row, so the button is as wide as its text.
+        React.createElement("div", { style: { display: "flex", flexDirection: "row" } }, button));
 }
 
 // undefined: the list can't be read
