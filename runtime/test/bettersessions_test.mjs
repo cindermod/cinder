@@ -6,6 +6,7 @@
 // (needs tools/npm install). After an account switch each account keeps its own list.
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+let enabled = true;
 let held = false;   // two accounts are connected, or one has just left
 let clock = 1000, data = null, sessions = [];
 const stored = new Map(), notes = [], requests = [];
@@ -18,7 +19,7 @@ const settle = () => new Promise(r => nodeTimeout(r, 10));
 async function start() {
     const C = bootCinder({
         changesHeld: () => held,
-        now: () => clock, pluginEnabled: () => true, appFocused: () => true,
+        now: () => clock, pluginEnabled: () => enabled, appFocused: () => true,
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
         dataLoad: () => data, dataSave: v => { data = v; },
         notify: (title, body) => { notes.push(`${title}: ${body}`); },
@@ -256,5 +257,32 @@ held = false;
 sessions = B;
 await wait(C, 30_000);
 check("sure again: checked", [requests.length, notes], [1, []]);
+
+// ---- the background check follows its settings at once, and nothing goes on after a stop
+let S;
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+({ C, BetterSessions: S } = await start());
+await wait(C, 30_000);
+requests.length = 0;
+S.settings.store.backgroundCheck = false;
+await wait(C, 20 * 60_000);
+check("switched off while running: no more checks", requests, []);
+S.settings.store.checkInterval = 5;
+S.settings.store.backgroundCheck = true;
+await wait(C, 5 * 60_000);
+check("switched on, with another interval: checked after it", requests.length, 1);
+S.settings.store.backgroundCheck = false;
+S.settings.store.checkInterval = 20;
+sessions = [...A, session("a4", "Linux", "Late", "Bern, Switzerland")];
+({ C, BetterSessions: S } = await start());
+notes.length = 0;
+waiting = [];
+await wait(C, 30_000);
+enabled = false; C.sync();
+for (const answer of waiting) answer();
+await settle();
+check("a check answered after the plugin was turned off: nothing said", [waiting.length > 0, notes], [true, []]);
+enabled = true; waiting = null;
 
 done();
