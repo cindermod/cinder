@@ -9755,8 +9755,59 @@ def sym_member_list_item(img):
     return _one(hits, "member_list_item")
 
 
+def _channel_row(img):
+    """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
+    view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
+    reads the view by the id it got (`mov edx, [..]; mov r8d, [.. + 4]; call ui_entity_map_get`). "view": 0 for a weak
+    entity that is the first argument itself (2.0.102170), else its offset in the second one (canary 2.0.102244: 0x38)."""
+    import re
+    item, get = _symbol_any(img, "channel_list_item"), _symbol_any(img, "ui_entity_map_get")
+    full = lambda r: "r" + r[1:] if r[0] == "e" else re.sub(r"[dwb]$", "", r)
+    hits = {}
+    for f in {g for c in _callers(img, item) for g in _callers(img, c)}:
+        ins = [(x.mnemonic, x.op_str) for x in list(img.disasm(*img.func_of(f)))[:80]]
+        up = next((k for k, x in enumerate(ins) if x[0] == "call"), None)
+        read = next((k for k, x in enumerate(ins) if x == ("call", f"{get:#x}")), None)
+        if up is None or read is None or read <= up:
+            continue
+        if ins[up + 1][0] != "cmp" or not re.match(r"dword ptr \[r\w+\], 0$", ins[up + 1][1]):
+            continue
+        near = ins[max(up, read - 5):read]
+        if not any(m == "mov" and s.startswith("edx, dword ptr [") for m, s in near) or \
+                not any(m == "mov" and s.startswith("r8d, dword ptr [") for m, s in near):
+            continue
+        at = {"rcx": ("rcx", 0), "rdx": ("rdx", 0)}   # register -> (argument, offset)
+        for m, s in ins[:up]:
+            to = re.match(r"(\w+)(?:, |$)", s)
+            if m in ("push", "cmp", "test") or not to or not re.match(r"(r|e)\w+$", to[1]):
+                continue
+            old, reg = dict(at), full(to[1])
+            at.pop(reg, None)
+            if m == "mov" and (x := re.match(r"\w+, (r\w+)$", s)) and x[1] in old:
+                at[reg] = old[x[1]]
+            elif m == "add" and reg in old and (x := re.match(r"\w+, (0x[0-9a-f]+|\d+)$", s)):
+                at[reg] = (old[reg][0], old[reg][1] + int(x[1], 0))
+            elif m == "lea" and (x := re.match(r"\w+, \[(r\w+) \+ (0x[0-9a-f]+|\d+)\]$", s)) and x[1] in old:
+                at[reg] = (old[x[1]][0], old[x[1]][1] + int(x[2], 0))
+        who = at.get("rdx")
+        if who == ("rcx", 0):
+            hits[f] = 0
+        elif who and who[0] == "rdx" and who[1] > 0:
+            hits[f] = who[1]
+    f = _one(set(hits), "channel_list_row")
+    return {"row": f, "view": hits[f]}
+
+
+def sym_channel_list_row(img):
+    return _channel_row(img)["row"]
+
+
+DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
+
+
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_item", sym_member_list_item, "discord.exe"))
+SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).

@@ -12,7 +12,7 @@ const C = bootCinder({
     iconMarker: () => "[dots]",
     imageMarker: (url, w, h, radius, inText) => { urls.set(url, [w, h, radius, inText]); return pictures ? `[${who(url)}]` : ""; },
     imageReady: (url, w, h, radius) => pictures && urls.has(url) && w === 32 && h === 32 && radius === 16 && !absent.has(who(url)),
-    requestRedraw: () => redraws++, channelListRows: () => listRows,
+    channelNamesChanged: () => redraws++, channelListRows: () => listRows,
 });
 const { default: Plugin } = await bundle("plugins/typingIndicator");
 C.sync();

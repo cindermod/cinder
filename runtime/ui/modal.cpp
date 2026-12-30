@@ -58,8 +58,8 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -499,9 +499,10 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
 }
 
-RefreshGate g_refresh_gate, g_views_gate;
+RefreshGate g_refresh_gate, g_views_gate, g_channels_gate;
 void refresh_open_modal(HWND hwnd);   // below
 void refresh_views(HWND hwnd);
+void refresh_channels(HWND hwnd);
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgRefresh) {
@@ -513,6 +514,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_TIMER && wp == kRefreshTimer) { KillTimer(hwnd, kRefreshTimer); refresh_open_modal(hwnd); return 0; }
     if (m == kMsgViews) { refresh_views(hwnd); return 0; }
     if (m == WM_TIMER && wp == kViewsTimer) { KillTimer(hwnd, kViewsTimer); refresh_views(hwnd); return 0; }
+    if (m == kMsgChannels) { refresh_channels(hwnd); return 0; }
+    if (m == WM_TIMER && wp == kChannelsTimer) { KillTimer(hwnd, kChannelsTimer); refresh_channels(hwnd); return 0; }
     if (m == kMsgWheel) {
         g_wheel_pending = false;
         if (!g_modal_open.load(std::memory_order_relaxed)) return 0;
@@ -597,17 +600,26 @@ void refresh_open_modal(HWND hwnd) {
 // list keep what they built through a refresh of all windows, so those are told by the entities they show.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
-std::atomic<uint64_t> g_rail{0}, g_members[2]{};   // entity ids, as last drawn; 0: not drawn yet
+std::atomic<uint64_t> g_rail{0}, g_members[2]{}, g_channels{0};   // entity ids, as last drawn; 0: not drawn yet
 bool notify_guarded(void* app, uint64_t id) {
     SEH_TRY { g_notify(app, (uint32_t)id, (uint32_t)(id >> 32)); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+void notify_view(void* app, const std::atomic<uint64_t>& at) {
+    const uint64_t id = at.load(std::memory_order_relaxed);
+    if (!id || !g_notify || notify_guarded(app, id)) return;
+    g_notify = nullptr;
+    vp_log("redraw: App::notify faulted, what plugins add to lists shows when Phoenix builds them again");
+}
 void notify_views(void* app) {
-    for (std::atomic<uint64_t>* at : {&g_rail, &g_members[0], &g_members[1]}) {
-        const uint64_t id = at->load(std::memory_order_relaxed);
-        if (!id || !g_notify || notify_guarded(app, id)) continue;
-        g_notify = nullptr;
-        vp_log("redraw: App::notify faulted, what plugins add to lists shows when Phoenix builds them again");
-    }
+    for (std::atomic<uint64_t>* at : {&g_rail, &g_members[0], &g_members[1], &g_channels}) notify_view(app, *at);
+}
+// The channel list alone (modal_redraw_channels): people type all the time, which is no reason to draw every view anew.
+void refresh_channels(HWND hwnd) {
+    const ULONGLONG now = GetTickCount64();
+    if (const uint64_t wait = g_channels_gate.wait(now)) { SetTimer(hwnd, kChannelsTimer, (UINT)wait, nullptr); return; }
+    g_channels_gate.begin(now);
+    if (void* app = g_app.load()) notify_view(app, g_channels);
+    native_page_request_redraw();
 }
 // Phoenix's own views too, with or without a modal (modal_refresh_views).
 void refresh_views(HWND hwnd) {
@@ -968,6 +980,17 @@ void modal_redraw_note_rail(const void* cx) {
 void modal_note_member_list(uint64_t model, uint64_t retained) {
     g_members[0].store(model, std::memory_order_relaxed);
     g_members[1].store(retained, std::memory_order_relaxed);
+}
+void modal_note_channel_list(uint64_t view) { g_channels.store(view, std::memory_order_relaxed); }
+// From any thread: what plugins make of channel names changed. Phoenix builds the list's text rows once and keeps them, so
+// the list's view is told; at most every RefreshGate::kGapMs. False: not possible here, the caller asks for a frame.
+bool modal_redraw_channels() {
+    if (!g_msg_hwnd || !g_app.load(std::memory_order_relaxed) || !g_notify || !g_channels.load(std::memory_order_relaxed)) return false;
+    if (g_channels_gate.ask(true) && !PostMessageW(g_msg_hwnd, kMsgChannels, 0, 0)) {
+        g_channels_gate.drop();
+        return false;
+    }
+    return true;
 }
 // From a click, switch or select callback of Cinder's (UI thread, inside Phoenix's App update, so
 // the refresh is applied at the end of it): while a Cinder modal is open, every view renders again in

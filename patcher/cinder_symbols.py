@@ -213,6 +213,7 @@ GROUPS = [
         ("header_time_build", "wm", ""),
         ("header_author_name", "wm", ""),
         ("member_list_item", "w", ""),                 # which views show the member list, to draw it anew
+        ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
@@ -432,6 +433,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_role",
     "a11y_node_role",
     "rail_list",
+    "channel_row_view",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",

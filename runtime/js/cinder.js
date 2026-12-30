@@ -182,7 +182,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
-        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["redraw", "requestRedraw decorationsChanged channelNamesChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
