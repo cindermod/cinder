@@ -46,7 +46,7 @@ const settings = definePluginSettings({
         type: OptionType.SELECT,
         options: [
             { label: "Always use automod embeds", value: "always" },
-            { label: "Prefer automod embeds, but use rich embeds if some content can't be shown", value: "prefer" },
+            { label: "Prefer automod embeds when they can show everything", value: "prefer" },
             { label: "Never use automod embeds", value: "never", default: true },
         ],
     },
