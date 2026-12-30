@@ -339,6 +339,51 @@ def test_no_plain_field_of_several_lines_is_refused():
         assert "constructor that passes 1" in refused(P.sym_ui_field_state_new_multi, img)
 
 
+# ---------------------------------------------------------------- TextArea, the box of several lines
+
+AREA_NEW, AREA_ANY = 0x1000, 0x1200
+
+
+def text_area(size=0x1b0, entity=0x148, placeholder=0x110, rows=(b"\xc6\x86\x98\x01\x00\x00\x00", b"\xc6\x86\x9a\x01\x00\x00\x00")):
+    """TextArea::new as on 2.0.102170; rows: mov byte [rsi + 0x198], 0 and the same at 0x19a."""
+    img = FakeImage()
+    img.code(AREA_NEW, [bytes.fromhex("56" "4883ec20" "4889ce"), b"\x48\x81\xc1" + struct.pack("<I", entity), ("call", RET),
+                        b"\xc6\x86" + struct.pack("<I", placeholder) + b"\xff", *rows, bytes.fromhex("4889f0" "4883c420" "5e" "c3")])
+    img.put(AREA_ANY, b"\xc3")
+    return img, replaced(_win_type_into_any=lambda img, name, what: (AREA_ANY, size))
+
+
+def test_the_box_of_several_lines():
+    img, patch = text_area()
+    with patch:
+        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW}
+
+
+def test_a_box_of_another_layout_is_refused():
+    both = b"\xc7\x86\x98\x01\x00\x00\x00\x00\x00\x00"               # mov dword [rsi + 0x198], 0: no Option<u8> pairs
+    for how, said in (({"size": 0x1b8}, "0x1b8 bytes"), ({"entity": 0x150}, "found 0"), ({"placeholder": 0x118}, "found 0"),
+                      ({"rows": (both,)}, "found 0"), ({"rows": ()}, "found 0")):
+        img, patch = text_area(**how)
+        with patch:
+            assert said in (refused(P._win_text_area, img) or ""), how
+
+
+def test_the_placeholder_of_the_box_of_several_lines():
+    code = [bytes.fromhex("4889c8" "488d8a10010000" "41b8b0010000"), ("call", RET), b"\xc3"]   # lea rcx, [rdx + 0x110]; 0x1b0
+    img, patch = text_area()
+    for at, n in ((0x2000, 1), (0x2100, 3), (0x2200, 0)):
+        img.code(at, code if n else [b"\x90"] + code)                    # the last: other code, but nothing calls it
+        callers(img, 0x8000 + 0x10 * at // 0x100 * 0x10, at, n)
+    with patch:
+        assert P.sym_ui_text_area_placeholder(img) == 0x2100
+    img, patch = text_area()
+    for i, at in enumerate((0x2000, 0x2100)):
+        img.code(at, [b"\x90"] * i + code)
+        callers(img, 0x8000 + 0x400 * i, at, 1)
+    with patch:
+        assert "not copies of one" in refused(P.sym_ui_text_area_placeholder, img)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

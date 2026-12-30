@@ -123,6 +123,9 @@ GROUPS = [
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
         ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
+        ("ui_text_area_new", "w", ""),                 # its box; the four are used together or not at all
+        ("ui_text_area_placeholder", "w", ""),
+        ("ui_child_text_area", "w", ""),
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),

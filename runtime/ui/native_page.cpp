@@ -2108,6 +2108,25 @@ std::string field_text(const StringField& f) {
     return entity_field_text(g_app, f.entity, r) ? r : f.synced;
 }
 
+#ifdef _WIN32
+// Leyline's TextArea, the box of several lines: TextInput draws one line and doesn't take Enter, whatever its
+// FieldState allows. All four or none. The finders refuse a TextArea of another size, or one that keeps the entity,
+// the placeholder or the rows elsewhere (the patcher, _win_text_area).
+struct TextArea {
+    static constexpr size_t kSize = 0x1b0, kMinRows = 0x198, kMaxRows = 0x19a;   // rows: Option<u8>, set or not and the number
+    FieldNew state = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
+    InputNew make = (InputNew)cinder_symbol_opt("ui_text_area_new");
+    InputStr placeholder = (InputStr)cinder_symbol_opt("ui_text_area_placeholder");
+    DivChild child = (DivChild)cinder_symbol_opt("ui_child_text_area");
+    explicit operator bool() const { return state && make && placeholder && child; }
+};
+static_assert(sizeof(InputBuf) >= TextArea::kSize, "InputBuf holds a TextArea too");
+const TextArea& text_area() {
+    static const TextArea t;
+    return t;
+}
+#endif
+
 // Adds the option's text field; false when this build has no way to set a field's text.
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric) {
     if (!g_text_fields || !g_set_value_vtable || !g_app || !g_window) return false;
@@ -2124,8 +2143,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
         FieldNew make = fn<FieldNew>(F_FIELD_NEW);
 #ifdef _WIN32
         if (o.multiline) {
-            static const FieldNew several = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
-            if (several) make = several;
+            if (text_area()) make = text_area().state;
             else vp_log("native page: no field of several lines on this build, %s.%s has one", p.name, o.key);
         }
 #endif
@@ -2155,11 +2173,23 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
         f->synced = cur;
     }
     InputBuf a, b;
-    fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
     SStr ph = sstr(!o.markers.empty() ? "Exact value" : o.placeholder ? o.placeholder : numeric ? "Enter a number" : "Enter a value");
-    fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
     DivBuf t;
-    fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+#ifdef _WIN32
+    if (o.multiline && text_area()) {
+        text_area().make(a.b, f->entity);
+        text_area().placeholder(b.b, a.b, &ph);
+        const uint8_t rows[] = {1, 3, 1, 15};   // from 3 to 15 lines, as in Discord's own dialogs; then it scrolls
+        static_assert(TextArea::kMaxRows == TextArea::kMinRows + 2);
+        memcpy(b.b + TextArea::kMinRows, rows, sizeof rows);
+        text_area().child(t.b, root.b, b.b);
+    } else
+#endif
+    {
+        fn<InputNew>(F_INPUT_NEW)(a.b, f->entity);
+        fn<InputStr>(F_INPUT_PLACEHOLDER)(b.b, a.b, &ph);
+        fn<DivChild>(F_CHILD_INPUT)(t.b, root.b, b.b);
+    }
     memcpy(root.b, t.b, kDiv);
     if (numeric && f->invalid) {
         std::string hint = "Enter a number";
