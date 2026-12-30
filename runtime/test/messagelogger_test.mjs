@@ -49,7 +49,7 @@ pass(1100);
 check("so is the next", [drawn("11"), drawn("12"), reads], [["before", "then"], ["other"], 1]);
 C.paneChannel("c2");
 pass(1100);
-check("in another channel nothing of it is there", [drawn("11"), drawn("12")], [[], []]);
+check("the channel that was left keeps it, for the way back", [drawn("11"), drawn("12")], [["before", "then"], ["other"]]);
 C.paneChannel("c1");
 pass(1100);
 check("and it is there again when the first one opens", drawn("11"), ["before", "then"]);

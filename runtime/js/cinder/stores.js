@@ -1293,7 +1293,7 @@ const selectOpen = (id, first) => {
     if (id === selectedChannelId && !(first && id)) return;
     C.setSelected(id);
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
-    C.uiSchedule?.();
+    C.uiSchedule?.(true);   // it is on screen already
 };
 // Once the pane has said which channel is open, traffic no longer moves the selection, but it can
 // still name the guild: the pane reports its cached channel before READY, when the channel's guild
@@ -1330,7 +1330,7 @@ export function channelsOnScreen() {
     for (const id of [shownChannelId(), selectedChannelId, besideChannelId]) if (id !== undefined && !ids.includes(id)) ids.push(id);
     return ids;
 }
-C.storeMessages = list => { putPage(list ?? []); C.uiSchedule?.(); };
+C.storeMessages = list => { putPage(list ?? []); C.uiSchedule?.(true); };
 C.favoriteEmojiList = favorites;
 C.userById = id => users.get(id);
 C.guildOwnerId = id => guilds.get(id)?.owner_id ?? "";
