@@ -9,8 +9,8 @@
  * seen only by you. "Edit User" is in the user's menu, as on Vencord.
  *
  * The name shows above the user's messages (messageAuthorName) and, where the host asks for it, above
- * replies. The member list, mentions and DMs keep Discord's name: Vencord changes the name in
- * Discord's stores, which Phoenix has no such place for. The pronouns go into the profile Discord
+ * replies, and in the member list and the list of private chats (listUserName, Windows only). Mentions and
+ * other places keep Discord's name: Vencord changes the name in Discord's stores, which Phoenix has no such place for. The pronouns go into the profile Discord
  * fetches, so a profile that is already loaded shows them once it is fetched again. Your own profile
  * keeps its pronouns: Discord's profile editor starts from them. So while it isn't known whose login
  * this is (from a login, a resume or a logout until Discord has confirmed the next), no profile is changed.
@@ -57,6 +57,10 @@ export default definePlugin({
         // A webhook has an id of its own and a new name with each message.
         if (message?.webhook_id) return;
         return nameFor(message?.author, name);
+    },
+
+    listUserName(user: any, name: string) {
+        return nameFor(user, name);
     },
 
     messageReplyName(answered: any, name: string) {

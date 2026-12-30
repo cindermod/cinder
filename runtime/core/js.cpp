@@ -3341,6 +3341,17 @@ bool cinder_js_member_decoration(unsigned long long guild, unsigned long long us
     return true;
 }
 
+// The name in such a row (guild, channel 0) or in a DM list row (channel, guild 0; user 0: not known): plugins'
+// listUserName. "" keeps Phoenix's. As above, false when the JS thread is busy.
+bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, unsigned long long user, const std::string& shown, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20);
+    auto id = [](unsigned long long v) { return v ? std::to_string(v) : std::string(); };
+    out = call_cinder("rowName", {id(guild), id(channel), id(user), shown});
+    return true;
+}
+
 // TypingTweaks: the typing bar's text for more than three people ("" = keep Phoenix's). Phoenix's
 // UI thread: false when the JS thread is busy.
 bool cinder_js_typing_several(std::string& out) {

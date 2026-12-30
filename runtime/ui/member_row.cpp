@@ -33,6 +33,7 @@ void modal_note_member_list(uint64_t view);   // ui/modal.cpp
 void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
+bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, unsigned long long user, const std::string& shown, std::string& out);
 
 namespace {
 using u64 = uint64_t;
@@ -61,33 +62,33 @@ u64 owner_of(u64 guild) {
     return o ? o : (it != g_owners.end() ? it->second.id : 0);
 }
 
-// ---- decorators: (guild, user) -> text, asked again after 3 s; kept while the JS thread is busy
-struct Deco { std::string text; ULONGLONG at; uint32_t gen; };
+// ---- decorators and names (listUserName): (guild, user) -> text and the name in place of `shown`, asked again after 3 s; kept while the JS thread is busy
+struct Deco { std::string text; ULONGLONG at; uint32_t gen; std::string shown, name; };
 std::mutex g_deco_mu;
 std::unordered_map<u64, Deco> g_decos;
 u64 key_of(u64 guild, u64 user) { return guild * 1000003ull ^ user; }
 
-std::string decoration_for(u64 guild, u64 user, bool owner) {
+Deco decoration_for(u64 guild, u64 user, bool owner, const std::string& shown) {
     ULONGLONG now = GetTickCount64();
     u64 k = key_of(guild, user);
     {
         std::lock_guard<std::mutex> lk(g_deco_mu);
         auto it = g_decos.find(k);
-        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen()) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen() && it->second.shown == shown) return it->second;
     }
-    std::string text;
+    std::string text, name;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
-    bool asked = cinder_js_member_decoration(guild, user, owner, text);
+    bool asked = cinder_js_member_decoration(guild, user, owner, text) && cinder_js_row_name(guild, 0, user, shown, name);
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) {
         auto it = g_decos.find(k);
         cinder_deco_missed(it != g_decos.end() ? it->second.gen : 0);
-        return it != g_decos.end() ? it->second.text : std::string();
+        return it != g_decos.end() ? it->second : Deco{};
     }
     if (g_decos.size() > 4000) g_decos.clear();
     limit_row_decoration(text);
-    g_decos[k] = {text, now, gen};
-    return text;
+    limit_row_decoration(name);
+    return g_decos[k] = {text, now, gen, shown, name};
 }
 
 // The SmolStr's text, or false for a shape not expected here (or memory that can't be read).
@@ -110,12 +111,12 @@ bool smol_text(const uint8_t* at, std::string& out) {
 }
 
 void decorate(uint8_t* p, u64 guild, u64 user) {
-    std::string text = decoration_for(guild, user, p[kIsOwner] == 1);
-    if (text.empty()) return;
     std::string name;
     if (!smol_text(p + kName, name)) return;
-    name += "  ";
-    name += text;
+    const Deco deco = decoration_for(guild, user, p[kIsOwner] == 1, name);
+    if (deco.text.empty() && deco.name.empty()) return;
+    if (!deco.name.empty()) name = deco.name;
+    if (!deco.text.empty()) name += "  " + deco.text;
     alignas(8) uint8_t fresh[24];
     if (!cinder_smolstr_make(fresh, name.data(), name.size())) return;
     std::string back;

@@ -222,6 +222,11 @@ export interface PluginDef {
     messageAuthorName?(message: Message, name: string): string | null | undefined | void;
     /** Only in Cinder. The name above a reply, of the message that it answers. */
     messageReplyName?(answered: { id: string; channel_id: string; guild_id?: string; author: { id: string; [name: string]: any } }, name: string, reply: { id: string; timestamp?: any }): string | null | undefined | void;
+    /**
+     * Only in Cinder, on Windows. The name of a user in the member list (`where.guildId`) and in the list of private chats
+     * (`where.channelId`, not for groups), or nothing to leave it.
+     */
+    listUserName?(user: { id: string; [name: string]: any }, name: string, where: { guildId?: string; channelId?: string }): string | null | undefined | void;
     /** Only in Cinder, on Windows. The name of a channel in a server's list: a text or elements. */
     channelListName?(channel: Channel, name: string): ReactNode | void;
     /**

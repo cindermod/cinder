@@ -1863,7 +1863,7 @@
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
-    const drawsRows = p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f));
+    const drawsRows = p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName", "listUserName"].some(f => can(p, f));
     const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0 || plugins.some(drawsRows);
 
     // Registration through the two APIs above already invalidates cached rows. A hook on
@@ -1885,6 +1885,8 @@
         N.decorationsChanged?.();
         return true;
     }
+    // Whose DM it is; a group is not one user's.
+    const dmUser = channel => channel?.type === 1 ? channel.recipients?.[0] : undefined;
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => can(p, "renderMemberListDecorator"))) return "";
@@ -3626,10 +3628,28 @@
         // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
         dmDecoration(channelId, userId) {
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
-            const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
+            const uid = userId || dmUser(channel);
             if (!uid) return "";
             const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
             return decorate({ type: "dm", user, channel, isOwner: false });
+        },
+        // The name in those two rows: the first started plugin's listUserName(user, name, { guildId, channelId }) answer.
+        // "" keeps Discord's name, as in a group, which is not one user's.
+        rowName(guildId, channelId, userId, name) {
+            if (!plugins.some(p => can(p, "listUserName"))) return "";
+            const C = globalThis.__cinder, channel = channelId ? C.channelById?.(channelId) : undefined;
+            if (channelId && channel?.type !== 1) return "";
+            const id = userId || dmUser(channel);
+            if (!id) return "";
+            const user = C.userById?.(id) ?? { id }, where = guildId ? { guildId } : { channelId };
+            for (const p of plugins) {
+                if (!can(p, "listUserName")) continue;
+                try {
+                    const r = runAs(p.name, p.listUserName, p, user, name, where);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} listUserName`, e); }
+            }
+            return "";
         },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.

@@ -923,9 +923,13 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
-  to keep it. The first started plugin that answers wins. Only the header changes (the member
-  list, mentions and replies keep Phoenix's name), plain text in the name's own style. Asked
+  to keep it. The first started plugin that answers wins. Only the header changes (for the
+  member list and private chats there is `listUserName`), plain text in the name's own style. Asked
   while Phoenix draws and cached for 3 seconds per message, as decorations are.
+- `listUserName(user, name, { guildId, channelId })` (Cinder only, Windows only for now): the name in a
+  server's member list (`guildId`) and in the list of private chats (`channelId`; not for groups). Return a
+  string to show instead of `name`, or nothing to keep it. The first started plugin that answers wins. Plain
+  text in the name's own style; decorators stay after it. Cached for 3 seconds, as they are.
 - `channelListName(channel, name)` (Cinder only): the name a server's channel list shows for a
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn

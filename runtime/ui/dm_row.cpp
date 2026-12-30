@@ -47,6 +47,7 @@
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
+bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, unsigned long long user, const std::string& shown, std::string& out);   // core/js.cpp
 
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 
@@ -176,31 +177,31 @@ using Dealloc = void (*)(void* ptr, size_t size, size_t align);
 Dealloc g_dealloc = nullptr;
 std::atomic<bool> g_failed{false};
 
-// ---- (channel) -> text, asked again after 3 s; kept while the JS thread is busy
-struct Deco { std::string text; ULONGLONG at; uint32_t gen; };
+// ---- (channel) -> text, and the name in place of `shown` (listUserName), asked again after 3 s; kept while the JS thread is busy
+struct Deco { std::string text; ULONGLONG at; uint32_t gen; std::string shown, name; };
 std::mutex g_mu;
 std::unordered_map<u64, Deco> g_decos;
 
-std::string decoration_for(u64 channel, u64 user) {
+Deco decoration_for(u64 channel, u64 user, const std::string& shown) {
     ULONGLONG now = GetTickCount64();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         auto it = g_decos.find(channel);
-        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen()) return it->second.text;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen() && it->second.shown == shown) return it->second;
     }
-    std::string text;
+    std::string text, own;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
-    bool asked = cinder_js_dm_decoration(channel, user, text);
+    bool asked = cinder_js_dm_decoration(channel, user, text) && (shown.empty() || cinder_js_row_name(0, channel, user, shown, own));
     std::lock_guard<std::mutex> lk(g_mu);
     if (!asked) {
         auto it = g_decos.find(channel);
         cinder_deco_missed(it != g_decos.end() ? it->second.gen : 0);
-        return it != g_decos.end() ? it->second.text : std::string();
+        return it != g_decos.end() ? it->second : Deco{};
     }
     if (g_decos.size() > 2000) g_decos.clear();
     limit_row_decoration(text);
-    g_decos[channel] = {text, now, gen};
-    return text;
+    limit_row_decoration(own);
+    return g_decos[channel] = {text, now, gen, shown, own};
 }
 
 bool read_ids(const uint8_t* view, u64* channel, u64* user) {
@@ -229,19 +230,21 @@ void release_arc(u64 arc, u64 len) {
         g_dealloc((void*)arc, (16 + len + 7) & ~7ull, 8);
 }
 
-// The name decoration, put into the row before the render (nothing when there is none).
+// The plugins' name and decoration, put into the row before the render (nothing when there is neither).
 void decorate_name(u64 a3, u64 channel, u64 user) {
-    std::string deco = decoration_for(channel, user < (1ull << 32) ? 0 : user);
-    if (deco.empty()) return;
     uint8_t* row = (uint8_t*)a3;
     u64 old = 0, len = 0;
     std::string name;
-    if (!read_name(row, &old, &len, &name)) {
+    const bool read = read_name(row, &old, &len, &name);
+    const Deco deco = decoration_for(channel, user < (1ull << 32) ? 0 : user, read ? name : std::string());
+    if (deco.text.empty() && deco.name.empty()) return;
+    if (!read) {
         g_failed = true;
         vp_log("dm row: unexpected row layout, DM decorators off");
         return;
     }
-    std::string ours = name + "  " + deco;
+    std::string ours = deco.name.empty() ? name : deco.name;
+    if (!deco.text.empty()) ours += "  " + deco.text;
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
     uint8_t* arc = (uint8_t*)native_alloc(8, size);
     if (!arc) return;

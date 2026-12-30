@@ -36,6 +36,7 @@ const save = (id, o) => stored.set("EditUsers.users", JSON.stringify({ [id]: o }
 const author = { id: "2", username: "alice", global_name: "Alice" };
 const above = (name, extra = {}) => C.messageAuthorName(JSON.stringify({ id: "9", channel_id: "7", author, ...extra }), name);
 const reply = name => C.messageReplyName(JSON.stringify({ id: "9", channel_id: "7", author: { id: "2" } }), name, JSON.stringify({ id: "10" }));
+const member = (name, id = "2") => C.rowName("5", "", id, name), dm = (name, channel = "7", id = "2") => C.rowName("", channel, id, name);
 const profile = (id, body) => { const r = C.http("res:GET /users/:id/profile", `/users/${id}/profile`, 200, JSON.stringify(body)); return r ? JSON.parse(r) : body; };
 
 // ---- Whose login it is isn't known yet ----
@@ -87,6 +88,10 @@ click("Save");
 check("saved, without the spaces around it", users(), { 2: { username: "Ally", pronouns: "she/her", flags: 0 } });
 check("the window closes and Discord is drawn again", [tree(), redraws > 0], [null, true]);
 check("the name above messages and replies", [above("Alice"), above("Nick"), reply("Alice")], ["Ally", "Ally", "Ally"]);
+for (const c of [{ id: "7", type: 1, recipients: [{ id: "2", username: "alice", global_name: "Alice" }] }, { id: "8", type: 3, name: "Alice", recipients: [{ id: "2", username: "alice" }, { id: "3", username: "bob" }] }])
+    C.flux("CHANNEL_CREATE", JSON.stringify({ op: 0, t: "CHANNEL_CREATE", d: c }));
+check("the name in the member list and the DM list, there also with the user not given", [member("Alice"), member("Nick"), dm("Alice"), dm("Alice", "7", "")], ["Ally", "Ally", "Ally", "Ally"]);
+check("... not somebody else's, a group's, or that of a channel that isn't known", [member("Bob", "3"), dm("Alice", "8"), dm("Alice", "8", ""), dm("Alice", "99", "")], ["", "", "", ""]);
 check("somebody else keeps theirs", above("Bob", { author: { id: "3", username: "bob" } }), "");
 check("a webhook with that id too", above("Hook", { webhook_id: "2" }), "");
 
@@ -101,6 +106,7 @@ check("your own profile stays: the profile editor starts from it", profile("1", 
 // ---- Vencord's rules for nicknames (flags: 1 prefer server nicknames, 2 hide them) ----
 save("2", { username: "Ally", flags: 1 });
 check("prefer server nicknames: a nickname stays, else the override", [above("Nick"), above("Alice"), reply("Nick"), reply("Alice")], ["", "Ally", "", "Ally"]);
+check("... in the lists too", [member("Nick"), member("Alice")], ["", "Ally"]);
 save("2", { username: "", flags: 2 });
 check("hide server nicknames: the display name", [above("Nick"), above("Alice"), reply("Nick")], ["Alice", "", "Alice"]);
 save("2", { username: "Ally", flags: 3 });
@@ -121,6 +127,6 @@ check("Discord's name is back", above("Alice"), "");
 save("2", { username: "Ally" });
 enabled = false;
 C.sync();
-check("plugin off: Discord's names and profiles", [above("Alice"), reply("Alice"), profile("2", body)], ["", "", body]);
+check("plugin off: Discord's names and profiles", [above("Alice"), reply("Alice"), member("Alice"), dm("Alice"), profile("2", body)], ["", "", "", "", body]);
 
 done();
