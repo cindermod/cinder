@@ -193,7 +193,8 @@ function ServerInfoTab({ guild }: { guild: any; }) {
 function UserList({ guild, ids, setCount }: { guild: any; ids: string[]; setCount(count: number): void; }) {
     const members = ids.filter(id => GuildMemberStore.isMember(guild.id, id) && UserStore.getUser(id));
 
-    useEffect(() => setCount(members.length), [members.length]);
+    // The same list renders for several tabs. Equal totals still need to update the new tab.
+    useEffect(() => setCount(members.length), [setCount, members.length]);
 
     return <>{members.map(id => <UserRow key={id} id={id} guildId={guild.id} />)}</>;
 }

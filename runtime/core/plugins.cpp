@@ -25,6 +25,7 @@ namespace {
 // change. No lock is held while a page is drawn or a callback runs.
 struct PluginRegistry {
     std::mutex mutex;
+    uint64_t revision = 0;
     PluginList::Records slots;
     std::unordered_set<std::string> text;
     std::shared_ptr<const PluginList::Records> view;
@@ -144,7 +145,7 @@ bool cinder_plugin_has_native(const std::string& plugin) {
 }
 #endif
 static void put_definition(const PluginDef& def, bool replace) {
-    auto record = std::make_shared<const PluginDef>(def);
+    auto record = std::make_shared<PluginDef>(def);
     auto& r = registry();
     // Release retired records outside the lock. Other readers keep their own
     // references to the original list or to an individual definition.
@@ -152,6 +153,7 @@ static void put_definition(const PluginDef& def, bool replace) {
     PluginList::Record retired;
     {
         std::lock_guard lock(r.mutex);
+        record->revision = ++r.revision;
         if (replace) {
             for (auto& slot : r.slots) {
                 if (strcmp(slot->name, def.name) != 0) continue;

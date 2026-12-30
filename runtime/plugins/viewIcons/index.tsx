@@ -121,6 +121,7 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     const memberAvatar = GuildMemberStore.getMember(guildId!, user.id)?.avatar || null;
 
     const avatarDecoration = user.avatarDecorationData ?? user.avatarDecoration;
+    const decorationURL = () => IconUtils.getAvatarDecorationURL({ avatarDecoration, size: 1024, canAnimate: true });
 
     children.splice(-1, 0, (
         <Menu.MenuGroup>
@@ -143,15 +144,15 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
                     icon="Image"
                 />
             )}
-            {avatarDecoration && (
+            {decorationURL() && (
                 <Menu.MenuItem
                     id="view-avatar-decoration"
                     label="View Avatar Decoration"
-                    freshNavAction action={() => openAvatar(IconUtils.getAvatarDecorationURL({
-                        avatarDecoration,
-                        size: 1024,
-                        canAnimate: true
-                    })!)}
+                    freshNavAction action={() => {
+                        // A temporary decoration can expire while the menu is open.
+                        const url = decorationURL();
+                        if (url) openAvatar(url);
+                    }}
                     icon="Image"
                 />
             )}

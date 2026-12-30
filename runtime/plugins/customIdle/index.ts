@@ -36,13 +36,13 @@ const timerFound = (() => {
 const settings = definePluginSettings({
     idleTimeout: {
         description: timerFound
-            ? "Minutes before Discord goes idle (0: never). Idle also turns on notifications on your phone, so a short time starts them earlier. A change can take up to 10 minutes; restart Discord to use it right away."
+            ? "Minutes before Discord goes idle. Zero means never. Times under one minute round up to one minute. Going idle starts notifications on your phone. Changes can take up to 10 minutes. Restart Discord to apply them now."
             : "Minutes before Discord goes idle (0: never). Other times don't work on this system or Discord version: Discord keeps its 10 minutes.",
         type: OptionType.SLIDER,
-        // Vencord's, and a few short ones: Phoenix's - and + only stop at markers.
+        // The buttons step between markers. Without the timer only the two listed options work.
         markers: timerFound ? [0, 1, 2, 3, ...makeRange(5, 60, 5)] : [0, 10],
         default: 10,
-        stickToMarkers: false
+        stickToMarkers: !timerFound
     }
 });
 

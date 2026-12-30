@@ -75,6 +75,12 @@ r = await run('/greet user:"Ann B" mood:sad');
 check("tag: quoted values, default overridden", r.sent, ["Hello Ann B! I am feeling sad."]);
 r = await run("/greet user:Bob ephemeral:true");
 check("tag: ephemeral is only shown to you", [r.sent, r.local], [[], ["Hello Bob! I am feeling great."]]);
+for (const option of ["ephemeral:", "ephemeral", "ephemeral:treu", "ephemeral:true ephemeral:false", "ephemral:true"]) {
+    r = await run("/greet user:Bob " + option);
+    check("tag: no public send for " + option, [r.handled, r.sent, r.local.length, /ephemeral/.test(r.local[0] ?? "")], [true, [], 1, true]);
+}
+r = await run('/greet user:"one ephemeral: two" ephemeral:false');
+check("tag: option text inside quotes stays in the value", r.sent, ["Hello one ephemeral: two! I am feeling great."]);
 r = await run("/greet");
 check("tag: a required argument missing", [r.sent.length, /user is required/.test(r.local[0] ?? "")], [0, true]);
 

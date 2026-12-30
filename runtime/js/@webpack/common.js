@@ -395,10 +395,26 @@ function OptionList({ options, isSelected, pick, max }) {
 }
 export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
     const [open, setOpen] = C.useState(false);
-    const current = options.find(o => isSelected?.(o.value));
+    const [page, setPage] = C.useState(0);
+    // A plain Select has no search field. Offer every option without building a long list in one frame.
+    const size = Number.isFinite(maxVisibleItems) ? Math.max(1, Math.floor(maxVisibleItems)) : 8;
+    const selected = options.findIndex(o => isSelected?.(o.value));
+    const last = Math.max(0, Math.ceil(options.length / size) - 1);
+    const current = Math.min(page, last);
+    const toggle = next => {
+        if (next) setPage(Math.max(0, Math.floor(selected / size)));
+        setOpen(next);
+    };
     return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
-        SelectBox({ label: current?.label, placeholder, open, setOpen, disabled: isDisabled }),
-        open ? OptionList({ options, max: maxVisibleItems, isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); } }) : null);
+        SelectBox({ label: options[selected]?.label, placeholder, open: open && !isDisabled, setOpen: toggle, disabled: isDisabled }),
+        open && !isDisabled && last > 0 ? C.h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 } },
+            VcButton({ variant: "secondary", size: "small", disabled: current === 0, onClick: () => setPage(current - 1), children: "Previous" }),
+            C.h("span", {}, (current + 1) + " of " + (last + 1)),
+            VcButton({ variant: "secondary", size: "small", disabled: current === last, onClick: () => setPage(current + 1), children: "Next" })) : null,
+        open && !isDisabled ? OptionList({
+            options: options.slice(current * size, (current + 1) * size), max: size,
+            isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); }
+        }) : null);
 }
 export function SearchableSelect({ options = [], value, onChange, placeholder, closeOnSelect = true, maxVisibleItems = 5, multi, isDisabled }) {
     const [open, setOpen] = C.useState(false);

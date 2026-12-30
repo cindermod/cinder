@@ -13,7 +13,7 @@ bool native_page_widgets();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);
-// With only two pages (Cinder, Plugins), the themes go at the end of the Cinder page.
+// With only two sidebar entries, Themes gets a tab inside Cinder.
 void native_page_set_themes_inline(bool inline_);
 // The account sees Discord's staff pages (shows the "keep Experiments" switch).
 void native_page_set_staff_visible(bool visible);

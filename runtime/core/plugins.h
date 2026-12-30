@@ -32,6 +32,7 @@ struct PluginOption {
     // What counts for a saved value that can't be this option's, where the default would show or send more than somebody
     // may have wanted (definePluginSettings' ifUnreadable). Not set: the default.
     std::optional<nlohmann::json> unreadable = {};
+    std::optional<double> minimum = {}, maximum = {};  // NUMBER editor limits, including zero
 };
 
 // Whether a saved value can be the option's. js/cinder.js (optionFits) says the same of what a plugin's own store
@@ -89,7 +90,27 @@ struct PluginDef {
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build
     int live = -1;   // live reload of a user plugin: -1 it can't have it, 0 off, 1 on
+    bool required = false;   // a built-in that runs even with a saved false, as in cinder.js
+    uint64_t revision = 0;   // assigned by the registry each time a definition is installed
+
+    // Both settings windows must agree about the switch and its saved choice.
+    // No value means the user can change it. A missing host feature still takes priority.
+    std::optional<bool> fixed_enabled() const {
+        if (off) return false;
+#if defined(_M_ARM64)
+        if (arm64_off) return false;
+#endif
+        if (required) return true;
+        return std::nullopt;
+    }
 };
+
+// A plugin keeps its slot on reload. Its controls need not keep their keys, types or choices.
+inline const PluginOption* plugin_option_for(const PluginDef* p, uint64_t revision, size_t index, OptionType type) {
+    if (!p || p->gone || !revision || p->revision != revision || index >= p->options.size()) return nullptr;
+    const auto& option = p->options[index];
+    return option.type == type && !option.unavailable ? &option : nullptr;
+}
 
 PluginOption plugin_bool(const char* key, const char* description, bool def);
 

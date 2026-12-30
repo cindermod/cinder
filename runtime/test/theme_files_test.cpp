@@ -122,12 +122,18 @@ int main() {
     for (const auto& [file, t] : by)
         CHECK(g_log.find(file) == std::string::npos);   // a theme's name is somebody's own text
 
-    // A theme is turned on or off (Discord's UI thread does that) from what was read, whatever is in the folder by now.
+    const auto original = themes_list();
+    const auto revision = original.empty() ? 0 : original.front().revision;
+    CHECK(revision && theme_for_switch(original, revision, 0));
+    CHECK(!theme_for_switch(original, revision, original.size()));
+    CHECK(!theme_for_switch(original, 0, 0));
+    // Switching themes keeps the list valid. A folder reload can change every index.
     fs::remove(dir / "good.css");
     themes_set_enabled("good.css", true);
     themes_set_enabled("good.json", false);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
+    CHECK(theme_for_switch(themes_list(), revision, 0));
     CHECK(by.size() == 22 && by["good.css"].enabled && !by["good.json"].enabled);
     CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
     // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
@@ -148,6 +154,9 @@ int main() {
     CHECK(g_unlocked == 0);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
+    const auto refreshed = themes_list();
+    CHECK(!theme_for_switch(refreshed, revision, 0));
+    CHECK(!refreshed.empty() && theme_for_switch(refreshed, refreshed.front().revision, 0) == &refreshed.front());
     CHECK(by.size() == 21 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
 
     CHECK(by.at("Dusk/theme.json").enabled);

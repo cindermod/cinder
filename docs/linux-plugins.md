@@ -18,18 +18,18 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | BetterGifPicker | Cinder can't change this part of Discord |
 | BetterUploadButton | Cinder can't change this part of Discord |
 | CharacterCounter | Cinder can't change this part of Discord |
-| CustomCommands | Slash commands: run them when sent, and list them while typing |
+| CustomCommands | Run plugin slash commands when you submit them |
 | DisableCallIdle | Cinder can't change this part of Discord |
 | DontRoundMyTimestamps | Cinder can't change this part of Discord |
 | FavoriteEmojiFirst | Cinder can't change this part of Discord |
 | ForceOwnerCrown | Text after a name in the member list, and the owner’s crown |
-| FriendInvites | Slash commands: run them when sent, and list them while typing |
+| FriendInvites | Run plugin slash commands when you submit them |
 | GifPaste | Cinder can't change this part of Discord |
 | ImageLink | Cinder can't change this part of Discord |
 | IrcColors | The colour of the author’s name on a message |
 | LoadingQuotes | The sentences on the loading screen |
 | MessageLatency | Text and icons after the time of a message |
-| NoF1 | See, change or stop a link Discord is about to open |
+| NoF1 | Keyboard shortcuts |
 | NoMaskedUrlPaste | Cinder can't change this part of Discord |
 | NoPendingCount | Cinder can't change this part of Discord |
 | NoServerEmojis | Cinder can't change this part of Discord |
@@ -40,7 +40,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | oneko | Cinder can't change this part of Discord |
 | OpenInApp | See, change or stop a link Discord is about to open |
 | OverrideForumDefaults | Cinder can't change this part of Discord |
-| petpet | Slash commands: run them when sent, and list them while typing |
+| petpet | Run plugin slash commands when you submit them |
 | PictureInPicture | Cinder can't change this part of Discord |
 | PinDMs | Cinder can't change this part of Discord |
 | PlatformIndicators | Text and icons after the time of a message; text after a name in the member list, and the owner’s crown; text after a name in the list of private chats |
@@ -53,12 +53,12 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ShowMeYourName | The author’s name on a message; the name in the line above a reply, of the message it answers |
 | SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't change this part of Discord |
-| SpotifyShareCommands | Slash commands: run them when sent, and list them while typing |
+| SpotifyShareCommands | Run plugin slash commands when you submit them |
 | StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |
 | TypingIndicator | The name of a channel in a server’s list |
 | UserMessagesPronouns | Text and icons after the time of a message |
 | VoiceChatDoubleClick | A click on a channel in a server’s channel list, which a plugin can take over |
-| VoiceMessages | Slash commands: run them when sent, and list them while typing |
+| VoiceMessages | Run plugin slash commands when you submit them |
 
 ## Work in part
 
@@ -75,9 +75,9 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ExpressionManager | Pictures in what Cinder shows: avatars, icons and previews |
 | FakeNitro | Keep a typed message from being sent; stop a message the user sent before it goes out, the message box kept as it was |
 | FakeProfileThemes | Pictures in what Cinder shows: avatars, icons and previews |
-| GifProviderSwitcher | Slash commands: run them when sent, and list them while typing; pictures in what Cinder shows: avatars, icons and previews |
+| GifProviderSwitcher | Run plugin slash commands when you submit them; pictures in what Cinder shows: avatars, icons and previews |
 | ImplicitRelationships | Pictures in what Cinder shows: avatars, icons and previews |
-| InRole | Slash commands: run them when sent, and list them while typing |
+| InRole | Run plugin slash commands when you submit them |
 | MessageLinkEmbeds | Pictures in what Cinder shows: avatars, icons and previews |
 | PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
 | QuickMention | Read, add to and replace the text in the message box |
@@ -88,7 +88,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ServerInfo | Pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent; pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenThings | Text and icons after the time of a message |
-| SilentTyping | Slash commands: run them when sent, and list them while typing |
+| SilentTyping | Run plugin slash commands when you submit them |
 | TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
 | ViewIcons | Pictures in what Cinder shows: avatars, icons and previews |

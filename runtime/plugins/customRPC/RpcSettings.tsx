@@ -6,7 +6,7 @@
 
 /*
  * Cinder port of Vencord's CustomRPC profile editor (RpcSettings.tsx): the same fields, labels,
- * validation and options. Differs: the preview follows the fields, the "Add profile" option has no plus icon,
+ * validation and options. The preview follows the fields. The first profile gets a direct Add button,
  * a disabled field is shown as text (Cinder's text field has no disabled state), and the notes
  * Vencord shows above the settings are at the top of the editor.
  */
@@ -295,23 +295,27 @@ export function RPCSettings() {
             </Card>
 
             <Heading>Profile</Heading>
-            <Select
-                placeholder="Select a profile"
-                options={[
-                    ...profiles.map(p => ({ label: p.label || "Unnamed profile", value: p.id })),
-                    { label: "Add profile", value: "add" }
-                ]}
-                select={id => {
-                    if (id === "add") {
-                        addProfile();
-                    } else {
-                        selectProfile(id);
-                    }
-                }}
-                isSelected={id => id === profile?.id}
-                serialize={id => id}
-                closeOnSelect
-            />
+            {profiles.length === 0 ? (
+                <Button onClick={addProfile}>Add profile</Button>
+            ) : (
+                <Select
+                    placeholder="Select a profile"
+                    options={[
+                        ...profiles.map(p => ({ label: p.label || "Unnamed profile", value: p.id })),
+                        { label: "Add profile", value: "add" }
+                    ]}
+                    select={id => {
+                        if (id === "add") {
+                            addProfile();
+                        } else {
+                            selectProfile(id);
+                        }
+                    }}
+                    isSelected={id => id === profile?.id}
+                    serialize={id => id}
+                    closeOnSelect
+                />
+            )}
             {profile && (
                 <Card defaultPadding style={{ ...column, gap: 12 }}>
                     <Heading>Profile name</Heading>

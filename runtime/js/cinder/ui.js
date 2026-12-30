@@ -492,7 +492,8 @@ function renderSlot(name, s) {
     }
 }
 
-C.removed?.add(name => {
+C.removed?.add((name, replacing) => {
+    clearSettings(name, replacing);
     for (const [slot, s] of [...slots]) for (const fn of [...s.renderers]) if (C.isOf(fn, name)) removeSlotRenderer(slot, fn);
     for (const fn of [...providers.keys()]) if (C.isOf(fn, name)) removeSlotProvider(fn);
     for (const [element, set] of [...elementMenus]) for (const fn of [...set]) if (C.isOf(fn, name)) removeElementContextMenu(element, fn);
@@ -588,16 +589,33 @@ C.uiInput = (id, text) => {
 // COMPONENT settings (Vencord's OptionType.COMPONENT) on Cinder's settings page: while a plugin's
 // settings are open there, each component is rendered into slot "setting:<plugin>:<key>"
 // (ui/native_page.cpp draws it after the plugin's other settings). Props as Vencord gives them.
-const settingRenderers = new Map();   // slot -> fn
+// Group the slots by plugin. A replacement can have different keys or no components at all.
+const settingRenderers = new Map();   // open plugin -> (slot -> fn)
+function clearSettings(name, keepOpen = false) {
+    const current = settingRenderers.get(name);
+    if (!current) return;
+    // A replacement keeps the page open, never the previous version's renderers or clicks.
+    if (keepOpen) settingRenderers.set(name, new Map());
+    else settingRenderers.delete(name);
+    for (const [slot, fn] of current) removeSlotRenderer(slot, fn);
+}
+C.refreshSettingComponents = name => {
+    if (!settingRenderers.has(name)) return;
+    try { C.settingsExpanded(name, true); } catch (e) { C.report?.("refresh settings components", e); }
+};
 C.settingsExpanded = (name, open) => {
+    clearSettings(name);
+    if (!open) return;
+    const stub = C.isOptionStub?.(name);
     const plugin = [...(C.plugins ?? [])].find(p => p.name === name);
-    if (open) C.refreshHidden?.(plugin?.settings);   // a setting may have been changed from elsewhere
+    if (!plugin && !stub) return;   // an open request queued before removal
+    const current = new Map();
+    settingRenderers.set(name, current);
+    if (stub) return;
+    C.refreshHidden?.(plugin?.settings);   // a setting may have been changed from elsewhere
     for (const [key, def] of Object.entries(plugin?.settings?.def ?? {})) {
         if (def?.type !== C.OptionType?.COMPONENT || typeof def.component !== "function") continue;
         const slot = `setting:${name}:${key}`;
-        const had = settingRenderers.get(slot);
-        if (had) { removeSlotRenderer(slot, had); settingRenderers.delete(slot); }
-        if (!open) continue;
         const fn = () => C.h(def.component, {
             setValue: v => { plugin.settings.store[key] = v; },
             setError() { },
@@ -606,7 +624,7 @@ C.settingsExpanded = (name, open) => {
             id: key,
             plugin,
         });
-        settingRenderers.set(slot, fn);
+        current.set(slot, fn);
         // No plugin's: the settings page works while the plugin is off, when a timer of the
         // plugin's (a debounced save) would not be set.
         addSlotRenderer(slot, C.unowned(fn));

@@ -23,9 +23,16 @@ const role = id => ({ id, name: "role" + id, position: 0, permissions: "1024" })
 const guild = (id, name, roles) => ({ id, name, roles, owner_id: "1", channels: [] });
 flux("READY", {
     user: { id: "1", username: "me" },
-    users: [{ id: "2", username: "jules", discriminator: "0" }],
-    relationships: [{ id: "2", type: 1 }, { id: "3", type: 1 }],
-    merged_members: [[{ user_id: "2", roles: [] }, { user_id: "3", roles: [] }]],
+    users: [
+        { id: "2", username: "jules", discriminator: "0" },
+        { id: "4", username: "lee", discriminator: "0" },
+        { id: "5", username: "max", discriminator: "0" },
+    ],
+    relationships: [{ id: "2", type: 1 }, { id: "3", type: 1 }, { id: "4", type: 2 }, { id: "5", type: 0, user_ignored: true }],
+    merged_members: [
+        [{ user_id: "2", roles: [] }, { user_id: "3", roles: [] }],
+        [{ user_id: "4", roles: [] }, { user_id: "5", roles: [] }],
+    ],
     guilds: [
         guild("10", "Riverside", [role("10"), role("20")]), guild("11", "East", []),
         guild("12", "West", [role("24")]), guild("13", "North", [role("13")]),
@@ -58,17 +65,31 @@ ok("uses updated server details", shown().includes("Riverbank") && !shown().incl
 ok("counts roles without everyone", shown().includes("Roles1"));
 
 const nodes = n => [n, ...(n.c ?? []).flatMap(nodes)];
-const body = JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1]);
-const friends = nodes(body).find(n => n.click && text(n) === "Friends");
-ok("friends tab", !!friends);
-C.uiClick(friends.click, 0);
-await settle();
-renderAll(true);
+async function selectTab(label) {
+    const body = JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1]);
+    const tab = nodes(body).find(n => n.click && text(n) === label);
+    ok("tab available: " + label, !!tab);
+    if (!tab) return;
+    C.uiClick(tab.click, 0);
+    await settle();
+    renderAll(true);
+}
+await selectTab("Friends");
 ok("both loaded and unnamed members have a label", shown().includes("Friends (2)") && shown().includes("jules") && shown().includes("Unknown user"));
+
+await selectTab("Blocked Users");
+ok("empty blocked list has a count", shown().includes("Blocked Users (0)"));
+await selectTab("Ignored Users");
+ok("both empty lists have a count", shown().includes("Blocked Users (0)") && shown().includes("Ignored Users (0)"));
 
 use(item("11"));
 await settle();
 ok("no role list", shown().includes("Roles?"));
+await selectTab("Ignored Users");
+ok("one ignored member", shown().includes("Ignored Users (1)") && shown().includes("max"));
+await selectTab("Blocked Users");
+ok("same count in reverse order", shown().includes("Ignored Users (1)") && shown().includes("Blocked Users (1)"));
+ok("the selected list has its own member", shown().includes("lee") && !shown().includes("max"));
 use(item("12"));
 await settle();
 ok("partial list keeps all known non-default roles", shown().includes("Roles1"));

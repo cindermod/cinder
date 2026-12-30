@@ -114,12 +114,18 @@ export async function applyImport(plan, withOff, still = () => true) {
     if (!still()) return { ok: false, stale: true };
     // Options before switches, so a plugin that starts now starts with them.
     let ok = true;
-    const set = (...change) => { if (!N.settingSet(...change)) ok = false; };
+    const changed = new Set();
+    const set = (...change) => {
+        if (!N.settingSet(...change)) ok = false;
+        else if (change[1] !== "enabled") changed.add(change[0]);
+    };
     for (const { plugin, key, to } of plan.options) set(plugin, key, JSON.stringify(to));
     for (const name of plan.on) set(name, "enabled", "true");
     if (withOff) for (const name of plan.off) set(name, "enabled", "false");
     const written = ask("settingsFlush");   // (settingSet only takes the change; this writes the file)
     for (const name of new Set(plan.options.map(o => o.plugin))) C.refreshHidden(C.plugins.find(p => p.name === name)?.settings);
+    // Settings take effect in memory even if the subsequent flush fails.
+    for (const name of changed) if (C.redrawPluginRows(name)) break;
     if (!await written) ok = false;
     return { ok, backup };
 }

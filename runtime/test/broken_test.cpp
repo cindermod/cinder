@@ -158,6 +158,64 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 512; ++i) cinder_plugin_text("label-" + std::to_string(i));
     CHECK(!strcmp(before, label.c_str()) && before == cinder_plugin_text(label));
     CHECK(cinder_plugin_text("one") == cinder_plugin_text(std::string("one")));
+    // A reloaded definition can put an unrelated option in the old control's slot.
+    {
+        PluginDef panel{};
+        panel.name = "TestOptions";
+        panel.description = "";
+        panel.options = {plugin_bool("a", "", true), plugin_bool("b", "", false),
+                         {"level", OptionType::Number, "", 1}, {"colour", OptionType::Select, "", "red"}};
+        panel.options[2].markers = {1, 2};
+        panel.options[3].choices = {{"Red", "red"}, {"Blue", "blue"}};
+        cinder_register_plugin(panel);
+        const size_t slot = cinder_plugins().size() - 1;
+        const auto old = cinder_plugins().pin(slot);
+        const uint64_t rev = old->revision;
+        CHECK(rev != 0 && plugin_option_for(old.get(), rev, 0, OptionType::Boolean));
+        CHECK(!plugin_option_for(old.get(), rev, 4, OptionType::Boolean));
+        CHECK(!plugin_option_for(old.get(), rev, 2, OptionType::String));
+        panel = *old;
+        std::swap(panel.options[0], panel.options[1]);
+        panel.options[2].type = OptionType::String;
+        std::swap(panel.options[3].choices[0], panel.options[3].choices[1]);
+        cinder_plugin_put(panel);
+        const auto fresh = cinder_plugins().pin(slot);
+        CHECK(fresh && fresh->revision && fresh->revision != rev);
+        CHECK(!plugin_option_for(fresh.get(), rev, 0, OptionType::Boolean));
+        CHECK(!plugin_option_for(fresh.get(), rev, 2, OptionType::Number));
+        CHECK(!plugin_option_for(fresh.get(), rev, 3, OptionType::Select));
+        const auto* toggle = plugin_option_for(fresh.get(), fresh->revision, 0, OptionType::Boolean);
+        CHECK(toggle && !strcmp(toggle->key, "b"));
+        const auto* choice = plugin_option_for(fresh.get(), fresh->revision, 3, OptionType::Select);
+        CHECK(choice && choice->choices[0].value == "blue");
+        CHECK(!plugin_option_for(fresh.get(), fresh->revision, 2, OptionType::Number));
+        panel.options[0].unavailable = true;
+        CHECK(!plugin_option_for(&panel, panel.revision, 0, OptionType::Boolean));
+        panel.gone = true;
+        CHECK(!plugin_option_for(&panel, panel.revision, 1, OptionType::Boolean));
+    }
+
+    // Fixed switches in the two settings windows.
+    {
+        PluginDef card{};
+        CHECK(!card.fixed_enabled().has_value());
+        card.enabledByDefault = true;
+        CHECK(!card.fixed_enabled().has_value());
+        card.required = true;
+        CHECK(card.fixed_enabled() == true);
+        card.off = "Unavailable";
+        CHECK(card.fixed_enabled() == false);
+        card.required = false;
+        CHECK(card.fixed_enabled() == false);
+        card.off = nullptr;
+        CHECK(!card.fixed_enabled().has_value());
+#if defined(_M_ARM64)
+        card.arm64_off = "Unavailable on this platform";
+        CHECK(card.fixed_enabled() == false);
+        card.required = true;
+        CHECK(card.fixed_enabled() == false);
+#endif
+    }
 
     // what the plugin's page says of it
     PluginDef def{};

@@ -30,31 +30,38 @@ const google = "https://www.google.com/search?q=", custom = "https://example.tes
 const settings = textSearch.settings.store;
 
 check("empty messages cannot be searched", menu(text, { ...message, content: "    " }), []);
-const previous = find(menu(text, { ...message, id: "2", content: "previous" }), "Search Text: Google");
+const byEngine = (rows, engine) => rows.find(row => row.label.endsWith(": " + engine));
+const previous = byEngine(menu(text, { ...message, id: "2", content: "previous" }), "Google");
 const rows = menu(text, message);
+ok("every provider says it searches the full message", rows.length > 1 && rows.every(row => row.label.startsWith("Search Full Message: ")));
+check("opening the menu sends no text", opened, []);
 check("a delayed click cannot search a different message", click(text, previous), []);
-check("searches the trimmed message once", click(text, find(rows, "Search Text: Google")), [google + query]);
+check("searches the trimmed message once", click(text, byEngine(rows, "Google")), [google + query]);
 
 settings.customEngineName = "Google";
 settings.customEngineURL = custom;
 settings.replacementEngine = "Google";
 const builtIn = menu(text, message);
-check("only the chosen built-in appears", builtIn.map(row => row.label), ["Search with Google"]);
+check("only the chosen built-in appears", builtIn.map(row => row.label), ["Search Full Message with Google"]);
 check("a custom name cannot change the built-in address", click(text, builtIn[0]), [google + query]);
 settings.replacementEngine = "custom";
 const own = menu(text, message);
-check("shows which Google was chosen", own.map(row => row.label), ["Search with Google (custom)"]);
+check("shows which Google was chosen", own.map(row => row.label), ["Search Full Message with Google (custom)"]);
 check("custom selection keeps the configured address", click(text, own[0]), [custom + query]);
 settings.replacementEngine = "off";
 const both = menu(text, message);
-check("built-in in the full menu", click(text, find(both, "Search Text: Google")), [google + query]);
-check("custom in the full menu", click(text, find(both, "Search Text: Google (custom)")), [custom + query]);
+check("built-in in the full menu", click(text, byEngine(both, "Google")), [google + query]);
+check("custom in the full menu", click(text, byEngine(both, "Google (custom)")), [custom + query]);
 settings.replacementEngine = "custom";
 settings.customEngineURL = "  ";
 check("incomplete custom settings keep the menu", menu(text, message).map(row => row.label), rows.map(row => row.label));
 settings.customEngineName = "Example";
 settings.customEngineURL = custom;
-check("distinct custom name", menu(text, message).map(row => row.label), ["Search with Example"]);
+check("distinct custom name", menu(text, message).map(row => row.label), ["Search Full Message with Example"]);
+const parts = { ...message, content: "Alpha • Beta • Gamma" };
+const full = menu(text, parts);
+check("the label shows only the scope and engine", full.map(row => row.label), ["Search Full Message with Example"]);
+check("the local stand-in receives the exact advertised scope", click(text, full[0]), [custom + encodeURIComponent(parts.content)]);
 
 const first = "https://example.test/picture.png?x=1&y=2", second = "https://example.test/other.webp";
 const pictures = { ...message, attachments: [{ content_type: "image/png" }, { url: first }, { url: second }] };

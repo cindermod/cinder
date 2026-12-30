@@ -71,9 +71,12 @@ const option = async value => {
 let o = await option(true);
 check("one option, off by default, 10 minutes like Phoenix's own", [o.keys, o.off, o.default], [["idleTimeout"], true, 10]);
 check("the timer was found: also a minute, up to an hour", [o.markers.slice(0, 6), o.markers.at(-1)], [[0, 1, 2, 3, 5, 10], 60]);
+check("a working timer allows a time between markers", o.stickToMarkers, false);
+check("the panel explains the shortest active timeout", o.description.includes("round up to one minute"), true);
 check("and it says what a short time does to the phone", [/notifications on your phone/.test(o.description), /don't work/.test(o.description)], [true, false]);
 for (const [name, value] of [["not found on this build", false], ["no native side (macOS)", undefined]]) {
     o = await option(value);
+    check(`${name}: no custom time without the timer`, o.stickToMarkers, true);
     check(`${name}: only never and Phoenix's 10 minutes, and it says so`, [o.markers, /Other times don't work/.test(o.description), /phone/.test(o.description)], [[0, 10], true, false]);
 }
 

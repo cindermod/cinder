@@ -22,7 +22,11 @@ export const Settings = {
                 const raw = N.settingGet(plugin, key);
                 return raw === undefined ? undefined : C.readSetting(plugin, key, JSON.parse(raw));
             },
-            set: (_, key, value) => N.settingSet(plugin, key, JSON.stringify(value ?? null)),
+            set(_, key, value) {
+                const ok = N.settingSet(plugin, key, JSON.stringify(value ?? null));
+                if (ok && key !== "enabled") C.redrawPluginRows(plugin);
+                return ok;
+            },
         }),
     }),
 };

@@ -233,7 +233,7 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
                     <TextRow
                         id={`tr-${rule.id}-only`}
                         label="Only if includes"
-                        description="Optionally, only apply this rule if the message includes this text."
+                        description="Text the message must contain (optional)"
                         value={rule.onlyIfIncludes}
                         onChange={e => onChange(e, "onlyIfIncludes")}
                     />

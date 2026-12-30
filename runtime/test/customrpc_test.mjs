@@ -219,4 +219,42 @@ C.uiInput(closed, "late on reopen");
 check("reopening reuses the native field and retires its previous listener",
     [inputFor("label") !== closed, fieldFor("label").field, store.profiles[0].label], [true, nativeLabel, "First"]);
 
+// Empty profile lists end at the bottom of the settings modal. The first action must be visible without expanding a list.
+const profileNodes = () => {
+    const visit = n => [n, ...(n.c ?? []).flatMap(visit)];
+    return [...slots].filter(([k, tree]) => k.startsWith("setting:CustomRPC") && tree)
+        .flatMap(([, tree]) => visit(JSON.parse(tree)));
+};
+const words = n => n.t === "text" ? n.s : (n.c ?? []).map(words).join("");
+const press = text => {
+    const node = profileNodes().find(n => n.click && words(n).trim() === text);
+    if (!node) return false;
+    C.uiClick(node.click, 0);
+    renderAll();
+    return true;
+};
+store.profiles = [];
+store.selectedProfileId = undefined;
+renderAll();
+check("add the first profile directly", [press("Add profile"), store.profiles.length, store.profiles[0]?.label], [true, 1, "New profile"]);
+
+// The picker used to hide every option after the eighth, including Add profile, with no search box.
+store.profiles = Array.from({ length: 10 }, (_, i) => ({ id: "p" + i, label: "Profile " + i }));
+store.selectedProfileId = "p0";
+renderAll();
+const openProfiles = () => {
+    const node = profileNodes().find(n => n.click && words(n).includes("Profile ") && words(n).includes("▾"));
+    if (!node) return false;
+    C.uiClick(node.click, 0);
+    renderAll();
+    return true;
+};
+check("the selector opens on the first page", openProfiles(), true);
+check("only show options that fit the page", profileNodes().some(n => n.s === "Profile 8"), false);
+check("a plain selector never offers a missing search field", profileNodes().some(n => n.s?.includes("type to search")), false);
+check("move between pages without choosing a profile", [press("Next"), press("Previous"), store.selectedProfileId], [true, true, "p0"]);
+check("select beyond the eighth option", [press("Next"), press("Profile 9"), store.selectedProfileId], [true, true, "p9"]);
+check("reopen at the selected profile and add another", [openProfiles(), press("Add profile"), store.profiles.length], [true, true, 11]);
+check("the new profile is selected", store.selectedProfileId === store.profiles[10]?.id && !!store.selectedProfileId, true);
+
 done();

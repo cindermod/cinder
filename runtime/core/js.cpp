@@ -37,6 +37,7 @@
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #include "ui/ui_inject.h"
+#include "ui/tooltip.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
@@ -125,6 +126,7 @@ bool click_actions_drop_key_commands();                            // ui/click_a
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 bool nav_menus_has(const char* menu);                              // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
+void native_page_plugin_gone(const std::string& name);   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key));   // ui/native_page.cpp
 std::string native_page_credit_ids();   // ui/native_page.cpp
@@ -1150,14 +1152,7 @@ JSValue n_reveal_spoilers(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 std::atomic<uint32_t> g_deco_gen{1};
 std::atomic<bool> g_deco_asked{false};
 JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_deco_gen.fetch_add(1);
-    if (!g_deco_asked.load()) return JS_UNDEFINED;
-#ifdef __linux__
-    if (argc > 0 && JS_ToBool(ctx, argv[0]) > 0) { modal_redraw_later(); return JS_UNDEFINED; }
-#else
-    (void)ctx, (void)argc, (void)argv;
-#endif
-    native_page_request_redraw();
+    cinder_refresh_decorations(argc > 0 && JS_ToBool(ctx, argv[0]) > 0);
     return JS_UNDEFINED;
 }
 
@@ -2075,10 +2070,14 @@ void list_plugins(bool start) {
     // Phoenix's threads walk the list (wanted_locked, rewrites_locked) while this runs.
     std::deque<JsPlugin> plugins;
     std::set<std::string> there;
+    json saved_options = json::array();
     for (const json& p : list) try {
         PluginDef d{};
         const std::string name = p.value("name", "?");
         there.insert(name);
+        // Keep a saved card open until the first enable, even without a built-in.
+        // A placeholder for a file that never defined a plugin is not a plugin name.
+        if (p.value("user", false) && !p.value("loaded", true) && !p.value("fileName", false)) saved_options.push_back(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
         const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
@@ -2114,6 +2113,7 @@ void list_plugins(bool start) {
         for (const std::string& t : notes.privacy) d.privacy.push_back(keep(t));
         for (const std::string& t : notes.security) d.security.push_back(keep(t));
         d.enabledByDefault = p.value("enabledByDefault", false);
+        d.required = !user && p.value("required", false);
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
             d.off = keep(p["off"].get<std::string>());
@@ -2128,7 +2128,9 @@ void list_plugins(bool start) {
                 case 1: case 5: ot = OptionType::Number; break;
                 case 3: ot = OptionType::Boolean; break;
                 case 4: ot = OptionType::Select; break;
-                case 6: d.components.push_back(keep(o.value("key", ""))); continue;   // drawn by the plugin
+                case 6:   // Only a loaded definition can render a settings component.
+                    if (p.value("loaded", true)) d.components.push_back(keep(o.value("key", "")));
+                    continue;
                 default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
@@ -2137,6 +2139,14 @@ void list_plugins(bool start) {
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
+            if (t == 1) {
+                if (o.contains("min") && o["min"].is_number()) opt.minimum = o["min"].get<double>();
+                if (o.contains("max") && o["max"].is_number()) opt.maximum = o["max"].get<double>();
+            } else if (t == 5 && o.value("fineInput", false) && opt.markers.size() > 1
+                    && opt.markers.front() < opt.markers.back()) {
+                opt.minimum = opt.markers.front();
+                opt.maximum = opt.markers.back();
+            }
             opt.unavailable = o.value("unavailable", false);
             if (o.contains("ifUnreadable")) opt.unreadable = o["ifUnreadable"];
             d.options.push_back(std::move(opt));
@@ -2144,7 +2154,7 @@ void list_plugins(bool start) {
 #if defined(_M_ARM64)
         d.arm64_off = arm64_off_of(p);
 #endif
-        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
+        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, d.required, p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
@@ -2167,6 +2177,10 @@ void list_plugins(bool start) {
         // (never what(): it quotes the text that was read)
         vp_log("js: plugin left out, its description is not as expected (JSON error %d)", e.id);
     }
+    {
+        JsScope one(3000);
+        call_cinder("optionStubs", {saved_options.dump()});
+    }
     if (!start) {
         for (auto it = g_listed.begin(); it != g_listed.end();) {
             if (there.count(it->first)) { ++it; continue; }
@@ -2175,6 +2189,7 @@ void list_plugins(bool start) {
             d.description = "";
             d.gone = true;
             cinder_plugin_put(d);
+            native_page_plugin_gone(it->first);
             g_user_notes.erase(it->first);
             std::lock_guard<std::mutex> lk(g_flux_mu);
             for (JsPlugin& j : g_js_plugins) if (j.name == it->first) j = JsPlugin{it->first, false, false, false, {}, {}, {}, false};
@@ -2379,6 +2394,7 @@ void look_at_memory() {
 void js_thread() {
     cinder_thread_name("cinder-js");
     unsigned seen_gen = cinder_settings_generation();
+    cinder_sync_dev_files();   // the setting could have changed before this worker sampled the generation
     uint32_t wait = 1000;
     for (;;) {
         {
@@ -2397,7 +2413,11 @@ void js_thread() {
             return;
         }
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; cinder_no_throw("js: a change of the settings", sync_plugins); }
+        if (gen != seen_gen) {
+            seen_gen = gen;
+            cinder_sync_dev_files();   // a settings import or an edit outside Discord
+            cinder_no_throw("js: a change of the settings", sync_plugins);
+        }
         uint32_t folder = 1000;
         cinder_no_throw("js: the plugins folder", [&] { folder = user_plugins_turn(); });
         if (!g_dev_dir.empty()) js_enter(g_mu, [] { return JsScope(10000); }, dev_reload);
@@ -2493,17 +2513,29 @@ static void prepare_native_editor() {
     if (native_plugins::on() && !dev_files::supply_cpp(g_user_dir.parent_path(), headers, write, compiler))
         vp_log("js: not all of the C++ editor files could be written");
 }
-bool cinder_dev_files(bool renew) try {
+static bool write_dev_files(bool startup) try {
     std::string tsconfig;
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig)) return false;
     auto types = plugin_types();
     for (auto& [path, text] : native_plugins::headers()) types.push_back({"native/" + path, std::move(text)});
     std::lock_guard<std::mutex> lk(g_dev_files_mu);
+    if (!cinder_dev_mode()) return true;   // switched off while waiting for another editor task
     const auto compiler = dev_files::editor_compiler(native_plugins::editor_tool());
-    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, write_dev_file, renew, compiler);
+    const bool ok = dev_files::write_all(g_user_dir.parent_path(), types, tsconfig, write_dev_file, startup, compiler);
     if (!ok) vp_log("js: not all of the files for plugin authors could be written");
     return ok;
 } catch (const std::exception&) { return false; }   // (never what(): it has the path)
+void cinder_sync_dev_files(bool startup) {
+    static dev_files::EditorMode mode;
+    if (!g_plugins_loaded || !mode.prepare(cinder_dev_mode())) return;
+    plat::start_thread(256 << 10, [startup] {
+        if (!cinder_dev_mode()) return;
+        const bool ok = write_dev_files(startup);
+        if (!cinder_dev_mode()) return;
+        cinder_watch_user_plugins();
+        if (!ok) tell_user("Some editor files could not be saved. Check folder permissions and free space, then turn Development mode off and on again.");
+    });
+}
 std::string cinder_new_plugin() try {
     std::string tsconfig, source;
     if (g_user_dir.empty() || !source_of("user/tsconfig.json", tsconfig) || !source_of("user/newPlugin.tsx", source)) return "";
@@ -2782,7 +2814,6 @@ static bool js_init(const std::filesystem::path& user_dir) {
     // user plugins: userplugins\<name>.tsx or userplugins\<name>\index.tsx (or .ts, .jsx, .js)
     describe_own_plugins();
     load_user_plugins(user_dir, loaded, failed);
-    plat::start_thread(256 << 10, [] { cinder_dev_files(true); });   // after an update of Cinder
     register_plugins();
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -2803,18 +2834,21 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    cinder_sync_dev_files(true);
     return true;
 }
 
 // The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
 std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
 void cinder_user_answer(uint64_t id, bool yes) {
-    userplugins::Shown q;
-    using Click = userplugins::Questions::Click;
-    const Click c = g_user_questions.answer(id, yes, (int64_t)plat::now_ms(), q);
-    if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
-    if (c != Click::Ok) return;
-    post([q, yes] {
+    // Keep the time of the click, but check the question on the loader thread. Its source may change while this waits.
+    const auto clicked = (int64_t)plat::now_ms();
+    post([id, yes, clicked] {
+        userplugins::Shown q;
+        using Click = userplugins::Questions::Click;
+        const Click c = g_user_questions.answer(id, yes, clicked, q);
+        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
+        if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();
         if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
@@ -3015,6 +3049,17 @@ bool cinder_js_menu_action_current(const std::string& plugin, const std::string&
     return call_cinder("menuActionCurrent", {plugin, id}) == "true";
 }
 
+void cinder_refresh_decorations(bool can_wait) {
+    g_deco_gen.fetch_add(1);
+    if (!g_deco_asked.load()) return;
+#ifdef __linux__
+    if (can_wait) { modal_redraw_later(); return; }
+#else
+    (void)can_wait;
+#endif
+    native_page_request_redraw();
+}
+
 // The decorator caches' generation: an answer cached under an older one is asked for again.
 uint32_t cinder_deco_gen() {
     if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
@@ -3022,7 +3067,7 @@ uint32_t cinder_deco_gen() {
 }
 
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
-// Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
+// Phoenix draws, so it never waits. A busy runtime lets the header reuse a compatible answer.
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -3030,7 +3075,7 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     json message = json::parse(msglog_message_json(id), nullptr, false);
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
-    out = call_cinder("messageDecoration", {message.dump()});
+    out = call_cinder("messageDecoration", {message.dump(), tooltip_hover_ready() ? "1" : "0"});
     return true;
 }
 

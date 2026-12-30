@@ -152,6 +152,17 @@ check("editor: typing saves the rule", strip(get("stringRules")), [{ name: "", f
 check("editor: title follows find", titles()[0], "Rule 1 - brb");
 type("Type a message to test rules on", "ok brb");
 check("editor: tester shows the result", text(tree()).includes("ok be right back"), true);
+{
+    const hint = inputs().find(x => x.ph?.includes("message") && /optional/i.test(x.ph)).ph;
+    check("editor: short hint for the optional condition", hint, "Text the message must contain (optional)");
+    type(hint, "ok");
+    type("Type a message to test rules on", "brb brb");
+    check("editor: both words stay until the condition matches", text(tree()).includes("brb brb"), true);
+    type("Type a message to test rules on", "ok brb brb");
+    check("editor: replace every match when the condition is met", text(tree()).includes("ok be right back be right back"), true);
+    type(hint, "");
+    type("Type a message to test rules on", "ok brb");
+}
 {   // the result is drawn in the normal text colour (Vencord's TextInput), the empty box in muted
     const colorOf = s => nodes(tree()).find(x => x.st?.bg && text(x) === s)?.st?.color;
     const result = colorOf("ok be right back");
