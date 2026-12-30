@@ -94,19 +94,19 @@ const settings = definePluginSettings({
     },
     ignoreUsers: {
         type: OptionType.STRING,
-        description: "Comma-separated list of user IDs to ignore",
+        description: "List of user IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreChannels: {
         type: OptionType.STRING,
-        description: "Comma-separated list of channel IDs to ignore",
+        description: "List of channel IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreGuilds: {
         type: OptionType.STRING,
-        description: "Comma-separated list of guild IDs to ignore",
+        description: "List of guild IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
