@@ -13,6 +13,9 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
+import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { closeModal, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
@@ -26,6 +29,10 @@ const settings = definePluginSettings({
         description: "Replace timestamps in message contents",
         type: OptionType.BOOLEAN,
         default: true,
+    },
+    examples: {
+        type: OptionType.COMPONENT,
+        component: () => <Examples />,
     },
 });
 
@@ -224,6 +231,19 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
     );
 }
 
+// Vencord's settingsAboutComponent.
+const Examples = () => (
+    <Flex flexDirection="column" gap={8}>
+        <Paragraph>To quickly send time only timestamps, include timestamps formatted as `HH:MM` (including the backticks!) in your message.</Paragraph>
+        <Paragraph>See below for examples. If you need anything more specific, use the Date button in the chat bar!</Paragraph>
+        <Heading>Examples</Heading>
+        {["12:00", "3:51", "17:59", "24:00", "12:00 AM", "0:13PM"].map(s => {
+            const sample = `\`${s}\``, stamp = /^<t:(\d+):t>$/.exec(parseTime(sample));
+            return <Paragraph key={s}>{`${sample} → ${stamp ? clock(new Date(Number(stamp[1]) * 1000), false) : "stays as it is"}`}</Paragraph>;
+        })}
+    </Flex>
+);
+
 const SendTimestampIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
     <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="var(--interactive-normal, #b5bac1)">
         <g fill="none" fillRule="evenodd">
@@ -259,7 +279,7 @@ const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat, channel }) => {
 
 export default definePlugin({
     name: "SendTimestamps",
-    description: "Send timestamps easily via chat box button & text shortcuts, for example `14:30` in backticks",
+    description: "Send timestamps easily via chat box button & text shortcuts. The settings show examples.",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
     uses: ["composer.text"],   // else its button copies the timestamp

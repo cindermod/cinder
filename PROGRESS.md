@@ -178,7 +178,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ReviewDB | ⚠️ | View user and server reviews from menus. Sign in to ReviewDB to write a review. | View Reviews in the user and server menus and a profile's "..." menu opens the reviews modal; reviews have Discord's markdown. Logged in (asks first, in the modal or settings): write, vote, delete, report, block, new-review and ReviewDB notices. No profile card (native). Markdown, badge names on hover and the profile menu not checked live yet |
 | RoleColorEverywhere | ⚠️ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
 | SecretRingToneEnabler | ⚠️ | Always play the secret version of the discord ringtone (except during special ringtone events) | The incoming call ring is always a secret one; Windows only, not checked live yet |
-| SendTimestamps | ✅ | Send timestamps easily via chat box button & text shortcuts. Read the extended description! | Text shortcut and picker modal; the date is a text field |
+| SendTimestamps | ✅ | Send timestamps easily via chat box button & text shortcuts. The settings show examples. | Text shortcut and picker modal; the date is a text field |
 | ServerInfo | ✅ | Allows you to view info about a server | Vencord's modal with its four tabs; the server icon (acronym when there is none), the banner, the owner's avatar and member avatars, user tabs list members Cinder has seen |
 | ServerListAPI | 🧩 | Api required for plugins that modify the server list | `@api/ServerList` slots below the Home button |
 | ServerListIndicators | ✅ | Add online friend count or server count in the server list | Ported |

@@ -9,14 +9,14 @@ globalThis.Date = class extends RealDate {
     constructor(...a) { a.length ? super(...a) : super(clock); }
     static now() { return clock; }
 };
-const sent = [], inserted = [];
+const sent = [], inserted = [], settingSlots = new Map();
 let uncertain = false, closing;
 const C = bootCinder({
     settingGet: (plugin, key) => plugin === "Cinder" && key === "welcomeSeen" ? "true" : undefined,
     pluginEnabled: () => true,
     changesHeld: () => uncertain,
     now: () => clock,
-    uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); },
+    uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); else settingSlots.set(slot, json); },
     modalOpen: () => true,
     appendDraftText: (text, destination) => { check("timestamp destination", destination, "200"); inserted.push(text); return true; },
     modalClose: key => { if (closing) closing.push(key); else C.modalClosed(key); return true; },
@@ -124,4 +124,12 @@ C.flux("READY", JSON.stringify({ d: { ...initial, user: { id: "2", username: "ot
 C.paneChannel("200");
 button.props.onClick({});
 check("an old button cannot reopen under another login", sent.at(-1), "");
+
+// ---- the examples in the settings -----------------------------------------------------------------
+const words = n => n?.t === "text" ? [n.s] : (n?.c ?? []).flatMap(words);
+C.settingsExpanded("SendTimestamps", true);
+await pass(400);
+const examples = words(JSON.parse(settingSlots.get("setting:SendTimestamps:examples") || "null"));
+check("the settings show Vencord's six examples", examples.filter(s => s.includes(" → ")).map(s => s.replaceAll("\u202f", " ")),
+    ["`12:00` → 12:00 PM", "`3:51` → 3:51 AM", "`17:59` → 5:59 PM", "`24:00` → 12:00 AM", "`12:00 AM` → 12:00 AM", "`0:13PM` → 12:13 PM"]);
 done();
