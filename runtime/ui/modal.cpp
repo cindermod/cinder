@@ -586,6 +586,22 @@ void refresh_open_modal(HWND hwnd) {
     }
     native_page_request_redraw();
 }
+// App::notify(app, entity id low, high): draws anew every view that read the entity. Phoenix's server list and member
+// list keep what they built through a refresh of all windows, so those are told by the entities they show.
+using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
+NotifyFn g_notify = nullptr;
+std::atomic<uint64_t> g_rail{0}, g_members[2]{};   // entity ids, as last drawn; 0: not drawn yet
+bool notify_guarded(void* app, uint64_t id) {
+    SEH_TRY { g_notify(app, (uint32_t)id, (uint32_t)(id >> 32)); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void notify_views(void* app) {
+    for (std::atomic<uint64_t>* at : {&g_rail, &g_members[0], &g_members[1]}) {
+        const uint64_t id = at->load(std::memory_order_relaxed);
+        if (!id || !g_notify || notify_guarded(app, id)) continue;
+        g_notify = nullptr;
+        vp_log("redraw: App::notify faulted, what plugins add to lists shows when Phoenix builds them again");
+    }
+}
 // Phoenix's own views too, with or without a modal (modal_refresh_views).
 void refresh_views(HWND hwnd) {
     const ULONGLONG now = GetTickCount64();
@@ -596,6 +612,7 @@ void refresh_views(HWND hwnd) {
         g_refresh_win = nullptr;
         vp_log("modal: refreshing the windows faulted, what plugins add to rows shows when Phoenix draws them again");
     }
+    if (app) notify_views(app);
     native_page_request_redraw();
 }
 void retry_soon() { SetTimer(g_msg_hwnd, kRetryTimer, 100, nullptr); }
@@ -902,6 +919,8 @@ void modal_capture(void* window, void* app) {
     vp_log("modal: %s", g_msg_hwnd ? "ready" : "no message window, modals off");
     g_refresh_win = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
     if (!g_refresh_win) vp_log("modal: app_refresh_windows not found, a setting changed in a modal may show late");
+    g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
+    if (!g_notify) vp_log("modal: ui_app_notify not found, what plugins add to lists may show late");
     if (g_msg_hwnd) {
         // On the thread that owns the message window: Phoenix's UI thread, where modals run.
         HMODULE self = nullptr;
@@ -933,6 +952,16 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 }
 
 #ifdef _WIN32
+// From the renders (UI thread): the server list's Context, its view's id after the App; the member list's two entities.
+void modal_redraw_note_rail(const void* cx) {
+    uint64_t id;
+    memcpy(&id, (const uint8_t*)cx + 8, 8);
+    g_rail.store(id, std::memory_order_relaxed);
+}
+void modal_note_member_list(uint64_t model, uint64_t retained) {
+    g_members[0].store(model, std::memory_order_relaxed);
+    g_members[1].store(retained, std::memory_order_relaxed);
+}
 // From a click, switch or select callback of Cinder's (UI thread, inside Phoenix's App update, so
 // the refresh is applied at the end of it): while a Cinder modal is open, every view renders again in
 // the next frame, the modal's included. The caller still asks for that frame (native_page_request_redraw).

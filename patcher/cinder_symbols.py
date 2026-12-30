@@ -132,7 +132,7 @@ GROUPS = [
         ("ui_field_set_value_vtable", "m", ""),
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
-        ("ui_app_notify", "lm", ""),
+        ("ui_app_notify", "wlm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
@@ -212,6 +212,7 @@ GROUPS = [
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
         ("header_author_name", "wm", ""),
+        ("member_list_item", "w", ""),                 # which views show the member list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),

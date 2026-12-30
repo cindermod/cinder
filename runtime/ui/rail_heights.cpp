@@ -49,9 +49,7 @@ bool forget_heights(uint8_t* list) {
 }
 
 void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
-#ifdef __linux__
     modal_redraw_note_rail(cx);
-#endif
     modal_capture(window, *(void**)cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");

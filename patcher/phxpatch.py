@@ -9651,6 +9651,78 @@ SYMBOLS.append(("rail_render", lambda img: _rail(img)["render"], "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
 DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
 SYMBOLS.append(("ui_field_state_new_multi", sym_ui_field_state_new_multi, "discord.exe"))
+
+
+def sym_ui_app_notify(img):
+    """gpui's App::notify(app, entity id: edx low, r8d high), what a view's cx.notify() calls: every view that read
+    the entity is drawn anew. As on Linux: the callees of FieldState::set_value's closure call it; of their
+    callees, the one with over 1000 callers that keeps the id's two halves side by side (`mov [rbp + X], edx;
+    mov [rbp + X + 4], r8d`, the key of window_invalidators_by_entity) and takes that map from the app
+    (`lea r64, [app + imm]`, app in rcx or a copy) before its first call."""
+    import re
+
+    def body(f):
+        try:
+            return list(img.disasm(*img.func_of(f)))
+        except PatchError:         # a function too small for .pdata
+            return []
+
+    def calls(f):
+        return {int(x.op_str, 16) for x in body(f) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+    found = set()
+    for f in {u for t in calls(_symbol_any(img, "ui_field_set_value_call")) for u in calls(t)}:
+        if len(_call_sites(img, f)) < 1000:
+            continue
+        ins = body(f)[:40]
+        first = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        at = {}
+        for x in ins[:first]:
+            m = re.match(r"^dword ptr \[rbp ([+-]) (0x[0-9a-f]+|\d+)\], (edx|r8d)$", x.op_str) if x.mnemonic == "mov" else None
+            if m:
+                at[m[3]] = int(m[2], 0) * (1 if m[1] == "+" else -1)
+        app = {"rcx"} | {x.op_str[:-5] for x in ins[:first] if x.mnemonic == "mov" and re.match(r"^r\w+, rcx$", x.op_str)}
+        maps = [m[1] for x in ins[:first] if x.mnemonic == "lea" and (m := re.match(r"^r\w+, \[(r\w+) \+ 0x[0-9a-f]+\]$", x.op_str))]
+        if len(at) == 2 and at["r8d"] == at["edx"] + 4 and app & set(maps):
+            found.add(f)
+    return _one(found, "ui_app_notify")
+
+
+def sym_member_list_item(img):
+    """What builds one item of the server's member list (mana_member_list.rs), around member_row_b:
+    ({&Entity<MemberListModel>, &Entity<MemberListRetained>}, which, .., app). Both are read through the entity
+    map first (`mov rax, [self]` and `[self + 8]`, `mov edx, [rax]; mov r8d, [rax + 4]; call ui_entity_map_get`),
+    which is how gpui knows whom to draw anew when one changes (runtime/ui/member_row.cpp)."""
+    import re
+    row, get = _member_rows(img)["b"], _symbol_any(img, "ui_entity_map_get")
+    near = {row}
+    for _ in range(3):
+        near |= {c for f in near for c in _callers(img, f)}
+    hits = set()
+    for f in near:
+        if _stack_args(img, f) != 4 or not _puts_guild_id(img, f, row):
+            continue
+        ins, me, ids, k = list(img.disasm(*img.func_of(f)))[:80], {"rcx"}, [], 0
+        while k < len(ins) - 1:
+            x = ins[k]
+            m = re.match(r"^(r\w+), rcx$", x.op_str) if x.mnemonic == "mov" else None
+            if m and not ids:
+                me.add(m[1])
+            m = re.match(r"^rax, qword ptr \[(r\w+)( \+ 8)?\]$", x.op_str) if x.mnemonic == "mov" else None
+            if m and m[1] in me:
+                rest = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 7]]
+                if ("mov", "edx, dword ptr [rax]") in rest and ("mov", "r8d, dword ptr [rax + 4]") in rest and \
+                        ("call", f"{get:#x}") in rest:
+                    ids.append(8 if m[2] else 0)
+                    me.discard("rcx")
+            k += 1
+        if ids == [0, 8]:
+            hits.add(f)
+    return _one(hits, "member_list_item")
+
+
+SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
+SYMBOLS.append(("member_list_item", sym_member_list_item, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).

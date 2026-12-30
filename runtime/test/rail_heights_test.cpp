@@ -61,9 +61,7 @@ int main() {
     auto render = [&] { return ((RailRender)g_detour)(&out, rail, (void*)2, g_context); };
 
     check("Phoenix's render gets its arguments and answers", render() == &out && g_rail_seen == rail);
-#ifdef __linux__
     check("the view that draws a changed part is known", g_noted == g_context);
-#endif
     check("Cinder's windows can open from the first one on", g_window_seen == (void*)2 && g_app_seen == &g_app_there && g_captured_before == 0);
     check("no part: nothing is measured again", h.home == 40 && g_remeasures == 0);
     g_part = std::make_shared<const nlohmann::json>(nlohmann::json{{"type", "div"}});
