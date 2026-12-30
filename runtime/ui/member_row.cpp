@@ -29,6 +29,7 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
+void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
 
@@ -77,7 +78,11 @@ std::string decoration_for(u64 guild, u64 user, bool owner) {
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_member_decoration(guild, user, owner, text);
     std::lock_guard<std::mutex> lk(g_deco_mu);
-    if (!asked) { auto it = g_decos.find(k); return it != g_decos.end() ? it->second.text : std::string(); }
+    if (!asked) {
+        auto it = g_decos.find(k);
+        cinder_deco_missed(it != g_decos.end() ? it->second.gen : 0);
+        return it != g_decos.end() ? it->second.text : std::string();
+    }
     if (g_decos.size() > 4000) g_decos.clear();
     limit_row_decoration(text);
     g_decos[k] = {text, now, gen};

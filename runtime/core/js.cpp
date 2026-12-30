@@ -14,6 +14,7 @@
 #include "core/arm64_reasons.h"
 #include "core/broken.h"
 #include "core/js.h"
+#include "ui/refresh_gate.h"
 #include "core/native_plugins.h"
 #include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
@@ -3061,8 +3062,10 @@ bool cinder_js_menu_action_current(const std::string& plugin, const std::string&
     return call_cinder("menuActionCurrent", {plugin, id}) == "true";
 }
 
+DecoRetry g_deco_retry;
 void cinder_refresh_decorations(bool can_wait) {
-    g_deco_gen.fetch_add(1);
+    const uint32_t gen = g_deco_gen.fetch_add(1) + 1;
+    if (!can_wait) g_deco_retry.changed(gen);
     if (!g_deco_asked.load()) return;
 #ifdef __linux__
     if (can_wait) { modal_redraw_later(); return; }
@@ -3071,6 +3074,16 @@ void cinder_refresh_decorations(bool can_wait) {
     if (!can_wait && modal_refresh_views()) return;
 #else
     (void)can_wait;
+#endif
+    native_page_request_redraw();
+}
+
+// A member or DM row got no answer because JS was busy (ui/member_row.cpp, ui/dm_row.cpp).
+void cinder_deco_missed(uint32_t had) {
+    if (!g_deco_retry.missed(had)) return;
+    vp_log("rows: plugins were busy when a row asked what to show, drawing again");
+#ifdef _WIN32
+    if (modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
 }

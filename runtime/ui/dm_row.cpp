@@ -45,6 +45,7 @@
 #include "core/log.h"
 #include "core/hook_batch.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
+void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_dm_decoration(unsigned long long channel, unsigned long long user, std::string& out);   // core/js.cpp
 
 void modal_capture(void* window, void* app);   // ui/modal.cpp
@@ -191,7 +192,11 @@ std::string decoration_for(u64 channel, u64 user) {
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_dm_decoration(channel, user, text);
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!asked) { auto it = g_decos.find(channel); return it != g_decos.end() ? it->second.text : std::string(); }
+    if (!asked) {
+        auto it = g_decos.find(channel);
+        cinder_deco_missed(it != g_decos.end() ? it->second.gen : 0);
+        return it != g_decos.end() ? it->second.text : std::string();
+    }
     if (g_decos.size() > 2000) g_decos.clear();
     limit_row_decoration(text);
     g_decos[channel] = {text, now, gen};

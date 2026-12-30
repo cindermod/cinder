@@ -31,6 +31,17 @@ struct Ui {
 };
 
 int main() {
+    {   // a plugin is switched on while its rows are drawn: they ask again, but not for ever
+        DecoRetry r;
+        assert(!r.missed(0));             // nothing has changed yet
+        r.changed(7);
+        assert(r.missed(6) && r.missed(0));
+        assert(!r.missed(7) && !r.missed(9));   // has this change already: only a presence since
+        for (int i = 2; i < DecoRetry::kTries; i++) assert(r.missed(6));
+        assert(!r.missed(6));
+        r.changed(8);                     // the next change starts over
+        assert(r.missed(7));
+    }
     {   // one picture: at once
         Ui ui;
         ui.change();
