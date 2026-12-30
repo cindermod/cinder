@@ -8115,8 +8115,8 @@ def _pending_counts(img):
           nothing else.
     message_requests(store) returns (requests, spam) in rax:rdx. The DM list's Message Requests
     row (the function naming "dm-message-requests-link") calls it: the row shows when requests +
-    spam > 0 and its badge is requests. It is not hooked (a C++ hook cannot return rax:rdx, and
-    zeroing it would hide the row); the runtime only calls it, for home_total's own part.
+    spam > 0 and its badge is requests. Its answer is only changed for the badge
+    (_message_requests_badge_ret): zeroing it everywhere would hide the row.
     0xcb8f8b0, 0xccecba0 and 0xcbc2280 on 2.0.101989 (A 0xcd867d0, B 0xcd8b0c0)."""
     cache = img.__dict__.setdefault("_pending_counts_cache", {})
     if cache:
@@ -8176,6 +8176,33 @@ def _pending_counts(img):
         raise PatchError("pending_home_total: the same function as pending_friends_row")
     cache.update(row=row, home=home, message_requests=mr, a=a, b=b)
     return cache
+
+
+def _message_requests_badge_ret(img):
+    """NoPendingCount: where message_requests returns to for the badge of the Message Requests row
+    (0x15be3b0 on 2.0.102170). The row's function keeps rax alone there; the call that decides
+    whether the row shows adds rax and rdx, and the page's own call keeps both."""
+    mr, found = _pending_counts(img)["message_requests"], []
+    for body, _ in funcs_referencing(img, "dm-message-requests-link"):
+        ins = list(img.disasm(*img.func_of(body)))
+        for k, x in enumerate(ins):
+            if x.mnemonic == "call" and x.op_str == hex(mr) and _keeps_only_rax(ins[k + 1:]):
+                found.append(ins[k + 1].address)
+    if len(set(found)) != 1:
+        raise PatchError(f"message_requests_badge_ret: expected 1 call for the badge, found {[hex(v) for v in found]}")
+    return found[0]
+
+
+def _keeps_only_rax(ins):
+    """Whether the code after a call stores rax and lets rdx go (up to the next call, which loses it)."""
+    kept = False
+    for x in ins[:12]:
+        if x.mnemonic == "call":
+            return kept
+        if re.search(r"\b(rdx|edx|dx|dl)\b", x.op_str):
+            return False
+        kept = kept or x.mnemonic == "mov" and x.op_str.endswith(", rax")
+    return False
 
 
 def _tray_icon_load(img):
@@ -9552,10 +9579,11 @@ SYMBOLS.append(("display_name_glyphs", _display_name_part("glyphs"), "discord.ex
 SYMBOLS.append(("paint_glyph", _display_name_part("paint_glyph"), "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", _display_name_part("paint_glyph_plain"), "discord.exe"))
 # NoPendingCount: the friend request badge count, the friends + message requests total, and the
-# message request count (called, not hooked)
+# message request count (hooked for the row's badge alone, by the return address)
 SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))
 SYMBOLS.append(("pending_home_total", lambda img: _pending_counts(img)["home"], "discord.exe"))
 SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["message_requests"], "discord.exe"))
+SYMBOLS.append(("message_requests_badge_ret", _message_requests_badge_ret, "discord.exe"))
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
