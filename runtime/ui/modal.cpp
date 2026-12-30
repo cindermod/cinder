@@ -293,9 +293,9 @@ void say_drawn(uint64_t id) {
     if (g_drawn_listener) g_drawn_listener(key);
 }
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
-#ifndef _WIN32
-    native_page_read_entity(h->entity, app);   // so that notify_views reaches this view
-#endif
+    // So that a notify reaches this view: Cinder's own (notify_views on Linux), and Phoenix's for its elements in
+    // here when the mouse enters or leaves one (on Windows a switch kept its hover colour until something else drew it).
+    native_page_read_entity(h->entity, app);
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
     std::string key;
