@@ -68,6 +68,7 @@ const platformOf = (type: string) => platforms[type] ?? { name: type.charAt(0).t
 // logged in may see them: emptied when another one logs in.
 const connectionsCache = new Map<string, ConnectedAccount[]>();
 let gen = accountGeneration();
+let run = 0;   // counts the stops: what was asked for before one is not kept or shown after it
 const requests = requestTracker();
 function forgetOthers() {
     if (gen === accountGeneration()) return;
@@ -91,12 +92,13 @@ function openConnection(connection: ConnectedAccount) {
 }
 
 async function loadConnections(userId: string) {
-    const asked = accountGeneration();
+    const asked = accountGeneration(), askedIn = run;
+    const late = () => asked !== accountGeneration() || askedIn !== run;
     try {
         // While somebody signs in, or two accounts are connected, it isn't clear whose view this would be.
         if (!accountCertain()) throw new Error("not sure who is signed in");
         const { body } = await RestAPI.get({ url: `/users/${userId}/profile` });
-        if (asked !== accountGeneration()) return;
+        if (late()) return;
         if (!accountCertain()) throw new Error("not sure who is signed in");
         remember(userId, body?.connected_accounts);
         const accounts = connectionsCache.get(userId) ?? [];
@@ -105,7 +107,7 @@ async function loadConnections(userId: string) {
             body: accounts.length ? accounts.map(label).join("\n") : "No connected accounts",
         });
     } catch {
-        if (asked === accountGeneration()) showNotification({ title: "Connections", body: "Could not load this user's profile" });
+        if (!late()) showNotification({ title: "Connections", body: "Could not load this user's profile" });
     }
 }
 
@@ -118,6 +120,7 @@ export default definePlugin({
     security: [],
 
     stop() {
+        run++;
         connectionsCache.clear();
     },
 
