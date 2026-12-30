@@ -26,7 +26,7 @@ const IS_SPOILER = 1 << 3;   // MessageAttachmentFlags
 const settings = definePluginSettings({
     blurAmount: {
         type: OptionType.NUMBER,
-        description: "Blur Amount (in pixels; on Cinder Phoenix's spoiler blur is used, 0 turns it off)",
+        description: "Blur Amount (0 turns it off. Any other number gives the blur that Phoenix uses for spoilers)",
         default: 10,
         min: 0,
         onChange: () => resync(),

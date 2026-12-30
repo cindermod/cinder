@@ -52,7 +52,7 @@ const items = () => JSON.parse(C.navMenu(opened.at(-1)));
 draft = "";
 C.openContextMenu(undefined, () => FormatMenu());
 let it = items();
-check("menu: one item per active format", it.map(i => i.label), ["Superscript   ^^text^^", "Smallcaps   %%text%%", "Full Width   ##text##", "Upsidedown   &&text&&", "Varied Caps   ==text=="]);
+check("menu: one item per active format", it.map(i => i.label), ["Superscript   ^^text^^", "Smallcaps   %%text%%", "Fullwidth   ##text##", "Upside Down   &&text&&", "Varied Caps   ==text=="]);
 check("menu: all off while the message box is empty", it.every(i => i.disabled), true);
 
 draft = "good morning";
