@@ -28,6 +28,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include "json.hpp"
 #include "MinHook.h"
@@ -479,6 +480,7 @@ HHOOK g_wheel_hook = nullptr;
 constexpr ULONGLONG kClickRedrawMs = 300;   // redraws after a click, every kClickTickMs
 constexpr UINT kClickTickMs = 16;
 ULONGLONG g_click_until = 0;   // UI thread
+bool g_click_changed = false;  // UI thread: the click changed something in the modal (modal_refresh_from_event)
 LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE && g_modal_open.load(std::memory_order_relaxed)) {
         UINT m = ((const MSG*)lp)->message;
@@ -526,8 +528,13 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (m == WM_TIMER && wp == kClickTimer) {
-        native_page_request_redraw();
-        if (GetTickCount64() >= g_click_until || !g_modal_open.load(std::memory_order_relaxed)) KillTimer(hwnd, kClickTimer);
+        const bool open = g_modal_open.load(std::memory_order_relaxed);
+        if (open && GetTickCount64() < g_click_until) { native_page_request_redraw(); return 0; }
+        KillTimer(hwnd, kClickTimer);
+        // The frames above draw the modal's cached view, which is from the moment the switch began to move: the last
+        // one clicked kept looking as before. Built once more, now that it has settled.
+        if (std::exchange(g_click_changed, false) && open) refresh_open_modal(hwnd);
+        else native_page_request_redraw();
         return 0;
     }
     if (m == WM_TIMER && wp == kPollTimer) {
@@ -930,6 +937,7 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 // the next frame, the modal's included. The caller still asks for that frame (native_page_request_redraw).
 void modal_refresh_from_event(void* app) {
     if (!app || !g_refresh_win || !g_modal_open.load(std::memory_order_relaxed)) return;
+    g_click_changed = true;
     g_refresh_win(app);
 }
 // From any thread: something shown in the open modal changed with no input (a picture arrived, a
