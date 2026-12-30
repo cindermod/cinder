@@ -554,6 +554,7 @@ void stop_poll() {
     g_wheel_refresh = {};
     KillTimer(g_msg_hwnd, kPollTimer);
     KillTimer(g_msg_hwnd, kClickTimer);
+    g_click_changed = false;
     KillTimer(g_msg_hwnd, kRefreshTimer);
     g_refresh_gate.drop();
 }
