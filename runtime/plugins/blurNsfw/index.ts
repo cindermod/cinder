@@ -93,6 +93,8 @@ const changedFields = (msg: any) => ({ attachments: msg.attachments, ...(msg.mes
 // looked at while one of them is blurred: every handler on MESSAGE_CREATE costs a parse of each
 // message, so without NSFW channels the plugin costs nothing.
 const nsfwChannels = new Set<string>();
+// Threads whose messages came by: the stores have no list of a channel's threads, and theirs follow a change too.
+const threads = new Set<string>();
 let started = false;
 let unhook: (() => void)[] = [];
 function hook() {
@@ -105,9 +107,11 @@ function hook() {
 
 // Only a channel that says whether it is NSFW changes the set: an update without the field (seen
 // live, a CHANNEL_UPDATE nobody made) says nothing about it.
+// True if it changed.
 function seeChannel(c: any) {
-    if (!c?.id || typeof c.nsfw !== "boolean") return;
+    if (!c?.id || typeof c.nsfw !== "boolean" || c.nsfw === nsfwChannels.has(c.id)) return false;
     if (c.nsfw) nsfwChannels.add(c.id); else nsfwChannels.delete(c.id);
+    return true;
 }
 
 // A message's channel as the stores have it (a thread: its channel): kept if NSFW, so the set
@@ -115,6 +119,7 @@ function seeChannel(c: any) {
 function noteChannel(channelId?: string) {
     if (!channelId) return;
     const ch = ChannelStore.getChannel(channelId);
+    if (ch?.isThread?.()) threads.add(ch.id);
     const c = ch?.isThread?.() && ch.parent_id ? ChannelStore.getChannel(ch.parent_id) : ch;
     if (c?.nsfw && !nsfwChannels.has(c.id)) { nsfwChannels.add(c.id); hook(); }
 }
@@ -137,8 +142,7 @@ function resync() {
         if (raw && unmark(raw)) updateMessage(channelId, id, changedFields(raw));
     }
     if (!started) { originals.clear(); return; }
-    // (Messages already loaded in threads are left: the stores have no list of a channel's threads.)
-    for (const channelId of nsfwChannels) {
+    for (const channelId of [...nsfwChannels, ...threads]) {
         if (!shouldBlur(channelId)) continue;
         for (const m of MessageStore.getMessages(channelId)?.toArray?.() ?? []) {
             if (marked.has(m.id)) continue;
@@ -184,7 +188,7 @@ export default definePlugin({
             hook();
         },
         CHANNEL_CREATE(e: any) { seeChannel(e.channel ?? e); hook(); },
-        CHANNEL_UPDATE(e: any) { seeChannel(e.channel ?? e); hook(); },
+        CHANNEL_UPDATE(e: any) { if (seeChannel(e.channel ?? e)) resync(); },   // loaded messages too
         CHANNEL_DELETE(e: any) { nsfwChannels.delete((e.channel ?? e)?.id); hook(); },
     },
 
