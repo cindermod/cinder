@@ -2792,6 +2792,8 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         for (const char* key : p.components)
             if (!st.hidden.count(key)) add_component(box, p, key);
         add_div(c, box);
+    } else {
+        add_label(c, "There are no settings for this plugin.", 14, 0, g_look.muted);
     }
     if (p.file) {
         DivBuf box, row;
