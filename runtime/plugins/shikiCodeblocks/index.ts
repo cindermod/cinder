@@ -20,6 +20,9 @@
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { React } from "@webpack/common";
+
+import { Look, Preview } from "./preview";
 
 const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
     setPalette(colors: (string | null)[] | null): boolean;
@@ -152,6 +155,15 @@ const settings = definePluginSettings({
         default: 100,
         stickToMarkers: false,
     },
+    preview: {
+        type: OptionType.COMPONENT,
+        component: () => React.createElement(Preview, {
+            // The opacity as it is now, so that it follows the slider.
+            look: look && { colors: look.colors, background: background(look.theme, settings.store.bgOpacity as number) } satisfies Look,
+            instead: !running ? "Turn the plugin on to see a preview of the theme."
+                : settings.store.tryDiscordHighlighter === HighlighterSetting.Always ? "Code keeps Discord's colors." : failed ? "The theme could not be loaded." : "Loading the theme...",
+        }),
+    },
 });
 
 interface ThemeRule { scope?: string | string[]; settings?: { foreground?: string; }; }
@@ -229,6 +241,8 @@ function setBackground(rgba: number | null) {
 }
 
 const themeCache = new Map<string, ShikiTheme>();
+// What the preview shows: the theme in use.
+let look: { theme: ShikiTheme; colors: (string | null)[]; } | null = null, failed = false, running = false;
 let applied = "", bgApplied = "", timer: ReturnType<typeof setInterval> | undefined;
 
 async function apply() {
@@ -244,6 +258,8 @@ async function apply() {
     }
     applied = key;
     bgApplied = "";
+    look = null;
+    failed = false;
     if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); setBackground(null); bgApplied = bgKey; return; }
     try {
         let t = themeCache.get(url);
@@ -252,10 +268,12 @@ async function apply() {
             themeCache.set(url, t);
         }
         if (applied !== key) return;   // the settings changed while it loaded
-        Native.setPalette(palette(t));
+        look = { theme: t, colors: palette(t) };
+        Native.setPalette(look.colors);
         if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
     } catch (e) {
         console.error("ShikiCodeblocks: could not load the theme", e);
+        if (applied === key) failed = true;
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
     }
 }
@@ -273,6 +291,7 @@ export default definePlugin({
     settings,
 
     start() {
+        running = true;
         applied = "";
         apply();
         // Settings change on Cinder's settings page as well as through settings.store.
@@ -281,6 +300,8 @@ export default definePlugin({
     stop() {
         clearInterval(timer);
         applied = bgApplied = "";
+        look = null;
+        running = failed = false;
         Native.setPalette(null);
         setBackground(null);
     },
