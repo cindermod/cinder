@@ -60,7 +60,7 @@ export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" 
     | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"
     | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
     | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName" | "text.memberRow" | "text.dmRow"
-    | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "redraw" | "spoilers.reveal" | "image.inline"
+    | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "color.memberRow" | "redraw" | "spoilers.reveal" | "image.inline"
     | "image.paint" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices"
     | "native.lists" | "updater";
 
@@ -233,7 +233,7 @@ export interface PluginDef {
      * Only in Cinder. The colour of a name where Discord doesn't use the colour of the role: "#rrggbb" or a number. `null`
      * takes the colour away, nothing leaves it.
      */
-    userColor?(where: "author" | "voice" | "mention" | "roleHeader" | "typing", about: UserColorContext): string | number | null | undefined | void;
+    userColor?(where: "author" | "memberList" | "voice" | "mention" | "roleHeader" | "typing", about: UserColorContext): string | number | null | undefined | void;
     /** Only in Cinder. The names of the roles above the groups of the member list whose colour `userColor` wants to change. */
     roleHeaderNames?(): string[];
     /** Only in Cinder. The text while more people type than Discord names. */

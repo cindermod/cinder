@@ -182,6 +182,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
+        ["color.memberRow", "", "The colour of a name in the member list"],
         ["redraw", "requestRedraw decorationsChanged channelNamesChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
@@ -3480,7 +3481,7 @@
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // null: not known yet, ask again. Discord paints meanwhile, so a plugin only looks the answer up.
         // Returns the colour as a decimal 0xRRGGBB, "" to keep Phoenix's, or "?" for not known yet.
-        // channelId and colored (Phoenix has a role colour for the name) only for "author".
+        // channelId only for "author"; colored (Phoenix has a role colour for the name) also for "memberList".
         userColor(kind, guildId, userId, name, colored, channelId) {
             let unknown = false;
             for (const p of colorPlugins) {
@@ -3700,6 +3701,11 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1", raw.channel_id);
+        },
+
+        // The colour of a name in a member list row (ui/member_row.cpp): plugins' userColor("memberList", ..).
+        rowColor(guildId, userId, name, colored) {
+            return plugins.some(p => can(p, "userColor")) ? this.userColor("memberList", guildId, userId, name, colored === "1") : "";
         },
 
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.

@@ -3355,6 +3355,17 @@ bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, un
     return true;
 }
 
+// The colour of the name in a member list row: plugins' userColor("memberList", ..). As cinder_js_author_color.
+bool cinder_js_row_color(unsigned long long guild, unsigned long long user, const std::string& shown, bool colored, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20, JsWork::paint);
+    std::string r = call_cinder("rowColor", {std::to_string(guild), std::to_string(user), shown, colored ? "1" : ""});
+    if (r == "?") return false;
+    *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // TypingTweaks: the typing bar's text for more than three people ("" = keep Phoenix's). Phoenix's
 // UI thread: false when the JS thread is busy.
 bool cinder_js_typing_several(std::string& out) {

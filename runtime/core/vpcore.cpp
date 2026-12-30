@@ -868,6 +868,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
     // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
     { extern bool member_row_install(); cinder_feature_try("text.memberRow", member_row_install); }
+    { extern bool member_row_colors_on(); cinder_feature_try("color.memberRow", member_row_colors_on); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
     { extern bool role_colors_install(); cinder_feature_try("color.voice", role_colors_install); }

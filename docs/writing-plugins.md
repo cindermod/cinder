@@ -975,6 +975,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
   3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
+  `"memberList"` (a name in a server's member list, with `guildId`, `userId`, `name` and `colored`, the same
+  way; Windows only for now),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`

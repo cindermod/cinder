@@ -28,11 +28,15 @@
 
 #include "core/log.h"
 #include "core/hook_batch.h"
+#include "ui/name_contrast.h"
+#include "ui/themes.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 void modal_note_member_list(uint64_t view);   // ui/modal.cpp
+void* modal_app();   // ui/modal.cpp
 void cinder_deco_missed(uint32_t had);   // core/js.cpp: JS was busy, the row keeps an answer of generation had
 bool cinder_js_guild_owner(unsigned long long id, unsigned long long& owner);   // core/js.cpp
 bool cinder_js_member_decoration(unsigned long long guild, unsigned long long user, bool is_owner, std::string& out);
+bool cinder_js_row_color(unsigned long long guild, unsigned long long user, const std::string& shown, bool colored, int32_t* rgb);
 bool cinder_js_row_name(unsigned long long guild, unsigned long long channel, unsigned long long user, const std::string& shown, std::string& out);
 
 namespace {
@@ -62,23 +66,53 @@ u64 owner_of(u64 guild) {
     return o ? o : (it != g_owners.end() ? it->second.id : 0);
 }
 
-// ---- decorators and names (listUserName): (guild, user) -> text and the name in place of `shown`, asked again after 3 s; kept while the JS thread is busy
-struct Deco { std::string text; ULONGLONG at; uint32_t gen; std::string shown, name; };
+// ---- the name's colour: plugins' userColor("memberList", ..). In the props it is gpui's Option<Hsla>: a 32-bit 1 and the four
+// numbers, or no 1 for the theme's. The builder copies the 20 bytes once and gives them to the function that draws the name,
+// which only reads them (0x124bab4f on 2.0.102170), like the author's name in ui/message_header.cpp.
+constexpr size_t kColor = 0x280;
+struct RowColor { uint32_t set; float h, s, l, a; };
+static_assert(sizeof(RowColor) == 20);
+bool g_color_on = false;
+std::atomic<bool> g_color_failed{false};
+
+// Whether the builder still copies those 20 bytes out of its props (rdx): mov eax, [rdx + 0x290]; movups xmm0, [rdx + 0x280].
+bool copies_color(const uint8_t* fn) {
+    static const uint8_t alpha[] = {0x8b, 0x82, 0x90, 0x02, 0x00, 0x00}, rest[] = {0x0f, 0x10, 0x82, 0x80, 0x02, 0x00, 0x00};
+    uint8_t b[0x180];
+    if (!guarded_copy(b, fn, sizeof b)) return false;
+    auto has = [&](const uint8_t* what, size_t n) {
+        for (size_t i = 0; i + n <= sizeof b; i++) if (!memcmp(b + i, what, n)) return true;
+        return false;
+    };
+    return has(alpha, sizeof alpha) && has(rest, sizeof rest);
+}
+
+bool read_color(const uint8_t* p, RowColor& c) {
+    if (!guarded_copy(&c, p + kColor, sizeof c) || c.set > 1) return false;
+    if (!c.set) return true;
+    for (float v : {c.h, c.s, c.l, c.a}) if (!(v >= 0.0f && v <= 1.001f)) return false;
+    return true;
+}
+
+// ---- decorators, names (listUserName) and colours: (guild, user) -> what goes in place of `shown`, asked again after 3 s; kept while the JS thread is busy
+struct Deco { std::string text; ULONGLONG at; uint32_t gen; std::string shown, name; bool colored = false; int32_t rgb = -1; };
 std::mutex g_deco_mu;
 std::unordered_map<u64, Deco> g_decos;
 u64 key_of(u64 guild, u64 user) { return guild * 1000003ull ^ user; }
 
-Deco decoration_for(u64 guild, u64 user, bool owner, const std::string& shown) {
+Deco decoration_for(u64 guild, u64 user, bool owner, const std::string& shown, bool colored) {
     ULONGLONG now = GetTickCount64();
     u64 k = key_of(guild, user);
     {
         std::lock_guard<std::mutex> lk(g_deco_mu);
         auto it = g_decos.find(k);
-        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen() && it->second.shown == shown) return it->second;
+        if (it != g_decos.end() && now - it->second.at < 3000 && it->second.gen == cinder_deco_gen() && it->second.shown == shown && it->second.colored == colored) return it->second;
     }
     std::string text, name;
+    int32_t rgb = -1;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
-    bool asked = cinder_js_member_decoration(guild, user, owner, text) && cinder_js_row_name(guild, 0, user, shown, name);
+    bool asked = cinder_js_member_decoration(guild, user, owner, text) && cinder_js_row_name(guild, 0, user, shown, name) &&
+                 (!g_color_on || cinder_js_row_color(guild, user, shown, colored, &rgb));
     std::lock_guard<std::mutex> lk(g_deco_mu);
     if (!asked) {
         auto it = g_decos.find(k);
@@ -88,7 +122,17 @@ Deco decoration_for(u64 guild, u64 user, bool owner, const std::string& shown) {
     if (g_decos.size() > 4000) g_decos.clear();
     limit_row_decoration(text);
     limit_row_decoration(name);
-    return g_decos[k] = {text, now, gen, shown, name};
+    return g_decos[k] = {text, now, gen, shown, name, colored, rgb};
+}
+
+// name_readable's answer per colour and background: it searches, and rows are drawn again and again.
+std::unordered_map<u64, NameHsl> g_readable;   // (under g_deco_mu)
+NameHsl readable_for(uint32_t rgb, uint32_t background) {
+    const u64 key = (u64)rgb << 32 | background;
+    std::lock_guard<std::mutex> lk(g_deco_mu);
+    if (auto it = g_readable.find(key); it != g_readable.end()) return it->second;
+    if (g_readable.size() >= 4000) g_readable.clear();
+    return g_readable[key] = name_readable(rgb, background);
 }
 
 // The SmolStr's text, or false for a shape not expected here (or memory that can't be read).
@@ -113,7 +157,20 @@ bool smol_text(const uint8_t* at, std::string& out) {
 void decorate(uint8_t* p, u64 guild, u64 user) {
     std::string name;
     if (!smol_text(p + kName, name)) return;
-    const Deco deco = decoration_for(guild, user, p[kIsOwner] == 1, name);
+    RowColor theirs{};
+    const bool colors = g_color_on && !g_color_failed;
+    if (colors && !read_color(p, theirs)) {
+        g_color_failed = true;
+        vp_log("member row: unexpected name colour (%u), plugins' colours off", theirs.set);
+        theirs = {};
+    }
+    const Deco deco = decoration_for(guild, user, p[kIsOwner] == 1, name, theirs.set == 1);
+    if (colors && !g_color_failed && deco.rgb > 0) {
+        // As above a message, so that a person has one colour in both places.
+        const NameHsl c = readable_for((uint32_t)deco.rgb, themes_token(modal_app(), "chat-background-default", 0x323339ff) >> 8);
+        const RowColor ours{1, c.h, c.s, c.l, theirs.set ? theirs.a : 1.0f};
+        memcpy(p + kColor, &ours, sizeof ours);
+    }
     if (deco.text.empty() && deco.name.empty()) return;
     if (!deco.name.empty()) name = deco.name;
     if (!deco.text.empty()) name += "  " + deco.text;
@@ -171,6 +228,8 @@ u64 __fastcall h1(ARGS12) { before(1, a2); return g_o[1](PASS12); }
 u64 __fastcall h2(ARGS12) { before(2, a2); return g_o[2](PASS12); }
 }  // namespace
 
+// Whether plugins' colours are in ("color.memberRow").
+bool member_row_colors_on() { return g_color_on && g_o[1]; }
 bool member_row_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
@@ -179,6 +238,8 @@ bool member_row_install() {
     for (int i = 0; i < 3; i++) {
         uint8_t* p = cinder_symbol_opt(kRows[i]);
         if (!p) { vp_log("member row: %s not found", kRows[i]); continue; }
+        if (i == 1 && !(g_color_on = copies_color(p)))   // looked at before the hook changes its first bytes
+            vp_log("member row: the name's colour is not where it was, plugins' colours off");
         MH_STATUS st = MH_CreateHook(p, hs[i], (void**)&g_o[i]);
         if (st == MH_OK) st = cinder_enable_hook(p);
         if (st == MH_OK) ok++; else vp_log("member row: %s %s", kRows[i], MH_StatusToString(st));
