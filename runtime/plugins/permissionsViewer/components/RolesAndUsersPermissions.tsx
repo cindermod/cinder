@@ -40,6 +40,7 @@ const TITLES: Record<string, string> = {
     USE_EXTERNAL_SOUNDS: "Use External Sounds", SEND_VOICE_MESSAGES: "Send Voice Messages",
     SET_VOICE_CHANNEL_STATUS: "Set Voice Channel Status", SEND_POLLS: "Create Polls", USE_EXTERNAL_APPS: "Use External Apps",
     PIN_MESSAGES: "Pin Messages", BYPASS_SLOWMODE: "Bypass Slowmode",
+    MANAGE_OFFICIAL_MESSAGES: "Manage Official Messages",
 };
 
 

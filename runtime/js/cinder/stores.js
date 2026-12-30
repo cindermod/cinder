@@ -1502,6 +1502,7 @@ export const PermissionsBits = Object.freeze({
     USE_SOUNDBOARD: 1n << 42n, CREATE_GUILD_EXPRESSIONS: 1n << 43n, CREATE_EVENTS: 1n << 44n,
     USE_EXTERNAL_SOUNDS: 1n << 45n, SEND_VOICE_MESSAGES: 1n << 46n, SET_VOICE_CHANNEL_STATUS: 1n << 48n,
     SEND_POLLS: 1n << 49n, USE_EXTERNAL_APPS: 1n << 50n, PIN_MESSAGES: 1n << 51n, BYPASS_SLOWMODE: 1n << 52n,
+    MANAGE_OFFICIAL_MESSAGES: 1n << 53n,
 });
 const ALL_PERMISSIONS = Object.values(PermissionsBits).reduce((a, b) => a | b, 0n);
 const big = v => { try { return BigInt(v ?? 0); } catch { return 0n; } };
