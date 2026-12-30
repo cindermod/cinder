@@ -122,6 +122,7 @@ GROUPS = [
         ("ui_select_option_new", "wm", ""),
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),

@@ -2054,7 +2054,15 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     const bool created = !f;
     if (created) {
         f = new StringField{};
-        fn<FieldNew>(F_FIELD_NEW)(f->entity, g_app, g_window);
+        FieldNew make = fn<FieldNew>(F_FIELD_NEW);
+#ifdef _WIN32
+        if (o.multiline) {
+            static const FieldNew several = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
+            if (several) make = several;
+            else vp_log("native page: no field of several lines on this build, %s.%s has one", p.name, o.key);
+        }
+#endif
+        make(f->entity, g_app, g_window);
         WATCH_FIELD(f->entity);
     }
     const std::string cur = created ? std::string() : field_text(*f);

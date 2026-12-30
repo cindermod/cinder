@@ -319,6 +319,26 @@ def test_a_flag_set_another_way_is_refused():
             assert said in (refused(P.sym_ui_field_state_new, img) or ""), flag.hex()
 
 
+
+def test_the_field_of_several_lines():
+    # the same closure with the constructor that passes 1; one that does more is not taken, however many call it
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x2400, CTOR_B, 1, b""), (0x2800, CTOR_B, 2, b""),
+                               (0x3000, CTOR_B, 5, bytes.fromhex("4831c0"))], [(CTOR_A, 30)])
+    with patch:
+        assert P.sym_ui_field_state_new(img) == 0x2000
+        assert P.sym_ui_field_state_new_multi(img) == 0x2800
+
+
+def test_no_plain_field_of_several_lines_is_refused():
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 5, bytes.fromhex("4831c0"))], [(CTOR_A, 30)])
+    with patch:
+        assert "no closure is ui_field_state_new" in refused(P.sym_ui_field_state_new_multi, img)
+    # both constructors pass 0: none makes a field of several lines
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 1, b"")], [(CTOR_A, 30)], (FLAG_0, FLAG_0))
+    with patch:
+        assert "constructor that passes 1" in refused(P.sym_ui_field_state_new_multi, img)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -3674,6 +3674,55 @@ def _field_state_flag(img, f):
     raise PatchError(f"field_state_new: constructor {f:#x} passes no flag")
 
 
+def _same_but_one_call(img, a, b, old, new):
+    """True if the functions a and b are the same instructions, where a calls `old` and b calls `new` instead."""
+    import re
+    one, two = (list(img.disasm(*img.func_of(f))) for f in (a, b))
+    if len(one) != len(two):
+        return False
+    swapped = 0
+    for x, y in zip(one, two):
+        if x.mnemonic != y.mnemonic or x.address - a != y.address - b:
+            return False
+        if x.mnemonic[0] == "j" or x.mnemonic == "call":
+            if x.op_str.startswith("0x") and y.op_str.startswith("0x"):
+                s, t = int(x.op_str, 16), int(y.op_str, 16)
+                if (s, t) == (old, new):
+                    swapped += 1
+                elif s != t and s - a != t - b:
+                    return False
+                continue
+        rip = r"\[rip [+-] (0x[0-9a-f]+|\d+)\]"
+        if re.sub(rip, "[rip]", x.op_str) != re.sub(rip, "[rip]", y.op_str):
+            return False
+    return swapped == 1
+
+
+def sym_ui_field_state_new_multi(img):
+    """ui_field_state_new for a field of several lines: (out, app, window), the same App::new closure, with the
+    other small wrapper around FieldState's builder, the one that passes 1 (_field_state_flag). Only a closure
+    that is ui_field_state_new instruction by instruction but for that one call is taken: the others also set a
+    first value, a limit or the like from what their caller holds."""
+    single = _symbol_any(img, "ui_field_state_new")
+
+    def calls(f):
+        return [int(x.op_str, 16) for x in img.disasm(*img.func_of(f)) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+    def flag(f):
+        try:
+            return _field_state_flag(img, f)
+        except PatchError:
+            return None
+
+    new, builder = _one({(t, calls(t)[0]) for t in calls(single) if flag(t) == 0}, "field_state_new_multi: FieldState::new")
+    wrappers = {img.func_of(c)[0] for c in _call_sites(img, builder)}
+    multi = _one({w for w in wrappers if flag(w) == 1}, "field_state_new_multi: the constructor that passes 1")
+    copies = {f for f in {img.func_of(c)[0] for c in _call_sites(img, multi)} if _same_but_one_call(img, single, f, new, multi)}
+    if not copies:
+        raise PatchError("field_state_new_multi: no closure is ui_field_state_new with the other constructor")
+    return max(copies, key=lambda f: (len(_call_sites(img, f)), f))
+
+
 _RICH_TEXT_STATE = "mana_gpui::components::rich_text::state::RichTextState"
 
 
@@ -9601,6 +9650,7 @@ def _rail(img):
 SYMBOLS.append(("rail_render", lambda img: _rail(img)["render"], "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
 DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
+SYMBOLS.append(("ui_field_state_new_multi", sym_ui_field_state_new_multi, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).

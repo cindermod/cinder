@@ -114,6 +114,7 @@ DESCRIPTIONS = {
     "ui_select_option_new": "the dropdown option maker",
     "ui_select_option_new_str": "the dropdown option maker (text)",
     "ui_field_state_new": "the form field memory",
+    "ui_field_state_new_multi": "the memory of a form field with several lines",
     "ui_field_state_text": "the form field's text",
     "ui_text_input_new": "the text box widget",
     "ui_text_input_placeholder": "the text box placeholder",
