@@ -150,7 +150,10 @@ export default definePlugin({
                 children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" freshMessageAction action={() => loadConnections(user.id)} />);
                 return;
             }
-            if (!connections.length) return;
+            if (!connections.length) {
+                children.push(<Menu.MenuItem id="vc-sc-none" label="No Connected Accounts" icon="Link" disabled action={() => { }} />);
+                return;
+            }
 
             children.push(
                 <Menu.MenuItem id="vc-sc-connections" label="Connections">

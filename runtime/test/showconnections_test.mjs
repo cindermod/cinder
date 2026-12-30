@@ -173,4 +173,10 @@ answer(own);
 await settle();
 check("asked for before the plugin was turned off: not kept, nothing said", [shown(), notes], [LOAD, []]);
 
+// Somebody without connections: the entry stays, greyed out.
+login("1");
+phoenixAsks();
+C.http(`res:${ROUTE}`, PROFILE, 200, JSON.stringify({ user: { id: "8" }, connected_accounts: [] }));
+check("no connections: said in the menu", entries().map(i => [i.label, i.disabled]), [["No Connected Accounts", true]]);
+
 done();
