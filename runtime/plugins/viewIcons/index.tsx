@@ -29,7 +29,9 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, IconUtils, Menu, UserStore } from "@webpack/common";
+import { GuildMemberStore, IconUtils, Menu } from "@webpack/common";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain, accountGeneration } from "cinder/stores";
 
 interface UserContextProps {
     channel: Channel;
@@ -164,11 +166,11 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
 interface Banners { user: string | null; servers: Map<string, string | null>; }
 const MAX_PROFILES = 200;
 const banners = new Map<string, Banners>();
-let account: string | undefined;   // whose Discord loaded them: another account may not see the same profiles
+let account = accountGeneration();   // whose Discord loaded them: another account may not see the same profiles
+const requests = requestTracker();   // an answer can come after another account signed in
 
 function kept() {
-    const me = UserStore.getCurrentUser()?.id;
-    if (me !== account) { banners.clear(); account = me; }
+    if (account !== accountGeneration()) { banners.clear(); account = accountGeneration(); }
     return banners;
 }
 
@@ -267,8 +269,13 @@ export default definePlugin({
     openAvatar,
     openBanner,
 
+    httpRequest: {
+        "GET /users/:id/profile"(_body: any, { path }: { path: string; }) { requests.sent(path); },
+    },
+
     httpResponse: {
         "GET /users/:id/profile"(body: any, { status, path }: { status: number; path: string; }) {
+            if (!requests.answered(path) || !accountCertain()) return;
             if (status === 200) keepBanners(body);
             // Not to be seen any more: its old banner isn't offered either.
             else if (status === 403 || status === 404) kept().delete(path.split("/")[2]);

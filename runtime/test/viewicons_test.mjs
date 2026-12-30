@@ -94,4 +94,25 @@ ready("2");
 check("another account: gone", labels("user-profile-actions", "42").includes("View Banner"), false);
 ready("1");
 check("and back: not kept from before", labels("user-profile-actions", "42").includes("View Banner"), false);
+
+// ---- profiles asked for by the account before
+const banner = () => labels("user-profile-actions", "42").includes("View Banner");
+const ask = () => C.http("req:GET /users/:id/profile", "/users/42/profile", 0, "");
+const mine = { user: { id: "42", banner: "a_ubb" } };
+profile(mine);
+check("loaded", banner(), true);
+ready("2"); ready("1");
+check("another account and back, nothing opened in between: gone", banner(), false);
+ask(); ready("2"); profile(mine);
+check("a profile the account before asked for: not kept", banner(), false);
+ready("1"); profile(mine);
+ask(); ready("2"); ready("3"); ask(); profile(mine); profile(mine);
+check("asked for by both, answers in any order: neither is kept", banner(), false);
+ready("4"); C.http("req:GET /users/:id/profile", "/users/43/profile", 0, "");
+C.http("res:GET /users/:id/profile", "/users/43/profile", 200, JSON.stringify({ user: { id: "43", banner: "a_vcc" } }));
+check("its own is", labels("user-profile-actions", "43").includes("View Banner"), true);
+ready("5"); C.http("req:GET /users/:id/profile", "/users/43/profile", 0, ""); ready("6");
+C.http("res:GET /users/:id/profile", "/users/44/profile", 200, JSON.stringify({ user: { id: "44", banner: "a_vcc" } }));
+C.http("res:GET /users/:id/profile", "/users/43/profile", 404, "{}");
+check("a late refusal takes nothing away from the others", labels("user-profile-actions", "44").includes("View Banner"), true);
 done();
