@@ -481,8 +481,8 @@ int main() {
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
-    check(s.cached == 43 && s.deletes_logged == 28 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
-          s.frames_rewritten == 32 && s.outgoing_stripped == 5, "stats");
+    check(s.cached == 49 && s.deletes_logged == 31 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
+          s.frames_rewritten == 35 && s.outgoing_stripped == 5, "stats");
     // One id per line, as the settings' boxes take them, with any line ending; only whole ids count.
     for (const char* ids : {R"("99\n46")", R"("46\n99")", R"("99\r\n46\r\n")", R"("99\r46")", R"("99,\n 46 ,\n7")"}) {
         settings((std::string(R"("ignoreUsers":)") + ids).c_str());
