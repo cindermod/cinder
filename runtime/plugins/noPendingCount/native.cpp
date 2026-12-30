@@ -91,7 +91,7 @@ void hook_badge(uint8_t* requests) {
     void* stub = ret ? make_return_stub((void*)&badge_hook, ret, (void**)&g_requests) : nullptr;
     if (!stub) { vp_log("NoPendingCount: the Message Requests badge not found on this build"); return; }
     MH_STATUS st = MH_CreateHook(requests, stub, (void**)&g_requests);
-    if (st == MH_OK && (st = cinder_enable_hook(requests)) != MH_OK) {
+    if (st == MH_OK && (st = cinder_enable_hook(requests, "message_requests_count")) != MH_OK) {
         MH_RemoveHook(requests);
         g_requests = (count_t)requests;
     }
