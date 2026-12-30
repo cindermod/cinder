@@ -74,6 +74,7 @@ extern char** environ;
 #include "ui/page_parts.h"
 #include "ui/option_number.h"
 #include "ui/option_state.h"
+#include "ui/slider_track.h"
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
@@ -1904,6 +1905,72 @@ void add_select(DivBuf& parent, const PluginDef& p, size_t pi, const PluginOptio
 
 bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, bool numeric = false);
 
+void* g_app = nullptr;      // App*, from the current render
+void* g_window = nullptr;   // Window*, from the current render
+
+// A SLIDER's track: segments that each set their value when clicked, or when the mouse comes over them with the button
+// still down (ui/slider_track.h). UI thread. g_tracks: the definition each drawn track was made from, by plugin and
+// option; g_drag: the track a press began on.
+std::unordered_map<uint64_t, uint64_t> g_tracks;
+uint64_t g_drag = 0;
+bool mouse_down() {
+#ifdef _WIN32
+    return (GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000) != 0;
+#else
+    return false;   // clicks only
+#endif
+}
+
+// False where boxes take no clicks: the - and + buttons are all there is then.
+bool add_track(DivBuf& row, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi) {
+    if (!takes_presses()) return false;
+    const std::vector<double> stops = slider_track::stops(o.markers, o.minimum && o.maximum);
+    if (stops.size() < 2 || !slider_track::id(pi, oi, stops.size() - 1)) return false;
+    const nlohmann::json v = option_value(p, o);
+    const int handle = slider_track::handle_at(o.markers, stops.size(), v.is_number() ? v.get<double>() : o.markers.front());
+    const uint32_t filled = themes_token(g_app, "background-brand", 0x5865f2ff);
+    g_tracks[slider_track::id(pi, oi, 0)] = p.revision;
+    DivBuf track;
+    hrow(track, 0);
+    st_grow(track);
+    for (int i = 0; i < (int)stops.size(); i++) {
+        DivBuf hit, bar;   // hit: as high as the handle, so the thin line is easy to click
+        hrow(hit, 0);
+        st_grow(hit);
+        fn<DivNew>(F_DIV)(bar.b, &kLoc);
+        st_width(bar, 1.0f, true);
+        if (uint8_t* S = style_of(bar)) put_len(S + kHeight, 0, i == handle ? 20.0f : 6.0f);
+        st_box(bar, i == handle ? 0xffffffff : i < handle ? filled : 0x97979f55, i == handle ? 3.0f : 0, -1, -1);
+        add_div(hit, bar);
+        if (uint8_t* S = style_of(hit)) { put_len(S + kHeight, 0, 24); S[kCursor] = 5; }   // pointer
+        const uint64_t id = kPressTag | slider_track::id(pi, oi, (size_t)i);
+        ui_inject_add_press(hit.b, id);
+        ui_inject_add_hover(hit.b, id);
+        add_div(track, hit);
+    }
+    add_div(row, track);
+    return true;
+}
+
+void set_from_track(uint64_t link) {
+    const size_t pi = slider_track::plugin_of(link), oi = slider_track::opt_of(link), at = slider_track::segment_of(link);
+    const auto drawn = g_tracks.find(slider_track::id(pi, oi, 0));
+    const auto p = plugin_at(pi);
+    if (drawn == g_tracks.end() || !p) return;
+    const PluginOption* o = option_at(p.get(), {action(K_INC, pi, oi), drawn->second}, OptionType::Number);
+    if (!o || o->markers.empty()) return;
+    const std::vector<double> stops = slider_track::stops(o->markers, o->minimum && o->maximum);
+    if (at >= stops.size()) return;
+    const nlohmann::json v = option_value(*p, *o);
+    if (v.is_number() && v.get<double>() == stops[at]) return;
+    cinder_setting_set_number(p->name, o->key, stops[at]);
+    option_changed(p.get(), o);
+#ifdef _WIN32
+    modal_refresh_change_soon();   // (no App here: the open window's view is cached)
+#endif
+    native_page_request_page_redraw();
+}
+
 // One option, as in Vencord's plugin modal: switches as a row, everything else a label over its control.
 void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption& o, size_t oi, bool disabled) {
     std::string title = title_of(o);
@@ -1943,6 +2010,8 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
         DivBuf c;
         hrow(c, 8);
         add_button(c, pooled(id + "-dec"), "-", {action(K_DEC, pi, oi), p.revision});
+        const bool track = add_track(c, p, pi, o, oi);
+        if (track) add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
         DivBuf now;   // always as wide, so + stays where it is while the value changes
         hrow(now, 0);
         st_width(now, 48, false);
@@ -1950,7 +2019,7 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
         if (uint8_t* S = style_of(now)) S[kJustify] = 4;   // center
         add_label(now, pooled(json_text(option_value(p, o))), 14, 600, g_look.text);
         add_div(c, now);
-        add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
+        if (!track) add_button(c, pooled(id + "-inc"), "+", {action(K_INC, pi, oi), p.revision});
         add_div(b, c);
         // A slider with bounds also accepts values between markers. Reuse the number editor's validation.
         if (o.minimum && o.maximum) add_string_field(b, p, o, true);
@@ -1967,8 +2036,6 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
 // created once and kept for the session; the text is read back every frame.
 alignas(16) uint8_t g_search[0x20];
 bool g_search_made = false;
-void* g_app = nullptr;      // App*, from the current render
-void* g_window = nullptr;   // Window*, from the current render
 
 // Copies a SharedString's text out (inline, static or Arc<str>).
 std::string sstr_text(const SStr& s) {
@@ -3924,6 +3991,11 @@ bool native_page_press(uint64_t id, int button) {
     if ((id & kPressMask) != kPressTag) return false;
     const uint64_t link = id & ~kPressMask;
     if (button != 0) return true;
+    if (slider_track::is(link)) {
+        g_drag = link >> 8;
+        set_from_track(link);
+        return true;
+    }
     if (is_author_link(link)) open_author(author_link_plugin(link), author_link_author(link));
     else open_credit((size_t)link);
     return true;
@@ -3931,6 +4003,13 @@ bool native_page_press(uint64_t id, int button) {
 bool native_page_hover(uint64_t id, bool on) {
     if ((id & kPressMask) != kPressTag) return false;
     int64_t i = (int64_t)(id & ~kPressMask);
+    if (slider_track::is((uint64_t)i)) {
+        if (on && g_drag == (uint64_t)i >> 8) {
+            if (mouse_down()) set_from_track((uint64_t)i);
+            else g_drag = 0;
+        }
+        return true;
+    }
     int64_t cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
