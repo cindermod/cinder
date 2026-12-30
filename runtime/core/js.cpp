@@ -118,6 +118,8 @@ using json = nlohmann::json;
 void native_page_request_redraw();   // ui/native_page.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
+#elif defined(_WIN32)
+bool modal_refresh_views();          // ui/modal.cpp
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -3054,6 +3056,9 @@ void cinder_refresh_decorations(bool can_wait) {
     if (!g_deco_asked.load()) return;
 #ifdef __linux__
     if (can_wait) { modal_redraw_later(); return; }
+#elif defined(_WIN32)
+    // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
+    if (!can_wait && modal_refresh_views()) return;
 #else
     (void)can_wait;
 #endif

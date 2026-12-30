@@ -57,8 +57,8 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -496,8 +496,9 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
 }
 
-RefreshGate g_refresh_gate;
+RefreshGate g_refresh_gate, g_views_gate;
 void refresh_open_modal(HWND hwnd);   // below
+void refresh_views(HWND hwnd);
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgRefresh) {
@@ -507,6 +508,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (m == WM_TIMER && wp == kRefreshTimer) { KillTimer(hwnd, kRefreshTimer); refresh_open_modal(hwnd); return 0; }
+    if (m == kMsgViews) { refresh_views(hwnd); return 0; }
+    if (m == WM_TIMER && wp == kViewsTimer) { KillTimer(hwnd, kViewsTimer); refresh_views(hwnd); return 0; }
     if (m == kMsgWheel) {
         g_wheel_pending = false;
         if (!g_modal_open.load(std::memory_order_relaxed)) return 0;
@@ -572,6 +575,18 @@ void refresh_open_modal(HWND hwnd) {
     if (app && g_refresh_win && !refresh_guarded(app)) {
         g_refresh_win = nullptr;
         vp_log("modal: refreshing the windows faulted, an open modal redraws on input only");
+    }
+    native_page_request_redraw();
+}
+// Phoenix's own views too, with or without a modal (modal_refresh_views).
+void refresh_views(HWND hwnd) {
+    const ULONGLONG now = GetTickCount64();
+    if (const uint64_t wait = g_views_gate.wait(now)) { SetTimer(hwnd, kViewsTimer, (UINT)wait, nullptr); return; }
+    g_views_gate.begin(now);
+    void* app = g_app.load();
+    if (app && g_refresh_win && !refresh_guarded(app)) {
+        g_refresh_win = nullptr;
+        vp_log("modal: refreshing the windows faulted, what plugins add to rows shows when Phoenix draws them again");
     }
     native_page_request_redraw();
 }
@@ -927,6 +942,17 @@ bool modal_refresh_soon() {
         return false;
     }
     return open;
+}
+// From any thread: what plugins add to Phoenix's own rows changed (a member list icon switched on). Those rows are in
+// cached views as well, which a forced frame draws as they were. At most every RefreshGate::kGapMs. False: not possible
+// here (no message window or symbol yet), the caller asks for a frame.
+bool modal_refresh_views() {
+    if (!g_msg_hwnd || !g_app.load(std::memory_order_relaxed)) return false;
+    if (g_views_gate.ask(true) && !PostMessageW(g_msg_hwnd, kMsgViews, 0, 0)) {
+        g_views_gate.drop();
+        return false;
+    }
+    return true;
 }
 #endif
 
