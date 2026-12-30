@@ -275,7 +275,7 @@ check("switched on, with another interval: checked after it", requests.length, 1
 S.settings.store.backgroundCheck = false;
 S.settings.store.checkInterval = 20;
 sessions = [...A, session("a4", "Linux", "Late", "Bern, Switzerland")];
-({ C, BetterSessions: S } = await start());
+({ C } = await start());
 notes.length = 0;
 waiting = [];
 await wait(C, 30_000);
