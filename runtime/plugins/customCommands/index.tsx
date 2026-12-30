@@ -201,7 +201,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
             </ModalHeader>
             <ModalContent>
                 <Flex flexDirection="column" gap={12}>
-                    {notice && <Paragraph style={{ color: "var(--text-danger, #f23f43)" }}>{notice}</Paragraph>}
+                    {notice && <Card variant="danger" defaultPadding><Paragraph>{notice}</Paragraph></Card>}
 
                     <section>
                         <Heading className={Margins.bottom8}>Name</Heading>
@@ -218,7 +218,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
                             <Heading className={Margins.bottom8}>Detected Arguments</Heading>
                             {detectedArguments.map(arg => (
                                 <Paragraph key={arg.name}>
-                                    {`— ${arg.name}${arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}`}
+                                    {"— "}<strong>{arg.name}</strong>{arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}
                                 </Paragraph>
                             ))}
                         </section>
