@@ -90,6 +90,20 @@ check("avatars count as part of the name: 125 bytes, then the name", lengths, "1
 }
 realMarks = false;
 images = false;
+// A typing event can arrive before that user's profile, or with only an id.
+gateway("CHANNEL_CREATE", { id: "c8", type: 0, guild_id: "g2" });
+names("c8", "98", "17", "13", "14");
+check("three known names and one missing profile: leave Phoenix's line alone", C.typingSeveral(), "");
+const late = user => gateway("TYPING_START", { channel_id: "c8", guild_id: "g2", user_id: big("98"), timestamp: 2, member: { user, roles: [] } });
+late({ id: big("98") });
+check("an id without a display name still does not count", C.typingSeveral(), "");
+names("c8", "11");
+check("use the first two known names and count only known people", C.typingSeveral(), "Zoë, Ada, and 2 others are typing...");
+images = true;
+check("the avatar follows the known name", C.typingSeveral(), `[${big("17")}]Zoë, [${big("13")}]Ada, and 2 others are typing...`);
+images = false;
+late({ id: big("98"), username: "late", global_name: "Mira" });
+check("show the late name in its original place once available", C.typingSeveral(), "Mira, Zoë, and 3 others are typing...");
 Plugin.settings.store.showRoleColors = false;
 check("role colours off", names("c7", "13", "12", "11", "14"), "");
 Plugin.settings.store.showRoleColors = true;

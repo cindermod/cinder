@@ -14,7 +14,9 @@ let account = "A", held = false;           // whose connections Discord answers 
 const spotifyOf = { A: "accA", B: "accB" };
 let holdRest = false;
 const asked = [], waitingRest = [];       // Discord requests: all, and those not answered yet
+let panel;
 const C = bootCinder({
+    uiSet: (slot, json) => { if (slot === "accountpanel-above") panel = json ? JSON.parse(json) : null; },
     changesHeld: () => held,
     now: () => now, pluginEnabled: () => false,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -29,7 +31,7 @@ const C = bootCinder({
     },
     fetch: (id, method, url, headers) => { fetches.push({ id, method, url, token: /tok-\w+/.exec(JSON.stringify(headers))?.[0] }); return true; },
 });
-const [{ SpotifyStore: S }, { default: Plugin }] = await bundle(["plugins/spotifyControls/SpotifyStore.ts", "plugins/spotifyControls/index.tsx"]);
+const [{ SpotifyStore: S }, { default: Plugin, settings }, { renderAll }] = await bundle(["plugins/spotifyControls/SpotifyStore.ts", "plugins/spotifyControls/index.tsx", "cinder/ui"]);
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const after = async ms => { for (let t = 0; t < ms; t += 500) { now += Math.min(500, ms - t); C.tick(); await flush(); } };
@@ -133,6 +135,72 @@ const showA = async () => {
     await flush();
     await answer(fetches[0], 200, song("Song A"));
 };
+
+// Render the real account panel. Hide a pause for this player, not the next one.
+const poll = S.poll;
+S.poll = async () => {};
+const paused = () => {
+    S.track = {
+        id: "t", name: "t".repeat(28) + "🙂xx", duration: 200000,
+        artists: [{ name: "a".repeat(32) + "e\u0301xx", id: "ar" }],
+        album: { id: "al", name: "b".repeat(32) + "👩‍💻xx" },
+    };
+    S.device = { id: "d", is_active: true };
+    S.isPlaying = false;
+};
+const labels = node => node ? [node.s, ...(node.c ?? []).flatMap(labels)].filter(Boolean) : [];
+const draw = (elapsed = 0) => { now += elapsed; renderAll(); return !!panel; };
+Plugin.start();
+paused();
+draw();
+check("panel labels keep emoji and accents intact", labels(panel).slice(0, 5),
+    ["t".repeat(28) + "…", "by ", "a".repeat(32) + "…", "on ", "b".repeat(32) + "…"]);
+const actions = node => node ? [...(node.ptr ? [node] : []), ...(node.c ?? []).flatMap(actions)] : [];
+const metadata = actions(panel).slice(0, 3);
+check("metadata links keep the full names", metadata.map(n => [n.link, n.al]),
+    [S.track.name, S.track.artists[0].name, S.track.album.name].map(name => [1, name]));
+const seekNames = actions(panel).slice(3, -5).map(n => n.al);
+check("every fifth seek position has its time", [seekNames.length, seekNames.filter(Boolean)],
+    [30, ["Go to 0:30", "Go to 1:03", "Go to 1:36", "Go to 2:10", "Go to 2:43", "Go to 3:16"]]);
+S.track.album.image = { url: "https://example.test/cover", width: 48, height: 48 };
+draw();
+check("album cover has a name", actions(panel)[0].al, "Album Image");
+delete S.track.album.image;
+S.track.name = "t".repeat(28) + "🙂";
+S.track.artists = [{ name: "a".repeat(29) + "👩‍💻zz", id: "1" }, { name: "Z", id: "2" }];
+draw();
+check("an exact fit stays whole and an ellipsis ends the artists", labels(panel).slice(0, 4),
+    [S.track.name, "by ", "a".repeat(29) + "…", "on "]);
+check("hide a paused player at five minutes", [draw(299999), draw(1), draw(1)], [true, false, false]);
+Plugin.stop();
+Plugin.start();
+paused();
+check("a new player gets its own five minutes", [draw(), draw(300001)], [true, false]);
+await ready("B");
+paused();
+check("another login gets its own five minutes", [draw(), draw(300001)], [true, false]);
+S.isPlaying = true;
+check("playing brings the player back", draw(), true);
+S.isPlaying = false;
+check("another pause starts over", [draw(), draw(299999), draw(1)], [true, true, false]);
+// Hover the card, then let it disappear before the mouse can leave.
+settings.store.hoverControls = true;
+S.isPlaying = true;
+const buttons = () => { draw(); return labels(panel).includes("shuffle"); };
+const hover = event => { C.uiClick(panel.click, event); return buttons(); };
+check("hover only: enter and leave", [buttons(), hover(3), hover(4), hover(3)], [false, true, false, true]);
+S.device.is_active = false;
+check("inactive device hides the card", draw(), false);
+S.device.is_active = true;
+check("device returns without a hover", [buttons(), hover(3)], [false, true]);
+S.isPlaying = false;
+check("timeout hides the hovered card", [draw(), draw(300000)], [true, false]);
+S.isPlaying = true;
+check("playback resumes without a hover", [buttons(), hover(3), hover(4)], [false, true, false]);
+settings.store.hoverControls = false;
+check("hover disabled always shows controls", buttons(), true);
+Plugin.stop();
+S.poll = poll;
 
 // Re-enable on the same account while the old request is still in flight.
 await showA();

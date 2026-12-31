@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform/linux/rail_heights.cpp: the server list makes room for plugins' parts (test/rail_heights_test.cpp). Run from runtime/: sh test/rail_heights_test.sh
+# ui/rail_heights.cpp: the server list makes room for plugins' parts (test/rail_heights_test.cpp). Run from runtime/: sh test/rail_heights_test.sh
 set -e
 cd "$(dirname "$0")/.."
 . test/sanitize.inc

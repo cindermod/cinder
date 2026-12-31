@@ -4,7 +4,7 @@
 // https://github.com/egreidanus/vencord-upsidedowntext/blob/6918a07b226806f0dee52a277bc54848c1d52cd2/index.ts
 import { definePluginSettings } from "@api/Settings";
 import definePlugin, { OptionType } from "@utils/types";
-import { graphemes } from "cinder/graphemes";
+import { graphemes, splitMessageTokens } from "cinder/graphemes";
 
 const settings = definePluginSettings({
     flipMessages: {
@@ -29,21 +29,6 @@ const FLIPPED_CHARACTERS: Readonly<Record<string, string>> = {
     "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "<": ">", ">": "<"
 };
 
-const PROTECTED_SEGMENT = new RegExp(
-    "(" + [
-        "```[\\s\\S]*?```",
-        "`[^`\\n]+`",
-        "<a?:\\w+:\\d+>",
-        "<[@#][!&]?\\d+>",
-        "</[\\w -]+:\\d+>",
-        "<t:-?\\d+(?::[tTdDfFRsS])?>",
-        "https?://\\S+",
-        ":[\\w~-]+:",
-        "@everyone",
-        "@here"
-    ].join("|") + ")"
-);
-
 function flipSegment(text: string): string {
     return graphemes(text).map(segment => FLIPPED_CHARACTERS[segment] ?? segment)
         .reverse()
@@ -51,8 +36,7 @@ function flipSegment(text: string): string {
 }
 
 function flipMessage(content: string): string {
-    return content
-        .split(PROTECTED_SEGMENT)
+    return splitMessageTokens(content)
         .map((segment, index) => index % 2 === 1 ? segment : flipSegment(segment))
         .reverse()
         .join("");

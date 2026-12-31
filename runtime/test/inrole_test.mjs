@@ -3,12 +3,12 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const slots = new Map(), opened = [], links = [];
-let uncertain = false;
+let uncertain = false, closing, injected = 0;
 const C = bootCinder({
     changesHeld: () => uncertain,
     now: () => 1000, pluginEnabled: () => true, settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : undefined,
-    uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opened.push(key); return true; }, modalClose: key => C.modalClosed(key),
-    openUrl: url => { links.push(url); return true; }, inject: () => true,
+    uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opened.push(key); return true; }, modalClose: key => closing ? closing.push(key) : C.modalClosed(key),
+    openUrl: url => { links.push(url); return true; }, inject: () => { injected++; return true; },
 });
 await bundle("plugins/inRole", { imports: BOOT_IMPORTS });
 C.sync();
@@ -16,9 +16,9 @@ C.sync();
 const R1 = "100000000000000001", R2 = "100000000000000002", R3 = "100000000000000003", G = "200000000000000000", CH = "300000000000000000";
 const many = Array.from({ length: 230 }, (_, i) => ({ user_id: `5${i}`, roles: [R3] }));
 const initial = {
-    user: { id: "1", username: "me" }, users: [{ id: "2", username: "zoe", global_name: "Zoë" }, { id: "3", username: "adam" }, ...many.map(m => ({ id: m.user_id, username: "u" + m.user_id }))],
-    guilds: [{ id: G, roles: [{ id: R1, name: "Mods" }, { id: R2, name: "Empty" }, { id: R3, name: "Many" }], channels: [{ id: CH, type: 0 }] }],
-    merged_members: [[{ user_id: "1", roles: [] }, { user_id: "2", roles: [R1] }, { user_id: "3", roles: [R1], nick: "Boss" }, ...many]],
+    user: { id: "4", username: "me" }, users: [{ id: "2", username: "zoe", global_name: "Zoë" }, { id: "3", username: "adam" }, ...many.map(m => ({ id: m.user_id, username: "u" + m.user_id }))],
+    guilds: [{ id: G, roles: [{ id: G, name: "@everyone" }, { id: R1, name: "Mods" }, { id: R2, name: "Empty" }, { id: R3, name: "Many" }], channels: [{ id: CH, type: 0 }] }],
+    merged_members: [[{ user_id: "4", roles: [] }, { user_id: "2", roles: [R1] }, { user_id: "3", roles: [R1], nick: "Boss" }, ...many]],
 };
 C.flux("READY", JSON.stringify({ d: initial }));
 C.paneChannel(CH);
@@ -85,4 +85,39 @@ show(prior);
 check("the old login cannot reopen the list", tree(), null);
 show(roles(R1)[0]);
 check("the same role is available from a fresh menu", names().length, 2);
+
+// A click already in the queue can arrive before native code confirms the close.
+const button = label => nodes(tree()).findLast(x => x.click && nodes(x).some(y => y.s === label))?.click;
+const queued = button("@Boss"), beforeClose = links.length;
+closing = [];
+C.uiClick(button("✕"), 0);
+C.uiClick(queued, 0);
+check("closing: no queued profile", [closing.length, links.length - beforeClose], [1, 0]);
+C.modalClosed(closing.shift());
+closing = undefined;
+check("closing: the list is gone", tree(), null);
+
+C.flux("READY", JSON.stringify({ d: initial }));
+C.paneChannel(CH);
+const baseline = injected, openedBefore = opened.length;
+show(roles(G)[0]);
+check("everyone: include even members with no assigned role", [names().includes("@me"), names().length, lines().includes("and 33 more")], [true, 200, true]);
+const loaded = n => lines().includes(`Everyone (${n} loaded)`) && lines().includes("Only members Discord has loaded are listed.");
+check("everyone: show the scope without mention markup", [loaded(233), lines().some(s => s.includes("<@") || s.includes("@everyone"))], [true, false]);
+const all = msg(G);
+check("everyone: a plain menu label", all.label, "View Members in Everyone");
+C.menuAction("InRole", all.id);
+check("everyone: message opens the same list", [opened.length - openedBefore, loaded(233)], [2, true]);
+C.runCommand(`/inrole role:<@&${G}>`, CH);
+await new Promise(r => setImmediate(r));
+check("everyone: command opens the same list", [opened.length - openedBefore, loaded(233)], [3, true]);
+const boss = button("@Boss"), profiles = links.length;
+if (boss) C.uiClick(boss, 0);
+check("everyone: open the current profile", [links.length - profiles, links.at(-1)?.includes("/users/3")], [1, true]);
+C.flux("GUILD_MEMBER_REMOVE", JSON.stringify({ d: { guild_id: G, user: { id: "3" } } }));
+if (boss) C.uiClick(boss, 0);
+check("everyone: keep the snapshot but block a departed member", [names().includes("@Boss"), links.length - profiles], [true, 1]);
+show(roles(G)[0]);
+check("everyone: refresh on reopen", [loaded(232), names().includes("@Boss"), lines().includes("and 32 more")], [true, false, true]);
+check("everyone: no messages", injected, baseline);
 done();

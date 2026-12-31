@@ -43,9 +43,12 @@ const fresh = (more = {}) => {
     for (const [k, v] of Object.entries({ "Cinder.welcomeSeen": "true", "Pins.enabled": "true", "Quiet.enabled": "true", "Dots.enabled": "true", "Fine.enabled": "true", ...more })) saved.set(k, v);
 };
 
-fresh();
+fresh({ "NoTrack.enabled": "false" });
 let s = await session();
 s.ready();
+check("a required built-in runs with its saved switch off, without changing that choice",
+    [s.started.includes("NoTrack"), s.page.NoTrack.required, s.page.NoTrack.enabledByDefault, saved.get("NoTrack.enabled")],
+    [true, true, true, "false"]);
 check("no list: everything as before", [s.started.toSorted(), s.notices, Object.values(s.page).some(p => "off" in p || "unusable" in p)],
     [["Fine", "NoTrack", "Pins", "Quiet"], [], false]);
 check("no list: a desktop core still lists no features", [s.C.host.full(), s.C.host.state("text.typing")], [false, "yes"]);
