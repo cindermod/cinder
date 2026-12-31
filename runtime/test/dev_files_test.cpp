@@ -62,8 +62,13 @@ int main() {
     std::vector<File> files{{"@api/A.d.ts", "a"}, {"react.d.ts", "r"}, {"cinder/ui.d.ts", "u"}};
 
     written = 0;
-    check("an update: nothing is made that isn't there", write_all(cinder, files, config, save, true) && written == 0 && !fs::exists(types));
-    check("the folder is opened: all is written", write_all(cinder, files, config, save, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
+    // The switch and the settings reload can report the same change.
+    EditorMode mode;
+    check("no setup while off", !mode.prepare(false) && written == 0 && !fs::exists(types));
+    check("one setup on enable", mode.prepare(true) && !mode.prepare(true));
+    check("disabling leaves the files alone", !mode.prepare(false));
+    check("a later enable can retry", mode.prepare(true));
+    check("turning on Development mode writes editor files", write_all(cinder, files, config, save, false) && at(types / "@api" / "A.d.ts") == "a" && at(types / "cinder" / "ui.d.ts") == "u");
     check("... beside the plugins, with a tsconfig.json that Cinder knows again", at(plugins / "tsconfig.json") == sign(config) && still_ours(at(plugins / "tsconfig.json")));
     const std::string own = at(plugins / "own" / "tsconfig.json");
     check("a plugin's folder has its own, a folder deeper", still_ours(own) && own.find("\"../../plugin-types/@api/*\"") != std::string::npos && own.find("\"../plugin-types") == std::string::npos);
@@ -76,6 +81,37 @@ int main() {
     }
     written = 0;
     check("again: nothing to write", write_all(cinder, files, config, save, false) && written == 0);
+    {
+        const auto first = dir / "existing-types";
+        const auto supplied = first / "plugin-types";
+        fs::create_directories(supplied, ec);
+        save(supplied / "react.d.ts", "my declarations");
+        check("first enable leaves an author's same-name definition alone",
+              write_all(first, files, config, save, false) && at(supplied / "react.d.ts") == "my declarations");
+        const auto names = json_file(at(supplied / "files.json"));
+        check("author definitions stay out of the inventory", names.size() == 2 &&
+              std::find(names.begin(), names.end(), "react.d.ts") == names.end());
+        auto changed = files;
+        changed[0].text = "new";
+        changed[1].text = "changed";
+        check("later refresh updates only Cinder's definitions", write_all(first, changed, config, save, true) &&
+              at(supplied / "react.d.ts") == "my declarations" && at(supplied / "@api" / "A.d.ts") == "new");
+        check("another enable still leaves the owner's file alone", write_all(first, files, config, save, false) &&
+              at(supplied / "react.d.ts") == "my declarations");
+    }
+    {
+        const auto first = dir / "enabled-before-update";
+        const auto root = first / "userplugins" / "tsconfig.json";
+        check("already enabled without prior setup: root config and types", write_all(first, files, config, save, true) &&
+              at(root) == sign(config) && at(first / "plugin-types" / "react.d.ts") == "r");
+        const auto older = dir / "created-plugin-first";
+        fs::create_directory(older, ec);
+        check("existing definitions without a root config", supply_types(older, files, save) &&
+              write_all(older, files, config, save, true) && at(older / "userplugins" / "tsconfig.json") == sign(config));
+        save(root, "{\"compilerOptions\":{}}");
+        check("an author's root config survives re-enabling", write_all(first, files, config, save, false) &&
+              at(root) == "{\"compilerOptions\":{}}");
+    }
 
     save(plugins / "tsconfig.json", at(plugins / "tsconfig.json") + " ");
     fs::remove(plugins / "own" / "tsconfig.json", ec);
@@ -87,7 +123,7 @@ int main() {
     check("... those of a module that is gone go, and only those", !fs::exists(types / "cinder" / "ui.d.ts") && at(types / "extra.d.ts") == "mine" && at(dir / "outside.d.ts") == "mine");
     check("... a tsconfig.json that the user changed stays", at(plugins / "tsconfig.json") == sign(config) + " ");
     check("... one that the user deleted doesn't come back", !fs::exists(plugins / "own" / "tsconfig.json"));
-    check("... until the folder is opened the next time", write_all(cinder, files, newer, save, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
+    check("... until Development mode is turned on again", write_all(cinder, files, newer, save, false) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(newer)));
     check("... and one that Cinder wrote is renewed", write_all(cinder, files, config, save, true) && at(plugins / "own" / "tsconfig.json") == sign(for_folder(config)));
     save(plugins / "own" / "tsconfig.json", "// Written by Cinder (0123456789abcdef). If you change this file, Cinder leaves it alone.\n{}");
     check("a line that only looks like Cinder's: the user's", !still_ours(at(plugins / "own" / "tsconfig.json")) && !still_ours("") && !still_ours("{}\n"));

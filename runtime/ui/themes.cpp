@@ -649,6 +649,9 @@ void load_all() {
     std::vector<ThemeFile> files = read_files();
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        static uint64_t revision = 0;
+        ++revision;
+        for (auto& f : files) f.info.revision = revision;
         g_files = std::move(files);
     }
     choose();

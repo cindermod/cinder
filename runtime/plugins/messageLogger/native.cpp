@@ -15,6 +15,9 @@
 #include "plugins/messageLogger/logger.h"
 
 #include "core/log.h"
+#ifdef _WIN32
+#include "core/symbols.h"
+#endif
 
 #ifdef __linux__
 #include "ui/themes.h"
@@ -57,4 +60,22 @@ struct Register {
     }
 } g_register;
 
+#ifdef _WIN32
+// What Phoenix runs once the user's own delete request succeeded: (app, channel, message) -> its copy goes. A message
+// the log keeps stays where it is, for the MESSAGE_UPDATE that marks it.
+using remove_t = void(__fastcall*)(void* app, uint64_t channel, uint64_t message);
+remove_t g_remove = nullptr;
+void __fastcall remove_hook(void* app, uint64_t channel, uint64_t message) {
+    if (!msglog_keep_own(std::to_string(message))) g_remove(app, channel, message);
+}
+#endif
+
 } // namespace
+
+#ifdef _WIN32
+void msglog_keep_own_install() {   // called by core/vpcore.cpp
+    if (cinder_symbol_opt("message_deleted_remove") && cinder_hook("message_deleted_remove", (void*)&remove_hook, (void**)&g_remove))
+        msglog_set_keeps_own(true);
+    else vp_log("MessageLogger: how Phoenix drops a message is not found on this build, your own deleted messages come back as the newest");
+}
+#endif

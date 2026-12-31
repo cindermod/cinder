@@ -9,7 +9,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => enabled, dataLoad: () => data, dataSave: d => { data = d; return true; },
     uiSet: (slot, json) => slots.set(slot, json),
 });
-const [{ default: P, saveEntries, newEntry }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+const [{ default: P, saveEntries, newEntry, getEntries, loadEntries }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
 C.sync();
 await new Promise(r => setImmediate(r));
 
@@ -81,6 +81,72 @@ check("deleted", post({ content: "tea" }), null);
 await settle();
 check("the deletion reaches the writer without a timer", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, []);
 
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
+
+// A native action can still be queued when the editor redraws.
+const rowButtons = () => nodes(tree()).filter(x => x.click && textOf(x).trim() === "Delete").map(x => x.click);
+const rowFields = () => nodes(tree()).filter(x => x.t === "input" && x.ph === "example|regex").map(x => x.id);
+const keywords = () => getEntries().map(e => e.regex);
+const startRows = async () => {
+    pause();
+    await saveEntries(["one", "two", "three"].map(regex => ({ ...newEntry(), regex })));
+    renderAll();
+};
+await startRows();
+const [remove] = rowButtons();
+const actions = () => nodes(tree()).filter(x => x.click).map(x => x.click);
+const initial = actions();
+renderAll();
+check("a normal redraw keeps the same actions", actions(), initial);
+C.uiClick(remove, 0); renderAll();
+C.uiClick(remove, 0); renderAll();
+check("a second delete across redraws removes only one keyword", keywords(), ["two", "three"]);
+// In Discord the second click of a double click arrives after the redraw, on the button now under the mouse.
+await startRows();
+C.uiClick(rowButtons()[0], 0); renderAll();
+ahead += 200; C.uiClick(rowButtons()[0], 0); renderAll();
+check("a double click removes only one keyword", keywords(), ["two", "three"]);
+ahead += 400; C.uiClick(rowButtons()[0], 0); renderAll();
+check("a later click removes the next one", keywords(), ["three"]);
+await startRows();
+const [firstField, secondField] = rowFields();
+const toggle = nodes(tree()).find(x => x.click && !textOf(x).trim()).click;
+const beforeTyping = actions();
+C.uiInput(secondField, "edited"); renderAll();
+check("typing keeps the same actions", actions(), beforeTyping);
+check("editing preserves the input", rowFields()[1], secondField);
+C.uiClick(rowButtons()[0], 0); renderAll();
+check("a surviving field follows its keyword", rowFields()[0], secondField);
+C.uiInput(firstField, "gone"); renderAll();
+C.uiClick(toggle, 0); renderAll();
+check("old fields and switches cannot change the next keyword", getEntries().map(e => [e.regex, e.ignoreCase]), [["edited", false], ["three", false]]);
+C.uiInput(secondField, "continued"); renderAll();
+check("the focused input still reaches the moved row", keywords(), ["continued", "three"]);
+await startRows();
+const [a, b] = rowButtons();
+C.uiClick(a, 0); C.uiClick(b, 0); renderAll();
+check("two different deletes remove both intended keywords", keywords(), ["three"]);
+await saveEntries([]); renderAll();
+
+// A read still in flight when the editor saves cannot undo that save.
+const pending = loadEntries();
+await saveEntries([{ ...newEntry(), regex: "after" }]);
+await pending;
+check("a save wins in the editor", getEntries().map(e => e.regex), ["after"]);
+check("a save wins in matching", post({ content: "after" }), ["1"]);
+await loadEntries();
+check("a save survives reopening", getEntries().map(e => e.regex), ["after"]);
+const stale = loadEntries();
+await saveEntries([{ ...newEntry(), regex: "typing" }], true);
+await stale;
+check("a stale read leaves the typing delay alone", [post({ content: "after" }), post({ content: "typing" })], [["1"], null]);
+now += 1000; C.tick();
+check("the delayed edit then counts", post({ content: "typing" }), ["1"]);
+
 // ---- the settings while the plugin is off: the saved keywords are still there ----
 enabled = false; C.sync();
 const kept = { regex: "kept", ignoreCase: false, ignoreBots: true, whitelist: [], blacklist: [], listPriority: "BlackList" };
@@ -88,7 +154,7 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
 {
     const slots = new Map();
     const C = bootCinder({ now: () => now, pluginEnabled: () => false, dataLoad: () => data, dataSave: d => { data = d; return true; }, uiSet: (slot, json) => slots.set(slot, json) });
-    const [, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+    const [{ loadEntries }, { renderAll }, store] = await bundle(["plugins/keywordNotify", "cinder/ui", "@api/DataStore"], { imports: BOOT_IMPORTS });
     C.sync();
     const all = () => nodes(JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null"));
     const add = () => all().filter(x => x.click && textOf(x).trim() === "Add Keyword Entry").at(-1);
@@ -96,6 +162,11 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     ok("off: nothing can be changed before the saved keywords are there", !add());
     await settle(); renderAll();
     ok("... then they are shown", all().some(x => x.t === "input" && x.v === "kept"));
+    const input = all().find(x => x.t === "input" && x.v === "kept").id;
+    await loadEntries();
+    C.uiInput(input, "still here"); renderAll();
+    check("a second load leaves open rows editable", all().find(x => x.t === "input")?.v, "still here");
+    C.uiInput(input, "kept"); renderAll();
     C.uiClick(add().click, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
@@ -109,9 +180,21 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     C.uiInput(all().find(x => x.t === "input" && x.v === "changed").id, "typed"); C.uiClick(button, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("typed in and deleted at once: gone", regexes(), ["", "", ""]);
+    pause();
     button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("a double click on Delete removes one", regexes(), ["", ""]);
+
+    C.settingsExpanded("KeywordNotify", ""); renderAll();
+    const key = "KeywordNotify_keywordEntries";
+    await store.set(key, { unknown: true });
+    C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll();
+    ok("an unreadable list is never offered as empty", !add() && all().some(x => x.s?.includes("Couldn't read your keywords")));
+    check("the unreadable value is untouched", await store.get(key), { unknown: true });
+    C.settingsExpanded("KeywordNotify", ""); renderAll();
+    await store.set(key, [kept]);
+    C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll();
+    ok("reopening retries a failed read", !!add() && all().some(x => x.t === "input" && x.v === "kept"));
 }
 ok("off by default", !P.enabledByDefault);
 done();

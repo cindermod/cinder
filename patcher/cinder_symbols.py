@@ -73,6 +73,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
+        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -85,7 +86,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_has_view", "wl", ""),          # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
@@ -122,6 +123,10 @@ GROUPS = [
         ("ui_select_option_new", "wm", ""),
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
+        ("ui_text_area_new", "w", ""),                 # its box; the four are used together or not at all
+        ("ui_text_area_placeholder", "w", ""),
+        ("ui_child_text_area", "w", ""),
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),
@@ -131,7 +136,7 @@ GROUPS = [
         ("ui_field_set_value_vtable", "m", ""),
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
-        ("ui_app_notify", "lm", ""),
+        ("ui_app_notify", "wlm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
@@ -166,6 +171,9 @@ GROUPS = [
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
+        ("ui_site_channel_toolbar", "w", ""),
+        ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
+        ("member_list_child", "w", ""),               # what it calls
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -175,8 +183,8 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
-        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
-        ("rail_remeasure", "l", ""),
+        ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -202,6 +210,9 @@ GROUPS = [
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
     ]),
+    ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
+        ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
+    ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
         ("ui_node_new_node", "wm", ""),
@@ -211,6 +222,8 @@ GROUPS = [
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
         ("header_author_name", "wm", ""),
+        ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
+        ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
@@ -323,6 +336,9 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
+        ("quick_reactions_list", "w", ""),             # moreQuickReactions
+        ("quick_reactions_take", "w", ""),
+        ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
@@ -345,8 +361,10 @@ GROUPS = [
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

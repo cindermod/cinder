@@ -23,9 +23,11 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 interface Entry {
     edits: { content: string; timestamp?: string; }[];
@@ -226,7 +228,7 @@ function renderEdits({ message }: { message: any; }) {
     if (!entry?.edits.length || !inlineEdits()) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id}
+            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={hideSpoilers(edit.content ?? "", "[spoiler]")} guildId={message.guild_id}
                 onEdited={() => openHistoryModal(message, entry)} />)}
         </div>
     );
@@ -254,10 +256,14 @@ export function historyTabs(message: any, entry: Entry) {
 
 function HistoryModal({ modalProps, message, entry }: { modalProps: any; message: any; entry: Entry; }) {
     const [currentTab, setCurrentTab] = useState(entry.edits.length);
+    const [revealed, setRevealed] = useState(false);
     const { sent, unlogged, timestamps, contents } = historyTabs(message, entry);
+    const original = contents[currentTab] ?? "";
+    // Mask the whole version before splitting it into lines. A spoiler can cross a line break.
+    const masked = hideSpoilers(original, "[spoiler]");
     return (
         <Modal {...modalProps} size="lg" title="Message Edit History">
-            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={setCurrentTab}>
+            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={(tab: number) => { setRevealed(false); setCurrentTab(tab); }}>
                 {unlogged && (
                     // Vencord's tooltip: "This edit state was not logged so it can't be displayed."
                     <TabBar.Item id={-1} disabled>
@@ -270,8 +276,13 @@ function HistoryModal({ modalProps, message, entry }: { modalProps: any; message
                     </TabBar.Item>
                 ))}
             </TabBar>
+            {masked !== original && (
+                <Button size="small" variant="secondary" data-click-revision={currentTab} onClick={() => setRevealed(!revealed)}>
+                    {revealed ? "Hide spoilers" : "Show spoilers"}
+                </Button>
+            )}
             <div style={{ paddingTop: 20 }}>
-                <EditedVersion k={"h" + currentTab + ":"} content={contents[currentTab] ?? ""} guildId={message.guild_id} plain />
+                <EditedVersion k={"h" + currentTab + ":"} content={revealed ? original : masked} guildId={message.guild_id} plain />
             </div>
         </Modal>
     );
@@ -310,10 +321,14 @@ const REMOVE_HISTORY_ID = "ml-remove-history";
 const EDIT_HISTORY_ID = "ml-edit-history";
 const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
 
+const hasHistory = (message: any) => !!message.deleted || !!message.editHistory?.length || Native.historyIds(message.channel_id).includes(message.id);
+const clearMessageHistory = (id: string) => { Native.clearHistory(id); redraw(); };
+const HistoryIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="Clock" size={width} />;
+
 const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
     const { deleted, id } = message;
 
-    if (!deleted && !message.editHistory?.length && !Native.historyIds(message.channel_id).includes(id)) return;
+    if (!hasHistory(message)) return;
 
     if (deleted) {
         for (const id of buttonsToRemove) {
@@ -358,7 +373,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             icon="Clock"
             color="danger"
             freshMessageAction
-            action={() => { Native.clearHistory(id); redraw(); }}
+            action={() => clearMessageHistory(id)}
         />
     ));
 };
@@ -395,7 +410,7 @@ export default definePlugin({
     hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
-    // soon as the delete request succeeds, so tell the native side to add it back.
+    // soon as the delete request succeeds, so tell the native side to keep it, or to add it back.
     // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
     httpResponse: {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
@@ -429,5 +444,13 @@ export default definePlugin({
         "thread-context": patchChannelContextMenu,
         "user-context": patchChannelContextMenu,
         "gdm-context": patchChannelContextMenu
+    },
+
+    messagePopoverButton: {
+        icon: HistoryIcon,
+        render(message: any) {
+            if (!hasHistory(message)) return null;
+            return { label: "Clear history", icon: HistoryIcon, onClick: () => clearMessageHistory(message.id) };
+        },
     },
 });
