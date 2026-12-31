@@ -43,10 +43,11 @@ function welcome({ onClose }) {
 // ---- Linux: something to do right away
 // Plugins to begin with: they have all they need on Linux (docs/linux-plugins.md), send nothing to anybody, need no rights
 // in a server and work without a restart. All of them are off until the person switches one on. One that this Discord lacks something for isn't offered.
+// The words say where to find it: with a plugin that is only in a menu, nothing looks different after its switch.
 export const STARTERS = [
-    ["ReadAllNotificationsButton", "Marks all servers as read with one button."],
+    ["ReadAllNotificationsButton", "Right-click a server to mark all servers as read."],
     ["ServerListIndicators", "Shows how many friends are online, above your servers."],
-    ["MemberCount", "Shows how many people are online in a server."],
+    ["MemberCount", "Right-click a message to see how many people are online."],
     ["SilentMessageToggle", "Adds a button to send messages without a notification."],
     ["JumpToTop", "Adds a button that goes to the first message of a channel."],
 ];   // (no more: a window of 900 pixels has to show them without scrolling)

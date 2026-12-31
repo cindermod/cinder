@@ -187,10 +187,13 @@ ok("... then with the plugins", s.words().includes("Some plugins to start with")
 // ---- every plugin offered is one that docs/linux-plugins.md calls complete, sends nothing and starts off
 const doc = fs.readFileSync(path.join(R, "../docs/linux-plugins.md"), "utf8").split("## Have all they need")[1] ?? "";
 check("there are five", s.W.STARTERS.length, 5);
-for (const [name] of s.W.STARTERS) {
+for (const [name, does] of s.W.STARTERS) {
     ok(name + " has all it needs on Linux", new RegExp(`\\b${name}\\b`).test(doc));
     const folder = fs.readdirSync(path.join(R, "plugins")).find(d => d.toLowerCase() === name.toLowerCase());
-    ok(name + " sends nothing to anybody", /privacy: \[\s*\]/.test(fs.readFileSync(path.join(R, "plugins", folder, "index.tsx"), "utf8")));
+    const source = fs.readFileSync(path.join(R, "plugins", folder, "index.tsx"), "utf8");
+    ok(name + " sends nothing to anybody", /privacy: \[\s*\]/.test(source));
+    const seen = /^    chatBarButton: |addServerListElement\(/m.test(source);
+    ok(name + ": the words say if it is only in a menu", /^    contextMenus: /m.test(source) ? !seen && does.startsWith("Right-click a ") : seen && !/menu|click/i.test(does), does);
 }
 
 // ---- other systems
