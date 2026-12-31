@@ -41,6 +41,7 @@
 #include "platform/linux/ui_task.h"
 #include "ui/entity_slot.h"
 #include "ui/frame_wake.h"
+#include "ui/modal_options.h"
 #endif
 
 #include "core/log.h"
@@ -869,6 +870,10 @@ void modal_capture(void* window, void* app) {
     g_close = (CloseFn)close;
     g_opts_vt = vt;
 #ifndef _WIN32
+    SEH_TRY {
+        if (const void* plain = modal_options_vtable((const ModalOptionsVtable*)vt)) g_opts_vt = plain;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
+    if (g_opts_vt == vt) vp_log("modal: the options aren't as expected on this build, a window opened from a plugin's lies under it");
     vp_log("modal: %s", handoff_ok() ? "ready" : "no frame hook, modals off");
 #else
     WNDCLASSW wc{};
