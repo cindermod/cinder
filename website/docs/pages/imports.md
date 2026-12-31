@@ -233,7 +233,8 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 ### Elements
 
 - `TextInput`: a text field. `onChange` gets the text itself.
-- `TextArea`: the same as `TextInput` here, with a single line.
+- `TextArea`: a box for text of several lines. `rows` says how many it shows at least, normally 3. Where Cinder can't draw it yet, it's a `TextInput` with a single line.
+- `textAreaKeepsLines()`: says whether `TextArea` can hold several lines here. If not, keep line breaks as `\n` in the text.
 - `Select`: a list to choose from.
 - `SearchableSelect`: a list with a search field.
 - `Checkbox`: a box to tick.
