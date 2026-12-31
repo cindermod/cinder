@@ -11,6 +11,8 @@ export function removeSlotProvider(provider: () => Map<string, () => ReactNode>)
 /** Runs when somebody right-clicks one of Discord's own parts. For now there is one: your name at the bottom left. */
 export function addElementContextMenu(name: "account-panel", callback: (event: MouseEvent) => void): void;
 export function removeElementContextMenu(name: "account-panel", callback: (event: MouseEvent) => void): void;
+/** Use as data-click-revision on a row to ignore late clicks when a different object takes its place. */
+export function clickRevision(target: object): number;
 /** Draws everything of all plugins again, soon. */
 export function schedule(...args: any[]): void;
 /** Cinder's own use. */

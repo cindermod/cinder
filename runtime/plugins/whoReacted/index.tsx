@@ -32,6 +32,7 @@ import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, Menu, MessageStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, useEffect, UserStore, useState } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
 import { accountCertain, accountGeneration, asUser, onLoginLost } from "cinder/stores";
+import { clickRevision } from "cinder/ui";
 
 interface ReactionEmoji { id?: string | null; name?: string | null; animated?: boolean; }
 
@@ -247,17 +248,6 @@ function closestFirst(users: any[]) {
 function Emoji({ emoji }: { emoji: ReactionEmoji; }) {
     if (!emoji.id) return <div style={{ fontSize: 20 }}>{emoji.name ?? "?"}</div>;
     return <img src={`https://cdn.discordapp.com/emojis/${emoji.id}.webp?size=48`} alt={`:${emoji.name ?? "emoji"}:`} width={24} height={24} />;
-}
-
-// A reaction can disappear while a native click is still in flight. Keep an
-// opaque number with its target, without keeping the user or group alive.
-const clickRevisions = new WeakMap<object, number>();
-let nextRevision = 0;
-function clickRevision(target: object) {
-    const current = clickRevisions.get(target);
-    if (current !== undefined) return current;
-    clickRevisions.set(target, ++nextRevision);
-    return nextRevision;
 }
 
 function Person({ user, guildId, select }: { user: any; guildId?: string; select: (user: any) => void; }) {

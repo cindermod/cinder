@@ -28,6 +28,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, textAreaKeepsLines, TextInput, useState } from "@webpack/common";
 import { graphemePrefix } from "cinder/graphemes";
+import { clickRevision } from "cinder/ui";
 
 export interface Tag {
     name: string;
@@ -252,14 +253,6 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
 }
 
 // ---- SettingsTagList.tsx ------------------------------------------------------------------------
-// The same button position can belong to a different tag after an edit or deletion.
-const revisions = new WeakMap<Tag, number>();
-let nextRevision = 0;
-function clickRevision(tag: Tag) {
-    if (!revisions.has(tag)) revisions.set(tag, ++nextRevision);
-    return revisions.get(tag);
-}
-
 export function SettingsTagList() {
     const tags = getTags();
 

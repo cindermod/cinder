@@ -175,6 +175,16 @@ function shortId(kind, seq) {
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
+// A click belongs to its target object even when the list is reordered.
+const clickRevisions = new WeakMap();
+let nextRevision = 0;
+export function clickRevision(target) {
+    const current = clickRevisions.get(target);
+    if (current !== undefined) return current;
+    clickRevisions.set(target, ++nextRevision);
+    return nextRevision;
+}
+
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
