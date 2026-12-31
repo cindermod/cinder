@@ -170,6 +170,7 @@
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
+        ["slot.memberList", "", "Elements above the member list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],

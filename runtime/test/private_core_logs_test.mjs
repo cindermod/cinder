@@ -73,7 +73,7 @@ const KNOWN = {
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
-    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
+    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym", "what"],
     // argv[0]: wl-copy, xclip or xsel. why: fixed texts
     "platform/linux/clipboard.cpp": ["argv[0]", "why.c_str()"],
     // the kind of an error: one of dbus.cpp's fixed texts or a D-Bus error's name, never what a service says

@@ -47,7 +47,7 @@ std::map<std::string, std::shared_ptr<const nlohmann::json>, std::less<>> g_slot
 // item, per chat bar button, ...), so which of these are set is kept in a mask read without the
 // lock, and an unset one costs a few string compares.
 const char* const kHookSlots[] = {"serverlist-above", "accountpanel-above", "account-panel:context", "typing-above",
-                                  "typing-below", "settings-footer", "chatbar-buttons", "channel-toolbar"};
+                                  "typing-below", "settings-footer", "chatbar-buttons", "channel-toolbar", "memberlist-above"};
 std::atomic<uint32_t> g_hook_slots{0};
 int hook_slot_bit(std::string_view name) {
     for (int i = 0; i < (int)(sizeof kHookSlots / sizeof kHookSlots[0]); i++)
@@ -755,8 +755,55 @@ void* user_panels_child(void* out, void* host, void* card) {
     return r;
 }
 
-// Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.
-// Run at startup, before Phoenix's first frame builds the panel.
+// Points the `call rel32` at `at` at `to`, through a near thunk. `what` is the call, for the log.
+// Run at startup, before Phoenix's first frame, and after `at` was checked to be such a call.
+bool redirect_call(uint8_t* at, void* to, const char* what) {
+#ifdef __linux__
+    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
+#else
+    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
+#endif
+    if (!thunk) {
+        vp_log("ui: no memory near %s", what);
+        return false;
+    }
+    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, to; jmp rax
+    memcpy(code + 2, &to, 8);
+    code[10] = 0xff; code[11] = 0xe0;
+    int64_t rel = (int64_t)(thunk - (at + 5));
+    if (rel != (int32_t)rel) {
+        vp_log("ui: the thunk of %s is out of call range", what);
+        return false;
+    }
+    int32_t rel32 = (int32_t)rel;
+#ifdef __linux__
+    memcpy(thunk, code, sizeof code);
+    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
+    uint8_t call[5] = {0xe8};
+    memcpy(call + 1, &rel32, 4);
+    if (!cinder_write_code(at, call, 5)) {
+        vp_log("ui: patching %s failed", what);
+        return false;
+    }
+#else
+    DWORD old;
+    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: the thunk of %s can't be written (%lu)", what, GetLastError());
+        return false;
+    }
+    memcpy(thunk, code, sizeof code);
+    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
+    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
+        vp_log("ui: %s can't be written (%lu)", what, GetLastError());
+        return false;
+    }
+    *(volatile int32_t*)(at + 1) = rel32;
+    VirtualProtect(at + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), at, 5);
+#endif
+    return true;
+}
+
 bool user_panels_install(uint8_t* exe) {
     uint8_t* at = cinder_symbol_opt("user_panels_child_call");
     uint8_t* child = cinder_symbol_opt("ui_child_any");
@@ -769,52 +816,50 @@ bool user_panels_install(uint8_t* exe) {
                (unsigned long long)(at - exe));
         return false;
     }
-#ifdef __linux__
-    uint8_t* thunk = (uint8_t*)cinder_near_slot(at);
-#else
-    uint8_t* thunk = (uint8_t*)AllocateBuffer(at);
-#endif
-    if (!thunk) {
-        vp_log("ui: no memory near the account panel's card call, accountpanel-above off");
-        return false;
-    }
-    void* to = (void*)&user_panels_child;
-    uint8_t code[12] = {0x48, 0xb8};   // movabs rax, user_panels_child; jmp rax
-    memcpy(code + 2, &to, 8);
-    code[10] = 0xff; code[11] = 0xe0;
-    int64_t rel = (int64_t)(thunk - (at + 5));
-    if (rel != (int32_t)rel) {
-        vp_log("ui: the account panel's thunk is out of call range, accountpanel-above off");
-        return false;
-    }
-    int32_t rel32 = (int32_t)rel;
     g_cards_child = (CardChildFn)child;
-#ifdef __linux__
-    memcpy(thunk, code, sizeof code);
-    __builtin___clear_cache((char*)thunk, (char*)thunk + sizeof code);
-    uint8_t call[5] = {0xe8};
-    memcpy(call + 1, &rel32, 4);
-    if (!cinder_write_code(at, call, 5)) {
-        vp_log("ui: patching the account panel's card call failed, accountpanel-above off");
+    if (!redirect_call(at, (void*)&user_panels_child, "the account panel's card call")) {
+        vp_log("ui: accountpanel-above off");
         return false;
     }
-#else
-    DWORD old;
-    if (!VirtualProtect(thunk, sizeof code, PAGE_EXECUTE_READWRITE, &old)) {
-        vp_log("ui: the account panel's thunk can't be written (%lu), accountpanel-above off", GetLastError());
-        return false;
-    }
-    memcpy(thunk, code, sizeof code);
-    FlushInstructionCache(GetCurrentProcess(), thunk, sizeof code);
-    if (!VirtualProtect(at + 1, 4, PAGE_EXECUTE_READWRITE, &old)) {
-        vp_log("ui: the account panel's card call can't be written (%lu), accountpanel-above off", GetLastError());
-        return false;
-    }
-    *(volatile int32_t*)(at + 1) = rel32;
-    VirtualProtect(at + 1, 4, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, 5);
-#endif
     vp_log("ui: accountpanel-above goes into the account panel's cards (call at +%#llx)", (unsigned long long)(at - exe));
+    return true;
+}
+
+// Above the member list: the panel (channel-members/src/list.rs, "member-list-aside") is a column that gets its
+// heading for screen readers and then the list, through child(out, &panel, &list) (member_list_child_call, phxpatch).
+// That call goes to member_list_child, which adds the slot "memberlist-above" to the panel first, where Vencord's
+// MemberCount is. The list takes the room that is left.
+using ListChildFn = void* (*)(void* out, void* panel, void* list);
+ListChildFn g_list_child = nullptr;
+bool g_member_list = false;
+
+void* member_list_child(void* out, void* panel, void* list) {
+    if (!g_failed && native_page_ready()) {
+        auto node = slot("memberlist-above");
+        if (node && node->is_object() && !panel_cards_guarded(panel, node.get(), false)) {
+            g_failed = true;
+            vp_log("ui: building slot memberlist-above faulted, plugin elements off");
+        }
+    }
+    return g_list_child(out, panel, list);
+}
+
+bool member_list_install(uint8_t* exe) {
+    uint8_t* at = cinder_symbol_opt("member_list_child_call");
+    uint8_t* child = cinder_symbol_opt("member_list_child");
+    if (!at || !child) {
+        vp_log("ui: the member list's call is not in the symbol map, memberlist-above off on this build");
+        return false;
+    }
+    if (at[0] != 0xe8 || at + 5 + *(const int32_t*)(at + 1) != child) {
+        vp_log("ui: the member list's call at +%#llx is not the one in the map, memberlist-above off", (unsigned long long)(at - exe));
+        return false;
+    }
+    g_list_child = (ListChildFn)child;
+    if (!redirect_call(at, (void*)&member_list_child, "the member list's call")) {
+        vp_log("ui: memberlist-above off");
+        return false;
+    }
     return true;
 }
 }  // namespace
@@ -838,7 +883,8 @@ static void redraw_slot(const std::string& name, bool from_event) {
     if (name == "serverlist-above" && modal_redraw_rail()) return;
 #elif defined(_WIN32)
     // The server list has to render to make room for it (ui/rail_heights.cpp); a forced frame draws it as it was.
-    if (name == "serverlist-above" && modal_refresh_views()) return;
+    // The member list's view keeps what it built until it is told.
+    if ((name == "serverlist-above" || name == "memberlist-above") && modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
 }
@@ -955,6 +1001,7 @@ static bool chat_pass_on() { return g_chat_hooked[0] && !cinder_hook_not_in(g_ch
 bool ui_inject_site_on(const char* name) {
     if (strcmp(name, "chatbar") == 0) return chat_pass_on();
     if (g_account_cards && strcmp(name, "account_panel") == 0) return true;
+    if (strcmp(name, "member_list") == 0) return g_member_list;
     for (int i = 0; i < kSiteCount; i++)
         if (kSites[i].name && strcmp(kSites[i].name, name) == 0) return g_hooked[i];
     return false;
@@ -1095,6 +1142,7 @@ bool ui_inject_install(uint8_t* exe) {
         vp_log("ui: no native page, accountpanel-above off");
     else
         g_account_cards = user_panels_install(exe);
+    if (native_page_ready()) g_member_list = member_list_install(exe);
     vp_log("ui: %d plugin element sites (chat bar: %d of %d buttons)", on, chat, kChatKindCount);
     { extern bool message_top_install(uint8_t*); message_top_install(exe); }   // ui/message_top.cpp
     return on > 0;

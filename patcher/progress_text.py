@@ -194,6 +194,8 @@ DESCRIPTIONS = {
     "header_time_build": "the message timestamp",
     "header_author_name": "the message author's name",
     "member_list_view": "the member list",
+    "member_list_child_call": "the place above the member list",
+    "member_list_child": "the place above the member list",
     "channel_list_row": "the channel list's rows",
     "member_row_a": "the member list row, part 1",
     "member_row_b": "the member list row, part 2",

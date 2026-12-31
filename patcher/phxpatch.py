@@ -8544,6 +8544,56 @@ def sym_user_panels_child_call(img):
     return calls[0].address
 
 
+def _member_list_child(img):
+    """(call, child): the panel of a channel's members (0xde1008e on 2.0.102170) is a column "member-list-aside" that gets
+    an optional "member-list-heading" and then the list. The list goes in through child(out, &panel, &list) (the call
+    0xde13786): the one call, between the heading's id and the end of the building chain, whose function first makes an
+    element of its third argument. It is redirected so the slot "memberlist-above" goes in before (ui/ui_inject.cpp)."""
+    fs = funcs_referencing(img, "member-list-heading") & funcs_referencing(img, "member-list-aside")
+    if len(fs) != 1:
+        raise PatchError(f"member_list_child_call: {len(fs)} functions name both member-list-heading and member-list-aside")
+    b, e = fs.pop()
+    at = [r for s in img.strings("member-list-heading") for r in img.refs(s) if b <= r < e]
+    if len(at) != 1:
+        raise PatchError(f"member_list_child_call: {len(at)} uses of member-list-heading")
+    found = []
+    for x in img.disasm(b, e):
+        if not at[0] < x.address < at[0] + 0x180 or x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        child = int(x.op_str, 16)
+        if x.size == 5 and _adds_a_child(img, child):
+            found.append((x.address, child))
+    if len(found) != 1:
+        raise PatchError(f"member_list_child_call: {len(found)} calls that add a child after the heading, want one")
+    return found[0]
+
+
+def _adds_a_child(img, fn):
+    """Whether fn is child(out, &parent, &child): `mov rdx, r8` is what its first call gets, and no branch comes before."""
+    try:
+        body = list(img.disasm(*img.func_of(fn)))[:20]
+    except Exception:
+        return False   # (a leaf has no unwind info)
+    third = False
+    for x in body:
+        if x.mnemonic == "call":
+            return third
+        if x.mnemonic.startswith("j"):
+            return False
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "mov" and ops[0] in ("rdx", "edx"):
+            third = ops[1] == "r8"
+    return False
+
+
+def sym_member_list_child_call(img):
+    return _member_list_child(img)[0]
+
+
+def sym_member_list_child(img):
+    return _member_list_child(img)[1]
+
+
 _GPR = {}
 for _r, _subs in {"rax": "eax ax al ah", "rbx": "ebx bx bl bh", "rcx": "ecx cx cl ch", "rdx": "edx dx dl dh",
                   "rsi": "esi si sil", "rdi": "edi di dil", "rbp": "ebp bp bpl", "rsp": "esp sp spl"}.items():
@@ -10147,6 +10197,9 @@ SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 # The account panel's card column on 2.0.101989 (accountpanel-above, ui/ui_inject.cpp): a call site
 SYMBOLS.append(("user_panels_child_call", sym_user_panels_child_call, "discord.exe"))
+# Above the member list (memberlist-above, ui/ui_inject.cpp): a call site, and the function it calls.
+SYMBOLS.append(("member_list_child_call", sym_member_list_child_call, "discord.exe"))
+SYMBOLS.append(("member_list_child", sym_member_list_child, "discord.exe"))
 # BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))

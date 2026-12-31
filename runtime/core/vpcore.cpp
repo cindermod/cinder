@@ -676,6 +676,7 @@ static void record_features() {
     feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_gift"});
     feature_is({"slot.channelToolbar"}, ui_inject_site_on("channel_toolbar"), {"ui_site_channel_toolbar"});
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
+    feature_is({"slot.memberList"}, ui_inject_site_on("member_list"), {"member_list_child_call"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
     feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
     feature_is({"loading.quotes"}, loading_quotes_active(), {"loading_tip_text"});

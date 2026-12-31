@@ -36,6 +36,7 @@ export const FEATURE_SYMBOLS = {
     "slot.chatbar": ["ui_site_chatbar_gift"],   // (its hook starts each pass over the buttons, ui/ui_inject.cpp)
     "slot.channelToolbar": ["ui_site_channel_toolbar"],
     "slot.serverList": ["ui_site_rail_item"],
+    "slot.memberList": ["member_list_child_call"],
     "slot.account": ["user_panels_child_call"],   // (ui_site_account_panel: older builds of Windows and macOS)
     "message.click": ["click_row_render", "chat_pane_type_id"],
     "slot.message": ["click_row_render", "chat_pane_type_id"],

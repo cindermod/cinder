@@ -171,6 +171,8 @@ GROUPS = [
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
         ("ui_site_channel_toolbar", "w", ""),
+        ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
+        ("member_list_child", "w", ""),               # what it calls
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
