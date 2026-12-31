@@ -286,7 +286,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     s.C.endUser();
     settings.set("Curious.enabled", true); s.C.syncOne("Curious");
     check("a plugin's JavaScript has no answer to it", answers, []);
-    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Fetch|Text|Review)$)/.test(n)), []);
+    check("... and there is no function for that", [...NATIVE_NAMES].filter(n => /^userPlugin(?!(Cut|Fetch|Pick|Text|Review)$)/.test(n)), []);
     settings.delete("Curious.enabled");
     const page = fs.readFileSync(path.join(R, "ui/native_page.cpp"), "utf8");
     check("one place answers, and only the page's click leads there", [core, page].map(t => [t.split("g_user_plugins.answer(").length - 1, t.split("cinder_user_answer(").length - 1]), [[1, 1], [0, 1]]);
@@ -746,5 +746,79 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Review in Plugins"));
     click(l, "Close"); await s.long();
     check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
+}
+
+// Several plugins at an address, or in a zip of "Add Plugin": one is picked first.
+{
+    const s = await session([]), calls = [];
+    let there = true;
+    Object.assign(globalThis.__native, {
+        userPluginFetch: (url, key) => { calls.push(["fetch", url, key]); return ""; },
+        userPluginPick: i => { calls.push(["pick", i]); return there; },
+        userPluginReview: () => { calls.push(["take"]); return true; },
+    });
+    const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const words = () => text(l.tree()), rows = () => nodes(l.tree()).filter(x => x.click && /^Pet/.test(text(x).trim())).map(x => text(x).trim());
+    const button = label => nodes(l.tree()).find(x => x.click && text(x).trim() === label)?.click;
+    const find = async v => { s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v); await s.long(); };
+    const said = async x => { s.C.linkDone(JSON.stringify(x)); await s.long(); };
+    const files = { problem: "", name: "Pet7.zip", same: false, from: "github.com/alice/pets, folder pet7", made: true, outside: [], files: [{ path: "index.tsx", shown: "index.tsx", lines: 3 }, { path: "paw.ts", shown: "paw.ts", lines: 1 }] };
+    const list = Array.from({ length: 1200 }, (_, i) => ({ name: "Pet" + i, at: i < 2 ? "folder" + i : "", ours: i === 1 }));
+    s.C.askLink("", ""); await s.long();
+    ok("the window names a page on GitHub", words().includes("its page on GitHub, or a .tsx, .ts, .jsx, .js or .zip file."));
+    s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, "github.com/alice/pets");
+    click(l, "Download"); await s.long();
+    check("what was typed goes to the core as it is", calls, [["fetch", "github.com/alice/pets", ""]]);
+    await said({ problem: "", from: "github.com/alice/pets", list });
+    ok("which one?", words().includes("Which plugin do you want?") && words().includes("There are 1200 plugins here."));
+    check("a page of them, with where a name is there twice and what Cinder has", [rows().length, rows()[0], rows()[1], rows()[2]], [50, "Pet0 (folder0)", "Pet1 (folder1) \u00b7 Cinder already has this one", "Pet2"]);
+    ok("... and no way to save before one is picked", !button("Review in Plugins") && words().includes("1 to 50 of 1200"));
+    const late = button("Pet2");
+    click(l, "Next page"); await s.long();
+    check("the next page", [rows()[0], !!button("Previous page")], ["Pet50", true]);
+    s.C.uiClick(late, 0); await s.long();
+    check("a late click on the page before picks nothing", calls.filter(c => c[0] === "pick"), []);
+    const t0 = performance.now();
+    await find(" pET119 ");
+    const ms = performance.now() - t0;
+    check("search, in any letters, from the first page", rows(), ["Pet119", ...Array.from({ length: 10 }, (_, i) => "Pet119" + i)]);
+    ok("... quick", ms < 500, `${ms} ms`);
+    await find("folder1");
+    check("... also by its place", rows(), ["Pet1 (folder1) \u00b7 Cinder already has this one"]);
+    await find("nobody");
+    ok("... or none", !rows().length && words().includes("None of them has this name."));
+    await find("pet7");
+    click(l, "Pet7", 2); await s.long();
+    check("the one that was clicked, once", calls.filter(c => c[0] === "pick"), [["pick", 7]]);
+    ok("... is read", words().includes("Reading the plugin..."));
+    await said({ ...files, problem: "You already have Pet7.zip in your plugins folder.", files: [] });
+    ok("one that can't be added: the list again, and why", words().includes("You already have Pet7.zip") && rows()[0] === "Pet7");
+    click(l, "Pet7"); await s.long();
+    await said(files);
+    ok("all that is saved, and from where", ["Add Pet7.zip?", "From github.com/alice/pets, folder pet7.", "These 2 files are all that is saved.", "index.tsx (3 display rows)", "paw.ts (1 display row)"].every(t => words().includes(t)), words());
+    ok("... nothing about files outside", !words().includes("outside"));
+    click(l, "Back to the list"); await s.long();
+    check("back: the search is still there", [rows()[0], calls.some(c => c[0] === "take")], ["Pet7", false]);
+    click(l, "Pet70"); await s.long();
+    await said({ ...files, name: "Pet70.zip", outside: ["shared/b.ts"] });
+    ok("files that it asks for elsewhere", words().includes("They aren't added, so it may not start: shared/b.ts"));
+    click(l, "Review in Plugins"); await s.long();
+    check("then Cinder's own page asks", calls.at(-2)[0] + calls.at(-1)[0], "takefetch");
+
+    calls.length = 0;
+    const zip = JSON.stringify({ problem: "", from: "pets-main.zip", list: list.slice(0, 3) });
+    check("Add Plugin with several: the same list", s.C.askZip(zip), true); await s.long();
+    ok("... without a word about a server", words().includes("Which plugin do you want?") && rows().length === 3 && !words().includes("IP address") && !words().includes("Next page"));
+    check("... one window at a time", s.C.askZip(zip), false);
+    there = false;
+    click(l, "Pet2"); await s.long();
+    ok("a list that is gone", words().includes("This list has changed."));
+    click(l, "Cancel"); await s.long();
+    check("... forgets the zip", calls.at(-1), ["fetch", "", ""]);
+    s.C.askZip(JSON.stringify(files)); await s.long();
+    ok("one plugin somewhere in a zip: its files", words().includes("Add Pet7.zip?") && !button("Back to the list"));
+    click(l, "Cancel"); await s.long();
+    s.C.askZip(JSON.stringify({ ...files, problem: "This plugin's files are bigger than 5 MB.", files: [] })); await s.long();
+    ok("... or why not, with nothing to download", words().includes("bigger than 5 MB") && !button("Download") && !words().includes("IP address"));
 }
 done();

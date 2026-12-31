@@ -38,7 +38,8 @@ void cinder_add_plugin();
 // A download stays in memory until a click on the native Plugins page.
 struct PluginDownload {
     uint32_t id = 0;
-    std::string file, host;
+    std::string file, from;
+    std::string files;   // what is in it, when it is a zip
     bool update = false;
 };
 PluginDownload cinder_download_review();
