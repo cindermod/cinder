@@ -386,6 +386,16 @@ gw("VOICE_STATE_UPDATE", { user_id: "77", channel_id: "300", guild_id: G, sessio
 await advance(500);
 check("voice lock screen: who is connected, by nick", ["Connected - 1", "Voicey"].every(s => modalText().includes(s)), true);
 
+// ---- a click on a hidden voice channel in the channel list
+C.modalClosed("shc-lock-300");
+const click = async id => { const kept = C.channelClick(id, "1"); const atOnce = modal(); await advance(50); return [kept, atOnce, modal()]; };
+check("a click on a visible channel, and on a hidden text channel: Discord's", [await click("100"), await click("200")], [[false, undefined, undefined], [false, undefined, undefined]]);
+check("on a hidden voice channel: not Discord's, the lock screen comes right after", await click("300"), [true, undefined, "modal:shc-lock-300"]);
+C.modalClosed("shc-lock-300");
+gw("VOICE_STATE_UPDATE", { user_id: ME, channel_id: "300", guild_id: G, session_id: "s1" });
+check("... but Discord's when an admin moved you in", await click("300"), [false, undefined, undefined]);
+gw("VOICE_STATE_UPDATE", { user_id: ME, channel_id: null, guild_id: G, session_id: "s1" });
+
 // ---- nothing is sent to Discord for a hidden channel
 const join = channel_id => { const r = C.intercept("send:4", JSON.stringify({ op: 4, d: { guild_id: G, channel_id, self_mute: true, self_deaf: false } })); return r ? JSON.parse(r).d : "same"; };
 check("joining a hidden voice channel: sent as staying out of voice", [join("300").channel_id, join("300").self_mute], [null, true]);

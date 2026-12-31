@@ -24,7 +24,8 @@
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
  * On Linux not where Discord draws a lock there itself (hasDiscordsLock).
  * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
- * channel's context menu ("Hidden Channel Info", the only way for voice channels).
+ * channel's context menu ("Hidden Channel Info"). A voice or stage channel can't be opened: a click on it in
+ * the channel list opens the modal, where Cinder gets such clicks (ui/channel_click.cpp); elsewhere only the menu does.
  */
 
 import { sendBotMessage } from "@api/Commands";
@@ -704,6 +705,16 @@ export default definePlugin({
         if (!hidden.has(channelId)) return false;
         sendBotMessage(channelId, { content: "You can't send messages in a hidden channel." });
         return true;
+    },
+
+    // A voice or stage channel would be joined, which gatewaySend turns back; but Discord then shows itself waiting for that
+    // channel's voice server, also when nothing more comes. So its row opens the lock screen (as in Vencord) and Discord
+    // doesn't get the click. Not while an admin has moved you in: then the click opens the call.
+    onChannelClick(channel: any, event: any) {
+        if (!hidden.has(channel?.id) || !VOICE_TYPES.has(hidden.get(channel.id).type)) return;
+        if (SelectedChannelStore.getVoiceChannelId() === channel.id) return;
+        event.preventDefault();
+        setTimeout(() => { if (running && hidden.has(channel.id)) openLockScreen(channel.id); }, 0);   // Discord's window waits for the answer
     },
 
     channelListName(channel: any, name: string) {

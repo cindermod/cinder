@@ -155,6 +155,7 @@ Linux, or Windows. In a server with a hidden text channel and a hidden voice cha
    not a "🔒". Linux: with one lock, Discord's own when @everyone can't see the channel or you can't connect to it, else the
    one before the name. The other mode: an eye-slash after each. Off: both are gone. The other names, unread marks and
    mention badges are as before.
+   Click the hidden voice channel: its details open in a window, and no voice panel comes at the bottom left.
 2. TypingIndicator on, and the alt types in a channel you don't have open: three dots after its name within a second,
    gone about 9 seconds later.
 3. Scroll the list up and down for a while, fold and unfold a category, switch servers: nothing flickers or is left over.
