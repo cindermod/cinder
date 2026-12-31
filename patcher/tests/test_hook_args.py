@@ -112,6 +112,7 @@ HOOKS = {
     "gif_picker_new": ("plugins/betterGifPicker/native.cpp", "new_hook"),
     "profile_roles_section": ("plugins/alwaysExpandRoles/native.cpp", "section_hook"),
     "header_author_name": ("ui/message_header.cpp", "name_hook"), "header_time_build": ("ui/message_header.cpp", "time_hook"),
+    "header_time_build_21": ("ui/message_header.cpp", "time_hook_21"),
     "ui_site_rail_item": ("ui/ui_inject.cpp", "site_hook"), "ui_site_typing": ("ui/ui_inject.cpp", "site_hook"),
     "ui_site_channel_toolbar": ("ui/ui_inject.cpp", "site_hook"),
     **{f"ui_site_chatbar_{kind}": ("ui/ui_inject.cpp", "chat_hook") for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},

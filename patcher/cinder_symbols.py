@@ -73,6 +73,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
+        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -85,7 +86,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_has_view", "wl", ""),          # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),
@@ -183,6 +184,7 @@ GROUPS = [
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_render_direct", "w", ""),               # 2.0.102307: in its place where it returns what it made
         ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
@@ -220,6 +222,7 @@ GROUPS = [
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
+        ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
         ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
         ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
@@ -315,6 +318,7 @@ GROUPS = [
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_new_cx6", "w", ""),                  # 2.0.102307: in its place, where cx is argument 6
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
@@ -339,6 +343,7 @@ GROUPS = [
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink

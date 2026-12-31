@@ -5,7 +5,8 @@
 //
 // So the first render of the server list with another part has the list forget its heights, as Discord does when the
 // density setting changes (Linux: scanner/src/finders/rail.rs, Windows: patcher/phxpatch.py _rail):
-// rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
+// rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. Since
+// canary 2.0.102307 it is (RailView, window, cx) and returns what it made: rail_render_direct in the map. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
 // cx is the RailView's Context, which says which view a changed part has to be drawn in. The App is the first thing in it.
 //
 // The server list is also the first thing drawn after the sign-in on every page. Cinder's own windows need the Window and
@@ -30,7 +31,9 @@ namespace {
 
 using RailRender = void* (*)(void* out, uint8_t* rail, void* window, void* cx);
 using ListRemeasure = void (*)(void* list);
+using RailRenderDirect = void* (*)(uint8_t* rail, void* window, void* cx);
 RailRender g_render = nullptr;
+RailRenderDirect g_render_direct = nullptr;
 ListRemeasure g_remeasure = nullptr;
 size_t g_list = 0;
 std::shared_ptr<const nlohmann::json> g_measured;   // the part the heights are from (UI thread)
@@ -48,7 +51,7 @@ bool forget_heights(uint8_t* list) {
     }
 }
 
-void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+void before_render(uint8_t* rail, void* window, void* cx) {
     modal_redraw_note_rail(cx);
     modal_capture(window, *(void**)cx);
     if (!g_failed) {
@@ -56,7 +59,16 @@ void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
         if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);
         if (g_failed) vp_log("server list: its list isn't where it was found, plugins' parts there may lie over an icon");
     }
+}
+
+void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+    before_render(rail, window, cx);
     return g_render(out, rail, window, cx);
+}
+
+void* hook_rail_render_direct(uint8_t* rail, void* window, void* cx) {
+    before_render(rail, window, cx);
+    return g_render_direct(rail, window, cx);
 }
 
 }  // namespace
@@ -64,12 +76,14 @@ void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
 void rail_heights_install() {
     const int64_t list = cinder_field_opt("rail_list", 0);
     g_remeasure = (ListRemeasure)cinder_symbol_opt("rail_remeasure");
-    if (!g_remeasure || !cinder_symbol_opt("rail_render") || list <= 0 || list > 0x4000) {
+    const bool direct = cinder_symbol_opt("rail_render_direct") != nullptr;
+    if (!g_remeasure || (!direct && !cinder_symbol_opt("rail_render")) || list <= 0 || list > 0x4000) {
         vp_log("server list: its heights are not found on this build, plugins' parts there may lie over an icon");
         return;
     }
     g_list = (size_t)list;
-    if (!cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render))
+    if (!(direct ? cinder_hook("rail_render_direct", (void*)&hook_rail_render_direct, (void**)&g_render_direct)
+                 : cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render)))
         vp_log("server list: hook failed, plugins' parts there may lie over an icon");
 }
 #endif

@@ -35,6 +35,18 @@ KINDS = {
 # Fields: what struct and member each one is (an offset unless the note says otherwise).
 FIELDS = {
     "menu_ctx_message": "message context menu: offset of the menu context's Message pointer",
+    "menu_item_label": "message, user, channel and group DM menus' items: offset of the label",
+    "menu_item_id": "message, user, channel and group DM menus' items: offset of the id",
+    "menu_item_icon": "message, user, channel and group DM menus' items: offset of the icon (0xffff: none)",
+    "menu_item_icon_2": "message, user, channel and group DM menus' items: offset of the second icon, which stock items set to the first's",
+    "menu_item_disabled": "message, user, channel and group DM menus' items: offset of the greyed out flag",
+    "menu_item_danger": "message, user, channel and group DM menus' items: offset of the look byte (2: red)",
+    "menu_record_label": "server and emoji menus' records: offset of the label",
+    "menu_record_id": "server and emoji menus' records: offset of the id",
+    "menu_record_icon": "server and emoji menus' records: offset of the icon (0xffff: none)",
+    "menu_record_icon_2": "server and emoji menus' records: offset of the second icon, which stock items set to the first's",
+    "menu_record_disabled": "server and emoji menus' records: offset of the greyed out flag",
+    "menu_record_danger": "server and emoji menus' records: offset of the look byte (2: red)",
     "channel_item_id": "channel list sidebar item: offset of the channel id",
     "channel_item_name": "channel list sidebar item: offset of the channel name (SmolStr)",
     "row_message_id": "message row render: offset of the row's message id",
@@ -87,6 +99,7 @@ FIELDS = {
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "look_avatar_size": "mana Avatar: size of an Avatar, which stands for its whole layout (ui/user_look.cpp)",
     "look_name_size": "Discord's DisplayName: size of one, which stands for its whole layout (ui/user_look.cpp)",
@@ -140,8 +153,19 @@ INSTEAD = {("win", "x64"): {
     "menu_guild_items_push": [("menu_guild_items_grow",)],
     "rc_alloc": [("ui_alloc_or_oom",), ("rust_alloc",)],                                # nav_menus.cpp, nav_menus_install
     "ui_alloc_or_oom": [("rust_alloc",)],                                               # native_page.cpp, win_alloc
-    "message_menu_item": [("message_menu_entry_item", "message_menu_collect")],         # context_menu.cpp
-    "message_menu_next": [("message_menu_collect",)],
+    "message_menu_item": [("message_menu_entry_item", "message_menu_collect"),          # context_menu.cpp
+                          ("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_next": [("message_menu_collect",), ("message_menu_collect_direct",)],
+    "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
+    "header_time_build": [("header_time_build_21",)],                                   # message_header.cpp
+    "header_time_build_21": [("header_time_build",)],
+    "gif_tab_new": [("gif_tab_new_cx6",)],                                              # betterGifPicker
+    "gif_tab_new_cx6": [("gif_tab_new",)],
+    "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
+    "typing_dots_anim_r9": [("typing_dots_anim",)],
+    "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
+    "rail_render_direct": [("rail_render",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built

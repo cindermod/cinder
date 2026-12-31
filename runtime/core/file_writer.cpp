@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "core/platform.h"
 #include "core/thread_name.h"
+#include "core/unsaved.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -56,6 +57,7 @@ void write_one(std::unique_lock<std::mutex>& lk, State& s, const std::filesystem
         }
         f.next = Clock::now() + std::chrono::seconds(std::min(60u, 1u << std::min(f.failures - 1, 6u)));
     }
+    if (name == "datastore.json" && !s.exiting) unsaved::tried(unsaved::kData, f.failures);   // (the others are lists that Cinder can do without)
     s.cv.notify_all();
 }
 

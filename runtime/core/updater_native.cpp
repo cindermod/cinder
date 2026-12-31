@@ -13,6 +13,7 @@
 // the natives say {supported: false} and do nothing.
 #include "core/updater_native.h"
 #include "core/file_writer.h"
+#include "core/js.h"
 #include "core/json_get.h"
 #include "core/log.h"
 #include "core/platform.h"
@@ -361,6 +362,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
                off ? ", updates off" : "");
         return JS_FALSE;
     }
+    cinder_js_last_jobs();
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
@@ -386,6 +388,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
                can_start ? "" : ", no launcher to start Discord again", shown ? "" : ", not the release that was shown");
         return JS_FALSE;
     }
+    cinder_js_last_jobs();   // (before the helper starts: one of them may ask for the restart too)
     json c = linux_conf();
     std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = h.string();
     std::string pid = std::to_string(getpid());
@@ -440,6 +443,7 @@ JSValue cinder_n_discord_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) 
     std::string ready = str_of(end, "ready");
     bool watcher = watcher_running(), doomed = watcher && g_watcher_in_our_job && job_kills_on_close();
     if (!installed() || !waits || ready.empty() || !watcher || doomed) return JS_FALSE;   // (asked again every 2 seconds)
+    cinder_js_last_jobs();
     vp_log("updater ui: closing Discord so the launcher opens the newer one");
     cinder_settings_flush();
     cinder_files_flush();
