@@ -145,11 +145,13 @@ function About() {
             {hasEnglishVoices && (
                 <>
                     <Heading className={Margins.top20 + " " + Margins.bottom8}>Play Example Sounds</Heading>
-                    {types.map(t => (
-                        <Button key={t} onClick={() => playSample(t)}>
-                            {wordsToTitle([t])}
-                        </Button>
-                    ))}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {types.map(t => (
+                            <Button key={t} onClick={() => playSample(t)}>
+                                {wordsToTitle([t])}
+                            </Button>
+                        ))}
+                    </div>
                 </>
             )}
             {errorComponent}

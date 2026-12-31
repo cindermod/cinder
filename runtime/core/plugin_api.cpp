@@ -21,6 +21,7 @@
 void* native_alloc(size_t size, size_t align);   // ui/native_page.cpp
 void native_page_request_redraw();
 int cinder_clock_hours();
+bool cinder_js_message_reply_name(uint64_t answered_id, uint64_t author_id, uint64_t reply_id, const std::string& name, std::string& out);   // core/js.cpp
 
 namespace {
 
@@ -45,6 +46,7 @@ int minhook(int what, void* target, void* detour, void** orig) {
     return what == 0 ? MH_CreateHook(target, detour, orig) : what == 1 ? MH_EnableHook(target) : what == 2 ? MH_DisableHook(target) : MH_RemoveHook(target);
 }
 void* prehook(void* cb, uintptr_t ctx, void** trampoline) { return guarded<void*>(nullptr, [&] { return make_prehook_stub(cb, ctx, trampoline); }); }
+void* return_stub(void* cb, void* ret, void** trampoline) { return guarded<void*>(nullptr, [&] { return make_return_stub(cb, ret, trampoline); }); }
 int64_t field(const char* name, int64_t other, int optional) {
     return guarded(optional ? other : kNoField, [&] { return optional ? cinder_field_opt(name, other) : cinder_field(name, other); });
 }
@@ -93,6 +95,14 @@ void smolstr_drop(void* s) { cinder_smolstr_drop(s); }
 void* alloc(size_t size, size_t align) { return guarded<void*>(nullptr, [&] { return native_alloc(size, align); }); }
 void redraw() { guarded(0, [] { native_page_request_redraw(); return 0; }); }
 int clock_hours() { return guarded(0, [] { return cinder_clock_hours(); }); }
+int reply_name(uint64_t answered, uint64_t author, uint64_t reply, const char* name, size_t size, CinderPut put, void* to) {
+    return guarded(0, [&] {
+        std::string out;
+        if (!cinder_js_message_reply_name(answered, author, reply, std::string(name, size), out)) return 0;
+        give(put, to, out);
+        return 1;
+    });
+}
 
 void* system_function(const char* name) {
 #ifdef __linux__
@@ -116,8 +126,8 @@ void* system_function(const char* name) {
 
 const CinderNativeApi g_table = {
     sizeof(CinderNativeApi), CINDER_NATIVE_API, log, symbol, symbol_head, exe, hook, enable_hook, hook_unit, hook_when_out, hook_not_in, minhook,
-    prehook, field, build, is_baseline, offsets_checked, plugin_enabled, setting, setting_set, settings_generation, feature, smolstr_filter,
-    smolstr_make, smolstr_drop, alloc, redraw, clock_hours, system_function,
+    prehook, return_stub, field, build, is_baseline, offsets_checked, plugin_enabled, setting, setting_set, settings_generation, feature, smolstr_filter,
+    smolstr_make, smolstr_drop, alloc, redraw, clock_hours, reply_name, system_function,
 };
 
 }  // namespace

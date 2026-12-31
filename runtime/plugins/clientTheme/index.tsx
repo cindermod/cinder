@@ -148,6 +148,9 @@ function replaceColor(hex: string) {
     pick(hex);
 }
 
+// A thin line round a colour: without it one like the window's own isn't seen.
+const edge = { background: "var(--border-normal, #4e5058)", borderRadius: 5, padding: 1 };
+
 function ThemeSettings() {
     const color = settings.store.color;
     const revision = inputRevision;
@@ -164,14 +167,18 @@ function ThemeSettings() {
             <span style={{ fontWeight: 600, fontSize: 16 }}>Theme Color</span>
             <span style={{ color: "var(--text-muted)" }}>Add a color to your Discord client theme</span>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <div style={{ width: 32, height: 32, borderRadius: 4, background: `#${color}` }} />
+                <div style={edge}>
+                    <div style={{ width: 32, height: 32, borderRadius: 4, background: `#${color}` }} />
+                </div>
                 <div style={{ width: 120 }}>
                     <TextInput id="theme-color" inputRevision={revision} value={text} placeholder="313338" onChange={edit} />
                 </div>
             </div>
             <div style={{ display: "flex", flexDirection: "row", gap: 4 }}>
                 {colorPresets.map(p => (
-                    <div key={p} style={{ width: 20, height: 20, borderRadius: 4, background: p }} onClick={() => replaceColor(p)} />
+                    <div key={p} style={edge} onClick={() => replaceColor(p)}>
+                        <div style={{ width: 20, height: 20, borderRadius: 4, background: p }} />
+                    </div>
                 ))}
             </div>
             {poorContrast && (

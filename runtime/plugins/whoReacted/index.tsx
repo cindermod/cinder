@@ -264,7 +264,7 @@ function Person({ user, guildId, select }: { user: any; guildId?: string; select
     const person = known.username ? known : { ...known, username: "Unknown user" };
     const onClick = settings.store.clickableAvatars ? () => select(user) : undefined;
     return (
-        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "2px 0" }} data-click-revision={clickRevision(user)} onClick={onClick}>
+        <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: "2px 4px", borderRadius: 4 }} hoverBackground="var(--background-modifier-hover, #3f4147)" data-click-revision={clickRevision(user)} onClick={onClick}>
             <UserAvatar user={person} size={24} decoration={false} />
             <StyledName user={person} name={displayName(person, guildId)} />
         </div>

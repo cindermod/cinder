@@ -49,7 +49,7 @@ function makeSearchItem(src: string) {
                     freshMessageAction
                     action={() => search(src, Engines[engine])} />
             ))}
-            <Menu.MenuItem key="search-image-all" id="search-image-all" label="All"
+            <Menu.MenuItem key="search-image-all" id="search-image-all" label="All" icon="MagnifyingGlass"
                 freshMessageAction
                 action={() => Object.values(Engines).forEach(e => search(src, e))} />
         </Menu.MenuItem>

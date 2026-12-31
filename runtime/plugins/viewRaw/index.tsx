@@ -66,6 +66,13 @@ function redactUser(data: any) {
     return data;
 }
 
+// Cinder's records have the server's ID under both names; Discord's own is guild_id.
+function cleanChannel(channel: any) {
+    channel = cloneObject(channel);
+    if ("guild_id" in channel) delete channel.guildId;
+    return channel;
+}
+
 function cleanMessage(msg: any) {
     msg = cloneObject(msg);
     redactUser(msg.author);
@@ -130,7 +137,7 @@ function MakeContextCallback(name: "Guild" | "User" | "Channel" | "Message") {
             ? () => openViewRawModalMessage(value)
             : name === "User"
                 ? () => openViewRawModal(redactUser(cloneObject(value)), name)
-                : () => openViewRawModal(cloneObject(value), name);
+                : () => openViewRawModal(name === "Channel" ? cleanChannel(value) : cloneObject(value), name);
 
         const devContainer = findGroupChildrenByChildId(isMessage ? "copy-id" : `devmode-copy-id-${value.id}`, children);
         const group = devContainer ?? children;

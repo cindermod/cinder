@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -61,9 +62,17 @@ void cinder_key_want(int vk, int mods, bool on);
 void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 // A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.
 std::string cinder_js_open_link(const std::string& url);
+// Only joins and attachment reservations need to pair a request with its reply.
+// One local number per request, including simultaneous requests to the same address.
+inline std::string cinder_http_request_id(const std::string& route) {
+    if (route != "POST /channels/:id/attachments" && route != "POST /invites/:code" && route != "POST /invites/:id" &&
+        route != "PUT /guilds/:id/members/@me") return {};
+    static std::atomic<uint64_t> next{0};
+    return std::to_string(++next);
+}
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked = std::string(), const std::string& upload_id = std::string());
+                           const std::string& asked = std::string(), const std::string& request_id = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 // cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
 // then, for an IDENTIFY, identify_full (core/identify_state.h).
