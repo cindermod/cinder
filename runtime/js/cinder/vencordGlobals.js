@@ -10,4 +10,5 @@ const now = {
     IS_STANDALONE: true, IS_UPDATER_DISABLED: true,
     VERSION: version,
 };
-for (const [name, value] of Object.entries(now)) Object.defineProperty(globalThis, name, { value });
+// (configurable: Cinder can start a second time in one process, as some tests do)
+for (const [name, value] of Object.entries(now)) Object.defineProperty(globalThis, name, { value, configurable: true });
