@@ -13,8 +13,9 @@ damaged settings with defaults.
 
 A plugin or a theme that makes Discord crash or hang can be turned off again from Discord itself. Quit Discord and run
 `cinder --safe`, or right-click its icon in the app menu and choose **Start with Cinder's plugins off** (not every desktop has that
-there). Cinder and its settings pages are there, and your plugins and themes are off for this start. What you turned on stays saved. Turn off what you added or changed last, on Cinder's own pages in
-Discord's settings, then restart Discord. After two crashes in a row Cinder does this by itself.
+there). Cinder and its settings pages are there, and your plugins and themes are off for this start. What you turned on stays saved.
+Turn off what you added or changed last, on Cinder's own pages in Discord's settings, then restart Discord. After two crashes in a
+row Cinder does this by itself.
 
 Only what Cinder itself needs stays as it was, and NoTrack. Other plugins that protect something of yours, for example by not sending
 that you are typing, are off too: a notice in Discord names the ones you had turned on.
