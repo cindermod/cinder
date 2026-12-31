@@ -825,6 +825,16 @@ int main() {
         msglog_entries_version("925"), msglog_entries_version("926");
         many(50);
         check(!there("5001") && !there("5050"), "... until others are open");
+        // The same after a look at the busy one: it counts as on screen still, and what goes on there doesn't push the quiet one's out.
+        msglog_entries_version("920");
+        msglog_remember(page);
+        many(5100);
+        check(there("5001") && there("5050"), "... also when the channel before it was the busy one");
+        const std::string busy_has = id(next - 949), busy_not = id(next - 950);
+        many(5100, "928");
+        check(there("5001") && there("5050") && there(busy_has) && !there(busy_not), "... and when others are busy too, that one has the rest of the 1,000");
+        msglog_entries_version("925"), msglog_entries_version("926");
+        many(50);
 
         // Everything has an end.
         many(1100, "923", "7");

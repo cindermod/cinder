@@ -50,11 +50,12 @@ namespace {
 
 // What is kept, and in which order it goes. Most messages are never deleted: when there are more than kMaxCached of those, the
 // oldest of a server's goes. Those of DMs and groups and those of the channels on screen go only when they are more than
-// kMaxDirect and kMaxShown. The few that are deleted, have an edit history or keep an attachment have places of their
-// own, so that busy servers don't push them out; each old version of an edited message takes one as well. When all of those are
-// taken, a message that is edited once more gives up its own old versions but the last kFewVersions: a handful of bots that edit
-// a message every few seconds would push out all the others.
-enum class Place : uint8_t { Server, Direct, Shown, Kept };
+// kMaxDirect and kMaxShown; of the two channels, the one with more gives way, so that a busy one doesn't push a quiet one's
+// out. The few that are deleted, have an edit history or keep an attachment have places of their own, so that busy servers
+// don't push them out; each old version of an edited message takes one as well. When all of those are taken, a message that is
+// edited once more gives up its own old versions but the last kFewVersions: a handful of bots that edit a message every few
+// seconds would push out all the others.
+enum class Place : uint8_t { Server, Direct, Shown, Beside, Kept };   // Shown, Beside: g_shown[0] and [1]
 constexpr size_t kMaxCached = 5000, kMaxDirect = 1500, kMaxShown = 1000, kMaxKept = 2000, kMaxVersions = 500, kFewVersions = 20;
 
 struct Cached {
@@ -70,13 +71,14 @@ std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
 // By Place, oldest first. The kept ones: the one deleted or edited first. The others by their ids, which are times: an
 // older page of a channel's history can come after newer messages and in either order, and pushes none of them out.
-std::set<std::pair<uint64_t, std::string>> g_order[4];
+std::set<std::pair<uint64_t, std::string>> g_order[5];
 uint64_t g_changes = 0;
 size_t g_kept_weight = 0;
 auto& order_of(Place p) { return g_order[(size_t)p]; }
 // The channels on screen (one, and a thread beside it): the last two whose histories were asked for to be drawn or whose
-// messages were loaded (show).
+// messages were loaded (show), and which of them was the last.
 std::string g_shown[2];
+int g_shown_last = 0;
 // Goes up with everything that can change what msglog_entries_json gives (changed, forget): whoever draws the histories
 // reads them again only then.
 unsigned g_history_version = 1;
@@ -263,7 +265,7 @@ void file(const std::string& id, Cached& c) {
     auto hist = c.full.find("_cinder_history");
     const size_t versions = hist != c.full.end() && hist->is_array() ? hist->size() : 0;
     const bool kept = versions || c.full.value("_cinder_deleted", false) || kept_attachments(c.full);
-    c.place = kept ? Place::Kept : in_channel(c, g_shown[0]) || in_channel(c, g_shown[1]) ? Place::Shown : c.direct ? Place::Direct : Place::Server;
+    c.place = kept ? Place::Kept : in_channel(c, g_shown[0]) ? Place::Shown : in_channel(c, g_shown[1]) ? Place::Beside : c.direct ? Place::Direct : Place::Server;
     c.key = kept ? ++g_changes : strtoull(id.c_str(), nullptr, 10);
     c.weight = kept ? 1 + versions : 0;
     g_kept_weight += c.weight;
@@ -285,25 +287,26 @@ void forget(const std::string& id) {
 void forget_oldest(const std::string& but = {}) {
     auto& kept = order_of(Place::Kept);
     while (g_kept_weight > kMaxKept && kept.size() > 1) forget(std::string(kept.begin()->second));
-    auto &server = order_of(Place::Server), &direct = order_of(Place::Direct), &shown = order_of(Place::Shown);
-    while (server.size() + direct.size() + shown.size() > kMaxCached) {
-        auto oldest = (shown.size() > kMaxShown ? shown : direct.size() > kMaxDirect ? direct : server).begin();
+    auto &server = order_of(Place::Server), &direct = order_of(Place::Direct), &shown = order_of(Place::Shown), &beside = order_of(Place::Beside);
+    while (server.size() + direct.size() + shown.size() + beside.size() > kMaxCached) {
+        auto oldest = (shown.size() + beside.size() > kMaxShown ? (shown.size() > beside.size() ? shown : beside) : direct.size() > kMaxDirect ? direct : server).begin();
         if (oldest->second == but) ++oldest;
         forget(std::string(oldest->second));
     }
 }
 // Another channel is on screen, in place of the one before the last: the messages of both change places.
 void show(const std::string& channel_id) {
-    if (channel_id.empty() || channel_id == g_shown[0]) return;
-    const std::string left = std::exchange(g_shown[1], std::exchange(g_shown[0], channel_id));
-    if (left == channel_id) return;   // the two in turns
+    if (channel_id.empty() || channel_id == g_shown[g_shown_last]) return;
+    g_shown_last = 1 - g_shown_last;
+    if (channel_id == g_shown[g_shown_last]) return;   // the two in turns
+    const std::string left = std::exchange(g_shown[g_shown_last], channel_id);
     std::vector<std::string> ids;
     auto those = [&](Place p, const std::string& channel) {
         for (const auto& [key, id] : order_of(p)) if (in_channel(g_cache.at(id), channel)) ids.push_back(id);
     };
     those(Place::Server, channel_id);
     those(Place::Direct, channel_id);
-    if (!left.empty()) those(Place::Shown, left);
+    if (!left.empty()) those(g_shown_last ? Place::Beside : Place::Shown, left);
     for (const std::string& id : ids) {
         Cached& c = g_cache.at(id);
         unfile(id, c);
