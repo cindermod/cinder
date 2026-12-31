@@ -270,6 +270,51 @@ check("regex: zero-width matches", applyRules("abb"), "a!b!b");
 put("regexRules", [{ find: "/(ab)(c)/g", replace: "$$:$2:$1:$&", id: "groups" }]);
 check("regex: dollar, captures and whole match", applyRules("abc"), "$:c:ab:abc");
 
+// Clicks in flight can arrive on either side of a redraw.
+let group = 0;
+const startRows = () => {
+    C.settingsExpanded("TextReplace", false);
+    tick();
+    group++;
+    put("stringRules", ["one", "two", "three"].map(find => ({ id: "list" + group + find, find, replace: "x" })));
+    put("regexRules", []);
+    C.settingsExpanded("TextReplace", true);
+    tick();
+    ["one", "two", "three"].forEach((name, i) => click("Rule " + (i + 1) + " - " + name));
+};
+const rows = () => get("stringRules").map(r => r.find);
+const buttons = label => nodes(tree()).filter(x => x.click && text(x).trim() === label).map(x => x.click);
+for (const redraw of [false, true]) {
+    startRows();
+    const [remove] = buttons("Delete Rule");
+    C.uiClick(remove, 0);
+    if (redraw) tick();
+    C.uiClick(remove, 0);
+    tick();
+    check("one rule removed when clicking twice " + (redraw ? "across draws" : "before redraw"), rows(), ["two", "three"]);
+}
+startRows();
+const [first, second] = buttons("Delete Rule");
+C.uiClick(first, 0); C.uiClick(second, 0); tick();
+check("two different deletes still count", rows(), ["three"]);
+startRows();
+const one = editInputs()[0].id, down = buttons("Move Down")[0];
+C.uiClick(down, 0);
+C.uiInput(one, "moving");
+tick();
+check("typing follows the moved rule before redraw", rows(), ["two", "moving", "three"]);
+check("the moved input keeps its identity", editInputs()[1].id, one);
+C.uiClick(down, 0); tick();
+check("the old move cannot move the next rule", rows(), ["two", "moving", "three"]);
+C.uiInput(one, "after"); tick();
+check("typing also follows it after redraw", rows(), ["two", "after", "three"]);
+startRows();
+const moveBeforeSearch = buttons("Move Down")[0];
+type("Search for a rule...", "one");
+C.uiClick(moveBeforeSearch, 0); tick();
+check("filtering never turns a move into a delete", rows(), ["one", "two", "three"]);
+C.settingsExpanded("TextReplace", false);
+
 // ---- timing --------------------------------------------------------------------------------------
 put("stringRules", vStr);
 put("regexRules", vRe);

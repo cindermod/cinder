@@ -28,6 +28,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { TextInput, useState } from "@webpack/common";
+import { clickRevision } from "cinder/ui";
 
 interface Rule {
     name?: string;
@@ -216,7 +217,7 @@ function ruleTitle(rule: Rule, index: number) {
 const openRules = new Set<string>();
 
 // Vencord's ExpandableSection: a header that opens the rule's fields.
-function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rule: Rule; index: number; count: number; isRegex: boolean; rulesArray: Rule[]; canMove: boolean; }) {
+function RuleSection({ rule, index, count, isRegex, ruleKey, canMove }: { rule: Rule; index: number; count: number; isRegex: boolean; ruleKey: RuleKey; canMove: boolean; }) {
     // Open sections by rule id, as Vencord keys them: the open one stays open when rules move.
     const [, redraw] = useState(0);
     const open = openRules.has(rule.id);
@@ -225,18 +226,34 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
         redraw(n => n + 1);
     };
 
-    function onChange(value: string, key: keyof Rule) {
-        rulesArray[index][key] = value;
+    // After filtering, a Move button can even be in the old Delete position.
+    const action = clickRevision(rule) * 4;
+    function position(rules: Rule[]) {
+        return rules[index]?.id === rule.id ? index : rules.findIndex(item => item?.id === rule.id);
     }
 
-    function move(by: number) {
-        const [moved] = rulesArray.splice(index, 1);
-        rulesArray.splice(index + by, 0, moved);
+    function onChange(value: string, key: keyof Rule) {
+        const rules = getRules(ruleKey);
+        const at = position(rules);
+        if (at >= 0) rules[at][key] = value;
+    }
+
+    // Two clicks may arrive before the list is drawn again. A removed row stays gone,
+    // but a click on a second row still belongs to that row even if it has moved.
+    function changeOrder(by: -1 | 0 | 1) {
+        const rules = getRules(ruleKey);
+        const at = position(rules);
+        if (at < 0 || at + by < 0 || at + by >= rules.length) return;
+        const next = rules.slice();
+        const [moved] = next.splice(at, 1);
+        if (by) next.splice(at + by, 0, moved);
+        else openRules.delete(rule.id);
+        settings.store[ruleKey] = next;
     }
 
     return (
         <div style={{ background: "var(--background-secondary, #2b2d31)", borderRadius: 8 }}>
-            <Flex alignItems="center" justifyContent="space-between" style={{ padding: 12 }} onClick={() => setOpen(!open)}>
+            <Flex alignItems="center" justifyContent="space-between" style={{ padding: 12 }} data-click-revision={action} onClick={() => setOpen(!open)}>
                 <Paragraph weight="medium" size="md">{ruleTitle(rule, index)}</Paragraph>
                 <Span>{open ? "▴" : "▾"}</Span>
             </Flex>
@@ -273,14 +290,15 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
                     {isRegex && renderFindError(rule.find)}
                     {canMove && (
                         <Flex gap={8}>
-                            <Button variant="secondary" size="small" disabled={index === 0} onClick={() => move(-1)}>Move Up</Button>
-                            <Button variant="secondary" size="small" disabled={index === count - 1} onClick={() => move(1)}>Move Down</Button>
+                            <Button variant="secondary" size="small" disabled={index === 0} data-click-revision={action + 1} onClick={() => changeOrder(-1)}>Move Up</Button>
+                            <Button variant="secondary" size="small" disabled={index === count - 1} data-click-revision={action + 2} onClick={() => changeOrder(1)}>Move Down</Button>
                         </Flex>
                     )}
                     <Button
                         variant="dangerPrimary"
                         style={{ width: "100%", textAlign: "center", marginTop: 12, marginBottom: 8 }}
-                        onClick={() => rulesArray.splice(index, 1)}
+                        data-click-revision={action + 3}
+                        onClick={() => changeOrder(0)}
                     >
                         Delete Rule
                     </Button>
@@ -320,7 +338,7 @@ function TextReplace({ title, description, ruleKey, isRegex = false }: { title: 
                 )}
                 {unreadable && <Paragraph>Some saved rules could not be read. They have been left unchanged.</Paragraph>}
                 {filteredRules.map(({ rule, index }) =>
-                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} rulesArray={store} canMove={!searchQuery && !unreadable} />
+                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} ruleKey={ruleKey} canMove={!searchQuery && !unreadable} />
                 )}
                 <Button
                     onClick={() => {
