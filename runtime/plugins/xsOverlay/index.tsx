@@ -21,7 +21,8 @@ import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { ChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, RelationshipStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
+import { accountCertain, accountGeneration, currentLogin } from "cinder/stores";
+import { ChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, MessageStore, RelationshipStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("XSOverlay");
 
@@ -202,7 +203,7 @@ export default definePlugin({
         CALL_UPDATE(call: CallAction) { onCall(call); },
         CALL_DELETE({ channelId }: CallAction) { ringingFor.delete(channelId); },
         MESSAGE_CREATE({ message, optimistic }: { message: any; optimistic: boolean; }) {
-            if (optimistic) return;
+            if (optimistic || !accountCertain()) return;
             const channel = ChannelStore.getChannel(message.channel_id);
             if (!channel || !shouldNotify(message, channel)) return;
 
@@ -291,7 +292,6 @@ export default definePlugin({
                 }
             }
 
-            if (shouldIgnoreForChannelType(channel)) return;
             sendMsgNotif(titleString, finalMsg, message);
         }
     },
@@ -299,6 +299,8 @@ export default definePlugin({
     start,
 
     stop() {
+        revision++;
+        ringingFor.clear();
         Native()?.closeSocket();
     },
 });
@@ -307,7 +309,14 @@ interface CallAction { channelId: string; ringing?: string[]; }
 
 // Channels whose call is ringing you now, so a CALL_UPDATE of the same ring isn't sent twice.
 const ringingFor = new Set<string>();
+let revision = 0;
+let ringAccount = -1;
 function onCall({ channelId, ringing }: CallAction) {
+    if (!accountCertain()) return;
+    if (ringAccount !== accountGeneration()) {
+        ringAccount = accountGeneration();
+        ringingFor.clear();
+    }
     const ringsMe = !!ringing?.includes(UserStore.getCurrentUser()?.id);
     if (!ringsMe) { ringingFor.delete(channelId); return; }
     if (ringingFor.has(channelId)) return;
@@ -326,11 +335,11 @@ function channelName(channel: any) {
     return recipients.map(e => typeof e === "string" ? UserStore.getUser(e)?.username : e?.username).filter(Boolean).join(", ");
 }
 
-// As Vencord's: a DM or group DM whose setting is off falls through to the server setting.
+// Each message type has its own switch. Calls use the separate call setting.
 function shouldIgnoreForChannelType(channel: any) {
-    if (channel.type === ChannelTypes.DM && settings.store.dmNotifications) return false;
-    if (channel.type === ChannelTypes.GROUP_DM && settings.store.groupDmNotifications) return false;
-    else return !settings.store.serverNotifications;
+    if (channel.type === ChannelTypes.DM) return !settings.store.dmNotifications;
+    if (channel.type === ChannelTypes.GROUP_DM) return !settings.store.groupDmNotifications;
+    return !settings.store.serverNotifications;
 }
 
 // The avatar as a PNG, base64 (Vencord: IconUtils.getUserAvatarURL(author, false, 128) read as a data URL).
@@ -366,16 +375,26 @@ function notification(titleString: string, content: string, icon: string | null)
 }
 
 function sendMsgNotif(titleString: string, content: string, message: any) {
+    const login = currentLogin(), version = revision;
     fetch(avatarUrl(message.author))
         .then(response => {
             if (!response.ok) throw new Error(`avatar: HTTP ${response.status}`);
             return response.arrayBuffer();
         })
-        .then(toBase64, e => {
+        .then(toBase64)
+        .catch(e => {
             logger.warn("could not load the avatar, sending without it", e);
             return null;
         })
-        .then(icon => sendToOverlay(notification(titleString, content, icon)));
+        .then(icon => {
+            // The account, mute settings or notification preferences can change during the fetch.
+            if (version !== revision || login !== currentLogin() || !accountCertain()) return;
+            const channel = ChannelStore.getChannel(message.channel_id);
+            const current = MessageStore.getMessage(message.channel_id, message.id);
+            if (!current || current.deleted || current.content !== message.content
+                || current.editedTimestamp !== (message.edited_timestamp ?? null)) return;
+            if (channel && shouldNotify(current, channel)) sendToOverlay(notification(titleString, content, icon));
+        });
 }
 
 function sendOtherNotif(content: string, titleString: string) {
@@ -386,7 +405,7 @@ function sendOtherNotif(content: string, titleString: string) {
 // from Cinder's stores.
 export function shouldNotify(message: any, channel: any) {
     const currentUser = UserStore.getCurrentUser();
-    if (!currentUser || !message?.author) return false;
+    if (!currentUser || !message?.author || shouldIgnoreForChannelType(channel)) return false;
     if (message.author.id === currentUser.id) return false;
     if (message.author.bot && !settings.store.botNotifications) return false;
     if ((message.flags ?? 0) & SUPPRESS_NOTIFICATIONS) return false;

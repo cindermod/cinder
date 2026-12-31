@@ -22,7 +22,7 @@ const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { user }: U
         <Menu.MenuItem
             id="vc-copy-user-mention"
             label="Copy User Mention"
-            action={() => copyToClipboard(`<@${user.id}>`)}
+            freshNavAction action={() => copyToClipboard(`<@${user.id}>`)}
             icon="Copy"
         />
     );

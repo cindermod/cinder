@@ -31,6 +31,15 @@ for d, dirs, names in os.walk(types):
         if n.endswith(".d.ts") or rel.startswith("user/"):
             files.append((("" if rel.startswith("user/") else "types/") + rel, open(os.path.join(d, n), "rb").read().replace(b"\r\n", b"\n")))
 
+# The headers that a user plugin's C++ is compiled with (core/user_native.h), packed: 3 bytes of size and a 0, then raw deflate.
+import zlib
+for line in open(os.path.join(root, "native", "headers.txt"), encoding="utf-8"):
+    words = line.split()
+    if not words or words[0].startswith("#") or (words[0].startswith("linux/") and not sys.platform.startswith("linux")): continue
+    data = open(os.path.join(root, words[1]), "rb").read().replace(b"\r\n", b"\n")
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15)
+    files.append(("native/" + words[0], len(data).to_bytes(4, "little") + pack.compress(data) + pack.flush()))
+
 # js/cinder/version.js: Cinder's version and the commit it was built from (the settings footer's
 # "Cinder <version> (<hash>)" line, as Vencord's).
 import subprocess

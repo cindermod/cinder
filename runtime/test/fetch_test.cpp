@@ -4,6 +4,7 @@
 // link schemes __native.openUrl accepts (core/link_schemes.h). Then with test/fake_libcurl.cpp in
 // libcurl's place, which refuses options as other versions do. Built and run by test/fetch_test.sh
 // (Linux), which starts the server.
+#include <future>
 #include <chrono>
 #include <condition_variable>
 #include <cstdarg>
@@ -104,6 +105,13 @@ int main(int argc, char** argv) {
     CHECK(a.status == 0 && has(a.error, "protocol"));
     FetchResult a2 = wait(cinder_fetch, "GET", base + "/final");
     CHECK(a2.status == 200 && a2.body == "final");
+    // a limit of its own: up to it, and no further
+    for (size_t most : {5, 4}) {
+        std::promise<FetchResult> p;
+        cinder_fetch_limited(base + "/final", most, [&](FetchResult f) { p.set_value(std::move(f)); });
+        const FetchResult f = p.get_future().get();
+        CHECK(most == 5 ? f.status == 200 && f.body == "final" : f.status == 0 && f.error == "response too large");
+    }
     // manual: the 302 with its Location, nothing fetched after it
     FetchResult b = wait(cinder_fetch_no_redirect, "HEAD", base + "/redirect");
     CHECK(b.status == 302);

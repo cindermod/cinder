@@ -1,6 +1,7 @@
 // ui/themes.cpp reading the themes folder, without Phoenix: whatever is in a file there, the others are listed and used,
 // and nothing throws. Built and run by test/theme_files_test.sh.
 #include "ui/themes.cpp"
+#include "zip_fixture.h"
 #include <cstdarg>
 #include <cstdio>
 #include <sys/stat.h>
@@ -53,6 +54,19 @@ int main() {
     g_tokens = {"chat-background", "text-default"};
     g_dark = {0x111111ff, 0xeeeeeeff};
     for (size_t i = 0; i < g_tokens.size(); i++) g_token_idx[g_tokens[i]] = (int)i;
+    {
+        ThemeInfo info;
+        Compiled compiled;
+        load_json(R"({"format":1,"name":"Dawn","colors":{"text-default":"#ffa040"}})", info, compiled, true);
+        CHECK(info.name == "Dawn" && info.colours == 1 && info.notes.empty());
+        ThemeInfo future, no_name, extra;
+        load_json(R"({"format":2,"name":"Later","colors":{"text-default":"#ffa040"}})", future, compiled, true);
+        CHECK(future.colours == 0 && !future.notes.empty());
+        load_json(R"({"colors":{"text-default":"#ffa040"}})", no_name, compiled, true);
+        CHECK(no_name.colours == 0 && !no_name.notes.empty());
+        load_json(R"({"name":"Dawn","icons":{"home":"icons/home.png"}})", extra, compiled, true);
+        CHECK(extra.name == "Dawn" && !extra.notes.empty());
+    }
     auto put = [&](const std::string& name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
 
     put("good.json", "\xEF\xBB\xBF{\"name\": \"Good\", /* a comment */ \"base\": \"dark\", \"colors\": {\"text-default\": \"#102030\"}}");
@@ -77,6 +91,9 @@ int main() {
     put("large.css", std::string((4 << 20) + 1, ' '));
     put("\xff\xfe.css", ":root { --text-default: #fff; }");
     put("not a theme.txt", "x");
+    fs::create_directory(dir / "Dusk");
+    put("Dusk/theme.json", R"({"name":"Dusk","base":"midnight","colors":{"text-default":"#ff4455"}})");
+    put("dawn.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Dawn","colors":{"text-default":"#ffa040"}})"}}));
     fs::create_directory(dir / "folder.json");
     fs::create_symlink("nowhere", dir / "gone.css");
     CHECK(mkfifo((dir / "pipe.css").c_str(), 0600) == 0);
@@ -90,7 +107,9 @@ int main() {
         return false;
     };
     for (const auto& [file, t] : by) printf("%s: %d colours%s%s\n", file.c_str(), t.colours, t.notes.empty() ? "" : ", ", t.notes.empty() ? "" : t.notes[0].c_str());
-    CHECK(by.size() == 20);     // every .json and .css but a folder and the one whose name is no text
+    CHECK(by.size() == 22);     // every .json, .css and .ctheme but a folder and the one whose name is no text
+    CHECK(by.at("Dusk/theme.json").name == "Dusk" && by.at("Dusk/theme.json").colours == 1 && !by.at("Dusk/theme.json").enabled);
+    CHECK(by.at("dawn.ctheme").name == "Dawn" && by.at("dawn.ctheme").colours == 1 && !by.at("dawn.ctheme").enabled);
     CHECK(by["good.json"].enabled && by["good.json"].name == "Good" && by["good.json"].colours == 1 && by["good.json"].notes.empty());
     CHECK(by["good.css"].name == "Good CSS" && by["good.css"].colours == 1 && !by["good.css"].enabled);
     CHECK(by["id is a number.json"].name == "id is a number" && by["id is a number.json"].colours == 1);
@@ -109,10 +128,18 @@ int main() {
     themes_set_enabled("good.json", false);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 20 && by["good.css"].enabled && !by["good.json"].enabled);
+    CHECK(by.size() == 22 && by["good.css"].enabled && !by["good.json"].enabled);
     CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
     // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
     // (whose switch may be used meanwhile: the list of what is on is read and used in one go)
+    themes_set_enabled("dawn.ctheme", true);
+    CHECK(!g_file_over[0].empty() && g_file_over[0].back().second == 0xffa040ff);
+    const std::string day = R"({"format":1,"name":"Day","colors":{"text-default":"#ee8844"},)"
+        R"("icons":{"home":"icons/home.png"},"sounds":{"message":"sounds/message.wav"}})";
+    put("dawn.ctheme", zip_fixture::zip({{"theme.json", day}, {"icons/home.png", "unused"}, {"sounds/message.wav", "unused"}}));
+    themes_set_enabled("Dusk/theme.json", true);
+    CHECK(!g_file_over[2].empty() && g_file_over[2].back().second == 0xff4455ff);
+    put("Dusk/theme.json", R"({"name":"Dusk","base":"midnight","colors":{"text-default":"#ffaa77"}})");
     g_ready = true;
     g_unlocked = 0;
     themes_reload();
@@ -121,7 +148,27 @@ int main() {
     CHECK(g_unlocked == 0);
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 19 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
+    CHECK(by.size() == 21 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
+
+    CHECK(by.at("Dusk/theme.json").enabled);
+    CHECK(!g_file_over[2].empty() && g_file_over[2].back().second == 0xffaa77ff);
+    CHECK(by.at("dawn.ctheme").name == "Day" && by.at("dawn.ctheme").enabled);
+    CHECK(by.at("dawn.ctheme").colours == 1);
+    CHECK(note("dawn.ctheme", "only the shared colours of this theme are supported"));
+    CHECK(!g_file_over[0].empty() && g_file_over[0].back().second == 0xee8844ff);
+
+    // Moving both themes out restores the earlier dark theme, including on midnight.
+    fs::rename(dir / "Dusk", root / "Dusk");
+    fs::rename(dir / "dawn.ctheme", root / "dawn.ctheme");
+    g_threads.clear();
+    themes_reload();
+    CHECK(g_threads.size() == 1);
+    for (auto& t : g_threads) t.join();
+    by.clear();
+    for (const auto& t : themes_list()) by[t.file] = t;
+    CHECK(by.size() == 19 && !by.count("Dusk/theme.json") && !by.count("dawn.ctheme") && g_applied == 2);
+    for (int base : {0, 2, 3}) CHECK(g_file_over[base].size() == 1 && g_file_over[base][0].second == 0xffffffffu);
+    CHECK(g_file_over[1].empty());
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
     for (auto [selector, bases] : std::vector<std::pair<std::string, std::string>>{

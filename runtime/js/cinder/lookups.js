@@ -118,7 +118,8 @@ export function lookup(url, send) {
     const gen = C.accountGeneration(), key = `${gen} ${url}`;
     const hit = answers.get(key);
     if (hit && (hit.at === null || N.now() - hit.at < KEPT)) return own(hit.promise, gen);
-    if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true }));
+    // No request was sent. A card can try once later, but never treat a known refusal as a busy queue.
+    if (waiting >= MOST_WAITING) return Promise.reject(no("too many at once", { paused: true, transient: pause.until <= N.now() }));
     waiting++;
     const entry = { at: null };   // (null: still on its way)
     const signedIn = N.now() + SIGN_IN, mine = line.then(() => turn(gen, signedIn, url, send));

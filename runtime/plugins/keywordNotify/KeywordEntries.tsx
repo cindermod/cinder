@@ -22,7 +22,7 @@ const parseIds = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 function Entry({ entry, index, change }: { entry: KeywordEntry; index: number; change(part: Partial<KeywordEntry> | null, typed?: boolean): void; }) {
     const id = (name: string) => `keywordnotify-${index}-${name}`;
     return (
-        <Card>
+        <Card defaultPadding>
             <Flex flexDirection="column" gap={8}>
                 <TextInput id={id("regex")} value={entry.regex} placeholder="example|regex" onChange={(regex: string) => change({ regex }, true)} />
                 {entry.regex && !patternOf(entry) && (
@@ -30,7 +30,7 @@ function Entry({ entry, index, change }: { entry: KeywordEntry; index: number; c
                 )}
                 <FormSwitch title="Ignore Case" value={entry.ignoreCase} hideBorder onChange={(ignoreCase: boolean) => change({ ignoreCase })} />
                 <FormSwitch title="Ignore Bots" value={!!entry.ignoreBots} hideBorder onChange={(ignoreBots: boolean) => change({ ignoreBots })} />
-                <Paragraph>Only in or from (ids of servers, channels or users; empty: everywhere)</Paragraph>
+                <Paragraph>Only in or from (IDs of servers, channels or users; empty: everywhere)</Paragraph>
                 <TextInput id={id("whitelist")} defaultValue={entry.whitelist.join(", ")} placeholder="ID, ID" onChange={(v: string) => change({ whitelist: parseIds(v) }, true)} />
                 <Paragraph>Never in or from</Paragraph>
                 <TextInput id={id("blacklist")} defaultValue={entry.blacklist.join(", ")} placeholder="ID, ID" onChange={(v: string) => change({ blacklist: parseIds(v) }, true)} />

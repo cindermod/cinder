@@ -178,6 +178,73 @@ check("and when it cannot be set aside: never saved over (logged)", [dataSaves.l
 dataFile = "{\"VencordStore\":{\"a\":1}}";
 const DS3 = await bundle("@api/DataStore");
 check("a good file reads as before", await DS3.get("a"), 1);
+const notes = DS3.createStore("Notes", "local");
+await DS3.setMany([[1, "number"], ["1", "text"], [-3, "first"]], notes);
+await DS3.set(1, "default");
+await DS3.update(1, value => value + "!", notes);
+check("numeric keys stay separate", await DS3.getMany(["1", 1, -3], notes), ["text", "number!", "first"]);
+await after(300);
+dataFile = dataSaves.at(-1);
+const DS4 = await bundle("@api/DataStore");
+check("read both stores again", await DS4.getMany(["a", 1, "1"]), [1, "default", undefined]);
+check("keys keep their type", await DS4.keys(notes), [-3, 1, "1"]);
+check("entries have the same order", await DS4.entries(notes), [[-3, "first"], [1, "number!"], ["1", "text"]]);
+check("values have the same order", await DS4.values(notes), ["first", "number!", "text"]);
+await DS4.delMany([-3, "1"], notes);
+check("delete just the named keys", await DS4.entries(notes), [[1, "number!"]]);
+await DS4.del(1);
+await DS4.clear(notes);
+check("clear both kinds in one store", [await DS4.keys(notes), await DS4.keys()], [[], ["a"]]);
+
+dataFile = JSON.stringify({ VencordStore: { "1": 10, "2": 20, "3": 30, "04": "text" } });
+const oldKeys = await bundle("@api/DataStore");
+check("read old numeric keys as before", await oldKeys.getMany([1, "1", 2, "04", 4]), [10, 10, 20, "text", undefined]);
+check("old keys are listed once", await oldKeys.keys(), ["1", "2", "3", "04"]);
+await oldKeys.update(1, n => n + 1);
+await oldKeys.del(2);
+await oldKeys.set("4", "new");
+await after(300);
+dataFile = dataSaves.at(-1);
+const split = await bundle("@api/DataStore");
+check("a numeric update preserves the old text key", await split.getMany([1, "1", 2, "2", 3, 4, "4"]),
+    [11, 10, undefined, undefined, 30, undefined, "new"]);
+await split.del(1);
+check("a deleted numeric value stays gone", await split.getMany([1, "1"]), [undefined, 10]);
+
+// A later entry can throw while the store copies it. Even an already scheduled
+// save must not pick up part of a rejected batch or split a legacy key.
+{
+    await after(300);
+    dataSaves = [];
+    dataFile = JSON.stringify({ VencordStore: { "1": "old", title: "before" } });
+    const batch = await bundle("@api/DataStore");
+    await batch.set("other", "keep");
+    const broken = { get text() { throw new Error("cannot read value"); } };
+    const error = p => p.then(() => "", e => e.message);
+    check("cannot copy the last value", await error(batch.setMany([[1, "new"], ["title", "after"], ["note", broken]])), "cannot read value");
+    check("a rejected batch leaves no changes", await batch.getMany([1, "1", "title"]), ["old", "old", "before"]);
+    const keys = [1, "title"];
+    Object.defineProperty(keys, 2, { get() { throw new Error("cannot read key"); } });
+    check("cannot read the last key", await error(batch.delMany(keys)), "cannot read key");
+    check("a rejected deletion leaves every key", await batch.getMany([1, "1", "title"]), ["old", "old", "before"]);
+    await after(300);
+    dataFile = dataSaves.at(-1);
+    const reopened = await bundle("@api/DataStore");
+    check("only the earlier change reached the writer", await reopened.getMany(["other", 1, "1", "title"]), ["keep", "old", "old", "before"]);
+    await reopened.setMany([]);
+    await reopened.delMany([]);
+    await after(300);
+    check("empty batches do not schedule a save", dataSaves.length, 1);
+    await Promise.all([
+        reopened.setMany([[1, "first"], ["1", "string"], [1, "last"]]),
+        reopened.delMany(["title", "title"]),
+    ]);
+    await after(300);
+    dataFile = dataSaves.at(-1);
+    const saved = await bundle("@api/DataStore");
+    check("duplicates keep their order and the key type", await saved.getMany([1, "1", "other", "title"]), ["last", "string", "keep", undefined]);
+    check("the two synchronous calls share one write", dataSaves.length, 2);
+}
 
 // ---- notices ---------------------------------------------------------------------------------
 M.showNotice({ message: "first", buttonText: "ok", callback() { } });

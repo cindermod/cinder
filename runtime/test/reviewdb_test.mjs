@@ -15,6 +15,8 @@ const uiSlots = new Map();
 const toasts = [];
 const restCalls = [], logged = [], notices = [], cleared = [], opened = [];
 let modalsWork = true;
+let deferClose = false;
+const closing = [];
 let rdbMe = { discordID: "1", username: "me", profilePhoto: "", type: 0, lastReviewID: 10, blockedUsers: ["7"], notification: null };
 // Account 2's ReviewDB account (answered for its token): an admin, nobody blocked.
 const rdbTwo = { discordID: "2", username: "two", profilePhoto: "", type: 1, lastReviewID: 20, blockedUsers: [], notification: null };
@@ -33,7 +35,10 @@ const C = bootCinder({
     noticeShow: (id, text, button) => { notices.push([text, button, id]); return true; },
     noticeClear: id => { cleared.push(id); },
     openUrl: url => { opened.push(url); },
-    modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
+    modalClose: key => {
+        if (deferClose) closing.push(key);
+        else { uiSlots.delete("modal:" + key); C.modalClosed(key); }
+    },
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     // holdRest: the authorize answer waits until released (an account switch in between)
     rest: (id, method, url, body) => { restCalls.push([method, url, body]); if (holdRest) heldRest.push(id); else setImmediate(() => restReply(id)); return true; },
@@ -45,6 +50,7 @@ const C = bootCinder({
 const sender = (id, username, extra = {}) => ({ id: +id, discordID: id, username, profilePhoto: `https://cdn.discordapp.com/avatars/${id}/a.png`, badges: [], ...extra });
 const review = (id, by, comment, extra = {}) => ({ id, comment, star: 0, timestamp: 1765000000, type: 0, sender: by, ...extra });
 const many = Array.from({ length: 60 }, (_, i) => review(100 + i, sender(String(900 + i), "user" + i), "review " + i));
+const shrinking = [...many.slice(0, 50), review(551, sender("1", "author"), "last on page two")];
 const fetched = [];
 let status = 200, offline = false;
 const writes = [];   // [method, path, body, Authorization]
@@ -103,6 +109,8 @@ globalThis.fetch = async (url, init = {}) => {
             : [review(300, sender("900", "erin"), "a".repeat(190) + " ||the murderer is the gardener|| the end")];
         count = 51;
     } else if (id === "50") { reviews = many.slice(offset, offset + limit); count = many.length; }
+    else if (id === "52") { reviews = shrinking.slice(offset, offset + limit); count = shrinking.length; }
+    else if (id === "53") { reviews = [review(552, sender("8", "blocked"), "hidden")]; count = 1; }
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
@@ -241,9 +249,18 @@ restReply(heldRest.shift());
 await settle(); await settle();
 check("account switch during authorize: code not traded, nothing saved, says why",
     [fetched.length - before, await savedToken("1"), await savedToken("2"), loggedIn(), toasts.at(-1)?.[0].includes("account changed")], [0, "", "", false, true]);
+const reopenLogin = async () => {
+    check("an account switch dismisses the previous login prompt", !!tree(modal), false);
+    if (tree(modal)) close(modal);
+    readyAs("1");
+    await settle();
+    C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+    await settle();
+    modal = slotOf("modal:");
+    await click(modal, "Log in to ReviewDB to write a review");
+};
 // ... or while ReviewDB trades the code: the token isn't kept for either account.
-readyAs("1");
-await settle();
+await reopenLogin();
 let release;
 gate = { match: u => u.pathname === "/api/reviewdb/auth", wait: new Promise(r => { release = r; }) };
 await click(modal, "Authorize");
@@ -253,8 +270,7 @@ gate = null;
 await settle(); await settle();
 check("account switch during the code trade: token dropped for both accounts",
     [await savedToken("1"), await savedToken("2"), loggedIn(), toasts.at(-1)?.[0].includes("account changed")], ["", "", false, true]);
-readyAs("1");
-await settle();
+await reopenLogin();
 redirects.length = 0;
 await click(modal, "Authorize");
 check("login: code traded at ReviewDB's redirect, token in DataStore under your account (as Vencord's rdb-auth)",
@@ -265,6 +281,13 @@ check("the code trade doesn't follow redirects", redirects.filter(r => r[0] === 
 check("token setting is hidden", Plugin.settings.def.token?.hidden ?? Plugin.options?.token?.hidden, true);
 
 // ---- logged in
+myVotes = {};
+const pageWithNoVotes = await getReviews("42", { fetchVotes: true });
+check("an unreadable vote list leaves the reviews available", pageWithNoVotes.reviews.map(r => r.id), [1, 2, 3, 4]);
+myVotes = [null, { reviewID: 1, isUpvote: false }, { reviewID: 2, isUpvote: "false" }, { reviewID: "3", isUpvote: true },
+    { reviewID: 4, isUpvote: true }, { reviewID: 4 }];
+const pageWithVotes = await getReviews("42", { fetchVotes: true });
+check("keep valid upvotes and downvotes when another entry is incomplete", pageWithVotes.reviews.map(r => r.userVote), [false, null, null, true]);
 myVotes = [{ reviewID: 4, isUpvote: true }];   // bob's, the last review shown (click takes the last match)
 close(modal);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
@@ -278,7 +301,7 @@ C.uiInput(input.id, "  great person  "); await settle();
 writes.length = 0;
 await click(modal, "Submit");
 check("Submit: PUT the trimmed review with the token", writes[0], ["PUT", "/users/42/reviews", { userid: "42", comment: "great person" }, "rdb-secret-token"]);
-check("Submit: ReviewDB's message as a toast, box emptied", [toasts.at(-1)?.[0], nodes(tree(modal)).find(x => x.t === "input")?.value ?? ""], ["Review added", ""]);
+check("Submit: ReviewDB's message as a toast, box emptied", [toasts.at(-1)?.[0], nodes(tree(modal)).find(x => x.t === "input")?.v], ["Review added", ""]);
 writes.length = 0;
 await click(modal, "Report");
 check("Report asks first, nothing sent", [t().includes("Report this review?"), writes.length], [true, 0]);
@@ -306,6 +329,37 @@ writes.length = 0;
 C.uiInput(nodes(tree(modal)).find(x => x.t === "input").id, "twice"); await settle();
 await clickTwice(modal, "Submit");
 check("a fast double click on Submit sends one review", writes.filter(w => w[0] === "PUT").length, 1);
+
+const draft = () => nodes(tree(modal)).find(x => x.t === "input");
+const writeDraft = async value => { C.uiInput(draft().id, value); await settle(); };
+const submitClick = () => nodes(tree(modal)).filter(x => x.click && text(x).trim() === "Submit").pop().click;
+writes.length = 0;
+await writeDraft("first version");
+const staleSubmit = submitClick();
+await writeDraft("changed after click");
+C.uiClick(staleSubmit, 0);
+await settle(); await settle();
+check("a queued click from the old draft cannot submit its replacement",
+    [writes.filter(w => w[0] === "PUT").length, draft()?.v], [0, "changed after click"]);
+await writeDraft("current version");
+await click(modal, "Submit");
+check("a current click still submits and clears", [writes.filter(w => w[0] === "PUT").at(-1)?.[2].comment, draft()?.v], ["current version", ""]);
+for (const replacement of ["second review", "first review"]) {
+    writes.length = 0;
+    await writeDraft("first review");
+    gate = { match: (u, init) => u.pathname.endsWith("/reviews") && init.method === "PUT", wait: new Promise(r => { release = r; }) };
+    await click(modal, "Submit");
+    check("submit is still in flight", t().includes("Sending..."), true);
+    await writeDraft("still editing");
+    await writeDraft(replacement);
+    check("the newer draft is visible while waiting", draft()?.v, replacement);
+    gate = null;
+    release();
+    await settle(); await settle(); await settle();
+    check("a reply only clears the draft that was sent, even after retyping it", draft()?.v, replacement);
+    check("only the original review went out", writes.filter(w => w[0] === "PUT").map(w => w[2].comment), ["first review"]);
+}
+await writeDraft("");
 
 // The length limit (1000, as Unbound's client).
 writes.length = 0;
@@ -526,11 +580,75 @@ await click(modal, "Next");
 check("... isn't asked about the review on page two", [t().includes("page two"), t().includes("Report this review?")], [true, false]);
 close(modal);
 
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "52")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+await click(modal, "Next");
+check("review 51 has its own page", [t().includes("last on page two"), t().includes("Page 2 of 2")], [true, true]);
+await writeDraft("keep this while paging");
+check("a draft is present before the delete", draft()?.v, "keep this while paging");
+await click(modal, "Delete");
+const beforeDelete = fetched.length;
+shrinking.pop();
+await click(modal, "Yes");
+await settle(); await settle(); await settle();
+check("after deleting the last review on page two, show the previous page",
+    [t().includes("review 49"), t().includes("nobody reviewed"), t().includes("Page 2"), t().includes("last on page two")], [true, false, false, false]);
+check("return to the last available page once", fetched.slice(beforeDelete).filter(url => url.includes("/users/52/reviews?")).map(url =>
+    new URL(url).searchParams.get("offset")), ["50", null]);
+check("losing the pager does not drop a draft", draft()?.v, "keep this while paging");
+close(modal);
+
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "53")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("a page of hidden reviews is different from an empty profile",
+    [t().includes("No visible reviews on this page."), t().includes("nobody reviewed")], [true, false]);
+close(modal);
+
 // ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });
+myVotes = [{ reviewID: 4, isUpvote: true }];
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+await writeDraft("account one's review");
+readyAs("1");
+await settle();
+check("a reconnect as the same user keeps the draft", draft()?.v, "account one's review");
+const previousInput = draft().id, previousSubmit = submitClick();
+const previousVote = nodes(tree(modal)).filter(x => x.click && text(x).trim() === "▲").pop().click;
+gate = { match: u => u.pathname === "/api/reviewdb/users/44/reviews", wait: new Promise(r => { release = r; }) };
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "44")[0].id}`);
+await settle();
+const pendingModal = [...uiSlots].find(([k, v]) => k !== modal && k.startsWith("modal:") && v)?.[0];
+check("a second reviews window is waiting on the old account", text(tree(pendingModal)).includes("Loading reviews..."), true);
+myVotes = [];
+const previousWrites = writes.length;
 toasts.length = 0;
 readyAs("2");
+await settle(); await settle();
+check("an open modal never shows the other account's draft", JSON.stringify(tree(modal)).includes("account one's review"), false);
+C.uiInput(previousInput, "a delayed edit");
 await settle();
+check("a delayed input event cannot cross accounts", JSON.stringify(tree(modal)).includes("a delayed edit"), false);
+if (draft()) await writeDraft("new account's own text");
+C.uiClick(previousSubmit, 0);
+await settle(); await settle();
+check("the old submit cannot write under the new account", writes.slice(previousWrites).filter(w => w[0] === "PUT").length, 0);
+C.uiClick(previousVote, 0);
+await settle();
+check("a vote from the old window cannot delete a vote as the new account",
+    writes.slice(previousWrites).filter(w => w[1].endsWith("/vote")).length, 0);
+if (tree(modal) && t().includes("▲")) await click(modal, "▲");
+check("the old review cannot be acted on with the other account's vote",
+    writes.slice(previousWrites).filter(w => w[1].endsWith("/vote")).length, 0);
+gate = null;
+release();
+await settle(); await settle();
+check("switching accounts closes both old windows, even after a late page", [!!tree(modal), !!tree(pendingModal)], [false, false]);
+if (tree(pendingModal)) close(pendingModal);
+if (tree(modal)) close(modal);
 check("switched to account 2: its own login", loggedIn(), true);
 check("... and its ReviewDB account fetched right away (no restart, no 4 s wait)", currentRdbUser()?.discordID, "2");
 check("... with no \"new reviews\" from the other account's count", toasts.some(x => x[0].includes("new reviews")), false);
@@ -538,6 +656,8 @@ const writesBefore = writes.length;
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle();
 check("and its token is the one sent", writes.slice(writesBefore).find(w => w[1] === "/users/42/reviews/votes")?.[3], "tok-two");
+await click(slotOf("modal:"), "▲");
+check("the new account has its own vote", writes.at(-1), ["POST", "/reviews/4/vote", { isUpvote: true }, "tok-two"]);
 close(slotOf("modal:"));
 // Account 1's ReviewDB account still on its way when you switch to 2: dropped, so 1's admin rights,
 // blocks and notices never become 2's.
@@ -637,7 +757,7 @@ release();
 gate = null;
 await settle(); await settle();
 check("late 401 for an old token: the new login stays", [await savedToken("1"), loggedIn()], ["new-token", true]);
-close(modal);
+close(slotOf("modal:"));
 
 // ---- a redirect from ReviewDB is a failure, not followed
 apiStatus = 302;
@@ -648,6 +768,28 @@ modal = slotOf("modal:");
 check("302: a failure toast, still logged in", [toasts.some(x => x[0] === "ReviewDB: Request failed with status 302"), loggedIn()], [true, true]);
 close(modal);
 apiStatus = 200;
+
+check("the earlier request windows are closed", slotOf("modal:") ?? null, null);
+// Phoenix can still have clicks queued when the plugin stops. Let it acknowledge the close later.
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+await writeDraft("text from a stopped window");
+const stoppedSubmit = submitClick();
+const stoppedVote = nodes(tree(modal)).filter(x => x.click && text(x).trim() === "▲").pop().click;
+const writesAtStop = writes.length;
+deferClose = true;
+Plugin.stop?.();
+Plugin.start();
+C.uiClick(stoppedSubmit, 0);
+C.uiClick(stoppedVote, 0);
+await settle(); await settle();
+check("stop asks Phoenix to close the active reviews window", closing, [modal.slice("modal:".length)]);
+check("old actions cannot write between stop and a delayed close",
+    writes.slice(writesAtStop).filter(w => w[0] === "PUT" || w[1].endsWith("/vote")).length, 0);
+deferClose = false;
+for (const key of closing.splice(0)) globalThis.__native.modalClose(key);
+if (tree(modal)) close(modal);
 
 // ---- macOS: fetch can't refuse redirects there, so requests fall back to following them
 macFetch = true;

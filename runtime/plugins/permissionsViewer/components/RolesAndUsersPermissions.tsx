@@ -20,10 +20,10 @@ import { PermissionOverwriteType } from "..";
 
 // Discord's permission titles (Vencord reads them from Discord's permission spec map).
 const TITLES: Record<string, string> = {
-    CREATE_INSTANT_INVITE: "Create Invite", KICK_MEMBERS: "Kick Members", BAN_MEMBERS: "Ban Members",
+    CREATE_INSTANT_INVITE: "Create Invite", KICK_MEMBERS: "Kick, Approve, and Reject Members", BAN_MEMBERS: "Ban Members",
     ADMINISTRATOR: "Administrator", MANAGE_CHANNELS: "Manage Channels", MANAGE_GUILD: "Manage Server",
     ADD_REACTIONS: "Add Reactions", VIEW_AUDIT_LOG: "View Audit Log", PRIORITY_SPEAKER: "Priority Speaker",
-    STREAM: "Video", VIEW_CHANNEL: "View Channels", SEND_MESSAGES: "Send Messages",
+    STREAM: "Video", VIEW_CHANNEL: "View Channels", SEND_MESSAGES: "Send Messages and Create Posts",
     SEND_TTS_MESSAGES: "Send Text-to-Speech Messages", MANAGE_MESSAGES: "Manage Messages", EMBED_LINKS: "Embed Links",
     ATTACH_FILES: "Attach Files", READ_MESSAGE_HISTORY: "Read Message History",
     MENTION_EVERYONE: "Mention @everyone, @here, and All Roles", USE_EXTERNAL_EMOJIS: "Use External Emoji",
@@ -32,14 +32,15 @@ const TITLES: Record<string, string> = {
     CHANGE_NICKNAME: "Change Nickname", MANAGE_NICKNAMES: "Manage Nicknames", MANAGE_ROLES: "Manage Roles",
     MANAGE_WEBHOOKS: "Manage Webhooks", MANAGE_GUILD_EXPRESSIONS: "Manage Expressions",
     USE_APPLICATION_COMMANDS: "Use Application Commands", REQUEST_TO_SPEAK: "Request to Speak",
-    MANAGE_EVENTS: "Manage Events", MANAGE_THREADS: "Manage Threads", CREATE_PUBLIC_THREADS: "Create Public Threads",
+    MANAGE_EVENTS: "Manage Events", MANAGE_THREADS: "Manage Threads and Posts", CREATE_PUBLIC_THREADS: "Create Public Threads",
     CREATE_PRIVATE_THREADS: "Create Private Threads", USE_EXTERNAL_STICKERS: "Use External Stickers",
-    SEND_MESSAGES_IN_THREADS: "Send Messages in Threads", USE_EMBEDDED_ACTIVITIES: "Use Activities",
+    SEND_MESSAGES_IN_THREADS: "Send Messages in Threads and Posts", USE_EMBEDDED_ACTIVITIES: "Use Activities",
     MODERATE_MEMBERS: "Timeout Members", VIEW_CREATOR_MONETIZATION_ANALYTICS: "View Server Subscription Insights",
     USE_SOUNDBOARD: "Use Soundboard", CREATE_GUILD_EXPRESSIONS: "Create Expressions", CREATE_EVENTS: "Create Events",
     USE_EXTERNAL_SOUNDS: "Use External Sounds", SEND_VOICE_MESSAGES: "Send Voice Messages",
     SET_VOICE_CHANNEL_STATUS: "Set Voice Channel Status", SEND_POLLS: "Create Polls", USE_EXTERNAL_APPS: "Use External Apps",
     PIN_MESSAGES: "Pin Messages", BYPASS_SLOWMODE: "Bypass Slowmode",
+    MANAGE_OFFICIAL_MESSAGES: "Manage Official Messages",
 };
 
 
@@ -67,7 +68,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
             )}
 
             {selectedItem && (
-                <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+                <div style={{ display: "flex", flexDirection: "row", alignItems: "stretch", gap: 8 }}>
                     <div style={{ display: "flex", flexDirection: "column", width: 260, maxHeight: 460, overflowY: "auto", gap: 2 }}>
                         {permissions.map((permission, index) => {
                             const user = UserStore.getUser(permission.id ?? "");
@@ -172,13 +173,13 @@ export default function openRolesAndUsersPermissionsModal(permissions: any[], gu
 function RoleContextMenu({ role, roleId }: { role: any; roleId: string; }) {
     return (
         <Menu.Menu navId="vc-permviewer-role-context-menu" onClose={() => { }} aria-label="Role Options">
-            {role?.colorString && <Menu.MenuItem id="vc-copy-role-color" label="Copy Role Color" action={() => copyToClipboard(role.colorString)} />}
+            {role?.colorString && <Menu.MenuItem id="vc-copy-role-color" label="Copy Role Color" freshNavAction action={() => copyToClipboard(role.colorString)} />}
             {role?.icon && (
-                <Menu.MenuItem id="vc-view-role-icon" label="View Role Icon" action={() => openImageModal({
+                <Menu.MenuItem id="vc-view-role-icon" label="View Role Icon" freshNavAction action={() => openImageModal({
                     url: `https://cdn.discordapp.com/role-icons/${role.id}/${role.icon}.png`, height: 128, width: 128,
                 })} />
             )}
-            <Menu.MenuItem id="vc-permviewer-copy-role-id" label="Copy Role ID" action={() => copyToClipboard(roleId)} />
+            <Menu.MenuItem id="vc-permviewer-copy-role-id" label="Copy Role ID" freshNavAction action={() => copyToClipboard(roleId)} />
         </Menu.Menu>
     );
 }
@@ -186,7 +187,7 @@ function RoleContextMenu({ role, roleId }: { role: any; roleId: string; }) {
 function UserContextMenu({ userId }: { userId: string; }) {
     return (
         <Menu.Menu navId="vc-permviewer-user-context-menu" onClose={() => { }} aria-label="User Options">
-            <Menu.MenuItem id="vc-permviewer-copy-user-id" label="Copy User ID" action={() => copyToClipboard(userId)} />
+            <Menu.MenuItem id="vc-permviewer-copy-user-id" label="Copy User ID" freshNavAction action={() => copyToClipboard(userId)} />
         </Menu.Menu>
     );
 }

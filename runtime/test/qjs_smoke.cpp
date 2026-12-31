@@ -361,7 +361,19 @@ int main(int argc, char** argv) {
            "globalThis.menuText = JSON.stringify({ id: \"100000000000000001\", channel_id: \"200000000000000001\", content: \"hello \".repeat(50), author: { id: \"300000000000000001\", username: \"alice\" }, embeds: [], attachments: [] });"
            "globalThis.menuNames = __cinder.plugins.map(p => p.name);"
            "globalThis.menuEach = () => \"[\" + menuNames.map(n => [n, __cinder.messageMenu(n, menuText)]).filter(m => m[1]).map(m => JSON.stringify({ plugin: m[0], ...JSON.parse(m[1]) })).join() + \"]\"");
-        menu_check("all at once as one by one", js("String(menuEach() === __cinder.messageMenus(menuText))"), "true");
+        // A message action receives a fresh click ID on every build. Compare all
+        // other fields, keep the order and fail if any temporary ID is reused.
+        js(R"JS(globalThis.stableMenu = raw => {
+                const groups = JSON.parse(raw), issued = new Set();
+                for (const group of groups) for (const item of group.add) {
+                    if (!/^c-action-[a-z0-9]+$/.test(item.id)) continue;
+                    if (issued.has(item.id)) throw Error("duplicate temporary click ID");
+                    issued.add(item.id);
+                    item.id = "temporary:" + issued.size;
+                }
+                return JSON.stringify(groups);
+            };)JS");
+        menu_check("all at once as one by one", js("String(stableMenu(menuEach()) === stableMenu(__cinder.messageMenus(menuText)))"), "true");
         auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < 20; i++) js("menuNames.forEach(n => __cinder.messageMenu(n, menuText))");
         auto t1 = std::chrono::steady_clock::now();
@@ -370,18 +382,21 @@ int main(int argc, char** argv) {
         printf("message menu: %s of %s plugins have items; asked one by one %.2f ms, in one call %.2f ms\n",
                js("JSON.parse(__cinder.messageMenus(menuText)).length").c_str(), js("menuNames.length").c_str(),
                std::chrono::duration<double, std::milli>(t1 - t0).count() / 20, std::chrono::duration<double, std::milli>(t2 - t1).count() / 20);
-        const std::string rest = js("menuEach()");
+        const std::string rest = js("stableMenu(menuEach())");
+        // SmokeSlow already started the user-loading phase. This file must be staged too.
+        js("__cinder.beginUser()");
         std::string err = eval_module(ctx, "plugins/smokeMenu/index.js",
             "import definePlugin from \"@utils/types\";\n"
             "export default definePlugin({ name: \"SmokeMenu\", description: \"\", authors: [], contextMenus: { message() { for (;;) {} } } });\n");
-        if (!err.empty()) { menu_failed++; printf("FAIL message menu: the test plugin: %s\n", err.c_str()); }
+        if (!err.empty()) { js("__cinder.endUser('')"); menu_failed++; printf("FAIL message menu: the test plugin: %s\n", err.c_str()); }
+        else menu_check("the test plugin registered", js("JSON.parse(__cinder.endUser()).map(p => p.name).join()"), "SmokeMenu");
         js("__cinder.sync()");
         g_deadline_ms = now_ms() + 300;
         std::string cut = js("__cinder.messageMenus(menuText)");
         g_deadline_ms = 0;
         menu_check("a patch that never ends is cut off", cut.rfind("!", 0) == 0 ? "cut off" : cut, "cut off");
         js("__cinder.afterInterrupt()");
-        menu_check("the others keep their items", js("__cinder.messageMenusRest(menuText)") == rest ? "all" : "not all", "all");
+        menu_check("the others keep their items", js("stableMenu(__cinder.messageMenusRest(menuText))") == rest ? "all" : "not all", "all");
     }
     failed += menu_failed;
 

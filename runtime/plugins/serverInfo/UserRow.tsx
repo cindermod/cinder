@@ -27,13 +27,14 @@ export const UserRow = ({ id }: { id: string; guildId: string; }) => {
         <ErrorBoundary noop>
             <div
                 style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12, padding: "8px 8px", borderRadius: 8 }}
+                hoverBackground="var(--background-modifier-hover, #3f4147)"
                 onClick={() => openUserProfile(id)}
             >
                 <img src={user.getAvatarURL(void 0, 64)} style={{ width: 32, height: 32, borderRadius: "50%" }} />
                 <span style={{ color }}>●</span>
                 <div style={{ display: "flex", flexDirection: "column" }}>
                     <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
-                        <span style={{ color: "var(--header-primary, #f2f3f5)", fontWeight: 600 }}>{user.globalName ?? user.global_name ?? user.username}</span>
+                        <span style={{ color: "var(--header-primary, #f2f3f5)", fontWeight: 600 }}>{user.globalName ?? user.global_name ?? user.username ?? "Unknown user"}</span>
                         <span style={{ color: "var(--text-muted)" }}>{user.username}</span>
                     </div>
                     {custom && <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{custom}</span>}

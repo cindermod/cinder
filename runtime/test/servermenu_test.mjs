@@ -14,11 +14,13 @@ const C = bootCinder({
     rest: (id, method, url, body) => {
         requests.push([method, url, body && JSON.parse(body)]);
         const done = () => globalThis.__cinderRestDone(id, 200, JSON.stringify(method === "GET" ? { id: "50", features: ["COMMUNITY"] } : {}), "");
-        if (hold && url.startsWith("/guilds")) held.push(done); else setImmediate(done);
+        if (hold && (url.startsWith("/guilds") || url === "/read-states/ack-bulk")) held.push(done); else setImmediate(done);
         return true;
     },
 });
-const [{ default: Plugin }] = await bundle(["plugins/pauseInvitesForever/index.tsx", "plugins/readAllNotificationsButton/index.tsx"]);
+const [{ default: Plugin }, { default: ReadAll }, { ReadStateStore }] = await bundle([
+    "plugins/pauseInvitesForever/index.tsx", "plugins/readAllNotificationsButton/index.tsx", "cinder/stores"
+]);
 C.sync();
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); now += 1000; C.tick(); };
 const server = (id, name, permissions) => ({ id, properties: { id, name, owner_id: "9" }, name, owner_id: "9", features: [], roles: [{ id, permissions }], channels: [{ id: `${id}1`, type: 0, name: "general", last_message_id: "900" }] });
@@ -143,4 +145,54 @@ await pick("70");
 held.shift()(); hold = false;
 await settle(); await settle();
 check("chosen twice, and then for another server before Discord answers: nothing is changed", sent().length, 1);
+
+// Read All sends 100 at a time. Both accounts have the same channels and distinct read positions.
+serverMenus = true;
+const login = (id, ack) => {
+    const guild = server("50", "Forge", "1024");
+    guild.channels = Array.from({ length: 101 }, (_, i) => ({ id: String(1000 + i), type: 0, name: "general", last_message_id: "900" }));
+    const entries = guild.channels.map(c => ({ id: c.id, last_message_id: ack }));
+    C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+        user: { id, username: "test" }, guilds: [guild], merged_members: [[{ user_id: id, roles: [] }]], read_state: { entries }
+    } }));
+};
+const read = () => menu("50").find(i => i.plugin === "ReadAllNotificationsButton");
+const batches = () => requests.filter(r => r[1] === "/read-states/ack-bulk").map(r => r[2].read_states.length);
+const reports = () => notes.filter(line => line.includes("Read All")).length;
+login("2", "100");
+hold = true;
+requests.length = notes.length = 0;
+const oldMenu = read();
+choose(oldMenu); choose(oldMenu);
+await settle();
+check("one batch even for two clicks", batches(), [100]);
+login("3", "200");
+const currentMenu = read();
+choose(oldMenu);
+await settle();
+check("late click after a different account opens the menu", batches(), [100]);
+choose(currentMenu);
+await settle();
+check("new account can start with the old request pending", batches(), [100, 100]);
+held.shift()();
+await settle();
+check("old response leaves the new account alone", [ReadStateStore.ackMessageId("1000"), batches(), reports()], ["200", [100, 100], 0]);
+choose(currentMenu);
+await settle();
+check("old response cannot release the current job", batches(), [100, 100]);
+C.flux("MESSAGE_ACK", JSON.stringify({ d: { channel_id: "1001", message_id: "950" } }));
+held.shift()();
+await settle();
+check("new login reaches its last batch", [ReadStateStore.ackMessageId("1000"), batches()], ["900", [100, 100, 1]]);
+check("the delayed batch never rolls a newer read position back", ReadStateStore.ackMessageId("1001"), "950");
+held.shift()();
+await settle();
+check("one report after 101 acknowledgements", [ReadStateStore.ackMessageId("1100"), reports()], ["900", 1]);
+login("4", "300");
+choose(read());
+await settle();
+ReadAll.stop();
+held.shift()();
+await settle();
+check("stopped plugin ignores the response", [ReadStateStore.ackMessageId("1000"), batches(), reports()], ["300", [100, 100, 1, 100], 1]);
 done();
