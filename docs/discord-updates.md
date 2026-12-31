@@ -404,6 +404,14 @@ some finders go by have other names or are gone. Not everything is found yet.
   0x370. Two more constructors start like Button::new, of much smaller values. The row around a switch is gone here too
   (`ui_child_switch`). The closures that make a text field are the same code, each with its own copy of a TypeId.
 - **The settings footer** is found as since 2.0.102219, its last call now goes through two jumps.
+- **Message menu.** An item is 0x270 bytes, and its builder gets the menu's context itself, not a pointer to where that is. Read
+  the old way, every message id is wrong without an error. So the function that walks the entries has another name in such a
+  map, `message_menu_collect_direct`: a Cinder that doesn't know about it leaves its entries out.
+- **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
+  where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
+  a small function for each part. Records: what the functions that make them write.
+- **Server menu.** The builder made some items itself that now come from functions of their own.
+- **User menu, open.** It has one builder for each kind of user now, which adds the items itself.
 
 ## Discord's own updates
 

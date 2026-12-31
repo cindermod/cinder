@@ -252,3 +252,185 @@ def test_the_footer_behind_jumps(monkeypatch, jumps, found):
     monkeypatch.setattr(P, "_thunk_target", lambda img, f: jumps.get(f, f))
     monkeypatch.setattr(P, "_makes_any", lambda img, f: f == last)
     assert P._hands_out_any(img, 0x1000) is found
+
+
+# ---- the message menu, whose builder gets the context itself
+
+HEAD = ["mov rdi, r8", "mov rbx, rdx", "mov rsi, rcx", "movzx eax, byte ptr [r8]", "lea rcx, [rip + 0x100]", "jmp rax"]
+CASES = ["mov rax, qword ptr [rbx]", "mov rax, qword ptr [rbx + 0x10]", "mov rax, qword ptr [rbx + 0x18]", "mov rax, qword ptr [rbx + 0x48]"]
+MESSAGE = ["mov r14, qword ptr [rbx + 0x40]", "mov rcx, qword ptr [r14]"] * 6
+WALK = ["mov r14, qword ptr [rdx + 8]", "mov r15, qword ptr [rdx + 0x18]", "add r14, 0x10", "mov rdx, qword ptr [rdx + 0x20]",
+        "call 0x1000", "mov qword ptr [rsi + 8], 8"]
+
+
+def but(lines, old, new):
+    assert old in lines
+    return [new if x == old else x for x in lines]
+
+
+def menu(monkeypatch, builder, walk=WALK):
+    img = Image(builder, walk)
+    monkeypatch.setattr(P, "sym_message_menu_entry_item", lambda img: 0x1000)
+    monkeypatch.setattr(P, "_call_sites", lambda img, target: [0x2000])
+    monkeypatch.setattr(P, "_message_menu_collect_pairs", refused)
+    return img
+
+
+def refused(img):
+    raise P.Refused("by reference")
+
+
+def test_a_menu_with_the_context_itself(monkeypatch):
+    img = menu(monkeypatch, HEAD + CASES + MESSAGE)
+    assert P._menu_ctx_direct(img, 0x1000) == "rbx" and P._menu_ctx_message(img, 0x1000) == 0x40
+    assert P.sym_message_menu_collect_direct(img) == 0x2000
+    with pytest.raises(P.Absent):                                    # never under the older name
+        P.sym_message_menu_collect(img)
+
+
+def test_a_menu_with_a_pointer_to_the_context(monkeypatch):
+    old = but(HEAD, "mov rbx, rdx", "mov rbx, qword ptr [rdx]") + CASES + MESSAGE
+    img = menu(monkeypatch, old, but(WALK, "mov rdx, qword ptr [rdx + 0x20]", "lea rbx, [rdx + 0x20]"))
+    assert P._menu_ctx_direct(img, 0x1000) is None and P.sym_message_menu_collect(img) == 0x2000
+    with pytest.raises(P.Absent):
+        P.sym_message_menu_collect_direct(img)
+
+
+@pytest.mark.parametrize("builder", [
+    HEAD + ["mov rax, qword ptr [rbx]"] * 20,                        # only ever reads what the pointer points to
+    but(HEAD, "mov rbx, rdx", "nop") + CASES + MESSAGE,
+    but(HEAD, "movzx eax, byte ptr [r8]", "nop") + CASES + MESSAGE,
+])
+def test_no_context_itself(monkeypatch, builder):
+    assert P._menu_ctx_direct(menu(monkeypatch, builder), 0x1000) is None
+
+
+def test_the_walk_and_the_builder_have_to_agree(monkeypatch):
+    with pytest.raises(P.PatchError, match="found 0"):
+        P.sym_message_menu_collect_direct(menu(monkeypatch, HEAD + CASES + MESSAGE, but(WALK, "mov rdx, qword ptr [rdx + 0x20]", "lea rbx, [rdx + 0x20]")))
+
+
+# ---- the server menu, some of whose items are made in functions of their own
+
+@pytest.fixture
+def server_menu(monkeypatch):
+    """(names, callers): functions 1-3 are of the menu's file, 8 and 9 are not."""
+    ids = P._MENU_IDS["menu_guild_build"][1]
+    names, callers = {t: {1} for t in ids}, {}
+    names["CREATE_CHANNEL"], callers[8] = {8}, [1, 2]
+    monkeypatch.setattr(P, "_location_funcs_any", lambda img, path: {1, 2, 3})
+    monkeypatch.setattr(P, "_funcs_naming", lambda img, t: names[t])
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: callers.get(f, []))
+    img = type("Img", (), {"func_of": staticmethod(lambda rva: (rva, rva + 1))})()
+    return names, callers, lambda: P._menu_by_ids(img, "menu_guild_build")
+
+
+def test_a_server_menu_with_helpers(server_menu):
+    assert server_menu[2]() == 1
+
+
+def test_a_helper_others_call_too_is_none(server_menu):
+    names, callers, find = server_menu
+    callers[8] = [1, 9]
+    with pytest.raises(P.PatchError, match="CREATE_CHANNEL"):
+        find()
+
+
+def test_a_builder_names_most_items_itself(server_menu):
+    names, callers, find = server_menu
+    for t in names:
+        names[t] = {8}
+    with pytest.raises(P.PatchError, match="all its ids"):
+        find()
+
+
+# ---- where a menu item and a server menu record keep their parts
+
+def part_setter(at, value, size=0x270):
+    """fn(out, item, value) as Discord has one for each part."""
+    write = {"word": b"\x66\x44\x89\x84\x02", "unless": b"\x41\x80\xf0\x01\x44\x88\x84\x02", "byte": b"\x44\x88\x84\x02", "two": b"\xc6\x84\x02"}[value]
+    return (bytes.fromhex("56 4883ec20 4889ce 488b0a 4883e902 b801000000 480f43c1 4885c0 740d 4883f801 7510 b830000000 eb05 b820000000") +
+            write + at.to_bytes(4, "little") + (b"\x02" if value == "two" else b"") + b"\x41\xb8" + size.to_bytes(4, "little")).ljust(0x80, b"\xcc")
+
+
+ITEM_SETTERS = [(0x220, "word", 133), (0x226, "word", 140), (0x228, "word", 22), (0x231, "unless", 72), (0x23c, "byte", 31), (0x23c, "two", 41),
+                (0x232, "byte", 1)]
+FRESH = ["mov rax, rcx", "mov cl, 0xff", "mov byte ptr [rax + 0xf0], cl", "movups xmm0, xmmword ptr [rdx]", "movups xmmword ptr [rax + 0xd8], xmm0",
+         "mov byte ptr [rax + 0x108], cl", "ret"]
+
+
+def item_parts(monkeypatch, setters, fresh=FRESH):
+    from types import SimpleNamespace as NS
+    code = b"".join(part_setter(at, value) for at, value, _ in setters) + part_setter(0x1d8, "word", 0x220)
+    lines = [NS(mnemonic=t.partition(" ")[0], op_str=t.partition(" ")[2]) for t in fresh]
+    img = NS(data=code, secs={".text": NS(PointerToRawData=0, SizeOfRawData=len(code), VirtualAddress=0x1000)}, rva_to_off=lambda rva: 0,
+             cs=NS(disasm=lambda raw, at: lines))
+    monkeypatch.setattr(P, "_menu_grow", lambda img, builders: (0x9000, 0x270))
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: range(setters[(f - 0x1000) // 0x80][2]))
+    monkeypatch.setattr(P, "sym_menu_item_new_inner", lambda img: 0x9100)
+    monkeypatch.setattr(P, "_menu_ins", lambda img, f: [NS(mnemonic="call", op_str="0x9200")])
+    return P._menu_item_parts(img)
+
+
+def test_an_items_parts(monkeypatch):
+    want = {"label": 0xf8, "id": 0x110, "icon": 0x240, "icon_2": 0x246, "disabled": 0x251, "danger": 0x25c}
+    assert item_parts(monkeypatch, ITEM_SETTERS) == want
+    del want["icon_2"]
+    assert item_parts(monkeypatch, [s for s in ITEM_SETTERS if s[0] != 0x226]) == want
+
+
+@pytest.mark.parametrize("setters, fresh", [
+    ([s for s in ITEM_SETTERS if s[1] != "unless"], FRESH),
+    ([s for s in ITEM_SETTERS if s[1] != "two"], FRESH),
+    ([*ITEM_SETTERS, (0x23e, "two", 9), (0x23e, "byte", 9)], FRESH),             # two that could be the red
+    ([*ITEM_SETTERS, (0x22a, "word", 90)], FRESH),                               # three icons
+    ([(at, v, n // 10) for at, v, n in ITEM_SETTERS], FRESH),                    # hardly used
+    (ITEM_SETTERS, but(FRESH, "mov byte ptr [rax + 0xf0], cl", "nop")),          # no id behind the label
+])
+def test_an_items_parts_that_arent_clear(monkeypatch, setters, fresh):
+    with pytest.raises(P.PatchError, match="menu item parts"):
+        item_parts(monkeypatch, setters, fresh)
+
+
+NEW_RECORD = ["movups xmm0, xmmword ptr [rcx]", "movups xmmword ptr [rsi + 0x248], xmm0", "movups xmm0, xmmword ptr [rbp - 0x20]",
+              "movups xmmword ptr [rsi + 0x230], xmm0"]
+GREY = ["xor al, 1", "lea rdx, [rbp + 0x14d0]", "mov byte ptr [rdx + 0x534], al"]
+RED = ["mov byte ptr [rdx + 0x541], 2"]
+ICONS = ["mov word ptr [rdx + 0x526], di", "mov word ptr [rdx + 0x52a], di"]
+
+
+def record_parts(monkeypatch, *others, new=NEW_RECORD, build=(*GREY, *RED)):
+    code = {0x1000 * (k + 1): list(v) for k, v in enumerate((new, build, *others))}
+    img = Image(*code.values())
+    monkeypatch.setattr(P, "_menu_grow", lambda img, builders: (0x9000, 0x548))
+    monkeypatch.setattr(P, "sym_menu_guild_item_new", lambda img: 0x1000)
+    monkeypatch.setattr(P, "_menu_fn", lambda img, name: 0x2000)
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: [at for at in code if at != 0x1000])
+    monkeypatch.setattr(P, "_menu_ins", lambda img, f: list(img.disasm(*img.func_of(f))))
+    return P._menu_record_parts(img)
+
+
+def test_a_records_parts(monkeypatch):
+    want = {"label": 0x248, "id": 0x230, "icon": 0x526, "disabled": 0x534, "danger": 0x541}
+    one = "mov word ptr [rdx + 0x526], 0x18a"
+    assert record_parts(monkeypatch, *[[*ICONS, *RED]] * 6, [one]) == {**want, "icon_2": 0x52a}
+    assert record_parts(monkeypatch, *[[one]] * 6) == want                        # a build with one icon
+
+
+@pytest.mark.parametrize("others, more", [
+    ([ICONS] * 2, {}),
+    ([ICONS] * 6, {"build": RED}),
+    ([ICONS] * 6, {"build": GREY}),
+    ([ICONS] * 6, {"new": NEW_RECORD[2:]}),
+    ([ICONS] * 6 + [["mov word ptr [rdx + 0x52c], si", "mov word ptr [rdx + 0x530], si"]] * 5, {}),
+])
+def test_a_records_parts_that_arent_clear(monkeypatch, others, more):
+    with pytest.raises(P.PatchError, match="menu record parts"):
+        record_parts(monkeypatch, *others, **more)
+
+
+def test_the_parts_of_known_sizes_stay_out_of_the_map(monkeypatch):
+    monkeypatch.setattr(P, "_menu_grow", lambda img, builders: (0x9000, 0x4b0 if builders == ("menu_guild_build",) else 0x220))
+    for name in ("menu_item_label", "menu_record_danger"):
+        with pytest.raises(P.FieldDefault):
+            P.DERIVED_FIELDS[name](type("Img", (), {})())

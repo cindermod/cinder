@@ -73,6 +73,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
+        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),

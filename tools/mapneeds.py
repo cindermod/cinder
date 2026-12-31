@@ -77,7 +77,9 @@ NEEDS = {
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
-        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
         "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
@@ -144,6 +146,8 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
                                   "settings_page_has_view": None,
+                                  # the message menu's builder gets ctx, not &ctx: older Cinders have no plugin entries there
+                                  "message_menu_collect_direct": None,
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
@@ -173,6 +177,12 @@ NICE = {
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
     "settings_page_has_view": "Cinder's settings, but only where the staff pages are views of their own: other builds don't have it",
+    "#menu_item_label #menu_item_id #menu_item_icon #menu_item_icon_2 #menu_item_disabled #menu_item_danger":
+        "entries in the user and channel menus, but only where the items have a size the runtime doesn't know: other builds don't have them",
+    "#menu_record_label #menu_record_id #menu_record_icon #menu_record_icon_2 #menu_record_disabled #menu_record_danger":
+        "entries in the server menu and the emoji picker's, but only where its records have a size the runtime doesn't know: other builds don't have them",
+    "#menu_chain_item #menu_chain_slot #menu_chain_menu #menu_chain_icon_2":
+        "entries in the emoji picker's menu, but only where it is a chain of a size the runtime doesn't know: other builds don't have them",
     "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "
@@ -222,8 +232,8 @@ def _hex(value):
 
 
 def _has(m, name):
-    part = m.get("symbols")
-    return isinstance(part, dict) and part.get(name) is not None
+    part = m.get("fields" if name.startswith("#") else "symbols")
+    return isinstance(part, dict) and part.get(name.lstrip("#")) is not None
 
 
 def _too_new(m, name, since, value=None):
