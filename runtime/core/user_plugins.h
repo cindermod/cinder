@@ -573,11 +573,13 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     r.plugins[p.key] = std::move(now);
 }
 
-// A zip that can't be used (core/user_zips.h).
+// A zip that can't be used (core/user_zips.h), or a main file that can't be read.
 struct Broken {
-    std::string name;     // "name.zip"
-    std::string folder;   // "name/": what the keys of its plugin start with
+    std::string name;     // "name.zip"; the file's key
+    std::string folder;   // "name/": what the keys of its plugin start with; the file's key
     std::string why;      // for the page
+    bool zip = true;
+    int number = 0;       // of the file
 };
 
 // A file that is gone is forgotten: one that turns up in its place later is new. A zip that can't be read now isn't gone.
@@ -659,7 +661,12 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
             }
         }
         if (p.item.empty()) p.item = key.substr(0, key.find('/'));
-        if (!p.files.count(p.entry)) continue;
+        if (!p.files.count(p.entry)) {
+            std::string unused;
+            const bool big = d.read(p.entry, unused);
+            s.broken.push_back({key, key, big ? "This file is too big." : "Cinder can't read this file. Check its permissions.", false, p.number});
+            continue;
+        }
         Load what = decide(s.record, p, on);
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
         s.plugins.push_back({std::move(p), what});
@@ -733,7 +740,8 @@ public:
         Question question;
         bool ran = false, allowed_now = false;   // allowed_now: in this session, so it runs from the next start
         std::set<std::string> defined;           // the plugins its code defined in this session
-        std::string broken;                      // a zip that can't be used: why
+        std::string broken;                      // a zip that can't be used, a file that can't be read: why
+        bool broken_zip = false;
         std::string loses;                       // Cinder has that plugin itself, and its own is used: why
         bool replacing = false;                  // the user allowed files.replaces
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
@@ -777,10 +785,7 @@ public:
         notes = d.notes;
         for (auto& [files, what] : s.plugins) items.push_back({std::move(files), what, {}});
         for (size_t i = 0; i < s.broken.size(); i++) {
-            Item u{{s.broken[i].name, "", {}, "", (int)(d.keys.size() + i + 1)}, Load::Held, {}};
-            u.files.item = s.broken[i].name;
-            u.broken = s.broken[i].why;
-            items.push_back(std::move(u));
+            items.push_back(unusable(s.broken[i], s.broken[i].number ? s.broken[i].number : (int)(d.keys.size() + i + 1)));
         }
         // A second plugin must not overwrite the only evidence of a crash when
         // recovery could not be saved. Retry from the original note next start.
@@ -826,11 +831,8 @@ public:
         for (const Broken& b : s.broken) {
             const size_t i = find(b.name);
             if (i != kNone && items[i].broken == b.why) continue;
-            if (i != kNone) take_away(i);
-            Item u{{b.name, "", {}, "", number_for(b.name)}, Load::Held, {}};
-            u.files.item = b.name;
-            u.broken = b.why;
-            items.push_back(std::move(u));
+            for (size_t k = 0; k < items.size(); k++) if (!items[k].gone && items[k].files.key == b.name) take_away(k);   // (and a change of it that waits)
+            items.push_back(unusable(b, number_for(b.name)));
             card(items.back());
             news = true;
         }
@@ -1037,6 +1039,14 @@ public:
         return std::any_of(items.begin(), items.end(), [&](const Item& u) { return !u.gone && u.files.files.count(path); });
     }
 
+    static Item unusable(const Broken& b, int number) {
+        Item u{{b.name, "", {}, "", number}, Load::Held, {}};
+        u.files.item = b.zip ? b.name : b.name.substr(0, b.name.find('/'));
+        u.broken = b.why;
+        u.broken_zip = b.zip;
+        return u;
+    }
+
     // The card of a plugin that is not loaded, and what follows from why it isn't.
     void card(Item& u) {
         const size_t me = &u - items.data();
@@ -1047,6 +1057,9 @@ public:
         if (!u.loses.empty()) {
             plain("A file in your plugins folder.", u.loses);
             vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
+        } else if (!u.broken.empty() && !u.broken_zip) {
+            plain("A file in your plugins folder.", u.broken);
+            vp_log("js: user plugin %d can't be read, its page says why", number(u));
         } else if (!u.broken.empty()) {
             plain("A zip in your plugins folder.", "Cinder can't use this zip: " + u.broken);
             vp_log("js: user plugin %d is a zip that can't be used, its page says why", number(u));
@@ -1498,7 +1511,7 @@ private:
         // A listed entry that could not be collected still has its approval.
         // Missing files, in contrast, were forgotten by begin().
         for (const auto& key : s.keys)
-            if (record.plugins.contains(key) && find(key) == kNone) return false;
+            if (const size_t i = find(key); record.plugins.contains(key) && (i == kNone || !items[i].broken.empty())) return false;
         bool any = false, switches = true;
         for (Item& u : items) {
             if (u.what != Load::Run || std::find(s.keys.begin(), s.keys.end(), u.files.key) == s.keys.end()) continue;

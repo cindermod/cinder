@@ -218,6 +218,7 @@ int main() {
         std::vector<std::string> before;             // ... and whose place it takes
         std::string note;                            // user-plugins-running.json
         bool note_unreadable = false, first_unreadable = false;
+        std::set<std::string> shut;                  // files that can't be read
         bool crashed = false;                        // ... which a normal quit takes away
         double clock = 100;
         std::vector<std::string> notes_at_run;       // the note, each time a file runs
@@ -265,7 +266,7 @@ int main() {
             Disk d;
             d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
-            d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
+            d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; if (shut.count(p)) return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             return d;
         }
         // The files are other ones, while Discord runs.
@@ -281,6 +282,27 @@ int main() {
         std::string problem(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return q["problem"]; return ""; }
         json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
     };
+
+    {
+        Machine t;
+        const std::string says = "Cinder can't read this file. Check its permissions.";
+        t.files["/u/dir/index.tsx"] = "x";
+        t.shut = {"/u/a.js", "/u/dir/index.tsx"};
+        t.start();
+        check("a file that can't be read: no question, its card says why", t.l.questions().empty() && t.failed == 2 && t.stub("a.js").value("off", "") == says && t.stub("dir/index.tsx").value("off", "") == says);
+        check("... and Remove takes the file, or the folder", t.l.item_of("a.js") == "a.js" && t.l.item_of("dir/index.tsx") == "dir");
+        t.shut.clear();
+        check("once it can be read, it is asked about", t.change(t.files) && t.asks("a.js") && t.asks("dir/index.tsx") && !t.stub("a.js").contains("off"));
+        t.say("a.js", true); t.l.step(); t.flip("A", true); t.end(); t.shut = {"/u/a.js"}; t.start();
+        check("one that was allowed: still allowed when it can be read again", !t.ran("a.js") && t.stub("a.js").value("off", "") == says && (t.shut.clear(), t.change(t.files)) && !t.asks("a.js") && t.l.waits() && t.l.step().ok && t.ran("a.js"));
+        t.shut = {"/u/a.js"};
+        check("... and it stops while it can't be", t.change(t.files) && t.logged().find("unload A") != std::string::npos && t.stub("a.js").value("off", "") == says);
+        check("... said once", !t.change(t.files));
+        t.shut.clear(); t.change(t.files); t.l.step();
+        auto other = t.files; other["/u/a.js"] += "// more";
+        t.change(other); t.shut = {"/u/a.js"};
+        check("... nor is a change asked about any more", t.asks("a.js") && t.change(other) && !t.asks("a.js") && t.stub("a.js").value("off", "") == says);
+    }
 
     {
         Machine t;
@@ -1136,7 +1158,7 @@ int main() {
     n.start();
     n.l.items.clear(); n.l.stubs = json::array(); g_log.clear();
     n.l.load(d, n.loaded, n.failed);
-    check("a file that can't be read keeps its number", g_log.size() == 1 && g_log[0].find("user plugin 2 is new") != std::string::npos);
+    check("a file that can't be read keeps its number", g_log.size() == 2 && g_log[0].find("user plugin 2 is new") != std::string::npos && g_log[1].find("user plugin 1 can't be read") != std::string::npos);
     check("a plugin that never ran is on the page under its file's name, and says so", n.l.stubs[0]["name"] == "two.js" && n.l.stubs[0]["fileName"] == true);
     m = Machine(); m.start(); m.say("a.js", true); m.end(); m.start(); m.flip("A", false); m.end(); m.start();
     check("... one that ran has its own name", !m.stub("A").is_null() && !m.stub("A").contains("fileName"));

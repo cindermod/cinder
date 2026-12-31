@@ -53,6 +53,12 @@ int main(int argc, char** argv) {
     n = quiet();
     write(dir / "sub" / "deep" / "b.ts", "1");
     check("a file in the new one", wait_for(g_changes, n));
+#ifdef __linux__
+    n = quiet();
+    fs::permissions(dir / "new.ts", fs::perms::none);
+    check("other permissions", wait_for(g_changes, n));
+    fs::permissions(dir / "new.ts", fs::perms::owner_all);
+#endif
     n = quiet();
     fs::rename(dir / "new.ts", dir / "other.ts");
     check("another name", wait_for(g_changes, n));
