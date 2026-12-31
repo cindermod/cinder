@@ -26,9 +26,9 @@ let authLocation = "";
 let holdRest = false;
 const heldRest = [];
 const restReply = id => globalThis.__cinderRestDone(id, 200, JSON.stringify({ location: authLocation }), "");
-let now = 1000;
+let now = 1000, enabled = true;
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, 
+    now: () => now, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: key => { if (modalsWork) queueMicrotask(() => C.modalDrawn?.(key)); return modalsWork; },
@@ -114,7 +114,7 @@ globalThis.fetch = async (url, init = {}) => {
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
 
-const [{ default: Plugin, getReviews, loggedIn, loadToken, logout, checkAccount, refreshUser, currentRdbUser, fetchBlocks, blockUser, isBlocked, APPEAL_URL }, { renderAll }, DataStore] =
+const [{ default: Plugin, getReviews, login, addReview, deleteReview, loggedIn, loadToken, logout, checkAccount, refreshUser, currentRdbUser, fetchBlocks, blockUser, isBlocked, APPEAL_URL }, { renderAll }, DataStore] =
     await bundle(["plugins/reviewDB/index.tsx", "cinder/ui", "@api/DataStore"]);
 const seenId = async uid => ((await DataStore.get("rdb-last-review")) ?? {})[uid];
 const savedToken = async uid => ((await DataStore.get("rdb-auth")) ?? {})[uid]?.token ?? "";
@@ -800,4 +800,55 @@ C.menuAction("ReviewDB", `user-context|${menu("user-context", "42")[0].id}`);
 await settle(); await settle();
 check("macOS: the request still goes, with the token, following redirects", [writes.find(w => w[1] === "/users/42/reviews/votes")?.[3], redirects.find(r => r[0] === "/users/42/reviews/votes")?.[1], toasts], ["new-token", "follow", []]);
 
+
+// Stopping ends the automatic check, even when the previous login is still in memory.
+close(slotOf("modal:"));
+const enable = on => { enabled = on; C.sync(); };
+enable(false);
+await DataStore.set("rdb-last-review", { 1: 5 });
+rdbMe = { ...rdbMe, lastReviewID: 6 };
+toasts.length = 0;
+const atStart = fetched.length;
+enable(true); enable(false);
+await settle(); await settle();
+check("no account request after stop during load", [fetched.length - atStart, await seenId("1"), toasts.length], [0, 5, 0]);
+
+// The account reply itself can also be late, including a failed reply.
+for (const failed of [false, true]) {
+    await DataStore.set("rdb-last-review", { 1: 5 });
+    toasts.length = 0;
+    usersFail = failed;
+    gate = { match: u => u.pathname === "/api/reviewdb/users", wait: new Promise(r => { release = r; }) };
+    const start = fetched.length;
+    enable(true); await settle();
+    check("started one automatic check", fetched.length - start, 1);
+    enable(false);
+    gate = null; release();
+    await settle(); await settle();
+    check("a stopped check leaves new reviews unseen", [await seenId("1"), toasts.length], [5, 0]);
+}
+usersFail = false;
+toasts.length = 0;
+enable(true); await settle(); await settle();
+readyAs("1"); await settle();
+check("restart announces the unseen review once", [await seenId("1"), toasts.map(t => t[0])], [6, ["You have new reviews on your profile!"]]);
+
+// An explicit action already under way still has to finish.
+await logout();
+gate = { match: u => u.pathname === "/api/reviewdb/auth", wait: new Promise(r => { release = r; }) };
+const signingIn = login();
+await settle();
+check("the requested login is still in flight", [loggedIn(), await savedToken("1")], [false, ""]);
+enable(false);
+gate = null; release();
+check("a requested login still saves after stop", [await signingIn, !!await savedToken("1"), loggedIn()], [true, true, true]);
+enable(true); await settle();
+gate = { match: u => u.pathname.endsWith("/reviews"), wait: new Promise(r => { release = r; }) };
+writes.length = 0;
+const sending = addReview("42", "still requested"), removing = deleteReview(5);
+await settle();
+check("both actions are still in flight", writes.length, 0);
+enable(false);
+gate = null; release();
+check("both actions still finish once after stop", [!!await sending, !!await removing, writes.map(w => w[0])], [true, true, ["PUT", "DELETE"]]);
 done();

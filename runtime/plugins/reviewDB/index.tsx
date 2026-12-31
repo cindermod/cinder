@@ -211,6 +211,7 @@ export async function loadToken() {
     if (uid !== tokenUser) rdbUser = null;
     token = all[uid]?.token ?? "";
     tokenUser = uid;
+    return true;
 }
 
 export const loggedIn = () => !!token && tokenUser === myId();
@@ -225,10 +226,10 @@ export async function logout() {
 
 // ReviewDB answered 401 to a request with this account's token: the login is gone (expired or
 // revoked; ReviewDB answers {"message":"Unauthorized"}). Forget it, unless it was replaced meanwhile.
-async function expire(uid: string, sent: string) {
+async function expire(uid: string, sent: string, current?: () => boolean) {
     if (tokenUser === uid && token === sent) token = "";
     await saveToken(uid, "", sent);
-    showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
+    if (!current || current()) showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
 }
 
 const accountChanged = () => showToast("Your Discord account changed while logging in to ReviewDB. Log in again.", Toasts.Type.FAILURE);
@@ -299,7 +300,8 @@ async function rdbFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 // ---- writing (Vencord's reviewDbApi): with the token; failures are toasts, null.
-async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}): Promise<T | null> {
+// Only an automatic check ends with its run. A request the user made still completes.
+async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}, current?: () => boolean): Promise<T | null> {
     const sent = loggedIn() ? token : "", who = tokenUser;
     const headers: Record<string, string> = { Accept: "application/json", Authorization: sent };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -307,15 +309,17 @@ async function rdbRequest<T = any>(path: string, options: { method?: string; bod
         method: options.method ?? "GET", headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
     }).catch(() => null);
+    if (current && !current()) return null;
     if (!res) {
         showToast("Network error: Failed to connect to ReviewDB.", Toasts.Type.FAILURE);
         return null;
     }
     if (res.status === 401 && sent) {
-        await expire(who, sent);
+        await expire(who, sent, current);
         return null;
     }
     const data = await res.json().catch(() => null);
+    if (current && !current()) return null;
     if (!res.ok) {
         showToast(data?.message ?? `ReviewDB: Request failed with status ${res.status}`, Toasts.Type.FAILURE);
         return null;
@@ -373,11 +377,11 @@ export const currentRdbUser = () => rdbUser;
 // An answer that comes back after the Discord account changed (or after a newer ask) is the old
 // account's: dropped, so its admin rights, blocks and notices never become the new account's.
 let userAsks = 0;
-export async function refreshUser() {
+export async function refreshUser(current?: () => boolean) {
     const uid = myId(), ask = ++userAsks;
     if (!loggedIn() || !uid) return (rdbUser = null);
-    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" });
-    if (ask !== userAsks || myId() !== uid || !loggedIn()) return null;
+    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" }, current);
+    if ((current && !current()) || ask !== userAsks || myId() !== uid || !loggedIn()) return null;
     return (rdbUser = user);
 }
 
@@ -396,29 +400,31 @@ const SEEN_KEY = "rdb-last-review";
 // (a ban, a warning, news) in a modal, read once it was closed. Run when the login is known: at start and on
 // CONNECTION_OPEN (READY, and an account switch), after loadToken.
 export async function checkAccount() {
-    const uid = myId();
-    const user = await refreshUser();
-    if (!user || !uid || myId() !== uid) return;
-    let news = false;
+    const uid = myId(), session = reviewSession();
+    const current = () => session === reviewSession() && myId() === uid;
+    const user = await refreshUser(current);
+    if (!user || !uid || !current() || !loggedIn()) return;
     await DataStore.update(SEEN_KEY, (seen: Record<string, number> | undefined) => {
         seen ??= {};
+        if (!current() || !loggedIn()) return seen;
         const last = seen[uid] ?? 0;
         if (settings.store.notifyReviews && last && last < user.lastReviewID) {
             seen[uid] = user.lastReviewID;
-            news = user.lastReviewID !== 0;
+            // Report it in the same turn that marks it seen. Stop can run while the save finishes.
+            if (user.lastReviewID !== 0) showToast("You have new reviews on your profile!");
         }
         if (!last) seen[uid] = user.lastReviewID ?? 0;
         return seen;
     });
-    if (news) showToast("You have new reviews on your profile!");
+    if (!current() || !loggedIn()) return;
     const n = user.notification;
     if (n) showNotification(n, uid);
 }
 
 // The login (and so the account) is known again: start and CONNECTION_OPEN.
 async function accountReady() {
-    await loadToken();
-    if (loggedIn()) await checkAccount();
+    const session = reviewSession();
+    if (await loadToken() && session === reviewSession() && loggedIn()) await checkAccount();
 }
 
 const shownNotifications = new Set<string>();   // account and id: once per session, also after a reconnect
@@ -870,7 +876,10 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
 // Votes, hidden reviews, permissions and unsent text all belong to the account that opened the window.
 const reviewWindows = new Map<string, string>();
 function dismissReviews(all = false) {
-    if (all) reviewEpoch++;
+    if (all) {
+        reviewEpoch++;
+        loads++;
+    }
     for (const [key, generation] of reviewWindows) {
         if (all || generation !== reviewSession()) {
             reviewWindows.delete(key);
