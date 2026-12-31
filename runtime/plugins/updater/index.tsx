@@ -458,10 +458,6 @@ export function notificationClick(action: Action, pagesReady: boolean, offer?: O
     return sent;
 }
 
-// What the notification then says that a click does. (Update now does the same in both.)
-export const notificationButton = (action: Action, info: UpdateInfo | null) => action !== "restart" ? undefined
-    : info?.pagesReady ? "See how to install it now" : `Install ${installsWhen(info)}`;
-
 let tellTimer: any = null;
 // The notices of this session: each comes once per start, until the user closed it or pressed its button.
 const toldNow = new Set<string>();
@@ -509,7 +505,8 @@ export function tellNow(given?: UpdateInfo | null) {
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
             // Discord closes), or with the settings pages, says where to act.
-            notificationButton: notificationButton(action, info),
+            notificationButton: action !== "restart" ? undefined
+                : info?.pagesReady ? "See how to install it now" : `Install ${installsWhen(info)}`,
             onNotificationClick: () => {
                 if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
             },
