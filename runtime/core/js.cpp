@@ -3476,6 +3476,19 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
 
+void cinder_js_last_jobs() {
+    const JsDeadline saved = g_deadline;
+    const uint64_t end = js_clock_ms() + 2000;
+    JSContext* c;
+    while (!g_mu.dead() && js_clock_ms() < end) {
+        g_deadline = JsDeadline::in(1000);   // each its own: one that hangs doesn't take the time of the next
+        const int r = js_inside(g_mu, [&] { return JS_ExecutePendingJob(g_rt, &c); });
+        if (r == 0) break;
+        if (r < 0) log_exception("promise job");
+    }
+    g_deadline = saved;
+}
+
 static bool flux_wanted(const std::string& type) {
     if (!g_flux_any) return false;
     std::lock_guard<std::mutex> lk(g_flux_mu);
