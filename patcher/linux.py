@@ -199,7 +199,7 @@ def notify(title, body):
     if shutil.which("notify-send"):
         # (many desktops read the text as markup. A start waits for this, and nothing may show notifications yet at a login.)
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
+            subprocess.call(["notify-send", "-a", "Cinder", "-i", linux_desktop.NAME, title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL, timeout=NOTIFY_SECS)
 
 
 @contextlib.contextmanager
@@ -1533,7 +1533,7 @@ rt="$data/runtime"
 [ ! -e "$data" ] || [ -O "$data" ] || [ "$(id -u)" != 0 ] || {{ echo "cinder: run this as yourself, without sudo. Nothing was changed." >&2; exit 1; }}
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
 # tell TITLE TEXT: a notification (many desktops read its text as markup).
-tell() {{ notify-send -a Cinder "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
+tell() {{ notify-send -a Cinder -i {icon} "$1" "$(printf '%s' "$2" | sed 's/&/\\&amp;/g; s/</\\&lt;/g; s/>/\\&gt;/g')" 2>/dev/null; }}
 # What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
 # send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
 note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
@@ -1765,7 +1765,7 @@ case "$lib" in *" "* | *:*)
    lib=$(CINDER_DATA_DIR="$data" "$py" "$cli" --preload-path 2>"$said")
    say "$said"
    if [ -z "$lib" ]; then
-      notify-send -a Cinder "Cinder could not start" "Starting Discord without it. The path of Cinder's folder has a space or a colon in it: $data" 2>/dev/null
+      notify-send -a Cinder -i {icon} "Cinder could not start" "Starting Discord without it. The path of Cinder's folder has a space or a colon in it: $data" 2>/dev/null
       stock "$@"
    fi ;;
 esac
@@ -2062,6 +2062,7 @@ def write_launcher(conf, root):
     # be cut or run).
     q = shlex.quote
     body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+                           icon=linux_desktop.NAME,
                            custom="yes" if root != default_data_dir() else "no",
                            new_folder=q(folder_advice(root, False)), repair=q(folder_advice(root, True)),
                            linked=q(folder_advice(root, True, True)), gone=q(link_gone_advice(root)),

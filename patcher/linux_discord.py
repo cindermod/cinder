@@ -30,6 +30,7 @@ import urllib.error
 import urllib.request
 
 import buildinfo
+import linux_desktop
 import linux_update as LU
 import net
 from linux_update import U
@@ -872,7 +873,7 @@ def tell(title, body, window=False):
     said = False
     if shutil.which("notify-send"):
         with contextlib.suppress(OSError, subprocess.TimeoutExpired):   # (a start can wait for this)
-            said = subprocess.call(["notify-send", "-a", "Cinder", title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL,
+            said = subprocess.call(["notify-send", "-a", "Cinder", "-i", linux_desktop.NAME, title, html.escape(body, quote=False)], stderr=subprocess.DEVNULL,
                                    timeout=NOTIFY_SECS) == 0
     if (said and not window) or not _screen():
         return

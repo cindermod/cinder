@@ -222,7 +222,7 @@ def test_in_a_window(h, answer):
     tools = h.home / "tools"
     tools.mkdir()
     (tools / "zenity").write_text('#!/bin/sh\nprintf "%s\\n" "$@" >>"$HOME/zenity"\nexit ' + str(int(answer != "yes")) + "\n")
-    (tools / "notify-send").write_text('#!/bin/sh\necho "$4" >>"$HOME/note"\n')
+    (tools / "notify-send").write_text('#!/bin/sh\necho "$6" >>"$HOME/note"\n')
     for f in tools.iterdir():
         f.chmod(0o755)
     p = h.open()
