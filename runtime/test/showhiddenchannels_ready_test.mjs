@@ -133,7 +133,8 @@ await start(many());
 off.delete("ShowHiddenChannels");
 C.sync();
 const [came, marked] = await start(many());
-check("turned on between the two: all are shown and known as hidden (170 here, 6 in the servers from before)", [new Set(came.filter(c => c[1]).map(c => c[0])).size, marked.length], [176, 176]);
+check("turned on between the two: all 170 are shown and known as hidden", [new Set(came.filter(c => c[1]).map(c => c[0])).size, marked.length], [170, 170]);
+check("...and none from before: this READY doesn't have them", BOTH.filter(id => ChannelStore.getChannel(id) || hidden.has(id)), []);
 const [again, stay] = await start(C.intercept("READY", account()));
 check("the next READY has them", [again, stay], [[], HIDDEN]);
 
