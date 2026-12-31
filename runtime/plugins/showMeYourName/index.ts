@@ -7,7 +7,7 @@
 /*
  * Cinder port of Vencord's ShowMeYourName (Devs.Rini, Devs.TheKodeToad, Devs.rae).
  * Phoenix draws message headers itself; the plugin gives it the name to show through Cinder's
- * messageAuthorName hook, so, as on Vencord, only the author name above messages changes. The
+ * messageAuthorName hook, and the one above a reply through messageReplyName ("In Replies"). The
  * suffix is not styled separately (Vencord shows it dimmer).
  */
 
@@ -40,6 +40,11 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Use display names in place of usernames",
         default: false
+    },
+    inReplies: {
+        type: OptionType.BOOLEAN,
+        default: false,
+        description: "Also apply functionality to reply previews",
     },
 });
 
@@ -81,5 +86,12 @@ export default definePlugin({
 
     messageAuthorName(message: any, name: string) {
         return renderName(message, name);
+    },
+
+    messageReplyName(answered: any, name: string) {
+        if (!settings.store.inReplies) return;
+        const at = name.startsWith("@") ? "@" : "";   // a reply that mentions
+        const ours = renderName(answered, name.slice(at.length));
+        return ours && at + ours;
     },
 });

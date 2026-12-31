@@ -55,8 +55,12 @@ const UrlReplacementRules: Record<string, URLReplacementRule> = {
         description: "Open Tidal links in the Tidal app",
     },
     itunes: {
-        match: /^https:\/\/(?:geo\.)?music\.apple\.com\/([a-z]{2}\/)?(album|artist|playlist|song|curator)\/([^/?#]+)\/?([^/?#]+)?(?:\?.*)?(?:#.*)?$/,
-        replace: (_, lang, type, name, id) => id ? `itunes://music.apple.com/us/${type}/${name}/${id}` : `itunes://music.apple.com/us/${type}/${name}`,
+        match: /^https:\/\/(?:geo\.)?music\.apple\.com\/([a-z]{2}\/)?(album|artist|playlist|song|curator)\/([^/?#]+)\/?([^/?#]+)?(\?[^#]*)?(?:#.*)?$/,
+        // The link's own country, as what is in one may be missing in another, and the song it points to in an album (?i=).
+        replace: (_, country, type, name, id, query) => {
+            const song = /[?&]i=(\d+)/.exec(query ?? "")?.[1];
+            return `itunes://music.apple.com/${country ?? "us/"}${type}/${name}${id ? `/${id}` : ""}${song ? `?i=${song}` : ""}`;
+        },
         displayName: "iTunes",
         description: "Open Apple Music links in the iTunes app"
     },

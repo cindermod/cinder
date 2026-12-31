@@ -103,6 +103,8 @@ declare module "react" {
         style?: CSSProperties;
         title?: string;
         role?: string;
+        /** Cinder's own: the background while the mouse is over an element that has onClick. */
+        hoverBackground?: string;
         onClick?(event: MouseEvent<T>): void;
         onContextMenu?(event: MouseEvent<T>): void;
         onMouseEnter?(event: MouseEvent<T>): void;

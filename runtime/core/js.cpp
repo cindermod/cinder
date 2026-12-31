@@ -1515,7 +1515,7 @@ std::string user_error() {
 
 // Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder. The caller holds
 // the JS lock. False too once a fault has stopped JS. problem: what went wrong with one of the user's.
-bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr) {
+bool eval_entry(const std::string& name, const std::string& src, std::string* problem = nullptr, bool* pending = nullptr) {
     if (g_mu.dead()) return false;
     JSValue v = js_inside(g_mu, [&] { return JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE); });
     if (JS_IsException(v)) {
@@ -1534,6 +1534,9 @@ bool eval_entry(const std::string& name, const std::string& src, std::string* pr
         log_exception(name.c_str(), true);
         ok = false;
     }
+    // A top-level await on something that is not ready yet (a timer, a request) leaves the module
+    // pending: what comes after the await has not run. (pending: the caller says what that means.)
+    if (ok && pending && JS_PromiseState(g_ctx, v) == JS_PROMISE_PENDING) *pending = true;
     JS_FreeValue(g_ctx, v);
     return ok;
 }
@@ -1740,8 +1743,14 @@ userplugins::Host user_plugin_host() {
         // native.ts first, so that index.tsx finds its functions.
         const std::string start = p.native.substr(0, p.native.rfind('/') + 1) + "\x02start";
         bool ok = p.native.empty() || eval_entry(g_user_modules.name(start), "import * as native from \"./native\"; __cinder.userNative(native);", &problem);
-        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem);
-        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : ""})), nullptr, false);
+        bool waiting = false;
+        ok = ok && eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting);
+        about = json::parse(json_from_js(call_cinder("endUser", {ok ? "1" : "", waiting ? "1" : ""})), nullptr, false);
+        // endUser discarded a pending load with no definitions, keeping any previously loaded version.
+        if (ok && waiting && (!about.is_array() || about.empty())) {
+            problem = "a top-level await is still pending before definePlugin. Call definePlugin first and wait in start().";
+            return false;
+        }
         return ok;
     };
     h.loaded = [](const std::string& name) {
@@ -2996,6 +3005,15 @@ void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
     post([plugin, id] { call_cinder("menuAction", {plugin, id}); });
 }
 
+// A profile opens in the UI click itself. Check the same action as menuAction without running
+// it or any pending jobs. If JS is busy, leave the profile closed.
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id) {
+    if (!g_ctx || !g_mu.lock_for(20)) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(20, JsWork::paint);
+    return call_cinder("menuActionCurrent", {plugin, id}) == "true";
+}
+
 // The decorator caches' generation: an answer cached under an older one is asked for again.
 uint32_t cinder_deco_gen() {
     if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
@@ -3187,6 +3205,20 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     if (!message.is_object()) message = {{"id", id}};
     JsScope js(20);
     out = call_cinder("messageAuthorName", {message.dump(), name});
+    return true;
+}
+
+// The name above a reply (plugins/replyTimestamp/native.cpp), of the message it answers: plugins' messageReplyName. "" keeps
+// Phoenix's. ReplyTimestamp itself is left out: its time is added there. As above, false when JS is busy.
+bool cinder_js_message_reply_name(uint64_t answered_id, uint64_t author_id, uint64_t reply_id, const std::string& name, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    const std::string id = std::to_string(answered_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    if (author_id && !message.contains("author")) message["author"] = {{"id", std::to_string(author_id)}};
+    JsScope js(20);
+    out = call_cinder("messageReplyName", {message.dump(), name, json{{"id", std::to_string(reply_id)}}.dump(), "ReplyTimestamp"});
     return true;
 }
 
@@ -3392,7 +3424,7 @@ std::string cinder_js_open_link(const std::string& url) {
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
 constexpr uint32_t kHttpStartupWaitMs = 1000;
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked, const std::string& upload_id) {
+                           const std::string& asked, const std::string& request_id) {
     if (!cinder_js_wants(key)) return {};
     if (!token_guard::key_is_logout(key, path)) {
         if (token_guard::key_is_private(key, path)) return {};
@@ -3438,7 +3470,7 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string* outer = g_http_fallback;
     g_http_fallback = &fallback;
     bool threw = false;
-    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, upload_id}, &threw);
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, request_id}, &threw);
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));

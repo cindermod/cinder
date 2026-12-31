@@ -33,13 +33,13 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Check for new sessions in the background, and display notifications when they are detected",
         default: false,
-        restartNeeded: true
+        onChange: checkInBackground
     },
     checkInterval: {
         description: "How often to check for new sessions in the background (if enabled), in minutes",
         type: OptionType.NUMBER,
         default: 20,
-        restartNeeded: true
+        onChange: checkInBackground
     }
 });
 
@@ -50,6 +50,35 @@ let saved: Saved | null = null;
 let ownSession = "";   // the session an account switch signed in with: not news
 let gen = accountGeneration();   // the last login seen (READY)
 const requests = requestTracker();
+let run = 0;   // counts the starts and stops: an answer to a check from before one is dropped
+let running = false;
+let interval: any;
+
+// The timer of the background check, as the settings are now.
+function checkInBackground() {
+    clearInterval(interval);
+    interval = undefined;
+    if (running && settings.store.backgroundCheck)
+        interval = setInterval(check, Math.max(1, Number(settings.store.checkInterval) || 20) * 60_000);
+}
+
+async function check() {
+    // While Cinder isn't sure whose answers Discord gives, the list could be another account's.
+    if (!accountCertain()) return checkSoon();
+    const asked = accountGeneration(), askedIn = run;
+    try {
+        const { body } = await RestAPI.get({ url: "/auth/sessions" });
+        if (askedIn === run && asked === accountGeneration() && accountCertain() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
+    } catch { }
+}
+
+// Vencord checks once on start (backgroundCheck or not); here after Phoenix's own startup requests,
+// and again after an account switch.
+let timeout: any;
+function checkSoon() {
+    clearTimeout(timeout);
+    if (running) timeout = setTimeout(check, 30_000);
+}
 
 // null: nobody is signed in, or another account signed in meanwhile.
 async function load(): Promise<Saved | null> {
@@ -65,8 +94,9 @@ async function load(): Promise<Saved | null> {
 
 // sessions: the list of the account that is signed in now.
 async function checkSessions(sessions: any[]) {
+    const askedIn = run;
     const mine = await load();
-    if (!mine) return;
+    if (!mine || askedIn !== run) return;
     // The very first list (nothing saved yet) is the baseline, not a notification per session.
     const first = mine.firstRun;
     mine.firstRun = false;
@@ -101,32 +131,18 @@ export default definePlugin({
     settings,
 
     start() {
+        run++;
+        running = true;
         gen = accountGeneration();
-        this.checkSoon();
-        if (settings.store.backgroundCheck)
-            this.interval = setInterval(() => this.check(), Math.max(1, settings.store.checkInterval) * 60_000);
-    },
-
-    // Vencord checks once on start (backgroundCheck or not); here after Phoenix's own startup requests,
-    // and again after an account switch.
-    checkSoon() {
-        clearTimeout(this.timeout);
-        this.timeout = setTimeout(() => this.check(), 30_000);
-    },
-
-    async check() {
-        // While Cinder isn't sure whose answers Discord gives, the list could be another account's.
-        if (!accountCertain()) return this.checkSoon();
-        const asked = accountGeneration();
-        try {
-            const { body } = await RestAPI.get({ url: "/auth/sessions" });
-            if (asked === accountGeneration() && accountCertain() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
-        } catch { }
+        checkSoon();
+        checkInBackground();
     },
 
     stop() {
-        clearTimeout(this.timeout);
-        clearInterval(this.interval);
+        run++;
+        running = false;
+        clearTimeout(timeout);
+        clearInterval(interval);
     },
 
     flux: {
@@ -134,7 +150,7 @@ export default definePlugin({
             if (gen === accountGeneration()) return;
             gen = accountGeneration();
             ownSession = authSessionIdHash ?? "";
-            this.checkSoon();
+            checkSoon();
         },
     },
 

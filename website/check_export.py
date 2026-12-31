@@ -28,6 +28,7 @@ CONTRIBUTING_LINKS = {'https://github.com/cindermod/cinder/' + page for page in 
     'blob/develop/CONTRIBUTING.md', 'blob/develop/CODE_OF_CONDUCT.md', 'blob/develop/AGENTS.md',
     'blob/develop/PROGRESS.md')}
 OUTSIDE = {   # the only page that may lead to each
+    ('project.html', 'https://narphaaa.com/'),
     ('vencord.html', 'https://github.com/Vendicated/Vencord'),
     ('index.html', 'https://support.discord.com/hc/en-us/articles/45653406599575-How-to-Try-Discord-Phoenix-with-Nitro-Early-Access'),
 }

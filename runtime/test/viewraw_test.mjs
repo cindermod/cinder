@@ -29,4 +29,13 @@ const shown = [...slots.values()].join().replaceAll("\\", "");
 check("the author's data is there", ["\"avatar_decoration_data\"", "\"display_name_styles\"", "\"collectibles\"", "\"primary_guild\""].filter(k => !shown.includes(k)), []);
 check("without the fields Cinder adds", ["globalName", "avatarDecorationData", "displayNameStyles", "primaryGuild", "skuId", "identityEnabled", "alice@example.com"].filter(k => shown.includes(k)), []);
 
+// A server's ID is in Cinder's channel records under two names: the window shows Discord's.
+slots.clear();
+const inServer = [];
+Plugin.contextMenus["channel-context"](inServer, { channel: { id: "20", name: "general", guild_id: "10", guildId: "10" } });
+inServer.find(i => i.props.label === "View Raw").props.action();
+for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+const channel = [...slots.values()].join().replaceAll("\\", "");
+check("a channel's server is listed once", [channel.includes("\"guild_id\""), channel.includes("\"guildId\"")], [true, false]);
+
 done();
