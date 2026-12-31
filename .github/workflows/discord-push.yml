@@ -56,10 +56,14 @@ jobs:
       pull-requests: read
       actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     environment: discord-notifications
+    # Two pushes in a row edit the same message: one after the other, so the newest state is what stays.
+    concurrency:
+      group: discord-${{ github.event.workflow_run.display_title || github.run_id }}
     steps:
       - name: Send the Discord update
+        id: send
         env:
           GH_READ_TOKEN: ${{ github.token }}
           DISCORD_PUSH_WEBHOOK: ${{ secrets.DISCORD_PUSH_WEBHOOK }}
@@ -67,10 +71,13 @@ jobs:
         run: |
           from datetime import datetime, timezone
           import http.client
+          import io
           import json
           import os
           import re
+          import subprocess
           import time
+          import zipfile
           from urllib.parse import quote
 
           repo = "cindermod/cinder"
@@ -137,11 +144,15 @@ jobs:
               clean = " ".join(clean.split()) or "Branch updated"
               return clean if len(clean) <= limit else clean[:limit-1] + "…"
 
-          def preview(number, count):
+          def preview(number, count, newest=False):
+              # The first three commits, or the last three once a PR got new ones. GitHub lists them oldest first.
               url = f"{root}/pull/{number}/commits"
               rows = []
               if type(count) is int and count > 0:
-                  for item in optional(f"pulls/{number}/commits?per_page=3", [])[:3]:
+                  page = (min(count, 250) + 99) // 100
+                  listed = (optional(f"pulls/{number}/commits?per_page=100&page={page}", [])[-3:] if newest
+                            else optional(f"pulls/{number}/commits?per_page=3", [])[:3])
+                  for item in listed:
                       oid = item.get("sha", "")
                       if re.fullmatch("[0-9a-f]{40}", oid):
                           label = subject(item["commit"]["message"], 90)
@@ -151,10 +162,11 @@ jobs:
                   total = f"**{count} {noun}** · " if type(count) is int and count >= 0 else ""
                   return total + f"[View commits on GitHub]({url})"
               if count > len(rows):
-                  rows.append(f"[+{count - len(rows)} more on GitHub]({url})")
+                  more = f"[+{count - len(rows)} {'earlier' if newest else 'more'} on GitHub]({url})"
+                  rows.insert(0 if newest else len(rows), more)
               return chr(10).join([f"**{count} {noun}**", *rows])
 
-          def pull(pr, opened=False):
+          def pull(pr, opened=False, updated=False):
               number = int(pr["number"])
               base = pr["base"]["ref"]
               head = pr.get("head") or {}
@@ -173,7 +185,7 @@ jobs:
                   "color": color,
                   "timestamp": pr["created_at"] if opened else pr["merged_at"],
                   "footer": footer(pr, None if opened else pr.get("merged_by")),
-                  "description": "**" + subject(pr["title"], 180) + "**" + chr(10) * 2 + preview(number, pr.get("commits")),
+                  "description": "**" + subject(pr["title"], 180) + "**" + chr(10) * 2 + preview(number, pr.get("commits"), updated),
               }
 
           def branch_update():
@@ -239,12 +251,15 @@ jobs:
               kind = run["event"]
               if run["id"] != run_id or any(signal.get(k) and signal[k] != run[k] for k in ("event", "path")):
                   raise SystemExit("Notification run identity mismatch")
-              marker = re.fullmatch("Cinder (pull_request|release) ([1-9][0-9]{0,17})", run.get("display_title") or "")
+              marker = re.fullmatch("Cinder (pull_request|release) ([1-9][0-9]{0,17})( updated)?", run.get("display_title") or "")
               if (branch != "develop" or not marker or marker[1] != kind or run.get("run_attempt") != 1
                       or run.get("path") != ".github/workflows/discord-events.yml"
                       or run["repository"]["full_name"] != repo):
                   raise SystemExit("Notification run metadata did not match the event")
               number = int(marker[2])
+              updated = bool(marker[3])
+              if updated and kind != "pull_request":
+                  raise SystemExit("Only a PR can be updated")
               if kind == "pull_request":
                   related = run.get("pull_requests") or []
                   if related and not any(item.get("number") == number for item in related):
@@ -254,7 +269,11 @@ jobs:
                           or pr["head"]["ref"] != run["head_branch"]
                           or (pr["head"].get("repo") or {}).get("id") != run["head_repository"]["id"]):
                       raise SystemExit("Notification PR source or base did not match the run")
-                  embed = pull(pr, opened=True)
+                  if updated and pr["state"] != "open":
+                      raise SystemExit(0)
+                  embed = pull(pr, opened=True, updated=updated)
+                  if updated:
+                      return embed, number, True
               else:
                   release = github(f"releases/{number}")
                   if release["draft"] or not release["published_at"] or run["head_repository"]["full_name"] != repo:
@@ -275,29 +294,87 @@ jobs:
               age = datetime.fromisoformat(run["created_at"]) - datetime.fromisoformat(embed["timestamp"])
               if abs(age.total_seconds()) > 3600:
                   raise SystemExit("Notification time does not match the event")
-              return embed
+              return embed, number if kind == "pull_request" else None, False
 
-          embed = public_event() if event_name == "workflow_run" else branch_update()
+          def posted(number):
+              # The ID of the message about this PR, kept by the run that posted it. A PR's own workflow
+              # can use the same artifact name, so only one from this workflow on develop counts.
+              for item in github(f"actions/artifacts?name=discord-pr-{number}&per_page=20")["artifacts"]:
+                  source = item.get("workflow_run") or {}
+                  if item["expired"] or source.get("head_branch") != "develop" or source.get("repository_id") != source.get("head_repository_id"):
+                      continue
+                  run = github(f"actions/runs/{int(source['id'])}")
+                  if run["path"] != ".github/workflows/discord-push.yml" or run["event"] != "workflow_run":
+                      continue
+                  packed = subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{int(item['id'])}/zip"], check=True, timeout=30,
+                                          capture_output=True, env={**os.environ, "GH_TOKEN": os.environ["GH_READ_TOKEN"]}).stdout
+                  with zipfile.ZipFile(io.BytesIO(packed)) as files, files.open("message.txt") as text:
+                      found = text.read(32).decode("ascii", "replace").strip()
+                  if re.fullmatch("[0-9]{15,22}", found):
+                      return found
+              return None
+
+          number, updated = None, False
+          if event_name == "workflow_run":
+              embed, number, updated = public_event()
+          else:
+              embed = branch_update()
           payload = json.dumps({"embeds": [embed], "allowed_mentions": {"parse": []}})
           hook = os.environ["DISCORD_PUSH_WEBHOOK"]
           if not re.fullmatch("https://discord[.]com/api/webhooks/[0-9]+/[a-zA-Z0-9_-]+", hook):
               raise SystemExit("Check the notification secret")
-          for attempt in range(2):
-              client = http.client.HTTPSConnection("discord.com", timeout=15)
-              client.request("POST", hook.removeprefix("https://discord.com") + "?wait=true",
-                             body=payload, headers={"Content-Type": "application/json", "User-Agent": "Cinder-Notifications"})
-              reply = client.getresponse()
-              if reply.status in (200, 204):
-                  if reply.status == 200:
-                      sent = json.load(reply)["embeds"][0]
-                      if (sent.get("title") != embed["title"] or sent.get("footer", {}).get("text") != embed["footer"]["text"]
-                              or sent.get("author", {}).get("name") != embed["author"]["name"] or not sent.get("timestamp")):
-                          raise SystemExit("Discord accepted an unexpected embed")
-                      print("Discord confirmed the title, author, footer and timestamp.")
-                  break
-              if reply.status != 429 or attempt:
+
+          def discord(method, path, body=None):
+              for attempt in range(2):
+                  client = http.client.HTTPSConnection("discord.com", timeout=15)
+                  client.request(method, hook.removeprefix("https://discord.com") + path, body=body,
+                                 headers={"Content-Type": "application/json", "User-Agent": "Cinder-Notifications"})
+                  reply = client.getresponse()
+                  if reply.status != 429 or attempt:
+                      return reply
+                  delay = float(reply.getheader("Retry-After", "3"))
+                  if not 0 <= delay <= 30:
+                      raise SystemExit("Discord requested a longer delay")
+                  time.sleep(delay + 1)
+
+          if updated:
+              message = posted(number)
+              if not message:
+                  # Opened before the IDs were kept, or the message is still on its way: that one reads the new commits itself.
+                  print("No message to update for this PR.")
+                  raise SystemExit(0)
+              reply = discord("GET", f"/messages/{message}")
+              if reply.status == 404:
+                  print("The message was deleted.")
+                  raise SystemExit(0)
+              if reply.status != 200:
                   raise SystemExit(f"Discord returned HTTP {reply.status}")
-              delay = float(reply.getheader("Retry-After", "3"))
-              if not 0 <= delay <= 30:
-                  raise SystemExit("Discord requested a longer delay")
-              time.sleep(delay + 1)
+              before = (json.load(reply).get("embeds") or [{}])[0]
+              if before.get("url") != embed["url"] or not (before.get("title") or "").startswith(f"Opened PR #{number} "):
+                  raise SystemExit("The kept message is not about this PR")
+              reply = discord("PATCH", f"/messages/{message}", payload)
+          else:
+              reply = discord("POST", "?wait=true", payload)
+          if reply.status not in (200, 204):
+              raise SystemExit(f"Discord returned HTTP {reply.status}")
+          if reply.status == 200:
+              answer = json.load(reply)
+              sent = answer["embeds"][0]
+              if (sent.get("title") != embed["title"] or sent.get("footer", {}).get("text") != embed["footer"]["text"]
+                      or sent.get("author", {}).get("name") != embed["author"]["name"] or not sent.get("timestamp")):
+                  raise SystemExit("Discord accepted an unexpected embed")
+              print("Discord confirmed the title, author, footer and timestamp.")
+              if number and not updated and re.fullmatch("[0-9]{15,22}", str(answer.get("id"))):
+                  with open("message.txt", "w", encoding="ascii") as out:
+                      out.write(answer["id"])
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                      out.write(f"pr={number}\n")
+
+      # Later commits edit this message (posted() above).
+      - name: Keep the message ID
+        if: steps.send.outputs.pr
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: discord-pr-${{ steps.send.outputs.pr }}
+          path: message.txt
+          retention-days: 90
