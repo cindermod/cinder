@@ -347,6 +347,27 @@ function finishWindow(id: string) {
     trimClosed();
 }
 
+// Keep the cached groups in step with the single and batched counts in cinder/stores.
+// An add after a removal also counts while the first page is still on its way.
+function addReactions(messageId: string, additions: any[]) {
+    const groups = reactions.get(messageId);
+    if (!groups || !Array.isArray(additions)) return;
+    let grew = false;
+    for (const add of additions) {
+        if (!add?.emoji || !Array.isArray(add.users)) continue;
+        const entry = groups.get(reactionKey(messageId, add.emoji, add.burst ? 1 : 0));
+        if (!entry) continue;
+        for (const user of add.users) {
+            const id = typeof user === "string" ? user : user?.id;
+            if (!id || entry.users.has(id)) continue;
+            entry.removedWhileLoading?.delete(id);
+            entry.users.set(id, UserStore.getUser(id) ?? { id });
+            if (entry.users.size > LIMIT && entry.users.size % LIMIT === 1) grew = true;
+        }
+    }
+    if (grew && !windows.has(messageId)) trimClosed();
+}
+
 function checkAccess() {
     const visible = new Map<string, boolean>();
     const allowed = (id: string) => {
@@ -460,12 +481,10 @@ export default definePlugin({
     flux: {
         // Discord's reaction store keeps loaded lists current; so does this cache.
         MESSAGE_REACTION_ADD({ messageId, userId, emoji, burst }: any) {
-            const entry = reactions.get(messageId)?.get(reactionKey(messageId, emoji ?? {}, burst ? 1 : 0));
-            entry?.removedWhileLoading?.delete(userId);
-            if (entry && userId && !entry.users.has(userId)) {
-                entry.users.set(userId, UserStore.getUser(userId) ?? { id: userId });
-                if (entry.users.size > LIMIT && entry.users.size % LIMIT === 1 && !windows.has(messageId)) trimClosed();
-            }
+            addReactions(messageId, [{ emoji, burst, users: [userId] }]);
+        },
+        MESSAGE_REACTION_ADD_MANY({ messageId, reactions }: any) {
+            addReactions(messageId, reactions);
         },
         MESSAGE_REACTION_REMOVE({ messageId, userId, emoji, burst }: any) {
             const entry = reactions.get(messageId)?.get(reactionKey(messageId, emoji ?? {}, burst ? 1 : 0));
