@@ -3493,7 +3493,8 @@ def _props_of_env(ins):
 
 def _handed_on(ins, props):
     """{offset}: the qwords far into the props that go to a call as its second argument, `mov rdx, qword
-    ptr [props + N]` with nothing writing rdx or the props' register before the call."""
+    ptr [props + N]` with nothing writing rdx or the props' register before the call. Jumps on the way
+    only skip ahead, to the call at the latest (2.0.102307 sets the third argument in two branches)."""
     out = set()
     for start, reg in props:
         for k in range(start + 1, len(ins)):
@@ -3503,11 +3504,17 @@ def _handed_on(ins, props):
             m = re.match(rf"qword ptr \[{reg} \+ (0x[0-9a-f]{{3}})\]$", src)
             if ins[k].mnemonic != "mov" or dst != "rdx" or not m:
                 continue
+            joined = 0   # how far the jumps on the way lead
             for y in ins[k + 1:k + 40]:
-                if y.mnemonic == "call":
+                if y.mnemonic == "call" and joined <= y.address:
                     out.add(int(m[1], 16))
-                if y.mnemonic in ("call", "ret") or y.mnemonic.startswith("j") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
+                if y.mnemonic in ("call", "ret") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
                     break
+                if y.mnemonic.startswith("j"):
+                    to = int(y.op_str, 16) if y.op_str.startswith("0x") else 0
+                    if to <= y.address:
+                        break
+                    joined = max(joined, to)
     return out
 
 
