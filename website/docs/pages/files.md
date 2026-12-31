@@ -91,7 +91,8 @@ To restore a plugin, check the copy in `userplugins-removed` and move it back in
 
 Turn it on under Cinder Settings. It's for people who make plugins:
 
-- **Open Plugins Folder** also writes Cinder's types and a `tsconfig.json` for your editor. It then completes the names of everything you can import, and underlines what doesn't exist.
+- Turning on Development mode writes Cinder's types and `userplugins/tsconfig.json` for your editor. Plugins with their own folder get a config for that project. Cinder keeps your edits to the configs.
+- **Open Plugins Folder** opens the folder in your file manager.
 - **New Plugin** makes a folder with a first plugin in it. In Windows 1.1.0 it also supplies missing TypeScript definitions, even if you have never opened the plugins folder. If a save fails, a retry uses the next free folder name and leaves the earlier folder alone.
 - When a plugin can't start, its page shows the lines around the error.
 - On Windows 1.1.0, **I'm working on this plugin**, on the page of a plugin with its own folder, turns on live reload. Changes inside that folder can run as soon as you save. A plugin that imports files outside its folder needs ordinary approval. If the new code fails to load, the previous version can keep running. If the new version loads but its `start()` fails, the old one has already stopped. Check the Plugins page for errors.

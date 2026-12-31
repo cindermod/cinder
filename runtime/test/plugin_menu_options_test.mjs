@@ -4,21 +4,30 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 let generation = 0;
 const values = new Map([["MemberCount.memberList", "false"], ["MemberCount.toolTip", "false"], ["NoReplyMention.inverseShiftReply", "true"]]), states = new Map();
+const slots = new Map();
 const C = bootCinder({
     pluginEnabled: () => true,
     now: () => 1000,
     optionState: (name, state) => states.set(name, JSON.parse(state)),
+    uiSet: (slot, json) => { if (json) slots.set(slot, json); else slots.delete(slot); },
     settingsGen: () => generation,
     settingGet: (name, key) => values.get(name + "." + key),
     settingSet: (name, key, value) => { values.set(name + "." + key, value); generation++; },
 });
-const [{ default: Counts }, { default: Emoji }, { planImport }, , , { default: Replies }] = await bundle([
+const [{ default: Counts }, { default: Emoji }, { planImport }, , , { default: Replies }, { renderAll }] = await bundle([
     "plugins/memberCount/index.tsx", "plugins/copyEmojiMarkdown/index.tsx",
     "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx",
-    "plugins/noReplyMention/index.tsx", "plugins/copyFileContents/index.tsx", "plugins/dearrow/index.tsx", "plugins/messageClickActions/index.ts"
+    "plugins/noReplyMention/index.tsx", "cinder/ui", "plugins/copyFileContents/index.tsx", "plugins/dearrow/index.tsx", "plugins/messageClickActions/index.ts",
+    "plugins/messageLatency/index.tsx", "plugins/ircColors/index.ts"
 ]);
 C.sync();
 const options = name => JSON.parse(C.describe()).find(p => p.name === name).options;
+const latency = options("MessageLatency").find(o => o.key === "latency");
+const lightness = options("IrcColors").find(o => o.key === "lightness");
+const seed = options("IrcColors").find(o => o.key === "seed");
+check("a zero lower limit and no upper limit", [latency.min, "max" in latency], [0, false]);
+check("both limits reach a number field", [lightness.min, lightness.max], [0, 100]);
+check("a string has no numeric limits", ["min" in seed, "max" in seed], [false, false]);
 const labels = (plugin, key) => options(plugin).find(o => o.key === key).options.map(o => o.label);
 check("stationary typing dots", labels("TypingIndicator", "indicatorMode"), ["Avatars and dots", "Dots", "Avatars"]);
 check("timeout wording", labels("ShowTimeoutDuration", "displayStyle"), ["Include the username", "Duration only"]);
@@ -87,4 +96,184 @@ check("old options cannot override the new menu choice", menu(), []);
 prefs.showInMenu = true;
 C.intercept("send:2", JSON.stringify({ op: 2, d: {} }));
 check("no counts while switching accounts", menu(), []);
+
+// A failed reload keeps the old fields. A successful one can reuse the keys with no rules.
+const file = "SwitchingOptions", previous = JSON.stringify([file]);
+const flags = { hidden: ["pattern"], disabled: ["random"] };
+const clear = { hidden: [], disabled: [] };
+
+// The native page can show a saved replacement while only the built-in has run.
+const testName = "SavedRules", stub = JSON.stringify([testName]);
+let edits = 0, ruleReads = 0, resetClicks = 0;
+const original = C.definePluginSettings({
+    method: { type: C.OptionType.STRING, default: "random", onChange() { edits++; } },
+    consistent: { type: C.OptionType.STRING, default: "image", disabled() { ruleReads++; return this.store.method !== "fixed"; } },
+    resetColor: { type: C.OptionType.COMPONENT, component: () => C.h("button", { onClick() { resetClicks++; } }, "Reset color") },
+});
+C.definePlugin({ name: testName, authors: [], settings: original });
+options(testName);
+const byMethod = { hidden: [], disabled: ["consistent"] };
+check("initial rules for a built-in", states.get(testName), byMethod);
+const previousReads = ruleReads;
+C.syncOne(testName);
+check("synchronizing without a change leaves rules alone", ruleReads, previousReads);
+values.set(testName + ".method", JSON.stringify("fixed"));
+generation++;
+C.syncOne(testName);
+check("a restore recomputes the disabled fields without an edit", [states.get(testName), edits], [clear, 0]);
+values.delete(testName + ".method");
+generation++;
+C.syncOne(testName);
+check("a second restore uses the default again", [states.get(testName), edits], [byMethod, 0]);
+const slot = "setting:" + testName + ":resetColor";
+C.settingsExpanded(testName, true);
+renderAll();
+const oldButton = slots.get(slot);
+check("a built-in component is visible before a replacement", !!oldButton?.includes("Reset color"), true);
+function buttonIn(node) {
+    return node?.click || node?.c?.map(buttonIn).find(Boolean);
+}
+const oldClick = buttonIn(JSON.parse(oldButton || "{}"));
+check("the reset button has a handler", !!oldClick, true);
+C.uiClick(oldClick, 0);
+check("the visible button works", resetClicks, 1);
+C.optionStubs(stub);
+renderAll();
+check("a saved replacement clears the old button from its slot", slots.has(slot), false);
+C.uiClick(oldClick, 0);
+check("a stale Reset click does nothing", resetClicks, 1);
+C.settingsExpanded(testName, "");
+C.settingsExpanded(testName, true);
+renderAll();
+check("reopening an unloaded replacement never adds the built-in button", slots.has(slot), false);
+check("an unloaded replacement does not inherit the built-in rules", states.get(testName), clear);
+const beforeStub = ruleReads;
+C.settingChanged(testName, "method");
+generation++;
+C.syncOne(testName);
+options(testName);
+check("a remembered page runs no built-in checks or changes", [states.get(testName), edits, ruleReads], [clear, 0, beforeStub]);
+C.optionStubs("[]");
+renderAll();
+check("the open page gets the original component back", !!slots.get(slot)?.includes("Reset color"), true);
+C.settingsExpanded(testName, "");
+check("the original rules return with the built-in", states.get(testName), byMethod);
+C.settingChanged(testName, "method");
+check("the built-in sees its next edit once", edits, 1);
+
+let restricted = true;
+function stage(before, rules, ok = "1") {
+    C.beginUser("", before);
+    const settings = C.definePluginSettings({
+        pattern: { type: C.OptionType.STRING, default: "sample", ...(rules && { hidden: () => restricted }) },
+        random: { type: C.OptionType.BOOLEAN, default: true, ...(rules && { disabled: () => restricted }) },
+    });
+    C.definePlugin({ name: file, authors: [], settings });
+    C.endUser(ok);
+    return settings;
+}
+const oldOptions = stage("", true);
+check("a loaded file can disable one control and hide another", states.get(file), flags);
+restricted = false;
+C.settingChanged(file, "random");
+check("the control and the field can return together", states.get(file), clear);
+restricted = true;
+C.settingChanged(file, "random");
+stage(previous, false, "");
+check("discarding a reload keeps the old restrictions", states.get(file), flags);
+stage(previous, false);
+check("a replacement without callbacks clears the old restrictions", states.get(file), clear);
+C.refreshHidden(oldOptions);
+check("the old fields cannot overwrite the new page", states.get(file), clear);
+stage(previous, true);
+C.removeUsers(previous);
+check("removing the file clears its restrictions", states.get(file), clear);
+
+// The open page belongs to the name. The components and click handlers belong to that version.
+const clicked = [];
+function loadButton(name, before, key, version, ok = "1") {
+    C.beginUser(JSON.stringify({ [name]: version }), before);
+    const settings = C.definePluginSettings({
+        [key]: { type: C.OptionType.COMPONENT, component: () => C.h("button", {
+            onClick() { clicked.push(version); }
+        }, "Version " + version) },
+    });
+    C.definePlugin({ name, version, authors: [], settings });
+    C.endUser(ok);
+    renderAll();
+}
+function clickIn(key) {
+    return buttonIn(JSON.parse(slots.get(key) || "{}"));
+}
+C.settingsExpanded(testName, true);
+renderAll();
+const builtInId = clickIn(slot);
+loadButton(testName, "", "resetColor", "2.0.0");
+const firstId = clickIn(slot);
+check("a replacement takes over the open slot", !!firstId && slots.get(slot).includes("Version 2.0.0"), true);
+C.uiClick(builtInId, 0);
+check("covering a built-in disconnects its button", resetClicks, 1);
+loadButton(testName, stub, "other", "3.0.0", "");
+C.uiClick(firstId, 0);
+check("a failed reload leaves the visible handler working", clicked, ["2.0.0"]);
+loadButton(testName, stub, "resetColor", "3.0.0");
+const secondId = clickIn(slot);
+check("a live reload updates a component with the same key", !!secondId && slots.get(slot).includes("Version 3.0.0"), true);
+C.uiClick(firstId, 0);
+if (secondId) C.uiClick(secondId, 0);
+check("only the new handler runs", clicked, ["2.0.0", "3.0.0"]);
+const otherSlot = "setting:" + testName + ":other";
+loadButton(testName, stub, "other", "4.0.0");
+const thirdId = clickIn(otherSlot);
+check("a new key replaces the old slot on the open page", !slots.has(slot) && !!thirdId, true);
+C.removeUsers(stub);
+renderAll();
+const restoredId = clickIn(slot);
+check("removing the replacement restores the open built-in", !slots.has(otherSlot) && !!restoredId && slots.get(slot).includes("Reset color"), true);
+if (thirdId) C.uiClick(thirdId, 0);
+if (restoredId) C.uiClick(restoredId, 0);
+check("only the restored button works", [clicked, resetClicks], [["2.0.0", "3.0.0"], 2]);
+C.settingsExpanded(testName, "");
+loadButton(testName, "", "other", "5.0.0");
+C.removeUsers(stub);
+renderAll();
+check("a closed page stays closed across both changes", [slots.has(slot), slots.has(otherSlot)], [false, false]);
+loadButton(file, "", "other", "1.0.0");
+const fileSlot = "setting:" + file + ":other";
+C.settingsExpanded(file, true);
+renderAll();
+check("the stand-alone plugin has a button", !!clickIn(fileSlot), true);
+C.removeUsers(previous);
+renderAll();
+check("removing the file closes its slots", slots.has(fileSlot), false);
+C.settingsExpanded(file, true);   // a queued open from before removal
+loadButton(file, "", "other", "2.0.0");
+check("a new file with the same name does not reopen a removed page", slots.has(fileSlot), false);
+C.removeUsers(previous);
+
+// A disabled stand-alone plugin can have an open card before its first run.
+C.optionStubs(previous);
+C.settingsExpanded(file, true);
+renderAll();
+check("a saved stand-alone card has no handler before loading", slots.has(fileSlot), false);
+loadButton(file, "", "other", "3.0.0");
+C.optionStubs("[]");
+renderAll();
+const enabledId = clickIn(fileSlot);
+check("first enable fills the open page without a second expand", !!enabledId && slots.get(fileSlot).includes("Version 3.0.0"), true);
+const earlier = clicked.length;
+if (enabledId) C.uiClick(enabledId, 0);
+check("the component works on first enable", clicked.slice(earlier), ["3.0.0"]);
+C.removeUsers(previous);
+renderAll();
+if (enabledId) C.uiClick(enabledId, 0);
+check("removing the newly enabled file discards its handler", [slots.has(fileSlot), clicked.length], [false, earlier + 1]);
+
+// The file can disappear without ever having been enabled.
+C.optionStubs(previous);
+C.settingsExpanded(file, true);
+C.optionStubs("[]");
+loadButton(file, "", "other", "4.0.0");
+check("a forgotten saved card does not reopen with the next file", slots.has(fileSlot), false);
+C.removeUsers(previous);
 done();

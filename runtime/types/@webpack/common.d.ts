@@ -172,8 +172,10 @@ export interface TextInputProps {
 }
 /** A field for one line of text. */
 export function TextInput(props: TextInputProps): ReactElement;
-/** A field for text. On Cinder it looks like `TextInput`. */
+/** A field for text of several lines (`rows`: how many it shows at least, normally 3). Where `textAreaKeepsLines()` is false it is a `TextInput`. */
 export function TextArea(props: TextInputProps & { rows?: number; }): ReactElement;
+/** Only in Cinder: whether a `TextArea` has several lines here. If not, line breaks in its text are lost: show them as `\n`, for example. */
+export function textAreaKeepsLines(): boolean;
 /** @deprecated Not on Cinder. Use `Date`. */
 export const moment: undefined;
 /** Asks stores in a component. It isn't drawn again when they change; it is asked each time it is drawn. */

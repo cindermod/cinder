@@ -11,6 +11,8 @@ void ui_inject_set(const std::string& slot, const std::string& json);
 void ui_inject_hover_end();
 // Clicks on plugin elements: (click id, button 0 left / 2 right).
 void ui_inject_set_click_listener(void (*fn)(uint64_t id, int button));
+// The keys held now, asked during a click: 1 ctrl, 2 shift, 4 alt, 8 the Windows key. Always 0 on macOS.
+int ui_inject_held_mods();
 // From a message row's render (ui/click_actions.cpp): the slot "message:<id>" below the row.
 void ui_inject_message(void* sret, uint64_t message_id);
 // From a DM row's render (ui/dm_row.cpp): the slot "dm-top:<channel id>" above the row.

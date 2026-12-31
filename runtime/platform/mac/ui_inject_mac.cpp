@@ -318,6 +318,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+int ui_inject_held_mods() { return 0; }
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 // On when the element trees get their full style here (native_tree_style_ok: the map has this

@@ -121,7 +121,7 @@ function openViewRawModal(data: object, type: string, msgContent?: string) {
 const openViewRawModalMessage = (msg: any) => openViewRawModal(cleanMessage(msg), "Message", msg.content);
 
 const copyMessage = (msg: any) => {
-    const message = msg.messageSnapshots?.[0]?.message ?? msg;
+    const message = msg.message_snapshots?.[0]?.message ?? msg;
     if (!message.content) return showToast({ text: "Can't copy empty message.", variant: "critical" });
     copyWithToast(message.content);
 };

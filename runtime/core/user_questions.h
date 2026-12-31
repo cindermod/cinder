@@ -31,16 +31,20 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
     Shown s;
     const std::string name = json_str(q, "name", ""), file = json_str(q, "file", ""), problem = json_str(q, "problem", "");
     s.key = json_str(q, "key", ""), s.hash = json_str(q, "sha256", "");
+    const bool multiple = json_bool(q, "multiple");
     if (!problem.empty()) {
         s.question = false;
-        s.title = problem == "big" ? name + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
-                                   : name + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
+        const std::string source = multiple ? file + " (" + name + ")" : name;
+        s.title = problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
+                                   : source + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
                                          ". You can switch it on again in Cinder's settings.";
         return s;
     }
     if (json_bool(q, "changed")) {
-        s.title = name + " has changed";
-        s.intro = {"The files of this plugin (" + file + ") are not the ones you allowed. That is normal if you have just updated it. If not, keep it off."};
+        s.title = name + (multiple ? " have changed" : " has changed");
+        const std::string subject = multiple ? "these plugins" : "this plugin";
+        s.intro = {"The files for " + subject + " (" + file + ") differ from what you allowed. If you didn't expect this update, choose Keep It Off. "
+                   "This also stops any previous version still running."};
     } else {
         s.title = "Run " + name + "?";
         s.intro = {file + " is in your plugins folder, but Cinder hasn't run it yet."};
@@ -63,7 +67,8 @@ public:
         if (all.is_array()) for (const auto& q : all) now.push_back(shown_question(q, protects));
         std::lock_guard<std::mutex> lk(mu_);
         for (size_t i = 0; i < now.size(); i++) {
-            const std::string what = now[i].key + '\n' + now[i].hash + '\n' + json_str(all[i], "problem", "") + '\n' + std::to_string(all[i].value("count", 0));
+            const std::string what = now[i].key + '\n' + now[i].hash + '\n' + json_str(all[i], "problem", "") + '\n' +
+                                     std::to_string(all[i].value("count", 0)) + '\n' + json_str(all[i], "source", "");
             uint64_t& id = ids_[what];
             now[i].id = id ? id : (id = ++last_);
         }
@@ -107,7 +112,9 @@ public:
         }
         if (!fresh) return "";
         for (const Shown& s : list_) if (s.question) told_[s.id] = true;
-        return (open == 1 ? one + (one.back() == '?' ? "" : ".") : std::to_string(open) + " plugins in your plugins folder wait for your answer.") + " Decide under Plugins in Cinder's settings." + (open == 1 ? " Until then it stays off." : " Until then they stay off.");
+        // Each question covers one file or folder. Its previous version can still be running.
+        return (open == 1 ? one + (one.back() == '?' ? "" : ".") : std::to_string(open) + " items in your plugins folder need review.") +
+               " Decide under Plugins in Cinder's settings. The new code stays off until you allow it.";
     }
 private:
     std::mutex mu_;

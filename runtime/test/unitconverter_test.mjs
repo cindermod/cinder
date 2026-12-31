@@ -11,12 +11,58 @@ C.sync();
 const all = (units, cases) => { for (const [from, to] of cases) check(`${units}: ${from}`, convert(from, units), to); };
 all("imperial", [
     ["it is 20°C", "it is 68.00°F"], ["-5 c", "23.00°F"], ["10 cm", "3.94in"], ["1.8m", "5ft10.87in"], ["3 meters", "9ft10.11in"],
-    ["5 km", "3.11mi"], ["100 g", "3.53oz(s)"], ["2 kg", "4.41lb(s)"], ["100 km/h", "62.15mph"], ["5 games and 3 mice", "5 games and 3 mice"], ["no units", "no units"],
+    ["5 km", "3.11mi"], ["100 g", "3.53oz(s)"], ["2 kg", "4.41lb(s)"], ["100 km/h", "62.14mph"], ["5 games and 3 mice", "5 games and 3 mice"], ["no units", "no units"],
 ]);
 all("metric", [
     ["68F", "20.00°C"], ["10 inches", "25.40cm"], ["1 inch", "2.54cm"], ["6 feet", "1.83m"], ["6'2\"", "1.88m"], ["6 ft 2 in", "1.88m"], ["10 lbs", "4.54kg"],
-    ["5 lbs 3 oz", "2.35kg"], ["8 oz", "226.80g"], ["60 mph", "96.54km/h"], ["3 inside, 5 fthings", "3 inside, 5 fthings"],
+    ["5 lbs 3 oz", "2.35kg"], ["8 oz", "226.80g"], ["60 mph", "96.56km/h"], ["3 inside, 5 fthings", "3 inside, 5 fthings"],
 ]);
+
+all("metric", [
+    ["5 ft 10 in", "1.78m"], ["6 feet 9.5 inches", "2.07m"], ["5.5 ft 10 in", "1.93m"],
+    ["5'11", "1.80m"], ["5 ft 11\"", "1.80m"], ["5′ 11″", "1.80m"], ["5’11”", "1.80m"], ["5,5'10.5\"", "1.94m"],
+    ["5 feet 10,5 inches", "1.79m"], ["1,5 lb 8 oz", "0.91kg"], ["24 ft", "7.32m"],
+    ["68 F", "20.00°C"], ["68 °F", "20.00°C"], ["68°f", "20.00°C"], ["3 f", "3 f"],
+    ["-10 °F", "-23.33°C"], ["−40 °F", "-40.00°C"], ["1000 ounces", "28349.52g"],
+    ["A12ft 1,000 ft 10 in 5'1,000\"", "A12ft 1,000 ft 10 in 5'1,000\""],
+    ["5 ft 1,000 in 5 lb 1,000 oz", "5 ft 1,000 in 5 lb 1,000 oz"],
+    ["<@123>60 mph and 10 lbs.", "<@123>96.56km/h and 4.54kg."],
+    ["10ft/12ft", "3.05m/3.66m"], ["1/2 in", "1/2 in"], ["$5 in total, €12.50 in total", "$5 in total, €12.50 in total"],
+]);
+all("imperial", [
+    ["1,5 km", "0.93mi"], ["1,25 km", "0.78mi"], ["1,000 kg", "1,000 kg"],
+    ["1,000.5 kg", "2205.72lb(s)"], ["1,234,567 g", "43548.07oz(s)"],
+    ["70 kg", "154.32lb(s)"], ["1.8288m", "6ft"], ["100 m/s", "100 m/s"],
+    ["1m3cm", "1m3cm"], ["@5km 42kg_user 東京12km", "@5km 42kg_user 東京12km"],
+    ["<@!123>1,5 km!", "<@!123>0.93mi!"],
+    ["in 2024 5 km", "in 2024 3.11mi"], ["in 2024 123 km", "in 2024 76.43mi"], ["5km,10km", "3.11mi,6.21mi"], ["5-10 km", "5-10 km"],
+    ["1 000 km 1 234 567 g 1 000,5 kg .5 km", "1 000 km 1 234 567 g 1 000,5 kg .5 km"],
+]);
+
+// Surround the same measurement with text and verify the whole replacement for every unit.
+for (const [mode, units] of [["metric", ["F", "ft", "in", "lb", "oz", "mph", "ft 10 in", "'10\"", "lb 10 oz"]],
+    ["imperial", ["C", "cm", "m", "km", "g", "kg", "km/h"]]]) {
+    for (const unit of units) {
+        const as = n => n + (unit.startsWith("'") ? "" : " ") + unit;
+        const expected = convert(as("12.5"), mode);
+        ok(mode + " converts " + unit, expected !== as("12.5"));
+        all(mode, [
+            ["(" + as("12,5") + ")", "(" + expected + ")"],
+            [as("12") + "2", as("12") + "2"],
+            [as("1,000.5"), convert(as("1000.5"), mode)],
+            [as("1,234,567"), convert(as("1234567"), mode)],
+            ...["1,000", "1,2,3", "12.3.4", "1.000,5", "1,23,456"].map(n => [as(n), as(n)]),
+        ]);
+    }
+}
+
+for (const [mode, sample, expected] of [["metric", "12ft", "3.66m"], ["imperial", "5km", "3.11mi"]]) {
+    const link = "https://example.invalid/" + sample;
+    for (const token of [link, "<" + link + ">", "[" + sample + "](" + link + ")", "`" + sample + "`",
+        "```\n" + sample + "\n```", "<:" + sample + ":123>", "</" + sample + ":123>", ":" + sample + ":", "<@123>"]) {
+        all(mode, [[token + " " + sample, token + " " + expected]]);
+    }
+}
 
 let actionId;
 const menu = (content, extra = {}) => {
@@ -90,6 +136,19 @@ for (let i = 100; i < 200; i++) {
 }
 check("only the latest 100 conversions remain", under(), "");
 ok("the latest is still available", text(P.renderMessageAccessory({ message: { id: "199" } })).startsWith("3.11mi"));
+check("a hidden measure alone has no menu", menu("||5 km||"), []);
+check("no joining units across hidden words", menu("5 ||skip|| km"), []);
+const mixed = "5 km ||answer 2 kg||";
+menu(mixed); C.menuAction("UnitConverter", actionId);
+check("only visible units in the result", under(), "3.11mi [spoiler] - Dismiss");
+update({ content: mixed });
+check("an unchanged spoiler leaves the result alone", under(), "3.11mi [spoiler] - Dismiss");
+update({ content: "5 km ||answer 3 kg||" });
+check("an edit inside a spoiler clears the result", under(), "");
+menu(mixed); update({ content: "5 km ||new words||" }); C.menuAction("UnitConverter", actionId);
+check("the menu is stale after a hidden edit too", under(), "");
+menu("||one `||`\n2 kg|| and `||2 kg||` 5 km"); C.menuAction("UnitConverter", actionId);
+check("a multiline spoiler and literal code", under(), "[spoiler] and `||2 kg||` 3.11mi - Dismiss");
 show();
 P.stop();
 check("off: gone", under(), "");

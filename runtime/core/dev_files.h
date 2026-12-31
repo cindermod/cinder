@@ -3,6 +3,7 @@
 // import go to Cinder/plugin-types, beside the user plugins folder, and a tsconfig.json that points at them into that folder
 // and into each plugin's own. No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -18,6 +19,13 @@
 
 namespace dev_files {
 namespace fs = std::filesystem;
+
+// The switch and a settings refresh can report the same transition on different threads.
+class EditorMode {
+    std::atomic<bool> enabled{false};
+public:
+    bool prepare(bool on) { return enabled.exchange(on) != on && on; }
+};
 
 struct File { std::string path, text; };   // path: "@utils/types.d.ts"
 using Write = std::function<bool(const fs::path&, const std::string&)>;
@@ -118,27 +126,41 @@ inline bool supply_types(const fs::path& cinder, const std::vector<File>& types,
 
 // The types, into Cinder/plugin-types. files.json there: which ones Cinder wrote, so that those of a module that is gone go too.
 inline bool write_types(const fs::path& cinder, const std::vector<File>& types, const Write& write) {
-    const fs::path dir = cinder / "plugin-types";
+    // Refresh only files that Cinder supplied. An author may already have a
+    // declaration with the same name when Development mode first comes on.
+    if (!supply_types(cinder, types, write)) return false;
+    const auto dir = cinder / "plugin-types";
+    const auto manifest = dir / "files.json";
+    std::string text;
     std::error_code ec;
-    if (fs::exists(dir, ec) && fs::symlink_status(dir, ec).type() != fs::file_type::directory) return false;   // (a link to somewhere else)
+    if (fs::symlink_status(manifest, ec).type() == fs::file_type::not_found) return true;
+    if (!read(manifest, text)) return false;
+    const auto was = json_file(text);
+    if (!was.is_array()) return false;
     bool ok = true;
     nlohmann::json names = nlohmann::json::array();
     for (const File& f : types) {
-        const fs::path to = dir / from_utf8(f.path);
-        std::string now;
+        if (!types_name(f.path) && !header_name(f.path)) continue;
+        if (std::find(was.begin(), was.end(), f.path) == was.end()) continue;
         names.push_back(f.path);
-        if (read(to, now) && now == f.text) continue;
-        fs::create_directories(to.parent_path(), ec);
-        ok = write(to, f.text) && ok;
+        const auto to = dir / from_utf8(f.path);
+        std::string now;
+        if (!read(to, now)) { ok = false; continue; }
+        if (now != f.text) ok = write(to, f.text) && ok;
     }
-    std::string text;
-    read(dir / "files.json", text);
-    const nlohmann::json was = json_file(text);
-    if (was.is_array()) for (const auto& n : was) {
+    for (const auto& n : was) {
         if (!n.is_string() || !types_name(n.get<std::string>()) || std::find(names.begin(), names.end(), n) != names.end()) continue;
-        fs::remove(dir / from_utf8(n.get<std::string>()), ec);
+        const auto relative = from_utf8(n.get<std::string>());
+        auto parent = dir;
+        bool inside = true;
+        for (const auto& part : relative.parent_path()) {
+            parent /= part;
+            if (fs::symlink_status(parent, ec).type() != fs::file_type::directory) { inside = false; break; }
+        }
+        const auto path = parent / relative.filename();
+        if (inside && fs::symlink_status(path, ec).type() == fs::file_type::regular) fs::remove(path, ec);
     }
-    if (!was.is_array() || was != names) ok = write(dir / "files.json", names.dump(1) + "\n") && ok;
+    if (was != names) ok = write(manifest, names.dump(1) + "\n") && ok;
     return ok;
 }
 
@@ -248,14 +270,18 @@ inline bool supply_cpp(const fs::path& cinder, const std::vector<File>& headers,
     return ok;
 }
 
-// renew: after an update of Cinder. Only what is there already is brought up to date.
-inline bool write_all(const fs::path& cinder, const std::vector<File>& types, const std::string& tsconfig, const Write& write, bool renew, const fs::path& compiler = {}) {
+// Only called with Development mode on. Restore the root config even on an upgrade from
+// a version that only wrote it on Open Plugins Folder. Leave deliberately removed project
+// files alone on a normal restart. Switching the mode back on asks for a full setup.
+inline bool write_all(const fs::path& cinder, const std::vector<File>& types, const std::string& tsconfig, const Write& write, bool startup, const fs::path& compiler = {}) {
     std::error_code ec;
-    if (cinder.empty() || (renew && !fs::is_directory(cinder / "plugin-types", ec))) return cinder.empty() ? false : true;
+    if (cinder.empty()) return false;
+    const bool renew = startup && fs::is_directory(cinder / "plugin-types", ec);
     const fs::path plugins = cinder / "userplugins";
-    if (!renew) fs::create_directories(plugins, ec);
+    fs::create_directories(plugins, ec);
+    if (ec) return false;
     bool ok = write_types(cinder, types, write);
-    ok = put(plugins / "tsconfig.json", tsconfig, write, renew) && ok;
+    ok = put(plugins / "tsconfig.json", tsconfig, write, false) && ok;
     const bool cpp = std::any_of(types.begin(), types.end(), [](const File& f) { return f.path == "native/core/plugins.h"; });   // (not where plugins can't have C++)
     bool some = false;
     for (const fs::path& p : plugin_folders(plugins)) {

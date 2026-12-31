@@ -8,8 +8,9 @@ const stored = new Map();
 const injected = [];
 let data = JSON.stringify({});
 let now = 1000;
+let enabled = true;
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, 
+    now: () => now, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => data, dataSave: v => { data = v; },
     inject: frame => { injected.push(JSON.parse(frame)); return true; },
@@ -43,6 +44,34 @@ check("not hidden: passes untouched", mediaFields(m1), media);
 check("menu: Hide Media on a message with media", label(m1), ["Hide Media"]);
 check("menu: nothing on a message without media", label(msg("2")), []);
 check("menu: a forwarded message with media counts", label(msg("3", { message_snapshots: [{ message: { content: "", attachments: media.attachments, embeds: [] } }] })), ["Hide Media"]);
+
+// A pair of clicks can arrive before either has saved, and stop can overtake a pending start.
+const left = gw("MESSAGE_CREATE", msg("61", media)), right = gw("MESSAGE_CREATE", msg("62", media));
+const choose = m => C.menuAction("HideMedia", items(m)[0].id);
+const saved = async () => [...(await get("HideAttachments_HiddenIds") ?? [])].sort();
+const enable = on => { enabled = on; C.sync(); };
+choose(left); choose(right);
+await settle();
+check("two quick hides save both choices", [await saved(), label(left), label(right)], [["61", "62"], ["Show Media"], ["Show Media"]]);
+injected.length = 0;
+enable(false);
+await settle();
+check("stop restores both", injected.map(f => f.d.id).sort(), ["61", "62"]);
+injected.length = 0;
+enable(true); enable(false);
+await settle();
+check("a late start cannot hide anything while off", [hooked(), injected.length, Plugin.shouldHide("62")], [0, 0, false]);
+enable(true);
+await settle();
+check("a settled start restores both choices", [hooked(), label(left), label(right)], [2, ["Show Media"], ["Show Media"]]);
+choose(left); enable(false);
+await settle();
+check("a click from an old run cannot reattach hooks", [hooked(), Plugin.shouldHide("62")], [0, false]);
+enable(true);
+await settle();
+for (const m of [left, right]) if (Plugin.shouldHide(m.id)) await click(m);
+check("showing everything releases the hooks", [hooked(), await saved()], [0, []]);
+injected.length = 0;
 
 // ---- hide
 await click(m1);
