@@ -1657,6 +1657,7 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
       grep -Eq '"state": *"(applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
       apply_cli="$data/app.prev/patcher/linux.py"
    fi
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >"$said" 2>&1 9>&-
    rc=$?

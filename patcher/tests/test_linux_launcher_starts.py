@@ -149,7 +149,8 @@ def test_a_scan_starts_after_gnome_has_moved_the_launcher():
                     "    out.write(sys.argv[1] + ' ' + f.read())\n")
         assert text.count(f"cli={h.conf['cli']}\n") == 1
         write(h.launcher, text.replace(f"cli={h.conf['cli']}\n", f"cli={cli}\n"), 0o755)
-        discord, stamp, sh = (os.path.join(h.root, *p) for p in (("discord.json",), ("runtime", "stamp"), ("install.sh",)))
+        discord, stamp, sh, update = (os.path.join(h.root, *p) for p in (("discord.json",), ("runtime", "stamp"), ("install.sh",),
+                                                                         ("update.json",)))
 
         def ran(what, moves):
             write(group, SHELL)
@@ -165,6 +166,10 @@ def test_a_scan_starts_after_gnome_has_moved_the_launcher():
             assert f"{what} {SCOPE if moves else SHELL}" in said(h, "ran"), (what, said(h, "ran"))
             return said(h, "naps").count("nap")
 
+        write(discord, "{}")
+        write(update, '{"state": "staged"}')                # a new Cinder goes in, and scans Discord
+        assert ran("--apply-staged", True) == 3
+        write(update, "{}")
         write(discord, '{"state": "ready"}')                # a new Discord goes in (scanned again when Cinder is another one)
         assert ran("--discord-start", True) == 3
         os.remove(discord)                                  # a look for updates, which scans a new Discord
