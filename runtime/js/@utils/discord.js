@@ -7,7 +7,7 @@
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
 import { RestAPI, showToast } from "@webpack/common";
 import { copyWithToast as copyThenToast } from "@utils/clipboard";
-import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";
+import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore, shownChannelId } from "cinder/stores";
 import { ConfirmModal } from "@components/ConfirmModal";
 import { hasModalOpen, ModalRoot, ModalSize, openModal } from "@utils/modal";
 
@@ -30,7 +30,8 @@ export const openInviteModal = async code => open(`https://discord.gg/${code}`);
 // Vencord inserts at the cursor; Cinder adds the text at the end of the open message box (the
 // clipboard where this Phoenix build can't be written).
 export const insertTextIntoChatInputBox = text => {
-    if (globalThis.__native.appendDraftText?.(String(text))) return;
+    const result = globalThis.__native.appendDraftText?.(String(text), shownChannelId() ?? "");
+    if (result === null || result) return; // null means the chat changed
     copyThenToast(text, "Copied to clipboard (paste it into the message box)");
 };
 export { fetchUserProfile } from "cinder/userLook";
@@ -72,7 +73,7 @@ export function openImageModal(item) {
     const h = globalThis.__cinder.h;
     return openModal(props => h(ModalRoot, { ...props, size: ModalSize.DYNAMIC, style: { background: "transparent", gap: 6, maxHeight: undefined, overflowY: undefined } },
         h("img", { src: url, alt: "", style: { width, height, borderRadius: 4 } }),
-        h("span", { style: { color: "#ffffff", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
+        h("span", { style: { color: "#ffffff", background: "#000000b3", borderRadius: 4, padding: "4px 8px", fontSize: 14, fontWeight: 500 }, onClick: () => open(item?.original ?? url) }, "Open in Browser"),
     ));
 }
 // Vencord: sendMessage(channelId, data, waitForChannelReady, extra). Sent through Phoenix's own

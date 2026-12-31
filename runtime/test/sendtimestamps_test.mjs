@@ -10,12 +10,16 @@ globalThis.Date = class extends RealDate {
     static now() { return clock; }
 };
 const sent = [], inserted = [];
+let uncertain = false, closing;
 const C = bootCinder({
+    settingGet: (plugin, key) => plugin === "Cinder" && key === "welcomeSeen" ? "true" : undefined,
+    pluginEnabled: () => true,
+    changesHeld: () => uncertain,
     now: () => clock,
     uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); },
     modalOpen: () => true,
-    appendDraftText: text => { inserted.push(text); return true; },
-    modalClose: key => { C.modalClosed(key); return true; },
+    appendDraftText: (text, destination) => { check("timestamp destination", destination, "200"); inserted.push(text); return true; },
+    modalClose: key => { if (closing) closing.push(key); else C.modalClosed(key); return true; },
 });
 const pass = async ms => { for (const end = clock + ms; clock < end;) { clock += 50; C.tick(); await new Promise(setImmediate); } };
 const [{ default: Plugin }, { clickOn }] = await bundle(["plugins/sendTimestamps/index.tsx", { ts: `
@@ -26,9 +30,16 @@ const [{ default: Plugin }, { clickOn }] = await bundle(["plugins/sendTimestamps
     };
 ` }], { imports: BOOT_IMPORTS });
 
+C.sync();
+const initial = {
+    user: { id: "1", username: "test" },
+    private_channels: [{ id: "200", type: 1, recipient_ids: ["8"] }, { id: "201", type: 1, recipient_ids: ["9"] }],
+};
+C.flux("READY", JSON.stringify({ d: initial }));
+C.paneChannel("200");
 const opened = Math.round(clock / 1000);
 const click = async label => { C.uiClick(clickOn(sent.at(-1), label), 0); await pass(100); };
-const button = Plugin.chatBarButton.render({ isAnyChat: true });
+const button = Plugin.chatBarButton.render({ isAnyChat: true, channel: C.channelById("200") });
 button.props.onClick({});
 check("it opens with one description", sent.length, 1);
 ok("... which has the relative time", sent[0].includes("less than a minute ago"));
@@ -88,4 +99,29 @@ type("2028-02-29T00:34:00+02:00");
 await click("Insert");
 check("a quick format change and a leap day with an offset are both kept", inserted.at(-1),
     "<t:" + Date.UTC(2028, 1, 28, 22, 34) / 1000 + ":R> ");
+const prior = inserted.length;
+button.props.onClick({});
+closing = [];
+const insert = clickOn(sent.at(-1), "Insert");
+C.uiClick(insert, 0);
+C.uiClick(insert, 0);
+check("two queued clicks insert only once", [inserted.length, closing.length], [prior + 1, 1]);
+C.modalClosed(closing.shift());
+button.props.onClick({});
+const stale = clickOn(sent.at(-1), "Insert");
+C.paneChannel("201");
+C.uiClick(stale, 0);
+check("changing chats cancels pending Insert", [inserted.length, closing.length], [prior + 1, 1]);
+C.modalClosed(closing.shift());
+closing = undefined;
+C.paneChannel("200");
+button.props.onClick({});
+uncertain = true;
+C.accountsChanged();
+check("account uncertainty closes the picker", sent.at(-1), "");
+uncertain = false;
+C.flux("READY", JSON.stringify({ d: { ...initial, user: { id: "2", username: "other" } } }));
+C.paneChannel("200");
+button.props.onClick({});
+check("an old button cannot reopen under another login", sent.at(-1), "");
 done();
