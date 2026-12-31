@@ -9,3 +9,20 @@ export function graphemes(text) {
         ? Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
         : text.match(clusters) ?? [];
 }
+
+// Keep Discord's markup together when a message is styled or reversed.
+// Only the outer parentheses capture, so the odd entries are always intact tokens.
+const messageToken = new RegExp("(" + [
+    /```[\s\S]*?```/, /``(?:[^`\n]|`(?!`))+``/, /`[^`\n]+`/,
+    /<a?:\w+:\d+>/, /<[@#][!&]?\d+>/, /<\/[\p{L}\p{N}_ -]+:\d+>/,
+    /<t:-?\d+(?::[tdfrs])?>/,
+    /<https?:\/\/[^\s<>]+>/,
+    /\[(?:[^\[\]\\\n]|\\.)+\]\((?:<https?:\/\/[^\s<>]+>|https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)(?: +"[^"\n]*")?\)/,
+    /https?:\/\/[^\s<>]+/,
+    /:(?!\d+:)[\w~-]+:/, /(?<!\d):\d+:(?!\d)/,   // :100: is an emoji, the :30: in 12:30:45 is not
+    /@everyone|@here/,
+].map(pattern => pattern.source).join("|") + ")", "iu");
+
+export function splitMessageTokens(text) {
+    return text.split(messageToken);
+}
