@@ -377,7 +377,7 @@ def test_the_box_of_several_lines():
         assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW, "size": 0x1b0, "placeholder": 0x110, "rows": 0x198}
 
 
-NEWER = dict(size=0x1c0, entity=0x150, placeholder=0x118, rows=(b"\xc6\x86\xa0\x01\x00\x00\x00", b"\xc6\x86\xa2\x01\x00\x00\x00"))
+NEWER: dict = dict(size=0x1c0, entity=0x150, placeholder=0x118, rows=(b"\xc6\x86\xa0\x01\x00\x00\x00", b"\xc6\x86\xa2\x01\x00\x00\x00"))
 
 
 def test_the_box_of_several_lines_since_canary_102307():

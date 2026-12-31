@@ -94,14 +94,14 @@ def test_found():
     assert _find(code) == {"anim": ANIM, "anim_ret": ret, "spec": "rdx"}
 
 
-IN_R9 = {"spec": "4c8d4d10"}, {"spec": "4c89cb"}          # lea r9, [rbp + 0x10]; mov rbx, r9
+IN_R9: tuple[dict, dict] = {"spec": "4c8d4d10"}, {"spec": "4c89cb"}          # lea r9, [rbp + 0x10]; mov rbx, r9
 
 
 def test_the_spec_in_r9():
     code, ret = render(**IN_R9[0])
     assert _find(code, anim(**IN_R9[1])) == {"anim": ANIM, "anim_ret": ret, "spec": "r9"}
-    assert "does not keep r9" in _refused(code)             # the driver has it from rdx
-    assert "does not keep rdx" in _refused(render()[0], anim(**IN_R9[1]))
+    assert "does not keep r9" in (_refused(code) or "")             # the driver has it from rdx
+    assert "does not keep rdx" in (_refused(render()[0], anim(**IN_R9[1])) or "")
 
 
 def test_each_form_has_its_own_name():

@@ -132,7 +132,7 @@ def test_found():
 
 def test_the_context_as_argument_6():
     assert _find({**good(), NEW: new(sixth=0xc0)})["cx"] == 6
-    assert "cx not kept" in _refused({**good(), NEW: new(sixth=0xb8)})      # argument 5
+    assert "cx not kept" in (_refused({**good(), NEW: new(sixth=0xb8)}) or "")      # argument 5
     saved = P._gif_tab
     try:
         for cx, other in ((4, 6), (6, 4)):
