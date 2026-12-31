@@ -73,9 +73,14 @@ const early = gw("INITIAL_GUILD", { id: "9", name: "viewed", owner_id: "7", role
     channels: [{ id: "900", type: 0, name: "lobby", permission_overwrites: [] }, { id: "901", type: 0, name: "mods", permission_overwrites: [{ ...hide, id: "9" }] }],
     members: [{ user: { id: ME, username: "u" }, roles: [] }] });
 check("INITIAL_GUILD before READY: passed on as it came", mine(early.channels[1]), null);
-gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), ...["9", "19"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] });
+// In a big account Cinder's stores have READY only a good while after the plugin.
+const big = JSON.stringify({ op: 0, t: "READY", d: { session_id: "s1", user: { id: ME, username: "u" }, guilds: [guild(), ...["9", "19"].map(id => ({ id, name: "viewed", owner_id: "7", roles: [{ id, permissions: VIEW }] }))], merged_members: [[{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }], [{ user_id: ME, roles: [] }]] } });
+const changed = C.intercept("READY", big) || big;
+await advance(1000);
+C.flux("READY", changed);
 check("READY without its channels: the guild revealed before it stays marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
 injected.length = 0;
+await advance(50);
 await advance(50);
 check("...those passed on as they came handed over once READY is through (not the one revealed in it)", injected.filter(f => f.t === "CHANNEL_UPDATE").map(f => [f.d.id, mine(f.d)?.allow]), [["291", VIEW], ["901", VIEW]]);
 check("...and marked", C.channelListName("901", "mods"), "[icons/Lock.svg] mods");
@@ -86,6 +91,11 @@ gw("READY", { user: { id: ME, username: "u" }, guilds: [guild(), { id: "19", nam
 check("a new session after a lost connection: the open server's stay marked", C.channelListName("191", "mods"), "[icons/Lock.svg] mods");
 check("...and nothing goes to Discord for them", C.http("block:POST /channels/:id/typing", "/api/v9/channels/191/typing", 0, ""), "BLOCK");
 for (const id of ["9", "19", "29"]) gw("GUILD_DELETE", { id });
+// Turned on in the middle of a session: no READY says who you are, and the next start still has to know.
+settings.store.lastUser = "";
+enabled = false; C.sync(); await drain();
+enabled = true; C.sync(); await drain();
+check("turned on after the login: the account is kept for the next start too", settings.store.lastUser, ME);
 injected.length = 0;
 
 // ---- Discord sends hidden channels obfuscated (flags 1 << 17, maybe without a name), and Phoenix

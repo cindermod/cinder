@@ -540,6 +540,7 @@ const inHidden = (path: string) => { const id = channelOf(path); return !!id && 
 // the one signed in when the connection was lost (guessed: guild id -> that account's id).
 const early = new Set<string>();
 const guessed = new Map<string, string>();
+let due: { session?: string; } | undefined;   // the READY after which those of `early` are handed over
 
 // The lock screen opens once per selection of a hidden channel. Coming back to a server, Discord
 // selects its last channel again: a lock screen already seen there doesn't open once more. Any other
@@ -571,6 +572,9 @@ export default definePlugin({
         selected = { id: null, guild: undefined, at: 0, opened: false };
         seenIn.clear();
         reapplyTimer = revealTimer = undefined;   // their timers went with the last stop
+        due = undefined;
+        const me = UserStore.getCurrentUser()?.id;
+        if (me && settings.store.lastUser !== me) settings.store.lastUser = me;   // the next start's INITIAL_GUILD is changed for you
         // Turned on after login: Phoenix already has Discord's data. Hiding them again (a stop just
         // before) must finish first.
         const wait = Math.max(0, idleAt - now());
@@ -620,7 +624,7 @@ export default definePlugin({
             // known yet. Once Phoenix has READY, its hidden channels are handed over from the stores.
             if (early.size) {
                 early.clear();
-                setTimeout(() => { if (running) revealAll(); }, BATCH_MS);
+                due = { session: d.session_id };   // flux below
             }
             return any ? d : undefined;
         },
@@ -725,6 +729,12 @@ export default definePlugin({
     },
 
     flux: {
+        // Cinder's stores have READY by now, which takes them a while in a big account.
+        READY({ sessionId }: { sessionId?: string; }) {
+            if (!due || due.session !== sessionId) return;
+            due = undefined;
+            setTimeout(revealAll, BATCH_MS);
+        },
         CHANNEL_SELECT({ channelId }: { channelId?: string | null; }) {
             const id = channelId ?? null;
             if (id !== selected.id) {
