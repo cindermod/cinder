@@ -21,6 +21,7 @@ let rdbMe = { discordID: "1", username: "me", profilePhoto: "", type: 0, lastRev
 // Account 2's ReviewDB account (answered for its token): an admin, nobody blocked.
 const rdbTwo = { discordID: "2", username: "two", profilePhoto: "", type: 1, lastReviewID: 20, blockedUsers: [], notification: null };
 let usersFail = false, blocksFail = false;
+let extraBlocks = [];
 const blockReads = [];   // the Authorization of each GET /blocks
 let authLocation = "";
 let holdRest = false;
@@ -72,7 +73,7 @@ globalThis.fetch = async (url, init = {}) => {
         return u.searchParams.get("code") === "good" ? json({ token: "rdb-secret-token" }) : json({ message: "Invalid code" }, 400);
     if (u.pathname === "/api/reviewdb/blocks" && (init.method ?? "GET") === "GET") {
         blockReads.push(init.headers?.Authorization);
-        return blocksFail ? json({ message: "Internal error" }, 500) : json([{ discordID: "7", username: "alice", profilePhoto: "" }]);
+        return blocksFail ? json({ message: "Internal error" }, 500) : json([...extraBlocks, { discordID: "7", username: "alice", profilePhoto: "" }]);
     }
     if ((init.method ?? "GET") !== "GET" || u.pathname.endsWith("/votes") || u.pathname === "/api/reviewdb/reports") {
         writes.push([init.method ?? "GET", u.pathname.slice("/api/reviewdb".length) + u.search, init.body ? JSON.parse(init.body) : null, init.headers?.Authorization]);
@@ -398,6 +399,20 @@ close(modal);
 const tokenShown = tok => logged.some(l => l.includes(tok)) || toasts.some(x => String(x[0]).includes(tok)) || notices.some(x => String(x[0]).includes(tok)) || opened.some(u => u.includes(tok));
 check("the token is never logged or shown (logs, toasts, notices, opened links)", tokenShown("rdb-secret-token"), false);
 
+// A second delivery of Delete is not an answer to a new question.
+const reviewButton = label => nodes(tree(modal)).find(n => n.click && text(n).trim() === label)?.click;
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+const oldDelete = reviewButton("Delete");
+await settle();
+check("a redraw keeps the same Delete action", reviewButton("Delete"), oldDelete);
+writes.length = 0;
+await click(modal, "Delete");
+C.uiClick(oldDelete, 0); await settle(); await settle();
+check("a queued Delete never answers Yes", [writes.some(w => w[0] === "DELETE"), !!reviewButton("Yes")], [false, true]);
+close(modal);
+
 // ---- your account: fetched after login; blocks on your profile
 check("after login: your ReviewDB account fetched", currentRdbUser()?.username, "me");
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "1")[0].id}`);
@@ -435,8 +450,22 @@ blocksFail = true;
 await clickAccount("Manage Blocked Users");
 check("blocked users can't be loaded: says so, with Retry", [accountText().includes("Couldn't load your blocked users"), accountText().includes("No blocked users"), accountText().includes("Retry")], [true, false, true]);
 blocksFail = false;
+extraBlocks = ["100", "101", "102"].map(discordID => ({ discordID, username: "u" + discordID, profilePhoto: "" }));
 await clickAccount("Retry");
 check("Retry: the list", [accountText().includes("alice"), accountText().includes("Unblock")], [true, true]);
+// One click burst targets a single user, even if a different user is now first.
+const unblocks = () => nodes(account()).filter(n => n.click && text(n).trim() === "Unblock").map(n => n.click);
+const revoked = () => writes.filter(w => w[0] === "PATCH").map(w => w[2].discordId);
+writes.length = 0;
+const [firstUnblock] = unblocks();
+C.uiClick(firstUnblock, 0); C.uiClick(firstUnblock, 0); await settle(); await settle();
+check("one unblock per click burst in settings", revoked(), ["100"]);
+C.uiClick(firstUnblock, 0); await settle(); await settle();
+check("a late unblock cannot release the next user", revoked(), ["100"]);
+const [unblockB, unblockC] = unblocks();
+C.uiClick(unblockB, 0); C.uiClick(unblockC, 0); await settle(); await settle();
+check("two different unblocks keep both results", [revoked(), unblocks().length], [["100", "101", "102"], 1]);
+extraBlocks = [];
 C.settingsExpanded("ReviewDB", false);
 await refreshUser();
 
@@ -578,8 +607,20 @@ await settle();
 modal = slotOf("modal:");
 await click(modal, "Report");
 check("a question asked on page one", t().includes("Report this review?"), true);
+const nextOnFirst = reviewButton("Next"), yesOnFirst = reviewButton("Yes"), voteOnFirst = reviewButton("▲");
 await click(modal, "Next");
 check("... isn't asked about the review on page two", [t().includes("page two"), t().includes("Report this review?")], [true, false]);
+await click(modal, "Report");
+writes.length = 0;
+C.uiClick(yesOnFirst, 0); C.uiClick(voteOnFirst, 0); await settle(); await settle();
+check("votes and answers on page one cannot reach page two", [writes.length, !!reviewButton("Yes")], [0, true]);
+if (reviewButton("Yes")) {
+    const yes = reviewButton("Yes");
+    C.uiClick(reviewButton("No"), 0); C.uiClick(yes, 0); await settle(); await settle();
+    check("No rejects another answer before the redraw", writes.length, 0);
+}
+C.uiClick(nextOnFirst, 0); await settle(); await settle();
+check("another Next is never Previous", t().includes("page two"), true);
 close(modal);
 
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "52")[0].id}`);
