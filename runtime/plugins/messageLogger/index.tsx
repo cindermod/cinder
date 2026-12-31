@@ -94,19 +94,19 @@ const settings = definePluginSettings({
     },
     ignoreUsers: {
         type: OptionType.STRING,
-        description: "Comma-separated list of user IDs to ignore",
+        description: "List of user IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreChannels: {
         type: OptionType.STRING,
-        description: "Comma-separated list of channel IDs to ignore",
+        description: "List of channel IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
     ignoreGuilds: {
         type: OptionType.STRING,
-        description: "Comma-separated list of guild IDs to ignore",
+        description: "List of guild IDs to ignore, separated by commas or lines",
         default: "",
         multiline: true,
     },
@@ -218,10 +218,12 @@ function entryOf(message: any) {
 
 // The old versions, oldest first. Drawn above the message text, under the author, as Vencord
 // does (MessageAccessories' { top: true }; under the message where this build can't).
+// showEdits: Cinder's old name for inlineEdits, still honoured when turned off.
+const inlineEdits = () => settings.store.inlineEdits && (settings.store as any).showEdits !== false;
+
 function renderEdits({ message }: { message: any; }) {
     const entry = entryOf(message);
-    // showEdits: Cinder's old name for inlineEdits, still honoured when turned off.
-    if (!entry?.edits.length || !settings.store.inlineEdits || (settings.store as any).showEdits === false) return null;
+    if (!entry?.edits.length || !inlineEdits()) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id}
@@ -305,6 +307,7 @@ const buttonsToRemove = [
 ];
 
 const REMOVE_HISTORY_ID = "ml-remove-history";
+const EDIT_HISTORY_ID = "ml-edit-history";
 const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
 
 const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
@@ -327,10 +330,25 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
                 key={TOGGLE_DELETE_STYLE_ID}
                 label="Toggle Deleted Highlight"
                 icon="Eye"
+                freshMessageAction
                 action={() => { Native.toggleHighlight(id); redraw(); }}
             />
         ));
     }
+
+    // Vencord opens the history with a click on Discord's own "(edited)", which plugins can't see here. The one Cinder draws
+    // under the old versions does it, so without those it is in the menu.
+    const entry = inlineEdits() ? null : entryOf(message);
+    if (entry?.edits.length) children.push((
+        <Menu.MenuItem
+            id={EDIT_HISTORY_ID}
+            key={EDIT_HISTORY_ID}
+            label="View Edit History"
+            icon="Clock"
+            freshMessageAction
+            action={() => openHistoryModal(message, entry)}
+        />
+    ));
 
     children.push((
         <Menu.MenuItem
@@ -339,6 +357,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             label="Clear Message History"
             icon="Clock"
             color="danger"
+            freshMessageAction
             action={() => { Native.clearHistory(id); redraw(); }}
         />
     ));
@@ -356,7 +375,7 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
             label="Clear Message Log"
             icon="Clock"
             color="danger"
-            action={() => {
+            freshNavAction action={() => {
                 for (const id of Native.historyIds(channel.id)) Native.clearHistory(id);
                 redraw();
             }}

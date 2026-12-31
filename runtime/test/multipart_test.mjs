@@ -13,24 +13,33 @@ let fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
 const stored = new Map();
 // QuickJS has no Blob, File or FormData: cinder.js brings its own.
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
+let held = false, pickedAudio, holdEdit, holdUpload;
 const C = bootCinder({
+    openFile: id => queueMicrotask(() => globalThis.__cinderFileDone(id, "recording.ogg", "", pickedAudio.buffer)),
+    changesHeld: () => held,
     now: () => Date.now(), pluginEnabled: () => true, toast: msg => { toasts.push(msg); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body, contentType) => {
         rests.push({ method, url, body, contentType });
-        const [st, b, err] = answer(method, url);
-        queueMicrotask(() => globalThis.__cinderRestDone(id, String(st), b, err));
+        const [st, b, err] = answer(method, url, body);
+        const finish = () => queueMicrotask(() => globalThis.__cinderRestDone(id, String(st), b, err));
+        if (holdEdit && method === "PATCH") holdEdit(finish);
+        else finish();
         return true;
     },
     fetch: (id, method, url, headers, body) => {
         fetches.push({ method, url, headers: JSON.parse(headers), body });
         const [st, h, b] = fetchAnswer(method, url);
         const raw = "HTTP/1.1 " + st + "\r\n" + Object.entries(h).map(([k, v]) => `${k}: ${v}`).join("\r\n");
-        queueMicrotask(() => globalThis.__cinderFetchDone(id, String(st), "", raw, b));
+        const finish = () => queueMicrotask(() => globalThis.__cinderFetchDone(id, String(st), "", raw, b));
+        if (holdUpload && method === "PUT") holdUpload(url, finish);
+        else finish();
         return true;
     },
 });
-const [{ RestAPI }, { uploadFiles }, { doClone }] = await bundle(["js/cinder/rest.js", "js/@api/Upload.js", "plugins/expressionManager/index.tsx"]);
+const [{ RestAPI }, { uploadFiles, sendFiles, addFilesToMessage, uploadSession }, { doClone }, { default: voice }] = await bundle(["js/cinder/rest.js", "js/@api/Upload.js", "plugins/expressionManager/index.tsx", "plugins/voiceMessages/index.ts"]);
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "me" }, guilds: [] } }));
+login("5");
 C.sync?.();
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
@@ -177,6 +186,123 @@ function parts(bytes, contentType) {
     check("Upload: slot request names the file", JSON.parse(rests[0].body).files, [{ id: "0", filename: "a.png", file_size: 3, is_clip: false }]);
     check("Upload: PUT bytes with the File's type", [fetches[0].method, [...fetches[0].body], fetches[0].headers["content-type"]], ["PUT", [1, 2, 3], "image/png"]);
     check("Upload: attachment entry", out, [{ id: "0", filename: "a.png", uploaded_filename: "up/1/a.png" }]);
+}
+
+// A slot, PUT or message lookup can finish after a switch, even back to the same account.
+{
+    const files = [{ name: "a.png", data: new Uint8Array([1]) }];
+    const stopped = promise => promise.then(() => false, e => /account/.test(e.message));
+    const reset = () => { rests.length = 0; fetches.length = 0; };
+    const slot = () => [200, JSON.stringify({ attachments: [{ upload_url: "https://storage.example/u", upload_filename: "up/a.png" }] }), ""];
+    reset();
+    const before = uploadSession();
+    const pending = sendFiles("7", files);
+    held = true; C.accountsChanged();
+    held = false; C.accountsChanged();
+    check("temporary overlap stops the slot", [await stopped(pending), before(), fetches.length, rests.length], [true, false, 0, 1]);
+
+    reset();
+    answer = slot;
+    fetchAnswer = () => {
+        queueMicrotask(() => { login("6"); login("5"); });
+        return [200, {}, new ArrayBuffer(0)];
+    };
+    check("switch during PUT prevents the message", [await stopped(sendFiles("7", files)), fetches.length, rests.length], [true, 1, 1]);
+
+    reset();
+    answer = () => [200, JSON.stringify([{ id: "17", author: { id: "5" }, attachments: [] }]), ""];
+    const editing = addFilesToMessage("7", "17", files);
+    login("6");
+    check("switch during lookup stops the edit", [await stopped(editing), fetches.length, rests.length], [true, 0, 1]);
+    reset();
+    check("another author's message cannot receive the file", [await stopped(addFilesToMessage("7", "17", files)), fetches.length, rests.length], [true, 0, 1]);
+    login("5");
+    fetchAnswer = () => [200, {}, new ArrayBuffer(0)];
+    for (const edit of [false, true]) for (const status of [200, 400]) {
+        reset();
+        answer = (method, url) => {
+            if (method === "GET") return [200, JSON.stringify([{ id: "17", author: { id: "5" }, attachments: [] }]), ""];
+            if (url.endsWith("/attachments")) return slot();
+            queueMicrotask(() => login("6"));
+            return [status, JSON.stringify({ message: "old response" }), ""];
+        };
+        const result = edit ? addFilesToMessage("7", "17", files) : sendFiles("7", files);
+        check(`drop stale ${edit ? "edit" : "send"} response (${status})`,
+            [await stopped(result), rests.at(-1).method, fetches.length], [true, edit ? "PATCH" : "POST", 1]);
+        login("5");
+    }
+    answer = () => [200, "{}", ""];
+}
+
+// The last step of an edit replaces every attachment. Finish the second upload
+// first, keep its edit in flight, then let the first upload finish as well.
+{
+    const pending = [], writes = [];
+    let saved = [{ id: "50" }], reads = 0, finishEdit;
+    const upload = name => addFilesToMessage("7", "17", [{ name, data: "one" }]);
+    const failed = p => p.then(() => false, () => true);
+    const reply = data => [200, JSON.stringify(data), ""];
+    answer = (method, url, body) => {
+        if (method === "GET") {
+            reads++;
+            return reply([{ id: "17", author: { id: "5" }, attachments: saved }]);
+        }
+        if (method === "POST") {
+            const name = JSON.parse(body).files[0].filename;
+            return reply({ attachments: [{ upload_url: "https://storage.example/" + name, upload_filename: "up/" + name }] });
+        }
+        const { attachments } = JSON.parse(body);
+        writes.push(attachments.map(a => a.filename ?? a.id));
+        return reply({});
+    };
+    holdUpload = (url, finish) => pending.push({ url, finish });
+    holdEdit = finish => { finishEdit = finish; };
+    const a = upload("a.png"), b = upload("b.png");
+    await settle();
+    const finish = name => pending.find(p => p.url.endsWith(name)).finish();
+    saved = [{ id: "51" }]; // another edit during upload
+    finish("b.png");
+    await settle();
+    finish("a.png");
+    await settle();
+    check("only the first writer has read the new list", [reads, writes], [3, [["51", "b.png"]]]);
+    saved.push({ id: "52" });
+    holdEdit = holdUpload = null;
+    finishEdit();
+    await Promise.all([a, b]);
+    check("the later edit keeps both previous attachments", writes[1], ["51", "52", "a.png"]);
+
+    holdUpload = (url, finish) => { saved = Array.from({ length: 10 }, (_, i) => ({ id: String(i + 10) })); finish(); };
+    check("the last free slot was taken during upload", [await failed(upload("c.png")), writes.length], [true, 2]);
+    holdUpload = null;
+    saved = undefined;
+    const before = fetches.length;
+    check("unknown list is not an empty list", [await failed(upload("d.png")), fetches.length, writes.length], [true, before, 2]);
+    saved = [];
+    await upload("e.png");
+    check("another edit can follow a failed one", writes[2], ["e.png"]);
+    answer = () => [200, "{}", ""];
+}
+
+// A recording interrupted before its first audio packet contains just the two headers.
+{
+    const head = [...Buffer.from("OpusHead"), 1, 1, 0, 0, 128, 187, 0, 0, 0, 0, 0];
+    const tags = [...Buffer.from("OpusTags"), ...Array(8).fill(0)];
+    const page = (data, sequence, flags) => {
+        const bytes = new Uint8Array(28 + data.length);
+        bytes.set(Buffer.from("OggS"));
+        bytes[5] = flags;
+        bytes[18] = sequence;
+        bytes[26] = 1;
+        bytes[27] = data.length;
+        bytes.set(data, 28);
+        return bytes;
+    };
+    pickedAudio = new Uint8Array([...page(head, 0, 2), ...page(tags, 1, 4)]);
+    const before = [rests.length, fetches.length];
+    const msg = await voice.commands[0].execute([], { channel: { id: "7" } });
+    check("header-only recording gives local feedback", msg?.content.includes("audio"), true);
+    check("header-only recording is never uploaded", [rests.length, fetches.length], before);
 }
 
 // ---- ExpressionManager: sticker clone as Vencord's doClone

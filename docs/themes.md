@@ -11,11 +11,32 @@ To add a theme, open **Cinder Settings → Themes**:
    If two themes set the same colour, the one you turned on last wins.
 
 A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
-JSON", "2 colours that could not be read"). Files of more than 4 MB aren't read, and neither is anything that isn't a plain file.
+JSON", "2 colours that could not be read"). Files larger than 4 MiB are skipped. A theme folder must contain `theme.json`.
 
 Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.0.101321, e.g.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
+
+## Sharing the colours of a theme
+
+On builds with package support, put a folder such as `Dusk` in the themes folder and save
+the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
+
+```json
+{
+  "format": 1,
+  "name": "Dusk",
+  "base": "dark",
+  "colors": { "chat-background": "#2b1d35", "text-default": "#ecdff0" }
+}
+```
+
+To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
+Use either the folder or the archive. Keeping both adds two switches with the same name.
+Cinder reads the shared colours in memory and leaves the files in place.
+Page backgrounds, icons and sounds stay unchanged. A package needs a name, can have up
+to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
+within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
 
 ## Phoenix theme files (.json)
 

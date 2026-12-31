@@ -352,6 +352,10 @@ try {
     Check 'they are gone, Discord''s icons open Cinder' (Opens) 'desktop\Discord.lnk programs\Discord.lnk'
     Test-EachStep 'somebody else''s shortcuts called Cinder' { Start-Pc 'Replace'; foreach ($d in 'programs', 'desktop') { New-Shortcut "$top\$d\Cinder.lnk" 'C:\Windows\notepad.exe' '' $top 'mine' $null } } { param($nth) Install '2.0.0' 'works' $nth }
     Check 'somebody else''s shortcut called Cinder stays' (Read-Shortcut "$top\programs\Cinder.lnk").target 'C:\Windows\notepad.exe'
+    Set-OwnIcons $true $true
+    foreach ($d in 'programs', 'desktop') {
+        Check "Alongside leaves another app called Cinder alone in $d" (Read-Shortcut "$top\$d\Cinder.lnk").target 'C:\Windows\notepad.exe'
+    }
 
     Start-Pc 'fresh'
     Remove-DiscordIcons

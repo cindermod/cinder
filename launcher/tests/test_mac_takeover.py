@@ -432,6 +432,53 @@ def test_a_login_item_that_cannot_be_saved_is_not_changed(tmp_path, monkeypatch)
     assert open(m.plist, "rb").read() == m.original
 
 
+@pytest.mark.parametrize("case", ["missing", "none", "first", "again", "read", "folder", "backup", "write", "mixed"])
+def test_login_item_status_describes_what_happened(tmp_path, monkeypatch, case):
+    app = tmp_path / "Cinder.app"
+    exe = app / "Contents" / "MacOS" / "Cinder"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    agents, backups = tmp_path / "LaunchAgents", tmp_path / "backups"
+    name = "com.discord.launcher.stable.plist"
+    item = agents / name
+    if case != "missing":
+        agents.mkdir()
+    if case not in ("missing", "none", "folder"):
+        item.write_bytes(b"bad" if case == "read" else plistlib.dumps(login_plist(str(app) if case == "again" else HOSTS[0])))
+    if case == "mixed":
+        (agents / "com.discord.launcher.extra.plist").write_bytes(b"bad")
+    original = item.read_bytes() if item.exists() else None
+    monkeypatch.setattr(tk, "load_state", lambda: {"app": str(app)})
+    monkeypatch.setattr(tk, "save_state", lambda state: None)
+    monkeypatch.setattr(tk, "dock_read", lambda: None)
+    monkeypatch.setattr(tk, "login_items_apply", lambda state, target, **kw: APPLY(state, target, HOSTS, str(agents), str(backups), **kw))
+
+    def refused(*a, **k):
+        raise PermissionError("test refusal")
+
+    if case == "folder":
+        real_listdir = os.listdir
+        monkeypatch.setattr(tk.os, "listdir", lambda path: refused() if path == str(agents) else real_listdir(path))
+    if case == "backup":
+        monkeypatch.setattr(tk.keep, "keep", refused)
+    if case == "write":
+        monkeypatch.setattr(tk, "_write_plist_file", refused)
+    ok, lines = tk.takeover_on(str(app), start_agent=False)
+    report = "\n".join(line for line in lines if line.startswith("login item"))
+    assert ok == (case in ("missing", "none", "first", "again"))
+    assert ("Discord has none" in report) == (case in ("missing", "none"))
+    if case in ("first", "mixed"):
+        assert name + " now opens Cinder" in report
+        assert tk.points_at(plistlib.loads(item.read_bytes()), str(app))
+        assert (backups / name).read_bytes() == original
+    elif original is not None:
+        assert item.read_bytes() == original
+    if case == "again":
+        assert name + " already opens Cinder" in report
+    if not ok:
+        assert "could not" in report
+
+
 def test_a_record_that_does_not_read_back_stops_the_takeover(tmp_path, monkeypatch):
     m = Mac(tmp_path, monkeypatch)
     m.finish()
@@ -472,7 +519,7 @@ def test_every_step_fails_once(tmp_path, monkeypatch, what, mode):
             os.makedirs(os.path.join(m.app, tk.LINK_REL))
             monkeypatch.setattr(tk, "lsregister", lambda app: None)
             monkeypatch.setattr(tk, "_run", lambda *a, **k: None)
-            monkeypatch.setattr(tk, "login_items_apply", lambda state, app: APPLY(state, app, (m.discord,), m.agents, m.backups))
+            monkeypatch.setattr(tk, "login_items_apply", lambda state, app, **kw: APPLY(state, app, (m.discord,), m.agents, m.backups, **kw))
         ok = None
         with faults.Faults(str(folder), n, mode) as f:
             try:

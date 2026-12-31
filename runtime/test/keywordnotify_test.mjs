@@ -74,10 +74,12 @@ check("the settings close: counts at once", [post({ content: "coffee" }), post({
 await openSettings();
 C.uiInput(field("example|regex").id, "tea"); renderAll();
 C.uiInput(field("ID, ID").id, " c,  g ,"); renderAll();
-now += 400; C.tick();
+await settle();   // the runtime drains promise jobs after each callback, even before the next timer
 check("saved, the ids read from what was typed", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, [{ regex: "tea", ignoreCase: false, ignoreBots: true, whitelist: ["c", "g"], blacklist: [], listPriority: "BlackList" }]);
 click("Delete");
 check("deleted", post({ content: "tea" }), null);
+await settle();
+check("the deletion reaches the writer without a timer", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, []);
 
 // ---- the settings while the plugin is off: the saved keywords are still there ----
 enabled = false; C.sync();
@@ -95,20 +97,20 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     await settle(); renderAll();
     ok("... then they are shown", all().some(x => x.t === "input" && x.v === "kept"));
     C.uiClick(add().click, 0); renderAll();
-    now += 400; C.tick();
+    now += 400; C.tick(); await settle();
     check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
     const twice = add().click, first = all().find(x => x.t === "input" && x.v === "kept").id;
     C.uiInput(first, "changed"); C.uiClick(twice, 0); C.uiClick(twice, 0); renderAll();
-    now += 400; C.tick();
+    now += 400; C.tick(); await settle();
     check("changes before the next draw all count", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["changed", "", "", ""]);
     const regexes = () => JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex);
     const remove = () => all().filter(x => x.click && textOf(x).trim() === "Delete")[0].click;
     let button = remove();
     C.uiInput(all().find(x => x.t === "input" && x.v === "changed").id, "typed"); C.uiClick(button, 0); renderAll();
-    now += 400; C.tick();
+    now += 400; C.tick(); await settle();
     check("typed in and deleted at once: gone", regexes(), ["", "", ""]);
     button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
-    now += 400; C.tick();
+    now += 400; C.tick(); await settle();
     check("a double click on Delete removes one", regexes(), ["", ""]);
 }
 ok("off by default", !P.enabledByDefault);

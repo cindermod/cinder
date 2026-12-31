@@ -152,16 +152,69 @@ int main(int argc, char** argv) {
     CHECK(is("hook.Hooks") == "yes" && is("text.typing") == "yes" && is("hook.Says") == "yes" && is("hook.Helps") == "yes");
     CHECK(is("hook.Lacks") == "missing" && is("hook.Waits") == "missing" && is("hook.PinDMs") == "-" && is("hook.Fine") == "missing");
 
+    // A label already in use keeps the same address through growth and reloads.
+    const std::string label(128, 'a');
+    const char* before = cinder_plugin_text(label);
+    for (int i = 0; i < 512; ++i) cinder_plugin_text("label-" + std::to_string(i));
+    CHECK(!strcmp(before, label.c_str()) && before == cinder_plugin_text(label));
+    CHECK(cinder_plugin_text("one") == cinder_plugin_text(std::string("one")));
+
     // what the plugin's page says of it
-    PluginDef def;
+    PluginDef def{};
     def.name = "Lacks";
+    def.description = "";
+    def.options.push_back(plugin_bool("one", "First switch", true));
     cinder_register_plugin(def);
-    cinder_plugin_lacks("Nobody", "x", "x", "x");
-    cinder_plugin_lacks("Lacks", nullptr, "Works in part", "one\ntwo");
-    const PluginDef& p = cinder_plugins().back();
-    CHECK(!p.off && !strcmp(p.part, "Works in part") && !strcmp(p.note, "one\ntwo"));
-    cinder_plugin_lacks("Lacks", "Does nothing here", nullptr, nullptr);
-    CHECK(!strcmp(p.off, "Does nothing here") && !p.part && !p.note);
+    const size_t at = cinder_plugins().size() - 1;
+    std::weak_ptr<const PluginDef> first, second;
+    {
+        const auto page = cinder_plugins();
+        first = page.pin(at);
+        CHECK(!page.pin(page.size()));
+        cinder_plugin_lacks("Nobody", "x", "x", "x");
+        CHECK(cinder_plugins().pin(at) == page.pin(at));
+        cinder_plugin_lacks("Lacks", nullptr, "Works in part", "one\ntwo");
+        CHECK(!page[at].part && !page.back().note && !first.expired());
+        for (const PluginDef& p : page) if (!strcmp(p.name, "Lacks")) CHECK(!p.part && !p.note);
+        CHECK(cinder_plugins().pin(at) != page.pin(at));
+    }
+    CHECK(first.expired());   // the last reader left the original page
+    {
+        const auto p = cinder_plugins().pin(at);
+        second = p;
+        CHECK(p && !p->off && !strcmp(p->part, "Works in part") && !strcmp(p->note, "one\ntwo"));
+        cinder_plugin_lacks("Lacks", "Does nothing here", nullptr, nullptr);
+        CHECK(!second.expired() && !p->off && p->options[0].def == true);
+        const auto latest = cinder_plugins().pin(at);
+        CHECK(latest && !strcmp(latest->off, "Does nothing here") && !latest->part && !latest->note);
+    }
+    CHECK(second.expired());   // also when the reader only kept one record
+    {
+        def.removal = std::make_shared<const std::string>("same folder");
+        cinder_plugin_put(def);
+        std::weak_ptr<const std::string> asked = def.removal;
+        cinder_plugin_lacks(def.name, nullptr, "part", nullptr);
+        CHECK(asked.lock() == cinder_plugins().pin(at)->removal);
+        {
+            const auto open = cinder_plugins().pin(at);
+            def.removal = std::make_shared<const std::string>(*open->removal);
+            cinder_plugin_put(def);
+            CHECK(asked.lock() == open->removal && asked.lock() != cinder_plugins().pin(at)->removal);
+        }
+        CHECK(asked.expired());
+        def.removal.reset();
+    }
+    {
+        // A removed plugin keeps its index. Repeated reloads never keep
+        // earlier option vectors alive once their last reader lets go.
+        const auto size = cinder_plugins().size();
+        for (int i = 0; i < 32; ++i) {
+            std::weak_ptr<const PluginDef> old = cinder_plugins().pin(at);
+            def.gone = i % 2 == 0;
+            cinder_plugin_put(def);
+            CHECK(old.expired() && cinder_plugins().size() == size && cinder_plugins().pin(at)->gone == def.gone);
+        }
+    }
 
     // Linux names its map after the program's hash: there the map's "release" is what a list's build is compared with
     cinder_symbols_load(R"({"version": "linux-0123456789ab", "release": "2.0.20261217224052.105", "symbols": {}})", image);

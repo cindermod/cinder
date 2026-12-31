@@ -8,6 +8,7 @@ import os
 import ssl
 import sys
 import urllib.error
+import urllib.request
 from unittest import mock
 
 import pytest
@@ -188,7 +189,7 @@ def test_a_redirect_to_http_is_refused(tmp_path):
     """newest.py asks through updater.open_url. Its rule for redirects, with GitHub's addresses."""
     h = updater._HttpsOnly(f"{TAG}/manifest.json")
     with pytest.raises(urllib.error.URLError, match="not https"):
-        h.redirect_request(updater.urllib.request.Request(f"{TAG}/manifest.json"), None, 302, "", {}, "http://example.test/manifest.json")
+        h.redirect_request(urllib.request.Request(f"{TAG}/manifest.json"), None, 302, "", {}, "http://example.test/manifest.json")
 
 
 def test_the_command(tmp_path):

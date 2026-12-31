@@ -5,7 +5,7 @@ import { facts, pageMetadata } from '../components/metadata';
 import '../static/night.css';
 
 // The home page takes all of this. Every other page has its own (check_export.py makes sure).
-export const metadata = { ...pageMetadata('/'), icons: { icon: '/static/spark.svg' } };
+export const metadata = { ...pageMetadata('/'), icons: { icon: '/static/favicon.svg' } };
 // Discord draws the edge of a link preview in this color.
 export const viewport = { themeColor: '#ffb078' };
 
