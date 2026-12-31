@@ -107,6 +107,25 @@ check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", 
     check("a Tenor GIF: its picture", words({ content: "x", embeds: [{ type: "gifv", url: "https://tenor.com/view/x", thumbnail: { url: "https://x.test/t.png", width: 9, height: 9 } }] }).img, ["https://x.test/t.png"]);
     const secret = words({ content: "||https://x.test/plot||", embeds: [{ type: "article", url: "https://x.test/plot", title: "He did it", thumbnail: { url: "https://x.test/p.png" } }] });
     check("the preview of a hidden link stays hidden", [secret.all.includes("He did it"), secret.img], [false, []]);
+    const masked = words({ embeds: [{
+        type: "rich", title: "title ||answer||", description: "x".repeat(480) + " ||ending" + "y".repeat(100) + "|| ok",
+        fields: [{ name: "Time", value: "3 min" }],
+    }] });
+    check("cover titles in the rich card", [masked.all.includes("title [spoiler]"), masked.all.includes("answer")], [true, false]);
+    check("cover before cutting the embed", [masked.all.includes("ending"), masked.all.includes("[spoiler] ok")], [false, true]);
+    const hidden = words({ embeds: [{
+        type: "rich", author: { name: "author ||ending||" },
+        fields: [{ name: "||name||", value: "visible ||value||" }],
+    }] });
+    check("field and author spoilers", ["ending", "name", "value", "visible"].map(name => hidden.all.includes(name)), [false, false, false, true]);
+    const pic = words({ content: "||a `||` https://EXAMPLE.com/a.png||", embeds: [
+        { type: "rich", title: "Page", image: { url: "https://example.com/a.png", width: 10, height: 10 } }
+    ] });
+    check("a covered rich picture is not loaded", pic.img, []);
+    const story = words({ content: "||a `||` https://EXAMPLE.com/plot||", embeds: [
+        { type: "article", url: "https://example.com/plot", title: "ending", thumbnail: { url: "https://example.com/a.png" } }
+    ] });
+    check("cover the whole card of a hidden URL", [story.all.includes("ending"), story.img], [false, []]);
     check("only buttons: not an empty card", words({ components: [{ type: 1, components: [] }] }).all.includes("Open the message"), true);
 }
 
@@ -500,6 +519,8 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     const el = Plugin.renderMessageAccessory({ message: msg("400000000000000911", GEN, link(GEN, "410000000000000011")) });
     check("a click", click(el), true);
     check("shows that one and leaves the other covered", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png", "flag.png"], 1]);
+    gw("MESSAGE_CREATE", msg("410000000000000014", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
+    check("same URL on another message stays covered", [pics(shows("14")), cover(shows("14"))], [[], 1]);
     const embed = url => ({ type: "image", url, thumbnail: { url, width: 100, height: 100 } });
     gw("MESSAGE_CREATE", msg("410000000000000012", GEN, "look ||https://example.com/a.png|| and https://example.com/b.png", { embeds: [embed("https://example.com/a.png"), embed("https://example.com/b.png")] }));
     check("a picture from a link in hidden text is covered, the other link's is not", [pics(shows("12")), cover(shows("12"))], [["https://example.com/b.png"], 1]);
@@ -511,5 +532,38 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
     click(el);
     check("a revealed spoiler and an old click both stay with the previous login", [pics(shows("11")), cover(shows("11"))], [[], 1]);
+}
+
+{
+    ready(ME);
+    C.setSelected(GEN);
+    Plugin.settings.store.automodEmbeds = "never";
+    requests.length = 0;
+    const target = "490000000000000001";
+    const url = link(GEN, target);
+    const source = msg("490000000000000002", GEN, url);
+    gw("MESSAGE_CREATE", msg(target, GEN, "visible target"));
+    gw("MESSAGE_CREATE", source);
+    check("ordinary source", view(source)?.text.includes("visible target"), true);
+    gw("MESSAGE_UPDATE", { id: source.id, channel_id: GEN, content: "||" + url + "||" });
+    check("a link hidden by a later edit", view(source), null);
+    check("no automatic card in a spoiler", view(msg("490000000000000003", GEN, "ok ||a `||` \n " + url + "||")), null);
+    check("a second visible link can still show the card",
+        view(msg("490000000000000004", GEN, "||" + url + "|| " + url))?.text.includes("visible target"), true);
+    const missing = link(GEN, "490000000000000005");
+    view(msg("490000000000000006", GEN, "||" + missing + "||"));
+    await settle();
+    check("no lookup for hidden links", requests, []);
+    const pic = "https://example.com/a.png";
+    const make = (id, content = "") => {
+        gw("MESSAGE_CREATE", msg(id, GEN, content, { embeds: [{ type: "image", url: pic, image: { url: pic, width: 40, height: 20 } }] }));
+        return view(msg("490000000000000007", GEN, link(GEN, id)));
+    };
+    check("a covered URL past literal bars", make("490000000000000008", "||a `||` " + pic + "||").img.includes(pic), false);
+    check("same URL after normalizing the host", make("490000000000000009", "||https://EXAMPLE.com/a.png||").img.includes(pic), false);
+    check("literal bars in code are not spoilers", make("490000000000000010", "`||" + pic + "||`").img.includes(pic), true);
+    check("marked file names stay hidden", fileLines({ attachments: [
+        { filename: "SPOILER_plot.txt" }, { filename: "outcome.txt", flags: 8 }, { filename: "ordinary.txt" }
+    ] }), ["📎 spoiler attachment", "📎 spoiler attachment", "📎 ordinary.txt"]);
 }
 done();

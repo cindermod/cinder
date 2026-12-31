@@ -13,7 +13,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { hideSpoilers, isSpoilerAttachment } from "cinder/markdown";
+import { isSpoilerAttachment, spoilerLinkTest } from "cinder/markdown";
 
 const ImageExtensionRe = /\.(png|jpg|jpeg|gif|webp|avif)$/i;
 const GifHostRegex = /^(.+?\.)?(tenor|giphy|imgur)\.com$/i;
@@ -46,9 +46,7 @@ function getTitle(src: string): string | undefined {
 
 // The links of a message's images, as Discord shows them: its files, then its embeds.
 function imageLinks(message: any): string[] {
-    const text = String(message.content ?? "");
-    const visible = hideSpoilers(text, " ");
-    const hidden = (url?: string) => !!url && text.includes(url) && !visible.includes(url);
+    const hidden = spoilerLinkTest(String(message.content ?? ""));
     const files = (message.attachments ?? [])
         .filter((a: any) => !isSpoilerAttachment(a) && !hidden(a?.url))
         .map((a: any) => a?.url);

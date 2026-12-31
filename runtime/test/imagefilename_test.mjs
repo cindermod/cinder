@@ -44,6 +44,9 @@ check("hide the picture on a hidden page", lines({ content: "||" + rich.url + "|
 check("hide a link to the picture itself", lines({ content: "||" + rich.image.url + "||", embeds: [rich] }), []);
 check("an escaped bar stays literal", lines({ content: "\\||" + cat.url + "||", embeds: [cat] }), ["cat.png"]);
 check("also linked outside", lines({ content: "||" + cat.url + "|| " + cat.url, embeds: [cat] }), ["cat.png"]);
+check("Discord normalized the address", lines({ content: "||https://EXAMPLE.com/cat.png||", embeds: [cat] }), []);
+check("Discord encoded the link", lines({ content: "||https://example.com/été.png||",
+    embeds: [{ type: "image", url: "https://example.com/%C3%A9t%C3%A9.png" }] }), []);
 check("a forwarded spoiler", lines({ message_snapshots: [{ message: { content: "||" + cat.url + "||", embeds: [cat] } }] }), []);
 Plugin.settings.store.showFullUrl = true;
 check("full URL keeps the same protection", lines({ ...marked, content: "||" + gif.url + "||", embeds: [gif] }), [cdn("visible.webp")]);

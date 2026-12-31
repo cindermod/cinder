@@ -190,6 +190,23 @@ export function hideSpoilers(text, replacement = "||spoiler||") {
     return out;
 }
 
+// Compare the URL Discord put on the embed with the one that was typed.
+// A second, visible copy of the same address still gets its own preview.
+export function spoilerLinkTest(text) {
+    const visible = hideSpoilers(text, " ");
+    if (text === visible) return () => false;
+    const href = url => {
+        try { return new URL(url).href; } catch { return url; }
+    };
+    const normalize = s => s.replace(/https?:\/\/[^\s<>|)]+/gi, href);
+    const all = normalize(text), open = normalize(visible);
+    return url => {
+        if (!url) return false;
+        const key = href(url);
+        return (text.includes(url) || all.includes(key)) && !visible.includes(url) && !open.includes(key);
+    };
+}
+
 // Vencord's Parser.parse(content, inline?, state?): an array of nodes (one element: the blocks in a
 // column, or the inline run). inline: one run of text, no blocks.
 // Cards render often: a parse is kept unless it can change: a timestamp (relative ones count), or

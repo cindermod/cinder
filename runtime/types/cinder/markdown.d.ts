@@ -8,6 +8,8 @@ export function inlineText(text: string, state?: Record<string, any>): string;
 export function isSpoilerAttachment(file: { flags?: number; filename?: string; } | null | undefined): boolean;
 /** Replace each closed spoiler, leaving code and escaped markers alone. */
 export function hideSpoilers(text: string, replacement?: string): string;
+/** Test whether a link appears only inside a closed spoiler in this message. */
+export function spoilerLinkTest(text: string): (url?: string) => boolean;
 /** The first `max` letters. Never cuts a spoiler in the middle. */
 export function cutText(text: string, max: number): string;
 /** Turns a message's text into something to draw. `inline` leaves out lists, quotes and blocks. */
