@@ -1,16 +1,16 @@
 // Node test: names in the channel list on Linux, where Discord keeps a text channel's row as it was built. So
 // cinder.js remembers what each row of the open server got, asks these rows again when a plugin says that names
-// changed, and has the rows built again only when one of them has another name now, at most once a second. And
+// changed, and has the rows built again only when one of them has another name now, at most once a second, and more rarely where that takes long. And
 // ShowHiddenChannels puts no second lock on a channel whose icon has Discord's own.
 // Run: node runtime/test/channelnames_linux_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const on = new Set(["TypingIndicator"]), stored = new Map();
-let clock = 100000, told = [], redraws = 0;
+let clock = 100000, told = [], redraws = 0, cost = 30;
 const C = bootCinder({
     now: () => clock, pluginEnabled: name => on.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    channelListRows: () => 3, requestRedraw: () => { redraws++; }, namesUsed: bits => { told.push(bits); }, inject: () => true,
+    channelListRows: () => 3, requestRedraw: () => { redraws++; }, namesUsed: bits => { told.push(bits); return cost; }, inject: () => true,
     iconMarker: path => `[${path || "dots"}]`, imageMarker: () => "", imageReady: () => false,
     hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64" }),
 });
@@ -62,6 +62,17 @@ check("a channel without a row: nothing is built", await said(async () => { typi
 await run(1000);
 check("twice in a second: once more, later", [await said(async () => { typing("20", "2"); await run(0); }), await said(async () => { C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id: "900", channel_id: "20", guild_id: "10", author: users[1], content: "x", type: 0 } })); await run(300); }), await said(() => run(700))], [[64], [], [64]]);
 check("typing runs out", [(await said(async () => { for (let i = 0; i < 12; i++) await run(1000); })).length > 0, C.channelListName("21", "attic")], [true, ""]);
+
+// Each time Discord's whole window is drawn. Where that takes long, it happens more rarely, and still while somebody types.
+const sent = id => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: { id, channel_id: "20", guild_id: "10", author: users[1], content: "x", type: 0 } }));
+let messages = 1000;
+const busy = async times => { for (let i = 0; i < times; i++) { if (i % 2) sent(String(messages++)); else typing("20", "2"); for (let k = 0; k < 7; k++) await run(100); } };
+const often = async ms => { cost = ms; await busy(10); return (await said(() => busy(60))).length; };   // in 42 seconds
+const [fast, slow, slowest] = [await often(30), await often(200), await often(2000)];
+check(`30 ms each: about once a second (${fast} in 42 s)`, fast >= 15 && fast <= 42, true);
+check(`200 ms each: a twentieth of the time at most (${slow})`, slow >= 2 && slow <= 11, true);
+check(`2 s each: still looked at while somebody types (${slowest})`, slowest >= 2 && slowest <= 9, true);
+cost = 30; for (let i = 0; i < 12; i++) await run(1000);
 
 // The rows of another server take their place.
 C.channelListName("30", "all-shut");

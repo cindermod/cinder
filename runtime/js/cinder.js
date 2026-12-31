@@ -1894,7 +1894,7 @@
         for (const bits of nameUses.values()) used |= bits;
         if (!(used & 3)) rows.clear();
         if (!(used & 64)) channelNames.clear();
-        globalThis.__native.namesUsed?.(used, canWait);
+        return globalThis.__native.namesUsed?.(used, canWait);
     }
     function namesOf(p) {
         let bits = 0;
@@ -1915,9 +1915,11 @@
     }
     // The names of channels in the open server's list. On Linux a text channel's row stays as it was built as well, and
     // who is typing changes all the time, so only these rows are asked again, at most once a second, and nothing is
-    // drawn unless one of them has another name now. False elsewhere: there a redraw asks for the names.
+    // drawn unless one of them has another name now. As all of Discord's window is drawn for it, a slow computer or a
+    // long list waits longer, so that this takes no more than a twentieth of the time of Discord's thread, but not so
+    // long that whoever types is done by then. False elsewhere: there a redraw asks for the names.
     const channelNames = new Map();   // channel id -> { ask, text }, only for the server in channelNamesGuild
-    let channelNamesGuild = "", channelNamesTimer = 0, channelNamesAt = -Infinity;
+    let channelNamesGuild = "", channelNamesTimer = 0, channelNamesAt = -Infinity, channelNamesWait = 1000;
     function channelNamesOld() {
         if (hostPlatform() !== "linux") return false;
         if (channelNames.size) channelNamesTimer ||= timerApi.setTimeout(() => {
@@ -1928,8 +1930,8 @@
                 const text = row.ask();
                 if (text !== row.text) { row.text = text; changed = true; }
             }
-            if (changed) tellNames();
-        }, Math.max(0, channelNamesAt + 1000 - globalThis.__native.now()));
+            if (changed) channelNamesWait = Math.min(5000, Math.max(1000, 20 * (tellNames() || 0)));
+        }, Math.max(0, channelNamesAt + channelNamesWait - globalThis.__native.now()));
         return true;
     }
     // The first plugin's name for a channel ("": none has another one).

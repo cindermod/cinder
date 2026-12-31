@@ -119,6 +119,7 @@ void native_page_request_redraw();   // ui/native_page.cpp
 void native_page_request_rebuild();
 #ifdef __linux__
 void modal_redraw_rebuild_later();   // ui/modal.cpp
+int modal_rebuild_ms();
 #endif
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
@@ -1169,6 +1170,7 @@ JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
 
 // __native.namesUsed(what, canWait): what the plugins that are on show at names (core/names_used.h). The headers are
 // built again. canWait (presences): an idle Phoenix on Linux isn't woken for each of them, only every few seconds.
+// Returns there how many ms of Phoenix's thread the last time took.
 JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint32_t what = 0;
     if (argc < 1 || JS_ToUint32(ctx, &what, argv[0])) return JS_EXCEPTION;
@@ -1177,10 +1179,12 @@ JSValue n_names_used(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
     g_deco_gen.fetch_add(1);
     if (!g_deco_asked.load()) return JS_UNDEFINED;
 #ifdef __linux__
-    if (argc > 1 && JS_ToBool(ctx, argv[1]) > 0) { modal_redraw_rebuild_later(); return JS_UNDEFINED; }
-#endif
+    if (argc > 1 && JS_ToBool(ctx, argv[1]) > 0) modal_redraw_rebuild_later(); else names_rebuild();
+    return JS_NewInt32(ctx, modal_rebuild_ms());
+#else
     names_rebuild();
     return JS_UNDEFINED;
+#endif
 }
 
 // A header was built while JavaScript was busy, so without what plugins show there. On Linux nothing may draw it again

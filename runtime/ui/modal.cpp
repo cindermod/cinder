@@ -615,6 +615,7 @@ NotifyFn g_notify = nullptr;
 // no fields.
 int64_t g_force_off = -1;
 RedrawPlan g_redraw;
+std::atomic<int> g_rebuild_ms{0};   // the UI thread's time in the last frame that built the lists' rows again
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
@@ -761,6 +762,7 @@ void frame_hook(void* self, void* opts) {
     void* shown = g_app.load(std::memory_order_relaxed);
     themes_look(shown ? shown : g_drew ? g_notify_app : nullptr);
     g_drew = true;
+    bool rebuilt = false;
     if (RedrawFrame f = g_redraw.next(); f.any()) {
         if ((f.window || f.rebuild) && g_force_off >= 0 && opts) {
             ((uint8_t*)opts)[g_force_off] = 1;   // the caller's options, moved into this call
@@ -770,6 +772,7 @@ void frame_hook(void* self, void* opts) {
         if (f.rebuild) {   // both, as Discord's app-wide redraw does
             if (g_rows_outdate) g_rows_outdate();
             if (app && g_refresh) g_refresh(app);
+            rebuilt = true;
         }
         if (f.page) notify_drawer(app);
         if (f.front) notify_front(app);
@@ -788,8 +791,10 @@ void frame_hook(void* self, void* opts) {
     }
     std::chrono::steady_clock::time_point t0;
     double cpu0 = 0;
-    if (g_frame_diag) { g_frame_t0 = t0 = std::chrono::steady_clock::now(); cpu0 = thread_cpu_ms(); }
+    if (g_frame_diag) g_frame_t0 = t0 = std::chrono::steady_clock::now();
+    if (g_frame_diag || rebuilt) cpu0 = thread_cpu_ms();
     g_frame_orig(self, opts);
+    if (rebuilt) g_rebuild_ms.store((int)(thread_cpu_ms() - cpu0), std::memory_order_relaxed);
     if (g_frame_diag)
         frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
                    thread_cpu_ms() - cpu0);
@@ -951,6 +956,8 @@ void modal_redraw_rebuild() {
     g_redraw.want_rebuild();
     g_wake.ask(GetTickCount64());
 }
+// What the last of these cost Phoenix's thread, for who asks for many (cinder.js channelNamesOld).
+int modal_rebuild_ms() { return g_rebuild_ms.load(std::memory_order_relaxed); }
 // The same for what changes all the time without anybody waiting for it: with Phoenix's next frame, and
 // an idle Phoenix is woken for it every 3 s at most (what rows show of a plugin is kept as long).
 void modal_redraw_rebuild_later() {
