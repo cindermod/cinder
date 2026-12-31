@@ -181,6 +181,11 @@ int main(int argc, char** argv) {
 
     g_modals = false;   // Phoenix's workspace isn't known yet
     check(!nav_user_profile_ready() && !nav_open_user_profile(100000000000000001ull, 0, 0) && g_profile.times == 2, "before Phoenix's window is known: false");
+    g_items = R"([{"plugin":"Alice","id":"profile","label":"Profile","phoenixAction":{"type":"openUserProfile","userId":"100000000000000001"}}])";
+    Sleep(600);
+    alignas(8) u64 items[3] = {0, 0x10, 0};
+    append_a(items, Ctx{intern("cinder-open:0"), 0, 0});
+    check(items[2] == 1 && !g_made.empty() && g_made.back().id == "profile" && g_made.back().disabled, "and a plugin's profile entry is greyed out, not dead");
     printf("nav opens (%s): %d checks, %d failed\n", g_build.c_str(), g_checks, g_bad);
     return g_bad != 0;
 }
