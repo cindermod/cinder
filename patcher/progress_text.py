@@ -62,6 +62,7 @@ DESCRIPTIONS = {
     "message_menu_entry_item": "the message right-click menu",
     "message_menu_next": "the message menu's item list",
     "message_menu_collect": "the message menu builder",
+    "message_menu_collect_direct": "the message menu builder",
     # Settings
     "settings_sidebar": "the settings sidebar",
     "settings_page_vec": "the list of settings pages",

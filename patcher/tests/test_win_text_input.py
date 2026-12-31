@@ -292,6 +292,24 @@ def test_different_closures_of_one_constructor_are_refused():
         assert "different code" in refused(P.sym_ui_field_state_new, img)
 
 
+def test_closures_with_their_own_copy_of_a_constant():
+    # canary 2.0.102307: each loads its own copy of the 16-byte TypeId, with something else behind it
+    def load(at, constant):                                                    # movups xmm0, [rip + x], after the two calls
+        return b"\x0f\x10\x05" + struct.pack("<i", constant - (at + 10 + 7))
+    typeid = bytes(range(1, 17))
+    for second, found in ((typeid, 0x2400), (typeid[:15] + b"\x99", None), (b"\x99" + typeid[1:], None)):
+        img, patch = field_states([(0x2000, CTOR_A, 3, load(0x2000, 0xf200)), (0x2400, CTOR_A, 4, load(0x2400, 0xf300)),
+                                   (0x3000, CTOR_B, 1, b"")],
+                                  [(CTOR_A, 7)])
+        img.put(0xf200, typeid + b"\x11" * 8)
+        img.put(0xf300, second + b"\x22" * 8)
+        with patch, replaced(same_code=lambda img, rvas: False):              # it also looks at what is behind
+            if found:
+                assert P.sym_ui_field_state_new(img) == found
+            else:
+                assert "different code" in refused(P.sym_ui_field_state_new, img)
+
+
 def test_only_the_other_constructor_is_refused():
     # FieldState::new's closures aren't there (or not found): the one left passes 1, however many callers
     img, patch = field_states([(0x2000, CTOR_B, 3, b""), (0x2400, CTOR_B, 4, b""), (0x3000, None, 5, b"")])
