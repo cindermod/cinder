@@ -3297,9 +3297,12 @@ bool build(int page, void* out) {
 // A fault inside a builder (a wrong guess about this build) turns the native pages off for the
 // rest of the session instead of taking Discord down; the body is then rendered by Phoenix.
 #ifndef __APPLE__
+// A call of its own: with the page built inside build_guarded, gcc takes the page's locals for the guard's (core/seh.h).
+__declspec(noinline) bool build_in_guard(int page, void* out) { return build(page, out); }
+
 bool build_guarded(int page, void* out, DWORD* code) {
     SEH_TRY {
-        return build(page, out);
+        return build_in_guard(page, out);
     } SEH_EXCEPT(*code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
