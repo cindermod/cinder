@@ -10,7 +10,7 @@
 import { openImageModal } from "@utils/discord";
 import { copyWithToast } from "@utils/clipboard";
 import { ContextMenuApi, Menu, useRef, useState } from "@webpack/common";
-import { graphemes } from "cinder/graphemes";
+import { graphemePrefix } from "cinder/graphemes";
 import { accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
@@ -25,15 +25,7 @@ const PANEL_WIDTH = 358;  // the account panel card's width
 const INNER = PANEL_WIDTH - 24;
 
 // Phoenix's slots cannot ellipsize: long names are cut by length instead.
-function clip(s: string, max: number) {
-    if (s.length <= max) return s;
-    let end = 0;
-    for (const cluster of graphemes(s)) {
-        if (end + cluster.length >= max) break;
-        end += cluster.length;
-    }
-    return s.slice(0, end).trimEnd() + "…";
-}
+const clip = (s: string, max: number) => s.length > max ? graphemePrefix(s, max - 1).trimEnd() + "…" : s;
 
 const formatDuration = (ms: number) => {
     const s = Math.max(0, Math.floor(ms / 1000));

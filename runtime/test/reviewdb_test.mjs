@@ -100,7 +100,7 @@ globalThis.fetch = async (url, init = {}) => {
         reviews = [
             review(7, sender("7", "alice"), "**so nice**\nsays <@1>\n> quoted"),
             review(8, sender("10", "bob"), "the end: ||everyone leaves||"),
-            review(9, sender("11", "carol"), "**long** " + "z".repeat(250) + " ||late||"),
+            review(9, sender("11", "carol"), "**long** " + "z".repeat(190) + "👩‍💻 more ||late||"),
         ];
         count = 3;
     } else if (id === "45") {
@@ -553,11 +553,13 @@ check("markdown: markers gone, mentions named, a bold line bold",
     [t().includes("**"), t().includes("says @u1"), t().includes("> quoted"), nodes(tree(modal)).some(x => x.st?.weight === 700 && text(x) === "so nice")], [false, true, false, true]);
 check("a spoiler stays hidden", [t().includes("[spoiler]"), t().includes("everyone leaves")], [true, false]);
 check("the cut review keeps its dots on the line; no Show spoilers for a spoiler past the cut",
-    [t().includes("z...") , (t().match(/Show spoilers/g) ?? []).length], [true, 1]);
+    [t().includes("z..."), (t().match(/Show spoilers/g) ?? []).length], [true, 1]);
+check("review preview stops before a joined emoji", t().includes("z".repeat(190) + "..."), true);
 await click(modal, "Show spoilers");
 check("Show spoilers: that review as written", [t().includes("||everyone leaves||"), t().includes("late")], [true, false]);
 await click(modal, "Read more");
 check("Read more: the rest, its spoiler hidden too", [t().includes("[spoiler]"), t().includes("late")], [true, false]);
+check("Read more restores the whole emoji", t().includes("👩‍💻 more"), true);
 
 close(modal);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "45")[0].id}`);

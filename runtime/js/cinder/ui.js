@@ -13,6 +13,7 @@
 // can say which events matter to it (addSlotProvider).
 
 // Rendering, hover and click timers are the UI's, not a plugin's (cinder/timers).
+import { graphemePrefix } from "cinder/graphemes";
 import { setTimeout, setInterval, clearTimeout, clearInterval } from "cinder/timers";
 
 const C = globalThis.__cinder;
@@ -207,7 +208,7 @@ function spoken(type, p, ptr) {
     const al = [p["aria-label"], p.title, type === "img" ? p.alt : ""].find(s => typeof s === "string" && s.trim());
     const link = p.role ? p.role === "link" : type === "a";
     // (never half of a character at the end: the native side would refuse the whole description)
-    return { al: al?.trim().slice(0, 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
+    return { al: al && graphemePrefix(al.trim(), 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),

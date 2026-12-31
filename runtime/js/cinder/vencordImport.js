@@ -7,6 +7,7 @@
 import { FormSwitch } from "@components/FormSwitch";
 import { Button } from "@components/Button";
 import { NoticeColors, showNotice } from "@api/Notices";
+import { graphemePrefix } from "cinder/graphemes";
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
@@ -16,7 +17,12 @@ const SLOT = "import:vencord";
 
 const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 const LONG = 60, MANY = 50;
-const clip = s => { const all = Array.from(s.slice(0, 2 * LONG + 2).replace(/\s+/g, " ")); return all.length > LONG ? all.slice(0, LONG).join("") + "..." : all.join(""); };
+function clip(s) {
+    // The preview counts code points, even when a name contains emoji.
+    const text = graphemePrefix(s, 2 * LONG + 2).replace(/\s+/g, " ");
+    const points = Array.from(text);
+    return points.length > LONG ? graphemePrefix(text, points.slice(0, LONG).join("").length) + "..." : text;
+}
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 

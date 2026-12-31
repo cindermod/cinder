@@ -10,6 +10,20 @@ export function graphemes(text) {
         : text.match(clusters) ?? [];
 }
 
+// Fit a UTF-16 limit without splitting a visible character. Look just past the cut
+// for a combining mark, flag half or joiner and its next character.
+export function graphemePrefix(text, max) {
+    if (max <= 0) return "";
+    if (text.length <= max) return text;
+    let end = 0;
+    for (const part of graphemes(text.slice(0, max + 4))) {
+        if (end + part.length > max) break;
+        end += part.length;
+    }
+    // A single cluster can exceed the whole budget. Keep what fits of it, down to a code point.
+    return end ? text.slice(0, end) : text.slice(0, max).replace(/[\ud800-\udbff]$/, "");
+}
+
 // Keep Discord's markup together when a message is styled or reversed.
 // Only the outer parentheses capture, so the odd entries are always intact tokens.
 const messageToken = new RegExp("(" + [

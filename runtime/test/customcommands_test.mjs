@@ -168,6 +168,10 @@ check("one option per name, only the first equals sign delimits a default",
 addTag({ name: "mixed", message: "{{Name}} {{name}} {{Url = a=b=c}} {{x=}}" });
 check("mixed case, repeated arguments and defaults", (await run("/mixed name:Sam")).sent, ["Sam Sam a=b=c "]);
 removeTag("mixed");
+addTag({ name: "wide", message: "x".repeat(71) + "🙂!" });
+check("tag list ends before a split emoji", (await run("/tags list")).local, ["`wide`: " + "x".repeat(71) + "..."]);
+check("the tag still sends the full text", (await run("/wide")).sent, ["x".repeat(71) + "🙂!"]);
+removeTag("wide");
 
 // A queued click from before the redraw must not act on the next tag or open a new dialog.
 addTag({ name: "first", message: "one" });

@@ -10,6 +10,7 @@
 // state.guildId or state.channelId), custom emoji, timestamps and masked links read as Discord
 // shows them. Parser has Vencord's whole surface: every parse* (an array of nodes), the *ToAST ones
 // (text nodes) and the rule tables (rules that never match: a port reads them without throwing).
+import { graphemePrefix } from "cinder/graphemes";
 import { ChannelStore, GuildStore, UserStore } from "cinder/stores";
 
 const C = globalThis.__cinder;
@@ -150,16 +151,18 @@ function spoilerEnd(text, from) {
 // The first `max` characters. A spoiler that doesn't fit becomes ||spoiler||: cut in the middle it would
 // have no end any more, and its beginning would be shown.
 export function cutText(text, max) {
+    let prefix;
     for (let i = 0; i < Math.min(max, text.length);) {
         const skip = skipAt(text, i);
         if (skip >= 0) { i = skip; continue; }
         if (!text.startsWith("||", i)) { i++; continue; }
         const e = spoilerEnd(text, i + 2);
         if (e < 0) break;
-        if (e + 2 > max) return text.slice(0, i) + "||spoiler||";
+        // A combining mark after the closing bars can pull the last bar past the cut too.
+        if (e + 2 > max || e + 2 > (prefix ??= graphemePrefix(text, max)).length) return text.slice(0, i) + "||spoiler||";
         i = e + 2;
     }
-    return text.slice(0, max);
+    return prefix ?? graphemePrefix(text, max);
 }
 // Discord marks an attachment by its flag or by the start of its file name.
 export function isSpoilerAttachment(file) {

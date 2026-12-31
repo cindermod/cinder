@@ -113,6 +113,9 @@ check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", 
     }] });
     check("cover titles in the rich card", [masked.all.includes("title [spoiler]"), masked.all.includes("answer")], [true, false]);
     check("cover before cutting the embed", [masked.all.includes("ending"), masked.all.includes("[spoiler] ok")], [false, true]);
+    const label = "w".repeat(498);
+    const wide = words({ embeds: [{ type: "rich", description: label + "👍🏽!" }] });
+    check("embed preview keeps skin tone with emoji", wide.all.includes(label + "…"), true);
     const hidden = words({ embeds: [{
         type: "rich", author: { name: "author ||ending||" },
         fields: [{ name: "||name||", value: "visible ||value||" }],

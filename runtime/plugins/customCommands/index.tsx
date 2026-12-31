@@ -27,6 +27,7 @@ import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal
 import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
 import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, textAreaKeepsLines, TextInput, useState } from "@webpack/common";
+import { graphemePrefix } from "cinder/graphemes";
 
 export interface Tag {
     name: string;
@@ -361,7 +362,7 @@ export default definePlugin({
 
                     case "list": {
                         const content = getTags()
-                            .map(tag => `\`${tag.name}\`: ${tag.message.slice(0, 72).replaceAll("\\n", " ").replaceAll("\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
+                            .map(tag => `\`${tag.name}\`: ${graphemePrefix(tag.message, 72).replaceAll("\\n", " ").replaceAll("\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
                             .join("\n");
 
                         sendBotMessage(ctx.channel.id, {

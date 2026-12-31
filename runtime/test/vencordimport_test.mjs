@@ -173,6 +173,11 @@ const many = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`Made$
 C.previewVencordImport(file({ ...many(53), ["L".repeat(500)]: { enabled: false }, ["two\n\nlines"]: { enabled: false } }), "page");
 ok("50 names, then how many more", page().includes("Made49up and 3 more") && !page().includes("Made50up"), page());
 ok("a long name is cut, and a name is one line", page().includes(`${"L".repeat(60)}..., two lines`) && !page().includes("L".repeat(61)), page());
+const emoji = "🙂".repeat(59);
+C.previewVencordImport(file({ [emoji + "e\u0301!"]: { enabled: false }, ["a".repeat(60)]: { enabled: true } }), "page");
+ok("a preview counts code points and keeps accents intact", page().includes(emoji + "...") && page().includes("a".repeat(60)), page());
+C.previewVencordImport(file({ ["prefix" + " ".repeat(115) + "🙂tail"]: { enabled: true } }), "page");
+ok("the preview's first cut also keeps whole characters", !page().includes("\ud83d") && page().includes("prefix"), page());
 C.previewVencordImport(file(many(50)), "page");
 ok("exactly 50: all of them", page().includes("Made49up") && !page().includes(" more"), page());
 C.previewVencordImport(file({ Alpha: Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`new${i}${"x".repeat(100)}`, 1])) }), "page");

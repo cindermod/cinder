@@ -29,6 +29,7 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
+import { graphemePrefix } from "cinder/graphemes";
 import { hideSpoilers, isSpoilerAttachment, spoilerLinkTest } from "cinder/markdown";
 import { accountCertain, currentLogin, onLoginLost } from "cinder/stores";
 
@@ -339,7 +340,7 @@ export function extras(message: any): { title?: string, text?: string, pics: Ret
         const text = [e.type === "gifv" ? "" : about, fields].filter(Boolean).join("\n");
         out.push({
             title: e.type === "gifv" ? undefined : mask(e.title || e.author?.name || e.provider?.name) || undefined,
-            text: text.length > EMBED_TEXT ? `${text.slice(0, EMBED_TEXT)}\u2026` : text,
+            text: text.length > EMBED_TEXT ? `${graphemePrefix(text, EMBED_TEXT)}\u2026` : text,
             pics: pic?.url ? [{ url: pic.proxy_url ?? pic.url, width: pic.width, height: pic.height, spoiler: hidden(pic.url) }] : [],
         });
     }
