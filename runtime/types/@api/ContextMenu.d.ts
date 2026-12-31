@@ -18,7 +18,7 @@ export interface ContextMenuProps {
     "message-actions": { message: Message; channel: Channel };
     /** A right-click on a message in the results of the search. */
     "search-result": { message: Message; channel: Channel };
-    /** A right-click on a person. `guildId` is only there in a server, `channel` only in the private chat with them. */
+    /** A right-click on a person. In a server you get its `guildId`, and `channel` is the channel on screen. Elsewhere `channel` is your private chat with them, if there is one. */
     "user-context": { user: User; guildId?: string; channel?: Channel };
     /** The "..." in a profile. */
     "user-profile-actions": { user: User; guildId?: string };

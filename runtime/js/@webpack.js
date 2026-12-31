@@ -21,6 +21,17 @@ function stub(what) {
     });
 }
 
+// What Discord's own code has for plugins that look for it, and Cinder can do.
+const friendInvites = "/users/@me/invites";
+const known = [
+    {
+        createFriendInvite: () => Common.RestAPI.post({ url: friendInvites, body: {} }).then(r => r.body),
+        getAllFriendInvites: () => Common.RestAPI.get({ url: friendInvites }).then(r => Array.isArray(r.body) ? r.body : []),
+        revokeFriendInvites: () => Common.RestAPI.del({ url: friendInvites }),
+    },
+    { selectPrivateChannel: id => { Common.NavigationRouter.transitionTo(`/channels/@me/${id}`); } },
+];
+
 const lookup = name => Stores[name] ?? Common[name];
 
 export const filters = {
@@ -32,7 +43,7 @@ export const filters = {
 export const find = (filter, opts) => undefined;
 export const findAll = () => [];
 export const findBulk = (...f) => f.map(() => undefined);
-export const findByProps = (...props) => Object.values({ ...Stores, ...Common }).find(m => m && typeof m === "object" && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
+export const findByProps = (...props) => [...Object.values({ ...Stores, ...Common }), ...known].find(m => m && typeof m === "object" && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
 export const findByPropsLazy = findByProps;
 export const findByCode = (...code) => stub(`findByCode(${code.join(",")})`);
 export const findByCodeLazy = findByCode;

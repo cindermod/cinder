@@ -850,6 +850,12 @@ export const UserGuildSettingsStore = {
     addChangeListener() { }, removeChangeListener() { },
     isMuted: guildId => activeMute(guildSettings.get(guildId ?? "")),
     isChannelMuted: (guildId, channelId) => activeMute(channelOverride(guildSettings.get(guildId ?? ""), channelId)),
+    isCategoryMuted: (guildId, channelId) => {
+        const category = channels.get(channelId)?.parent_id;
+        return !!category && activeMute(guildSettings.get(guildId ?? "")?.channels.get(category));
+    },
+    isGuildOrCategoryOrChannelMuted: (guildId, channelId) =>
+        UserGuildSettingsStore.isMuted(guildId) || UserGuildSettingsStore.isCategoryMuted(guildId, channelId) || UserGuildSettingsStore.isChannelMuted(guildId, channelId),
     // The server's level, its default when not set.
     getMessageNotifications: guildId => {
         const level = guildSettings.get(guildId ?? "")?.level ?? 3;
@@ -907,6 +913,22 @@ function favoritesFromProto(base64) {
     const dec = new TextDecoder();
     return protoFields(b, fav.start, fav.end).filter(f => f.field === 1).map(f => dec.decode(b.subarray(f.start, f.end)));
 }
+// Discord's own client has the settings in USER_SETTINGS_PROTO_UPDATE unpacked. For the user's own plugins only (cinder.js runFluxSteps): a copy of
+// the event with what Vencord's plugins read of them. What Cinder reads, and its plugins, stays the packed text.
+C.fluxForUser = { USER_SETTINGS_PROTO_UPDATE(action) {
+    const { settings } = action;
+    if (settings?.type !== 1 || typeof settings.proto !== "string") return action;   // (the other type has nothing of it, a plugin's own event is unpacked)
+    const b = fromBase64(settings.proto), proto = {};
+    for (const group of protoFields(b)) if (group.field === 11) {
+        proto.status ??= {};
+        for (const { field, start, end } of protoFields(b, group.start, group.end)) {
+            const value = protoFields(b, start, end).find(f => f.field === 1);
+            if (field === 1) proto.status.status = { value: value ? new TextDecoder().decode(b.subarray(value.start, value.end)) : "" };
+            else if (field === 3) proto.status.showCurrentGame = { value: end - start === 2 && b[start] === 8 && b[start + 1] === 1 };   // (off: nothing in it)
+        }
+    }
+    return { ...action, settings: { ...settings, proto } };
+} };
 function setFavorites(list) {
     favoritesSeq++;
     favoriteEmojis = list;
@@ -1813,8 +1835,10 @@ C.navMenuProps = (navId, a, b) => {
         {
             // Phoenix builds one user menu for every place; with a DM open with them, it is the
             // menu of that DM row as well, so `channel` is the DM (as on Vencord's DM rows).
-            const dm = b ? undefined : ChannelStore.getDMFromUserId?.(a);
-            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel: dm ? channels.get(dm) : undefined };
+            // In a server it is the channel on screen: the menu doesn't say where in the server it was opened.
+            const shown = b ? channels.get(shownChannelId()) : undefined;
+            const channel = b ? shown?.guild_id === b ? shown : undefined : channels.get(ChannelStore.getDMFromUserId?.(a));
+            return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined, channel };
         }
         case "user-profile-actions":   // a profile's "..." menu: the user, and the server it was opened in
             return { user: UserStore.getUser(a) ?? { id: a }, guildId: b || undefined };
