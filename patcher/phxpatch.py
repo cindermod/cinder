@@ -3127,7 +3127,7 @@ def _dm_list_parts(img):
         body = body_of(f, 0x140)
         if not body:
             return False
-        two = any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rsp \+ 0x[0-9a-f]+\], 2", x.op_str) for x in body)
+        two = any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[r[sb]p [+-] 0x[0-9a-f]+\], 2", x.op_str) for x in body)
         store = any(x.mnemonic == "mov" and re.search(r"\[r\w+ \+ r\w+\*8\], rax$", x.op_str) for x in body)
         return two and store and sum(x.mnemonic == "call" for x in body) == 2
 
@@ -7187,11 +7187,10 @@ def _dm_order(img):
         for i, x in enumerate(ins):
             if x.mnemonic != "call" or not x.op_str.startswith("0x") or i < 3:
                 continue
-            if (ins[i - 1].mnemonic, ins[i - 1].op_str) != ("mov", "r8, rax") or ins[i - 2].mnemonic != "mov" or \
-                    not ins[i - 2].op_str.startswith("rdx, ") or ins[i - 3].mnemonic != "lea" or \
-                    not ins[i - 3].op_str.startswith("rcx, [rbp "):
+            args = _dm_key_args(ins[i - 3:i])
+            if args is None:
                 continue
-            m = re.fullmatch(r"rcx, \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", ins[i - 3].op_str)
+            m = re.fullmatch(r"rcx, \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", args)
             k = (int(m.group(2), 16) * (-1 if m.group(1) == "-" else 1) if m.group(2) else 0) + 0x10
             want = f"byte ptr [rbp {'-' if k < 0 else '+'} {abs(k):#x}], 2" if k else "byte ptr [rbp], 2"
             if any(y.mnemonic == "mov" and y.op_str == want for y in ins[i + 1:i + 8]):
@@ -7200,6 +7199,19 @@ def _dm_order(img):
         raise PatchError(f"dm_sort_key: expected 1 key builder in the dm_order.rs helper, found {[hex(k) for k in sorted(keys)]}")
     cache.update(rebuild=rebuild, key=keys.pop())
     return cache
+
+
+def _dm_key_args(ins):
+    """The `lea` of dm_sort_key's first argument, `rcx, [rbp + K]`, from the three instructions before a
+    call that set its arguments: lea rcx; mov rdx, state; mov r8, rax. On 2.0.102307 it is
+    mov rdx, state; add r8, channels; lea rcx."""
+    got = {x.op_str.partition(",")[0]: x for x in ins}
+    if set(got) != {"rcx", "rdx", "r8"} or got["rcx"].mnemonic != "lea" or got["rdx"].mnemonic != "mov":
+        return None
+    r8 = got["r8"]
+    if (r8.mnemonic, r8.op_str) != ("mov", "r8, rax") and not (r8.mnemonic == "add" and r8.op_str.startswith("r8, qword ptr [")):
+        return None
+    return got["rcx"].op_str if got["rcx"].op_str.startswith("rcx, [rbp") else None
 
 
 def sym_dm_order_update(img):
@@ -7426,6 +7438,19 @@ def _forum_getter_pair(calls, is_layout, is_sort):
     return layout.pop(), sort.pop()
 
 
+def _forum_resolvers(img, is_layout):
+    """The callers of every function with the layout getter's shape, looked for by its `cmp word ptr [c + T], 0x10`."""
+    getters = set()
+    for m in re.finditer(rb"\x66\x41?\x83[\xb8-\xbf].{4}\x10", _text_bytes(img), re.S):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b <= 0x140 and b not in getters and is_layout(b):
+            getters.add(b)
+    return {c for g in getters for c in _callers(img, g)}
+
+
 def _forum_defaults(img):
     """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
     getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
@@ -7440,7 +7465,8 @@ def _forum_defaults(img):
     channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
     0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989. On 2.0.102180 layout (0xd1664c0) tests the flag
     as sort does, and an experiment can let a channel with the flag choose too (list only where its own
-    default says 1); arguments and answers are the same."""
+    default says 1); arguments and answers are the same. On 2.0.102307 (0xf2bd570, 0xf2bea00, resolver
+    0x140d4806) the resolver is found from the layout getter, by its shape, instead of from the body."""
     cache = img.__dict__.setdefault("_forum_defaults_cache", {})
     if cache:
         return cache
@@ -7481,6 +7507,12 @@ def _forum_defaults(img):
                 pair = _forum_getter_pair(calls, is_layout, is_sort)
                 if pair:
                     hits.add((f, *pair))
+    if not hits:      # 2.0.102307: no way of two calls from the forum's body
+        for f in _forum_resolvers(img, is_layout):
+            calls = [int(x.op_str, 16) for x in small(f) or () if x.mnemonic == "call" and x.op_str.startswith("0x")]
+            pair = _forum_getter_pair(calls, is_layout, is_sort) if len(calls) == 3 else None
+            if pair:
+                hits.add((f, *pair))
     if len(hits) != 1:
         raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
                          f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
