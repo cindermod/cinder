@@ -139,4 +139,24 @@ gw("INITIAL_GUILD", { id: "9", name: "viewed", channels: [{ id: "910", type: 0, 
 check("an NSFW channel of the guild sent as INITIAL_GUILD: hooked again", hooked(), 2);
 check("...and blurred", names(gw("MESSAGE_CREATE", msg("90", "910")).attachments), [["a90.png", 8]]);
 
+// ---- threads and a changed age restriction, for messages that are loaded
+const blurredNow = async (channel, change) => {
+    injected.length = 0;
+    change();
+    await settle();
+    return injected.filter(f => f.d.channel_id === channel && f.d.attachments).map(f => [f.d.id, f.d.attachments[0].flags ?? null]);
+};
+gw("CHANNEL_CREATE", { id: "700", guild_id: "1", type: 0, name: "late", nsfw: true });
+gw("THREAD_CREATE", { id: "710", guild_id: "1", type: 11, parent_id: "700", name: "t" });
+gw("MESSAGE_CREATE", msg("731", "710"));
+check("ignoring the channel: its thread's messages as sent", await blurredNow("710", () => { Plugin.settings.store.ignoredChannels = "700"; }), [["731", null]]);
+check("no longer ignored: blurred again in the thread", await blurredNow("710", () => { Plugin.settings.store.ignoredChannels = ""; }), [["731", 8]]);
+const restrict = nsfw => () => gw("CHANNEL_UPDATE", { id: "700", guild_id: "1", type: 0, name: "late", nsfw });
+gw("MESSAGE_CREATE", msg("732", "700"));
+check("no longer age-restricted: as sent at once", await blurredNow("700", restrict(false)), [["732", null]]);
+check("age-restricted: blurred at once", await blurredNow("700", restrict(true)), [["732", 8]]);
+restrict(false)(); await settle();
+check("and in its thread", await blurredNow("710", restrict(true)), [["731", 8]]);
+check("an update that changes nothing of it: nothing sent", await blurredNow("700", restrict(true)), []);
+
 done();

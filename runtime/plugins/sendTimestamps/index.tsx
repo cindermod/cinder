@@ -15,9 +15,11 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
-import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { closeModal, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { useRef, useState } from "@webpack/common";
+import { ChannelStore, useRef, useState } from "@webpack/common";
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
 
 const settings = definePluginSettings({
     replaceMessageContents: {
@@ -119,7 +121,7 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     return (
         <div onClick={onClick} style={{
             background: primary ? "var(--control-primary-background-default, #5865f2)" : "var(--control-secondary-background-default, #4e5058)",
-            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4,
+            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4, textAlign: "center",
             ...(width ? { width } : {}),
         }}>
             {label}
@@ -138,7 +140,16 @@ function Stepper({ label, step, setTime }: { label: string; step: number; setTim
     );
 }
 
-function PickerModal(props: { onClose(): void; transitionState: number; }) {
+let picker: { key: string; } | undefined;
+let unsubscribe: (() => void) | undefined;
+
+function dismiss() {
+    const old = picker;
+    picker = undefined;
+    if (old) closeModal(old.key);
+}
+
+function PickerModal({ current, ...props }: { current(): boolean; onClose(): void; transitionState: number; }) {
     const [value, setValue] = useState<string>("");
     const [time, setTime] = useState(() => Math.round(Date.now() / 1000));
     const [format, setFormat] = useState<Format>("f");
@@ -160,12 +171,13 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
     const valid = !value.trim() || parseInput(value) !== undefined;
     const ago = preview(time, "R");
     // The long formats get rows of their own (text in a button does not wrap).
-    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
+    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s"], 272], [["S", "D"], 272], [["f"], undefined], [["F"], undefined]];
 
     return (
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
             <ModalHeader>
-                <span style={{ fontSize: 20, fontWeight: 700 }}>Timestamp Picker</span>
+                <div style={{ width: "100%", fontSize: 20, fontWeight: 700 }}>Timestamp Picker</div>
+                <div style={{ color: "var(--interactive-normal, #b5bac1)", padding: 4, flexShrink: 0 }} onClick={() => props.onClose()}>✕</div>
             </ModalHeader>
             <ModalContent>
                 <input
@@ -200,9 +212,10 @@ function PickerModal(props: { onClose(): void; transitionState: number; }) {
                 <span style={{ marginTop: 8 }}>Raw Markdown: <code style={{ background: "var(--background-code, #1e1f22)", padding: "2px 4px" }}>{valid ? formatted : ""}</code></span>
             </ModalContent>
             <ModalFooter>
-                <Button label="Copy" onClick={() => { if (chosen.current !== undefined) copyWithToast(formatTimestamp(chosen.current, chosenFormat.current)); }} />
+                <Button label="Copy" onClick={() => { if (current() && chosen.current !== undefined) copyWithToast(formatTimestamp(chosen.current, chosenFormat.current)); }} />
                 <Button label="Insert" primary onClick={() => {
-                    if (chosen.current === undefined) return;
+                    if (!current() || chosen.current === undefined) return;
+                    picker = undefined;
                     insertTextIntoChatInputBox(formatTimestamp(chosen.current, chosenFormat.current) + " ");
                     props.onClose();
                 }} />
@@ -220,13 +233,23 @@ const SendTimestampIcon = ({ height = 20, width = 20 }: { height?: number; width
     </svg>
 );
 
-const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat }) => {
-    if (!isAnyChat) return null;
+const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat, channel }) => {
+    if (!isAnyChat || !channel) return null;
+    const login = currentLogin(), id = channel.id;
+    const here = () => accountCertain() && currentLogin() === login && shownChannelId() === id && !!ChannelStore.getChannel(id);
 
     return (
         <ChatBarButton
             tooltip="Insert Timestamp"
-            onClick={() => openModal(props => <PickerModal {...props} />)}
+            onClick={() => {
+                if (!here()) return;
+                dismiss();
+                const opened = picker = { key: "" };
+                const current = () => picker === opened && here();
+                opened.key = openModal(props => <PickerModal {...props} current={current} />, {
+                    onCloseCallback: () => { if (picker === opened) picker = undefined; },
+                });
+            }}
             buttonProps={{ "aria-haspopup": "dialog" }}
         >
             <SendTimestampIcon />
@@ -236,13 +259,28 @@ const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat }) => {
 
 export default definePlugin({
     name: "SendTimestamps",
-    description: "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
+    description: "Send timestamps easily via chat box button & text shortcuts, for example `14:30` in backticks",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
     uses: ["composer.text"],   // else its button copies the timestamp
     privacy: [],
     security: [],
     settings,
+
+    start() {
+        unsubscribe = onAccountsChange(() => { if (!accountCertain()) dismiss(); });
+    },
+    stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        dismiss();
+    },
+    flux: {
+        READY: dismiss,
+        RESUMED: dismiss,
+        CHANNEL_SELECT: dismiss,
+        LOGOUT: dismiss,
+    },
 
     chatBarButton: {
         icon: SendTimestampIcon,

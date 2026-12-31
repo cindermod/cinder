@@ -214,7 +214,7 @@ interface KeyboardEvent {
 /** The same as `globalThis`: `window.open` and `window.setTimeout` work. There is no web page behind it. */
 declare const window: typeof globalThis & { [name: string]: any };
 
-/** The functions of a plugin's `native.ts`, for the plugins that come with Cinder. */
+/** The functions of a plugin's `native.ts`. Each answers with a promise. */
 declare const VencordNative: {
     readonly pluginHelpers: { readonly [plugin: string]: { readonly [name: string]: (...args: any[]) => any } };
 };

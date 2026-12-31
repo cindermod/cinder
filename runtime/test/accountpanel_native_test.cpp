@@ -298,6 +298,10 @@ static int bars_with_slot(const std::set<std::string>& builders) {
             if (g_chat_orig[k]) ((ChatFn)chat_hook_for(k))(out, pane, nullptr, nullptr, 0);
     return (int)std::count(g_order.begin(), g_order.end(), "slot");
 }
+static_assert(draft_matches(15, 15, 0) && draft_matches(15, 15, kPendingTtlMs));
+static_assert(!draft_matches(15, 15, kPendingTtlMs + 1));
+static_assert(!draft_matches(15, 16, 0) && !draft_matches(0, 0, 0) && !draft_matches(15, 0, 0));
+
 static void chat_bar() {
     ui_inject_set("chatbar-buttons", "{}");
     static uint8_t there;       // the rest of what writing the message box takes

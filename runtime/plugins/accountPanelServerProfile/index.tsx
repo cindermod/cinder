@@ -14,19 +14,24 @@ import { Devs } from "@utils/constants";
 import { getCurrentChannel } from "@utils/discord";
 import definePlugin from "@utils/types";
 import { ContextMenuApi, Menu, UserStore } from "@webpack/common";
+import { accountCertain } from "cinder/stores";
 import { addElementContextMenu, removeElementContextMenu } from "cinder/ui";
 
 // Outside a server the item is still there, disabled (Vencord: disabled={getGuildId() == null}).
 function viewServerProfileItem() {
+    // The user store keeps its last entry until the next login is confirmed.
+    if (!accountCertain()) return null;
     const me = UserStore.getCurrentUser();
     const channel = getCurrentChannel();
     const guildId = channel?.guild_id ?? channel?.getGuildId?.();
     if (!me) return null;
-    if (!guildId) return <Menu.MenuItem id="vc-ap-view-alternate-popout" label="View Server Profile" disabled action={() => { }} />;
+    if (!guildId) return <Menu.MenuItem id="vc-ap-view-alternate-popout" label="View Server Profile" icon="UserCircle" disabled action={() => { }} />;
     return (
         <Menu.MenuItem
             id="vc-ap-view-alternate-popout"
             label="View Server Profile"
+            icon="UserCircle"
+            freshNavAction
             // Run by Cinder inside the click: Phoenix's profile view of you in that server.
             phoenixAction={{ type: "openUserProfile", userId: me.id, guildId, channelId: channel.id }}
             action={() => { }}

@@ -50,7 +50,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | RevealAllSpoilers | Show the spoilers in a message’s text as opened |
 | SecretRingToneEnabler | Cinder can't change this part of Discord |
 | ShowAllMessageButtons | Cinder can't change this part of Discord |
-| ShowMeYourName | The author’s name on a message |
+| ShowMeYourName | The author’s name on a message; the name in the line above a reply, of the message it answers |
 | SpotifyCrack | Cinder can't change this part of Discord |
 | SpotifyShareCommands | Slash commands: run them when sent, and list them while typing |
 | StickerPaste | Put a sticker picked in the sticker picker into the message box instead of sending it |

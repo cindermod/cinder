@@ -40,9 +40,10 @@ import * as DataStore from "@api/DataStore";
 import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
-import { openModalWhenReady } from "@utils/modal";
+import { closeModal, hasModalOpen, openModalWhenReady } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { cutText } from "cinder/markdown";
+import { accountCertain, accountGeneration } from "cinder/stores";
 import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
@@ -151,7 +152,8 @@ export async function getReviews(id: string, { limit, offset = 0, fetchVotes = f
         let res: UserReviewsData | null = null;
         try { res = await req.json() as UserReviewsData; } catch { }
         if (res) {
-            const mine = new Map((await votes).map(v => [v.reviewID, v.isUpvote]));
+            const mine = new Map<number, boolean>();
+            for (const v of await votes) mine.set(v.reviewID, v.isUpvote);
             if (mine.size) res.reviews = (res.reviews ?? []).map(r => ({ ...r, userVote: mine.get(r.id) ?? null }));
             return res;
         }
@@ -350,7 +352,10 @@ export async function deleteReviewVote(id: number) {
 
 export async function getReviewVotes(id: string): Promise<{ reviewID: number; isUpvote: boolean; }[]> {
     if (!loggedIn()) return [];
-    return (await rdbRequest(`/users/${id}/reviews/votes`))?.votes ?? [];
+    // A missing or unreadable vote must not take the reviews down with it.
+    const rows: unknown = (await rdbRequest(`/users/${id}/reviews/votes`))?.votes;
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(v => Number.isSafeInteger(v?.reviewID) && typeof v?.isUpvote === "boolean");
 }
 
 // ---- your ReviewDB account (Vencord's Auth.user): asked at start and after logging in, kept in
@@ -498,8 +503,14 @@ export const canBlockReviewAuthor = (profileId: string, review: Review) =>
 export const canReportReview = (review: Review) => review.type !== ReviewType.System && review.sender.discordID !== myId();
 
 // ---- the login prompt: the explicit confirm, naming the app and what it gets.
+// Native close is asynchronous. Reject clicks queued before a switch, logout or plugin stop.
+let reviewEpoch = 0;
+const reviewSession = () => `${accountGeneration()}:${reviewEpoch}`;
+const canAct = (generation: string) => generation === reviewSession() && accountCertain() && loggedIn();
+
 function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?: () => void; }) {
     const [busy, setBusy] = useState(false);
+    const generation = reviewSession();
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12, borderRadius: 8, background: "var(--background-secondary)" }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>Log in to ReviewDB?</span>
@@ -508,6 +519,7 @@ function AuthorizePrompt({ onDone, onCancel }: { onDone?: () => void; onCancel?:
             </span>
             <div style={{ display: "flex", gap: 8 }}>
                 <Button size="small" disabled={busy} onClick={async () => {
+                    if (generation !== reviewSession() || !accountCertain()) return;
                     setBusy(true);
                     const ok = await login();
                     setBusy(false);
@@ -592,8 +604,9 @@ function ConfirmAction({ id, label, question, run }: { id: number; label: string
     const [asking, setAsking] = useStateOf(id + label, false);
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
+    const generation = reviewSession();
     const yes = async () => {
-        if (running.current) return;
+        if (running.current || !canAct(generation)) return;
         running.current = true;
         setAsking(false);
         setBusy(true);
@@ -616,8 +629,9 @@ function ConfirmAction({ id, label, question, run }: { id: number; label: string
 function OnceAction({ id, label, run }: { id: number; label: string; run: () => Promise<unknown>; }) {
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
+    const generation = reviewSession();
     const go = async () => {
-        if (running.current) return;
+        if (running.current || !canAct(generation)) return;
         running.current = true;
         setBusy(true);
         try { await run(); } finally { running.current = false; setBusy(false); }
@@ -629,12 +643,13 @@ function Votes({ review }: { review: Review; }) {
     const [vote, setVote] = useStateOf<boolean | null>(review.id, review.userVote ?? null);
     const [score, setScore] = useStateOf(review.id, review.score ?? 0);
     const voting = useRef(false);
+    const generation = reviewSession();
     useEffect(() => {
         setVote(review.userVote ?? null);
         setScore(review.score ?? 0);
     }, [review.id, review.score, review.userVote]);
     async function submit(isUpvote: boolean) {
-        if (voting.current) return;
+        if (voting.current || !canAct(generation)) return;
         if (review.sender.discordID === myId()) return showToast("You cannot vote on your own review.", Toasts.Type.FAILURE);
         voting.current = true;
         try {
@@ -724,12 +739,26 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
 // Vencord's ReviewsInputComponent: your review of this user or server (ReviewDB keeps one per
 // author, so a second one replaces it: "Update review" then, as Vencord's placeholder says). At most
 // COMMENT_MAX_LENGTH characters, counted near the limit. Logged out, the login prompt instead.
-function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string; name: string; isAuthor: boolean; refetch: () => void; }) {
+let nextDraftRevision = 0;
+interface ReviewDraft {
+    generation: string;
+    text: string;
+    revision: number;
+    busy: boolean;
+}
+
+function ReviewInput({ profileId, name, isAuthor, refetch, draft }: {
+    profileId: string; name: string; isAuthor: boolean; refetch: () => void; draft: ReviewDraft;
+}) {
     const [, setTick] = useState(0);
     const [asking, setAsking] = useState(false);
-    const [text, setText] = useState("");
-    const [busy, setBusy] = useState(false);
-    const sending = useRef(false);
+    const { text, revision, busy } = draft;
+    const setText = (value: string) => {
+        if (draft.generation !== reviewSession()) return;
+        draft.revision = ++nextDraftRevision;
+        draft.text = value;
+        setTick(t => t + 1);
+    };
     if (!loggedIn()) {
         if (asking) return <AuthorizePrompt onDone={() => { setAsking(false); setTick(t => t + 1); refetch(); }} onCancel={() => setAsking(false)} />;
         return <Button size="small" onClick={() => setAsking(true)}>Log in to ReviewDB to write a review</Button>;
@@ -737,23 +766,28 @@ function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string
     const comment = text.trim();
     const tooLong = comment.length > COMMENT_MAX_LENGTH;
     const submit = async () => {
-        if (!comment || tooLong || sending.current) return;
-        sending.current = true;
-        setBusy(true);
+        if (!canAct(draft.generation)) return;
+        if (!comment || tooLong || draft.busy || draft.revision !== revision) return;
+        draft.busy = true;
+        setTick(t => t + 1);
         try {
-            if (await addReview(profileId, comment)) { setText(""); refetch(); }
+            if (await addReview(profileId, comment)) {
+                if (draft.revision === revision) setText("");
+                refetch();
+            }
         } finally {
-            sending.current = false;
-            setBusy(false);
+            draft.busy = false;
+            setTick(t => t + 1);
         }
     };
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <div style={{ flexGrow: 1 }}>
-                    <TextArea value={text} onChange={setText} placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
+                    <TextArea id={`review-draft-${draft.generation}`} value={text} onChange={setText}
+                        placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
                 </div>
-                <Button size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
+                <Button data-click-revision={revision} size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
             </div>
             {comment.length > COMMENT_MAX_LENGTH - 100 && (
                 <span style={{ fontSize: 12, color: tooLong ? "var(--text-danger, #f23f43)" : "var(--text-muted)" }}>
@@ -765,6 +799,14 @@ function ReviewInput({ profileId, name, isAuthor, refetch }: { profileId: string
 }
 
 function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; discordId: string; name: string; type: ReviewType; }) {
+    // The pager can appear or disappear on refetch. Keep the draft with this modal,
+    // since Cinder keeps a component's own state by its position among the children.
+    const saved = useRef<ReviewDraft | null>(null);
+    const generation = reviewSession();
+    if (saved.current?.generation !== generation) {
+        saved.current = { generation, text: "", revision: ++nextDraftRevision, busy: false };
+    }
+    const draft = saved.current;
     const [page, setPage] = useState(1);
     const [data, setData] = useState<UserReviewsData | null>(null);
     const [fetches, setFetches] = useState(0);
@@ -780,7 +822,16 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
     useEffect(() => {
         let live = true;
         getReviews(discordId, { offset: (page - 1) * REVIEWS_PER_PAGE, limit: REVIEWS_PER_PAGE, fetchVotes: loggedIn() }).then(d => {
-            if (live) setData({ ...d, reviews: arrange(d.reviews ?? []) });
+            if (!live || draft.generation !== reviewSession()) return;
+            const last = Math.ceil(d.reviewCount / REVIEWS_PER_PAGE);
+            // Deleting the only review on the last page can remove that page.
+            // Look at the server's count before hiding blocked reviews.
+            if (last > 0 && page > last && !d.hasOptedOut) {
+                setData(null);
+                setPage(last);
+                return;
+            }
+            setData({ ...d, reviews: arrange(d.reviews ?? []) });
         });
         return () => { live = false; };
     }, [page, fetches]);
@@ -794,7 +845,9 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
                 {data?.reviews.map(review => <ReviewComponent key={review.id} review={review} profileId={discordId} refetch={refetch} />)}
                 {data && data.reviews.length === 0 && (
                     <span style={{ color: "var(--text-muted)" }}>
-                        {data.hasOptedOut ? "This user opted out of ReviewDB." : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet.`}
+                        {data.hasOptedOut ? "This user opted out of ReviewDB."
+                            : reviewCount > 0 ? "No visible reviews on this page."
+                                : `Looks like nobody reviewed this ${type === ReviewType.User ? "user" : "server"} yet.`}
                     </span>
                 )}
             </div>
@@ -807,15 +860,31 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
             )}
             {data && !data.hasOptedOut && (
                 <div style={{ paddingTop: 12 }}>
-                    <ReviewInput profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
+                    <ReviewInput draft={draft} profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
                 </div>
             )}
         </Modal>
     );
 }
 
+// Votes, hidden reviews, permissions and unsent text all belong to the account that opened the window.
+const reviewWindows = new Map<string, string>();
+function dismissReviews(all = false) {
+    if (all) reviewEpoch++;
+    for (const [key, generation] of reviewWindows) {
+        if (all || generation !== reviewSession()) {
+            reviewWindows.delete(key);
+            closeModal(key);
+        }
+    }
+}
+
 export function openReviewsModal(discordId: string, name: string, type: ReviewType) {
-    openModal(props => <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />);
+    const generation = reviewSession();
+    const key = openModal(props => generation === reviewSession()
+        ? <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />
+        : null, { onCloseCallback: () => { reviewWindows.delete(key); } });
+    if (hasModalOpen(key)) reviewWindows.set(key, generation);
 }
 
 const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
@@ -825,14 +894,14 @@ const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
             id="vc-rdb-user-reviews"
             label="View Reviews"
             icon="Quote"
-            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+            freshNavAction action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
         />
     );
 };
 
 export default definePlugin({
     name: "ReviewDB",
-    description: "Review other users (Adds a new settings to profiles)",
+    description: "Choose View Reviews from a user or server menu. Sign in to ReviewDB to write a review.",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     privacy: [
@@ -851,7 +920,11 @@ export default definePlugin({
     // Vencord waits 4 s after start; here the account is checked once the login is known: at start
     // when Discord is already connected, else on CONNECTION_OPEN (which an account switch fires too).
     start() { accountReady(); },
-    flux: { CONNECTION_OPEN() { accountReady(); } },
+    stop() { dismissReviews(true); },
+    flux: {
+        CONNECTION_OPEN() { dismissReviews(); accountReady(); },
+        LOGOUT() { dismissReviews(true); },
+    },
 
     contextMenus: {
         "user-context": UserContext,
@@ -863,7 +936,7 @@ export default definePlugin({
                     id="vc-rdb-server-reviews"
                     label="View Reviews"
                     icon="Quote"
-                    action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
+                    freshNavAction action={() => openReviewsModal(guild.id, guild.name ?? guild.id, ReviewType.Server)}
                 />
             );
         },

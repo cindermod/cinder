@@ -247,6 +247,7 @@ DESCRIPTIONS = {
     "pending_friends_row": "the friend requests badge count",
     "pending_home_total": "the friend and DM requests total",
     "message_requests_count": "the message requests count",
+    "message_requests_badge_ret": "the message requests badge",
     "tray_icon_load": "the tray icon",
     "jump_rejection_for_message": "the unblock-to-jump check",
     "experiment_eval_bool": "the experiment check",

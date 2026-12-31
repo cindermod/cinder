@@ -31,14 +31,15 @@ const settle = async () => { for (let i = 0; i < 3; i++) await wait(1000); };
 const G = "100000000000000001", GEN = "100000000000000010", SECRET = "100000000000000011", DM = "100000000000000012";
 const ME = "200000000000000001", ALICE = "200000000000000002", BOB = "200000000000000003";
 const P = b => String(b.reduce((a, x) => a | (1n << BigInt(x)), 0n));
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
-    user: { id: ME, username: "me" },
+const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
+    user: { id, username: "me" },
     users: [{ id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" }, { id: BOB, username: "bob" }],
     guilds: [{ id: G, name: "Forge", icon: "gi", owner_id: BOB, roles: [{ id: G, permissions: P([10, 11]) }, { id: "300000000000000001", name: "mods", permissions: "0" }],
         channels: [{ id: GEN, type: 0, name: "general" }, { id: SECRET, type: 0, name: "secret", permission_overwrites: [{ id: G, type: 0, allow: "0", deny: P([10]) }] }] }],
-    merged_members: [[{ user_id: ME, roles: [] }]],
+    merged_members: [[{ user_id: id, roles: [] }]],
     private_channels: [{ id: DM, type: 1, recipient_ids: [ALICE] }],
 } }));
+ready(ME);
 C.setSelected(GEN);
 const msg = (id, channel_id, content, extra = {}) => ({ id, channel_id, guild_id: channel_id === DM ? undefined : G, author: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" },
     content, timestamp: "2026-12-01T10:00:00.000Z", attachments: [], embeds: [], ...extra });
@@ -87,6 +88,27 @@ const fitted = (() => { const el = Plugin.renderMessageAccessory({ message: fetc
 check("fitted size", fitted, [400, 200]);
 check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
 check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", size: 1536, content_type: "application/zip" }, { filename: "b.png", content_type: "image/png" }] }), ["\u{1F4CE} a.zip (1.5 KB)"]);
+
+// What has no text, image or file of its own still says what it is.
+{
+    let n = 0;
+    const words = extra => {
+        const id = `42000000000000${String(1000 + n++)}`, from = `43000000000000${String(1000 + n)}`;
+        gw("MESSAGE_CREATE", msg(id, GEN, extra.content ?? "", extra));
+        const v = view(msg(from, GEN, link(GEN, id)));
+        return { all: v.text.join("|"), img: v.img.slice(2) };
+    };
+    const bot = words({ embeds: [{ type: "rich", title: "Build 12", description: "All green", fields: [{ name: "Time", value: "3 min" }], image: { url: "https://x.test/b.png", width: 10, height: 10 } }] });
+    check("a bot's embed: its title, text, fields and image", [["Build 12", "All green", "Time: 3 min"].map(t => bot.all.includes(t)), bot.img], [[true, true, true], ["https://x.test/b.png"]]);
+    const fwd = words({ message_snapshots: [{ message: { content: "passed on", attachments: [{ filename: "a.txt", content_type: "text/plain" }], embeds: [] } }] });
+    check("a forwarded message: its text and files", ["Forwarded", "passed on", "a.txt"].map(t => fwd.all.includes(t)), [true, true, true]);
+    check("a sticker: its name", words({ sticker_items: [{ id: "1", name: "Wave", format_type: 1 }] }).all.includes("Sticker: Wave"), true);
+    check("a poll: its question", words({ poll: { question: { text: "Tea?" } } }).all.includes("Tea?"), true);
+    check("a Tenor GIF: its picture", words({ content: "x", embeds: [{ type: "gifv", url: "https://tenor.com/view/x", thumbnail: { url: "https://x.test/t.png", width: 9, height: 9 } }] }).img, ["https://x.test/t.png"]);
+    const secret = words({ content: "||https://x.test/plot||", embeds: [{ type: "article", url: "https://x.test/plot", title: "He did it", thumbnail: { url: "https://x.test/p.png" } }] });
+    check("the preview of a hidden link stays hidden", [secret.all.includes("He did it"), secret.img], [false, []]);
+    check("only buttons: not an empty card", words({ components: [{ type: 1, components: [] }] }).all.includes("Open the message"), true);
+}
 
 // Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
 const pic = { attachments: [{ content_type: "image/png" }], embeds: [] };
@@ -303,6 +325,32 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     await reply();
     check("off and on before the answer: it is shown", draw(), 2);
 
+    hold = false;
+    for (let i = 0; i < 50 && answers.length; i++) await reply();
+    await fresh();
+    hold = true;
+    view(links[48]); await wait(0);
+    ready(BOB);
+    C.setSelected(GEN);
+    view(links[48]);
+    await reply();
+    check("same link for the next account: discard the old answer", messageCache.size, 0);
+    await wait(1499);
+    check("the old pause still counts", asked().length, 1);
+    await wait(1);
+    check("the new account asks once for itself", asked().length, 2);
+    await reply();
+    check("the new answer is displayed", view(links[48])?.text.includes("linked"), true);
+    const previousSchedule = C.uiSchedule;
+    let urgent = false;
+    C.uiSchedule = soon => { urgent ||= !!soon; };
+    C.http("req:POST /auth/logout", "/auth/logout", 0, "");
+    C.uiSchedule = previousSchedule;
+    check("logout hides a visible preview immediately", [urgent, view(links[48]), messageCache.size], [true, null, 0]);
+    ready(ME);
+    C.setSelected(GEN);
+    check("a changed login clears the cache before rendering", [view(links[48]), messageCache.size], [null, 0]);
+
     // ---- what changed between wanting and asking, and between asking and the answer ----
     const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
     let [a, b, c] = links;
@@ -458,5 +506,10 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
     gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
     check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
+    ready(BOB);
+    C.setSelected(GEN);
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("flag", { flags: 8 })] }));
+    click(el);
+    check("a revealed spoiler and an old click both stay with the previous login", [pics(shows("11")), cover(shows("11"))], [[], 1]);
 }
 done();

@@ -149,8 +149,11 @@ for (const info of [PHONE, DESKTOP("windows")]) for (const kind of ["message", "
     open();
     const old = opened.at(-1);
     check(`${name}: a tap in the start that made it`, [build(), tap("a"), tap("first")], [["Start 1", "Only in the first"], [1], ["first"]]);
+    const current = () => C.menuActionCurrent("Cinder", `${old}|a`);
+    if (kind === "custom") ok(`${name}: a native action can run`, current());
     C.messageMenu("Other", JSON.stringify({ id: "1", channel_id: "2", content: "x" }));
     again();
+    if (kind === "custom") ok(`${name}: restarting retires the native action`, !current());
     check(`${name}: still open after off and on: a tap does nothing`, [tap("a"), tap("first")], [[], []]);
     C.menuAction("Other", "o");
     check(`${name}: another plugin's entry still runs`, ran.splice(0), ["other"]);

@@ -31,7 +31,7 @@ const UserContextMenuPatch: NavContextMenuPatchCallback = (children, { user }: U
         <Menu.MenuItem
             id="vc-copy-user-url"
             label="Copy User URL"
-            action={() => copyToClipboard(`<https://discord.com/users/${user.id}>`)}
+            freshNavAction action={() => copyToClipboard(`<https://discord.com/users/${user.id}>`)}
             icon="Link"
         />
     );

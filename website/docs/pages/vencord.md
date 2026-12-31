@@ -26,7 +26,7 @@ First, check whether someone has already done it. The [list of plugins](/library
 - **localStorage and @utils/localStorage:** [DataStore](/docs-data#api-datastore).
 - **document.addEventListener for keys:** the field [keybinds](/docs-fields#keybinds).
 - **CSS and managedStyle:** the `style` of an [element](/docs-interface#which-styles-work).
-- **native.ts:** [native C++](/docs-native), and only if you need it. For requests to a website, [fetch](/docs-data#ask-a-website) is enough, because Cinder doesn't have a browser's limits.
+- **native.ts:** works with [a small set of functions](/docs-native#native-ts). For requests to a website, [fetch](/docs-data#ask-a-website) is enough, because Cinder doesn't have a browser's limits.
 - **Intl for dates and numbers:** a few lines of your own.
 - **UserStore and other stores:** the same names, from `@webpack/common`.
 

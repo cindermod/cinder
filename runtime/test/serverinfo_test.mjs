@@ -1,0 +1,80 @@
+// Synthetic servers and native menu actions. Only inspect the data passed to the modal.
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const slots = new Map(), opens = [], requests = [];
+let held = false;
+const C = bootCinder({
+    pluginEnabled: p => p === "ServerInfo", now: () => 1000, changesHeld: () => held,
+    settingGet: (_, k) => k === "welcomeSeen" ? "true" : undefined,
+    uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opens.push(key); return true; },
+    modalClose: key => C.modalClosed(key),
+    rest: (id, method, url) => { requests.push([method, url]); return false; },
+});
+const [{ default: plugin }, { renderAll }] = await bundle(["plugins/serverInfo/index.tsx", "cinder/ui"], { imports: BOOT_IMPORTS });
+C.sync();
+ok("ServerInfo started", plugin.started);
+const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
+const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); renderAll(true); };
+const text = t => t?.t === "text" ? t.s : (t?.c ?? []).map(text).join("");
+const shown = () => text(JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)?.[1] ?? "null"));
+const item = id => JSON.parse(C.navMenu("guild-context", id)).find(i => i.plugin === "ServerInfo");
+const use = row => C.menuAction(row.plugin, "guild-context|" + row.id);
+const role = id => ({ id, name: "role" + id, position: 0, permissions: "1024" });
+const guild = (id, name, roles) => ({ id, name, roles, owner_id: "1", channels: [] });
+flux("READY", {
+    user: { id: "1", username: "me" },
+    users: [{ id: "2", username: "jules", discriminator: "0" }],
+    relationships: [{ id: "2", type: 1 }, { id: "3", type: 1 }],
+    merged_members: [[{ user_id: "2", roles: [] }, { user_id: "3", roles: [] }]],
+    guilds: [
+        guild("10", "Riverside", [role("10"), role("20")]), guild("11", "East", []),
+        guild("12", "West", [role("24")]), guild("13", "North", [role("13")]),
+        guild("14", "South", [role("14")]), { id: "15" },
+        { id: "16", name: "Plains", roles: [role("16")] },
+    ],
+});
+check("unknown server", item("99"), undefined);
+check("missing name", item("15"), undefined);
+held = true;
+check("account transition", item("10"), undefined);
+held = false;
+const old = item("13");
+flux("GUILD_DELETE", { id: "13" });
+use(old);
+check("left server before clicking", opens.length, 0);
+const outage = item("14");
+flux("GUILD_DELETE", { id: "14", unavailable: true });
+use(outage);
+check("server outage after opening menu", [opens.length, item("14")], [0, undefined]);
+
+const stale = item("10");
+const row = item("10");
+use(stale);
+check("rebuilt menu drops the old action", opens.length, 0);
+flux("GUILD_UPDATE", { id: "10", name: "Riverbank" });
+use(row);
+await settle();
+ok("uses updated server details", shown().includes("Riverbank") && !shown().includes("Riverside"));
+ok("counts roles without everyone", shown().includes("Roles1"));
+
+const nodes = n => [n, ...(n.c ?? []).flatMap(nodes)];
+const body = JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1]);
+const friends = nodes(body).find(n => n.click && text(n) === "Friends");
+ok("friends tab", !!friends);
+C.uiClick(friends.click, 0);
+await settle();
+renderAll(true);
+ok("both loaded and unnamed members have a label", shown().includes("Friends (2)") && shown().includes("jules") && shown().includes("Unknown user"));
+
+use(item("11"));
+await settle();
+ok("no role list", shown().includes("Roles?"));
+use(item("12"));
+await settle();
+ok("partial list keeps all known non-default roles", shown().includes("Roles1"));
+use(item("16"));
+await settle();
+ok("everyone only", shown().includes("Roles0"));
+ok("missing owner is unavailable", shown().includes("Couldn't load"));
+check("no unnecessary owner lookups", requests, []);
+done();
