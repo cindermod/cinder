@@ -693,23 +693,29 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **Metered connections**: Cinder can't tell whether a connection is metered, neither for its own releases nor for Discord. On one,
   `cinder --updates notify` makes it ask before each download.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
-  app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
+  app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back, also when
+  `discord.json` knows nothing of a swap.
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
-  Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
-  `discord.json`. An uninstall deletes it. A quit that got stuck and was ended for it (exit code 142) is no such error. The one that
+  Cinder then doesn't take that build again. Both are in `discord.json` before the first rename (`"swapping"` without `"ready"`), so
+  the next start finishes a way back that was cut short, also without a network, and the installer doesn't take that build either.
+  `install.sh` keeps the old one for as long (`way_back`), also when it can't read `discord.json`. An uninstall deletes it. A quit that got stuck and was ended for it (exit code 142) is no such error. The one that
   crashed goes as an old one does, so files of yours in its folder stay in `<name>.kept`. What can't be moved at that moment waits as
   `.<name>.cinder-failed` (a second one as `-2`) for the next look in the background, or for the uninstall. When that look can't move it
   either, a notification names the folder, once. The first Cinder for Linux called it `.<name>.cinder-next.bad`: that one is treated
   the same.
+- **A new one from `cinder --update`** or the installer has the same way back when it takes the place of the app that Cinder downloaded.
+  `install.sh` writes the swap into `discord.json` before its renames (`swap_note`), and the next start puts the new one on trial. When the
+  one there is still on trial itself, the one before it stays. One that crashes too, has ended, is the same build or has no program
+  any more is no way back: it goes at once. So the old one's 1 GB stays on the disk until the new one has run for 90 seconds.
 - **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
   Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
   back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with
   Cinder opens without it. When the one that is there crashes, only others that do are left out. The installer's menu always lists a
   refused one, for whoever wants it. As long as `cinder --update` would leave it out, the warning and `cinder --status` don't name that
   command.
-- **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
+- **No way back**: when the old one has ended or is gone, or there was none, and the one there crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
   `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. The
   same goes for a build that crashed before and was put in again by hand.
