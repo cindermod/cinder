@@ -3,6 +3,7 @@
 // No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 #include "core/log.h"
 #include "core/user_plugins.h"
@@ -18,6 +19,14 @@ struct Folder {
     std::vector<std::string> files;    // "<folder>/name.tsx", "<folder>/name/index.tsx"
     std::vector<std::string> zips;     // "name.zip"
 };
+
+// A link that leads to itself. Windows has an error of its own for it, which std::errc doesn't know.
+inline bool leads_to_itself(const std::error_code& ec) {
+#ifdef _WIN32
+    if (ec == std::error_code(1921, std::system_category())) return true;   // ERROR_CANT_RESOLVE_FILENAME
+#endif
+    return ec == std::errc::too_many_symbolic_link_levels;
+}
 
 // name: dir in UTF-8, for the paths in files.
 inline Folder look_into(const std::filesystem::path& dir, const std::string& name_of_dir) {
@@ -56,7 +65,7 @@ inline Folder look_into(const std::filesystem::path& dir, const std::string& nam
         if (folder_of_one) {
             for (const char* e : kEndings) {
                 const bool found = fs::exists(p / (std::string("index") + e), ec2);
-                if (ec2 == std::errc::too_many_symbolic_link_levels) continue;   // (a link to itself is as good as none)
+                if (leads_to_itself(ec2)) continue;   // (a link to itself is as good as none)
                 // An inaccessible entry may take precedence over a later one.
                 if (ec2) { unseen(&out.shut, "Cinder can't look into this folder. Check its permissions."); break; }
                 if (found) { index = std::string("/index") + e; break; }
