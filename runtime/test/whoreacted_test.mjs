@@ -217,6 +217,46 @@ Plugin.flux.CONNECTION_OPEN();
 await answer();
 check("reconnect closes the old list and drops its queue", [windows().length, asked.length, held.length], [0, 1, 0]);
 
+// The batch shape used by cinder/stores, including a user known only by id.
+const spark = { id: null, name: "✨" };
+const batch = (id, ...reactions) => event("MESSAGE_REACTION_ADD_MANY", { message_id: id, reactions });
+const sparkUsers = () => shown().match(/Fay|Dan|Bo|Zed|Ted|Unknown user/g) ?? [];
+for (const u of [person(220, "Zed"), person(221, "Ted")]) event("USER_UPDATE", u);
+people["✨"] = [FRIEND];
+people["✨!"] = [DM];
+const sparkMessage = id => event("MESSAGE_CREATE", { id, author: DM, content: "hi",
+    timestamp: "2026-01-01T00:00:00Z", reactions: [reaction("✨", 1, 1)] });
+sparkMessage("661");
+sparkMessage("662");
+asked.length = 0;
+batch("662", { emoji: spark, users: ["220"] });
+await wait(300);
+check("a batch alone never opens or loads anything", [windows().length, asked.length], [0, 0]);
+await open("661");
+await answer(); await answer();
+batch("661", { emoji: spark, users: ["220", { id: "4" }] }, { emoji: spark, burst: true, users: [{ id: "221" }] });
+await settle();
+check("batch adds users to both lists and filters blocked people", sparkUsers(), ["Fay", "Zed", "Dan", "Ted"]);
+batch("661", { emoji: spark, users: ["220", { id: "220" }] });
+await settle();
+check("repeated batch users do not duplicate or reload", [sparkUsers(), asked.length], [["Fay", "Zed", "Dan", "Ted"], 2]);
+await click("✕");
+batch("661", { emoji: spark, users: ["222"] });
+await open("661");
+check("a cached closed list receives batched reactions", [sparkUsers(), asked.length], [["Fay", "Zed", "Unknown user", "Dan", "Ted"], 2]);
+await click("✕");
+Plugin.flux.CONNECTION_OPEN();
+await open("662");
+const remove = user_id => event("MESSAGE_REACTION_REMOVE", { message_id: "662", emoji: spark, user_id });
+remove("2");
+batch("662", { emoji: spark, users: ["2", "220", "221"] });
+remove("220");
+people["✨"] = [FRIEND, person(220, "Zed")];
+await answer(); await answer();
+check("the last event wins while loading a batch", sparkUsers(), ["Fay", "Ted", "Dan"]);
+await click("✕");
+Plugin.flux.CONNECTION_OPEN();
+
 asked.length = 0;
 await open("56");
 event("MESSAGE_REACTION_REMOVE_ALL", { message_id: "56" });
@@ -281,6 +321,40 @@ check("a known over-limit group stays hidden", [items("54").length, asked.length
 event("RELATIONSHIP_REMOVE", { id: "77", type: 0 });
 event("RELATIONSHIP_UPDATE", { id: "4", type: 2, user_ignored: false });
 Plugin.settings.store.reactorLimit = 0;
+
+// The response is capped at 100, even when the message says there were 101.
+const atLimits = id => [100, 110, 0].map(limit => {
+    Plugin.settings.store.reactorLimit = limit;
+    return items(id).length;
+});
+const large = (id, count) => event("MESSAGE_CREATE", { id, author: DM, content: "hi",
+    timestamp: "2026-01-01T00:00:00Z", reactions: [reaction("blob", count, 0, "900")] });
+const firstHundred = people["blob:900"];
+for (const hiding of [false, true]) {
+    const id = hiding ? "5021" : "5020";
+    filter = hiding;
+    C.sync();
+    Plugin.flux.CONNECTION_OPEN();
+    people["blob:900"] = hiding ? [BLOCKED, ...firstHundred.slice(1)] : firstHundred;
+    const expected = hiding ? [1, 1, 1] : [0, 1, 1];
+    large(id, 101);
+    check("101 before loading, hiding " + hiding, atLimits(id), expected);
+    await open(id); await answer(); await click("✕");
+    check("101 cached, hiding " + hiding, atLimits(id), expected);
+    Plugin.flux.CONNECTION_OPEN();
+    check("101 after reconnect, hiding " + hiding, atLimits(id), expected);
+}
+people["blob:900"] = firstHundred;
+filter = false; C.sync();
+large("5022", 100);
+await open("5022"); await answer(); await click("✕");
+const extra = { message_id: "5022", user_id: "3011", emoji: { name: "blob", id: "900" } };
+check("100 cached before the extra reaction", atLimits("5022"), [1, 1, 1]);
+event("MESSAGE_REACTION_ADD", extra);
+check("a new reaction crosses the limit", atLimits("5022"), [0, 1, 1]);
+event("MESSAGE_REACTION_REMOVE", extra);
+check("removing the extra reaction restores the group", atLimits("5022"), [1, 1, 1]);
+filter = true; C.sync();
 
 for (const id of ["2", "4"]) C.flux("RELATIONSHIP_REMOVE", JSON.stringify({ op: 0, t: "RELATIONSHIP_REMOVE", d: { id, type: 0 } }));
 Plugin.flux.CONNECTION_OPEN();

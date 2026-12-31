@@ -122,6 +122,10 @@ GROUPS = [
         ("ui_select_option_new", "wm", ""),
         ("ui_select_option_new_str", "l", ""),
         ("ui_field_state_new", "wlm", ""),
+        ("ui_field_state_new_multi", "w", ""),         # a text setting of several lines; without it one line
+        ("ui_text_area_new", "w", ""),                 # its box; the four are used together or not at all
+        ("ui_text_area_placeholder", "w", ""),
+        ("ui_child_text_area", "w", ""),
         ("ui_field_state_text", "wlm", ""),
         ("ui_text_input_new", "wlm", ""),
         ("ui_text_input_placeholder", "wlm", ""),
@@ -131,7 +135,7 @@ GROUPS = [
         ("ui_field_set_value_vtable", "m", ""),
         ("ui_alloc_or_oom", "w", ""),
         ("ui_gpui_wndproc", "wm", ""),
-        ("ui_app_notify", "lm", ""),
+        ("ui_app_notify", "wlm", ""),
         ("scroll_handle_new", "wl", ""),
     ]),
     ("People: Discord's own avatar and display name, which move (ui/user_look.cpp)", [
@@ -175,8 +179,8 @@ GROUPS = [
         ("ui_site_settings_footer", "wlm", ""),
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
-        ("rail_render", "l", ""),                      # platform/linux/rail_heights.cpp
-        ("rail_remeasure", "l", ""),
+        ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
         ("footer_version_child", "l", ""),
@@ -211,6 +215,8 @@ GROUPS = [
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
         ("header_author_name", "wm", ""),
+        ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
+        ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
@@ -345,8 +351,10 @@ GROUPS = [
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
+        ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

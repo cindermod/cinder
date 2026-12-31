@@ -7,6 +7,7 @@
 import { FormSwitch } from "@components/FormSwitch";
 import { Button } from "@components/Button";
 import { NoticeColors, showNotice } from "@api/Notices";
+import { graphemePrefix } from "cinder/graphemes";
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder;
@@ -16,9 +17,21 @@ const SLOT = "import:vencord";
 
 const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
 const LONG = 60, MANY = 50;
-const clip = s => { const all = Array.from(s.slice(0, 2 * LONG + 2).replace(/\s+/g, " ")); return all.length > LONG ? all.slice(0, LONG).join("") + "..." : all.join(""); };
+function clip(s) {
+    // The preview counts code points, even when a name contains emoji.
+    const text = graphemePrefix(s, 2 * LONG + 2).replace(/\s+/g, " ");
+    const points = Array.from(text);
+    return points.length > LONG ? graphemePrefix(text, points.slice(0, LONG).join("").length) + "..." : text;
+}
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Vencord exports names for these choices. Translate just those strings before
+// checking the option so the preview and the saved value always agree.
+const shikiChoices = {
+    tryDiscordHighlighter: { NEVER: 0, SECONDARY: 1, PRIMARY: 2, ALWAYS: 3 },
+    useDevIcon: { DISABLED: 0, GREYSCALE: 1, COLOR: 2 },
+};
 
 // Whether Cinder's option can take this value.
 function fits(def, value) {
@@ -61,15 +74,23 @@ export function planImport(text) {
         // A plugin renamed since that export, unless the export has the new name too.
         let name = theirName;
         const renamed = C.renamedPlugins?.get(theirName);
-        if (renamed && !isObject(own(theirs, renamed))) name = renamed;
+        if (renamed) {
+            if (own(theirs, renamed) !== undefined) continue;
+            name = renamed;
+        }
         const p = have.get(name);
         const enabled = own(values, "enabled");
         if (!p) { (enabled === true ? plan.unknownOn : plan.unknownOff).push(theirName); continue; }
         plan.matched++;
 
         const def = p.settings?.def ?? {};
-        for (const [key, value] of Object.entries(values)) {
-            if (key === "enabled" || value === null) continue;
+        const renamedKeys = C.renamedPluginSettings?.get(name);
+        for (const [theirKey, raw] of Object.entries(values)) {
+            if (theirKey === "enabled" || raw === null) continue;
+            const key = renamedKeys?.get(theirKey) ?? theirKey;
+            if (key !== theirKey && own(values, key) !== undefined) continue;
+            const choices = name === "ShikiCodeblocks" && own(shikiChoices, key);
+            const value = choices && typeof raw === "string" ? own(choices, raw) ?? raw : raw;
             const option = own(def, key);
             if (!option && !p.settings?.privateKeys?.includes(key)) { plan.unknownOptions.push({ plugin: name, key, why: "not in Cinder" }); continue; }
             // The old MemberCount switches are import-only now. Keep the
@@ -114,12 +135,18 @@ export async function applyImport(plan, withOff, still = () => true) {
     if (!still()) return { ok: false, stale: true };
     // Options before switches, so a plugin that starts now starts with them.
     let ok = true;
-    const set = (...change) => { if (!N.settingSet(...change)) ok = false; };
+    const changed = new Set();
+    const set = (...change) => {
+        if (!N.settingSet(...change)) ok = false;
+        else if (change[1] !== "enabled") changed.add(change[0]);
+    };
     for (const { plugin, key, to } of plan.options) set(plugin, key, JSON.stringify(to));
     for (const name of plan.on) set(name, "enabled", "true");
     if (withOff) for (const name of plan.off) set(name, "enabled", "false");
     const written = ask("settingsFlush");   // (settingSet only takes the change; this writes the file)
     for (const name of new Set(plan.options.map(o => o.plugin))) C.refreshHidden(C.plugins.find(p => p.name === name)?.settings);
+    // Settings take effect in memory even if the subsequent flush fails.
+    for (const name of changed) if (C.redrawPluginRows(name)) break;
     if (!await written) ok = false;
     return { ok, backup };
 }

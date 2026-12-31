@@ -13,6 +13,7 @@
 // can say which events matter to it (addSlotProvider).
 
 // Rendering, hover and click timers are the UI's, not a plugin's (cinder/timers).
+import { graphemePrefix } from "cinder/graphemes";
 import { setTimeout, setInterval, clearTimeout, clearInterval } from "cinder/timers";
 
 const C = globalThis.__cinder;
@@ -174,6 +175,28 @@ function shortId(kind, seq) {
 }
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", "password", "datetime-local", "date", "time", ""]);
 
+// A click belongs to its target object even when the list is reordered.
+const clickRevisions = new WeakMap();
+let nextRevision = 0;
+export function clickRevision(target) {
+    const current = clickRevisions.get(target);
+    if (current !== undefined) return current;
+    clickRevisions.set(target, ++nextRevision);
+    return nextRevision;
+}
+
+// data-click-once, on a Delete button in a list: the second click of a double click comes after the
+// list was drawn again, with the next row under the mouse. For as long as a double click may take
+// (Windows' default), a button that was not there at the first click does nothing.
+const DOUBLE_CLICK_MS = 500;
+let lastOnce = { at: -Infinity, next: 0 };
+function secondClick(id) {
+    const now = Date.now(), since = now - lastOnce.at;
+    if (since >= 0 && since < DOUBLE_CLICK_MS && id >= lastOnce.next) return true;
+    lastOnce = { at: now, next: nextClick };
+    return false;
+}
+
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
@@ -182,7 +205,7 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks, target) {
     if (!p.onClick && !p.onContextMenu && !p.onMouseEnter && !p.onMouseLeave) return null;
-    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner(), current: target?.current };
+    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner(), current: target?.current, once: !!p["data-click-once"] };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
@@ -201,13 +224,15 @@ function handlers(p, clicks, target) {
 }
 
 // What a screen reader is told about an element with a mouse handler: "al", its name (aria-label or title; without one the
-// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button.
+// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button, but for
+// what is aria-hidden ("ah"): it is left out, and still works with the mouse.
 function spoken(type, p, ptr) {
-    if (!ptr || p["aria-hidden"] === true || p["aria-hidden"] === "true") return null;
+    if (!ptr) return null;
+    if (p["aria-hidden"] === true || p["aria-hidden"] === "true") return { ah: 1 };
     const al = [p["aria-label"], p.title, type === "img" ? p.alt : ""].find(s => typeof s === "string" && s.trim());
     const link = p.role ? p.role === "link" : type === "a";
     // (never half of a character at the end: the native side would refuse the whole description)
-    return { al: al?.trim().slice(0, 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
+    return { al: al && graphemePrefix(al.trim(), 200).replace(/[\ud800-\udbff]$/, ""), link: link ? 1 : undefined };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
@@ -264,6 +289,7 @@ function convert(node, out, clicks, target) {
             inputFns.set(id, { fn, owner: C.currentOwner() });
         }
         const n = { t: "input", id, ph: String(p.placeholder ?? ""), st: styleOf(type, p) };
+        if (type === "textarea") n.rows = Number(p.rows) >= 1 ? Math.min(Math.floor(p.rows), 15) : 3;
         if (revised) {
             const scope = inputPrefix.startsWith("setting:") ? inputPrefix.slice(0, inputPrefix.lastIndexOf("@")) : inputPrefix;
             n.field = scope + ":" + p.id;
@@ -492,7 +518,8 @@ function renderSlot(name, s) {
     }
 }
 
-C.removed?.add(name => {
+C.removed?.add((name, replacing) => {
+    clearSettings(name, replacing);
     for (const [slot, s] of [...slots]) for (const fn of [...s.renderers]) if (C.isOf(fn, name)) removeSlotRenderer(slot, fn);
     for (const fn of [...providers.keys()]) if (C.isOf(fn, name)) removeSlotProvider(fn);
     for (const [element, set] of [...elementMenus]) for (const fn of [...set]) if (C.isOf(fn, name)) removeElementContextMenu(element, fn);
@@ -555,7 +582,8 @@ function schedule(soon, type, d) {
 // From the native side: an element with onClick was clicked.
 // button: 0 left, 2 any other (right), 3 the pointer came in, 4 it left. As in the browser, onClick
 // is the left button only and a right-click goes to onContextMenu.
-C.uiClick = (id, button) => {
+// mods: the keys held during a press (1 ctrl, 2 shift, 4 alt, 8 the Windows key), none on macOS.
+C.uiClick = (id, button, mods = 0) => {
     const h = clickFns.get(+id);
     if ((+button === 3 || +button === 4) && h?.hkey) {
         if ((+button === 3) === hovered.has(h.hkey)) return;   // no change
@@ -568,7 +596,11 @@ C.uiClick = (id, button) => {
     }
     try {
         if ((+button === 0 || +button === 2) && h.current && !h.current()) return schedule(true);
-        C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
+        if (+button === 0 && h.once && secondClick(+id)) return;
+        C.runAs(h.owner, fn, undefined, {
+            button: +button === 2 ? 2 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
+            preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,
+        });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);
 };
@@ -588,16 +620,33 @@ C.uiInput = (id, text) => {
 // COMPONENT settings (Vencord's OptionType.COMPONENT) on Cinder's settings page: while a plugin's
 // settings are open there, each component is rendered into slot "setting:<plugin>:<key>"
 // (ui/native_page.cpp draws it after the plugin's other settings). Props as Vencord gives them.
-const settingRenderers = new Map();   // slot -> fn
+// Group the slots by plugin. A replacement can have different keys or no components at all.
+const settingRenderers = new Map();   // open plugin -> (slot -> fn)
+function clearSettings(name, keepOpen = false) {
+    const current = settingRenderers.get(name);
+    if (!current) return;
+    // A replacement keeps the page open, never the previous version's renderers or clicks.
+    if (keepOpen) settingRenderers.set(name, new Map());
+    else settingRenderers.delete(name);
+    for (const [slot, fn] of current) removeSlotRenderer(slot, fn);
+}
+C.refreshSettingComponents = name => {
+    if (!settingRenderers.has(name)) return;
+    try { C.settingsExpanded(name, true); } catch (e) { C.report?.("refresh settings components", e); }
+};
 C.settingsExpanded = (name, open) => {
+    clearSettings(name);
+    if (!open) return;
+    const stub = C.isOptionStub?.(name);
     const plugin = [...(C.plugins ?? [])].find(p => p.name === name);
-    if (open) C.refreshHidden?.(plugin?.settings);   // a setting may have been changed from elsewhere
+    if (!plugin && !stub) return;   // an open request queued before removal
+    const current = new Map();
+    settingRenderers.set(name, current);
+    if (stub) return;
+    C.refreshHidden?.(plugin?.settings);   // a setting may have been changed from elsewhere
     for (const [key, def] of Object.entries(plugin?.settings?.def ?? {})) {
         if (def?.type !== C.OptionType?.COMPONENT || typeof def.component !== "function") continue;
         const slot = `setting:${name}:${key}`;
-        const had = settingRenderers.get(slot);
-        if (had) { removeSlotRenderer(slot, had); settingRenderers.delete(slot); }
-        if (!open) continue;
         const fn = () => C.h(def.component, {
             setValue: v => { plugin.settings.store[key] = v; },
             setError() { },
@@ -606,7 +655,7 @@ C.settingsExpanded = (name, open) => {
             id: key,
             plugin,
         });
-        settingRenderers.set(slot, fn);
+        current.set(slot, fn);
         // No plugin's: the settings page works while the plugin is off, when a timer of the
         // plugin's (a debounced save) would not be set.
         addSlotRenderer(slot, C.unowned(fn));

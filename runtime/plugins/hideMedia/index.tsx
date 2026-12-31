@@ -33,11 +33,8 @@ let hiddenMessages = new Set<string>();
 // media to hide again.
 const originals = new Map<string, { channelId: string; media: any; restored?: boolean; }>();
 
-async function getHiddenMessages() {
-    hiddenMessages = await get(KEY) ?? new Set();
-    hook();
-    return hiddenMessages;
-}
+// Clicks in one run share one set of ids. An old load must not reattach the hooks after stop.
+let startup: Promise<void> | undefined;
 
 // New and edited messages are only looked at while some message is hidden: every handler on
 // MESSAGE_CREATE costs a parse of each message, so the plugin costs nothing until it is used.
@@ -96,7 +93,11 @@ function hideNow(channelId: string, messageId: string) {
 }
 
 async function toggleHide(channelId: string, messageId: string) {
-    const ids = await getHiddenMessages();
+    const current = startup;
+    if (!current) return;
+    await current;
+    if (startup !== current) return;
+    const ids = hiddenMessages;
     if (!ids.delete(messageId)) {
         ids.add(messageId);
         hideNow(channelId, messageId);
@@ -176,15 +177,22 @@ export default definePlugin({
 
     // Turned back on: the hidden messages it handed back on stop are hidden again, as Vencord's
     // patch hides them again.
-    async start() {
-        await getHiddenMessages();
-        for (const [id, { channelId }] of originals) if (hiddenMessages.has(id)) hideNow(channelId, id);
+    start() {
+        const current: Promise<void> = get<Set<string>>(KEY).then(ids => {
+            if (startup !== current) return;
+            hiddenMessages = ids ?? new Set();
+            hook();
+            for (const [id, { channelId }] of originals) if (hiddenMessages.has(id)) hideNow(channelId, id);
+        });
+        startup = current;
+        return current;
     },
 
     // Vencord's patch goes with the plugin, so hidden media shows again: here Phoenix gets it back.
     // `originals` stays: the message menu's copy of a message may have no media (see above), so it
     // is how Hide Media is still offered once the plugin is on again.
     stop() {
+        startup = undefined;
         for (const [id, kept] of originals) {
             if (!hiddenMessages.has(id) || !MessageStore.getMessage(kept.channelId, id)) continue;
             updateMessage(kept.channelId, id, kept.media);

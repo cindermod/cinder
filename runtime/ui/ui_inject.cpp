@@ -409,6 +409,9 @@ void read_draft(void* pane, uint64_t cx) {
 
 }  // namespace
 void modal_capture(void* window, void* app);   // ui/modal.cpp
+#ifdef _WIN32
+bool modal_refresh_views();                     // ui/modal.cpp
+#endif
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
@@ -829,6 +832,9 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
+#elif defined(_WIN32)
+    // The server list has to render to make room for it (ui/rail_heights.cpp); a forced frame draws it as it was.
+    if (name == "serverlist-above" && modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
 }
@@ -915,6 +921,10 @@ float ui_inject_dm_height(uint64_t channel) {
 bool ui_inject_message_top_wanted() { return g_message_top.load(std::memory_order_relaxed); }
 
 void ui_inject_set_click_listener(void (*fn)(uint64_t, int)) { g_click = fn; }
+int ui_inject_held_mods() {
+    auto held = [](int vk) { return (GetKeyState(vk) & 0x8000) != 0; };
+    return (held(VK_CONTROL) ? 1 : 0) | (held(VK_SHIFT) ? 2 : 0) | (held(VK_MENU) ? 4 : 0) | (held(VK_LWIN) || held(VK_RWIN) ? 8 : 0);
+}
 
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name) { return slot(name.c_str()); }
 void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
