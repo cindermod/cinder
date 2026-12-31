@@ -36,7 +36,6 @@ bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*ha
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 void click_actions_hover_end();
-void modal_capture(void* window, void* app);   // ui/modal.cpp
 static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
@@ -174,13 +173,10 @@ bool g_footer_inline = false;   // Linux: its slot goes between the build line a
 SiteFn g_orig[kSiteCount] = {};
 bool g_hooked[kSiteCount] = {};   // MH_EnableHook succeeded (g_orig is set by MH_CreateHook alone)
 thread_local const char* t_site = nullptr;   // the site whose original is running on this thread
-bool g_rail_item_window = false;   // Cinder's windows learn the Window from the server list's items (Linux, since 2.0.102305)
 
 template <int I>
 void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
                 uint64_t s4, uint64_t s5, uint64_t s6, uint64_t s7) {
-    // The items get (out, RailView*, index, .., window, cx); platform/linux/rail_heights.cpp has the list's own render.
-    if (g_rail_item_window && kSites[I].only == &rail_home && s2 && s3) modal_capture((void*)s2, *(void**)s3);
     const char* outer = t_site;
     t_site = kSites[I].name;
     void* r = g_orig[I](sret, a1, a2, a3, s0, s1, s2, s3, s4, s5, s6, s7);
@@ -417,6 +413,7 @@ void read_draft(void* pane, uint64_t cx) {
 }
 
 }  // namespace
+void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef _WIN32
 bool modal_refresh_views();                     // ui/modal.cpp
 #endif
@@ -1072,7 +1069,6 @@ std::string ui_inject_draft() {
 bool ui_inject_install(uint8_t* exe) {
     int on = 0;
     g_rail_items = cinder_field("rail_items", 0x348);
-    g_rail_item_window = cinder_field_opt("rail_render_cx", 3) == 2;   // the list's render has no Window there
     int64_t composer = cinder_field("pane_composer", 0x1830);
     for (int i = 0; i < kSiteCount; i++) {
         const Site& s = kSites[i];

@@ -77,7 +77,8 @@ fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
         // Items of 0x220 bytes and records of 0x4b0, which all of them have.
         let item = navmenus::item_layout(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
         assert_eq!(item, ItemLayout { label: 0xb0, id: 0xc8, icon: 0x1f8, icon_2: None, disabled: 0x203, danger: 0x20e }, "{bin}");
-        assert_eq!(navmenus::record(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}")), (0x1b8, 0x1a0, 0x49e), "{bin}");
+        assert_eq!(navmenus::record(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}")),
+                   navmenus::Record { label: 0x1b8, id: 0x1a0, disabled: 0x49e, danger: 0x4aa }, "{bin}");
         // The emoji picker's menu is made of the same records there; the maps don't have its functions.
         let picker = navmenus::picker(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));
         assert_eq!((picker.icon, picker.icon_2), (0x496, None), "{bin}");

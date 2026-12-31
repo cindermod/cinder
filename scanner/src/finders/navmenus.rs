@@ -78,7 +78,8 @@
 //!     0x130 with the element at +0xd8 and a menu value of 0xb8. Records are pushed with `lea rdi, [n + n*4];
 //!     shl rdi, 8` for the multiplication. The runtime tells the older layouts by their sizes; for any other
 //!     the fields menu_item_*, menu_record_* and menu_chain_* say where everything is (layout.rs, `record`,
-//!     `chain`), each checked against what the constructors write there.
+//!     `chain`), each checked against what the constructors write there. The server menu makes "Leave Server" red
+//!     with a 2 in the record's look byte (menu_record_danger).
 //! Every step must give exactly one answer, or the finder misses.
 use super::layout::{self, ItemLayout};
 use super::menus;
@@ -235,8 +236,9 @@ pub fn record_fields(s: &Scan) -> R<Fields> {
     let m = find(s)?;
     let Ok(guild) = &m.guild else { return Ok(vec![]) };
     if RECORDS.contains(&guild.size) { return Ok(vec![]); }
-    let (label, id, disabled) = record(s)?;
-    let mut out = vec![("menu_record_label".to_string(), label), ("menu_record_id".to_string(), id), ("menu_record_disabled".to_string(), disabled)];
+    let r = record(s)?;
+    let mut out = vec![("menu_record_label".to_string(), r.label), ("menu_record_id".to_string(), r.id),
+                       ("menu_record_disabled".to_string(), r.disabled), ("menu_record_danger".to_string(), r.danger)];
     if let Ok(p) = &m.picker {   // a miss is said by its symbols
         out.push(("menu_record_icon".to_string(), p.icon));
         out.extend(p.icon_2.map(|k| ("menu_record_icon_2".to_string(), k)));
@@ -244,19 +246,40 @@ pub fn record_fields(s: &Scan) -> R<Fields> {
     Ok(out)
 }
 
-/// (label, id, disabled flag) of a server menu record, on any build. The flag is what "Mark As Read" stores when
-/// there is nothing to read: `xor al, 1; mov byte ptr [record + D], al`. A new record has 0 there.
-pub fn record(s: &Scan) -> R<(i64, i64, i64)> {
+/// Where a server menu record keeps its label, id, disabled flag and look byte.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record { pub label: i64, pub id: i64, pub disabled: i64, pub danger: i64 }
+
+/// The same on any build. The flag is what "Mark As Read" stores when there is nothing to read:
+/// `xor al, 1; mov byte ptr [record + D], al`. The look byte is what makes "Leave Server" red. A new record has 0 in both.
+pub fn record(s: &Scan) -> R<Record> {
     let g = find(s)?.guild.clone()?;
     let ctor = body(s, g.item_new)?;
     let Some((label, id)) = record_parts(&ctor, g.size) else { miss!("menu_guild_item_new {:#x}: no label and id", g.item_new) };
     let ins = body(s, g.build)?;
     let disabled = one(flipped(&ins).into_iter().filter(|&d| d < g.size as i64), "the server menu record's disabled flag")?;
     let kept = ctor.iter().take(8).find_map(|x| rmatch(r"(r\w+), rdi$", &x.op_str).filter(|_| x.mnemonic == "mov").map(|m| m[1].to_string()));
-    if !kept.is_some_and(|o| layout::writes(&layout::stores(&ctor, &o), disabled, &[0])) {
-        miss!("menu_guild_item_new {:#x} does not make a record that is not disabled ({disabled:#x})", g.item_new);
+    let red = reds(&ins, g.item_new);
+    if !red.iter().any(|r| *s.img.read(r.0, 5) == *b"leave") { miss!("menu_guild_build {:#x} makes no red \"leave\"", g.build); }
+    let danger = one(red.into_iter().map(|r| r.1).filter(|&d| d < g.size as i64), "the server menu record's look byte")?;
+    let made = kept.map(|o| layout::stores(&ctor, &o)).unwrap_or_default();
+    if disabled == danger || ![disabled, danger].iter().all(|&at| layout::writes(&made, at, &[0])) {
+        miss!("menu_guild_item_new {:#x} does not make a plain record that is not disabled ({disabled:#x}, {danger:#x})", g.item_new);
     }
-    Ok((label, id, disabled))
+    Ok(Record { label, id, disabled, danger })
+}
+
+/// The records that a function makes red right after their constructor, (where the text of their id is, the byte):
+/// `lea rsi, [id]; lea rdi, [record]; ..; call item_new; lea rsi, [record]; mov byte ptr [rsi + D], 2`.
+fn reds(ins: &[Ins], item_new: u64) -> BTreeSet<(u64, i64)> {
+    ins.iter().enumerate().filter(|(_, x)| call_target(x) == Some(item_new)).filter_map(|(k, _)| {
+        let id = ins[k.saturating_sub(8)..k].iter().rev().find(|x| x.op_str.starts_with("rsi, ") || x.mnemonic == "call")
+            .filter(|x| x.mnemonic == "lea").and_then(rip_target)?;
+        let [to, red, ..] = ins.get(k + 1..)? else { return None };
+        let m = rmatch(r"byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 2$", &red.op_str).filter(|_| red.mnemonic == "mov" && to.mnemonic == "lea")?;
+        let (reg, at) = to.op_str.split_once(", ")?;
+        (reg == &m[1] && stack_slot(at).is_some() && stack_slot(at) == reg_slot(ins, k, "rdi")).then(|| Some((id, parse_int(&m[2])?)))?
+    }).collect()
 }
 
 /// Where a function stores a flipped flag in a record on its stack: `xor al, 1`, then `mov byte ptr [rsi + D], al`.
@@ -1131,6 +1154,18 @@ mod tests {
         let read = "call 0x100\nxor al, 1\nlea rsi, [rsp + 0x40]\nmov byte ptr [rsi + 0x4ec], al\nxor al, 1\nmov byte ptr [rsp + 9], al";
         assert_eq!(flipped(&code(read)), BTreeSet::from([0x4ec]));
         assert!(flipped(&code(&read.replace("xor al, 1\nlea", "xor cl, 1\nlea"))).is_empty());
+    }
+
+    #[test]
+    fn a_record_is_red_by_the_byte_it_gets_after_its_constructor() {
+        let red = "call 0x100\nlea rsi, [rip + 0x500]\nlea rdi, [rsp + 0xb0]\nlea rcx, [rsp + 0x98]\nmov edx, 5\ncall 0x900\n\
+            lea rsi, [rsp + 0xb0]\nmov byte ptr [rsi + 0x540], 2\ncall 0x100";
+        assert_eq!(reds(&code(red), 0x900), BTreeSet::from([(0x502, 0x540)]));
+        assert!(reds(&code(red), 0x800).is_empty());
+        for (a, b) in [("0x540], 2", "0x540], 1"), ("lea rsi, [rsp + 0xb0]", "lea rsi, [rsp + 0xb8]"),    // not the look, another record
+                       ("lea rsi, [rip + 0x500]\nlea rdi", "lea rdi"), ("mov byte ptr [rsi", "mov byte ptr [rbx")] {
+            assert!(reds(&code(&red.replace(a, b)), 0x900).is_empty(), "{b}");
+        }
     }
 
     #[test]

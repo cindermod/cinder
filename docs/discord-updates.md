@@ -362,7 +362,7 @@ own check before they ship.
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
 finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
-newer Canary builds up to 2.0.102305. This list is about Linux only.
+newer Canary builds up to 2.0.102310. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -394,9 +394,10 @@ newer Canary builds up to 2.0.102305. This list is about Linux only.
   - An item of the message, user, channel, group, role, profile and search menus is 0x270 bytes (0x220 before): label +0xf8,
     id +0x110, icon +0x240, second icon +0x246, disabled +0x251, red +0x25c. Discord's own items carry the same icon in both
     places, and so do Cinder's.
-  - The builder of the message menu gets the context itself, not a pointer to a pointer to it (`menu_ctx_direct`). Without that
-    Cinder would read a message's ids from the wrong place.
-  - An item of the server menu is 0x500 bytes (0x4b0 before): id +0x1e8, label +0x200, disabled +0x4ec. By
+  - The builder of the message menu gets the context itself, not a pointer to it. Read the old way, every message id is wrong
+    without an error. So the function that walks the entries is `message_menu_collect_direct` in such a map, and not
+    `message_menu_collect`: a Cinder that doesn't know about it leaves its entries out.
+  - An item of the server menu is 0x500 bytes (0x4b0 before): id +0x1e8, label +0x200, disabled +0x4ec, red +0x4f8. By
     2.0.102237 the function that ends this menu ends other menus too. The server menu reaches it through a jump, which is
     `menu_guild_finish`. Nothing that the builder calls gets there, so a list that arrives while it runs is the server menu's.
   - The emoji picker's menu is a list of those same items, with the icon at +0x4de and a second one at +0x4e2. Cinder adds
@@ -449,11 +450,12 @@ newer Canary builds up to 2.0.102305. This list is about Linux only.
   - A second short function names the type of a button. The one Cinder needs is the one that also makes an AnyElement of it.
   - Hardly anything calls `ui_text_input_placeholder` any more, as most text fields have it built in. It is there with the same
     code, and is found by that now. `ui_update_entity` gets its arguments in another order.
-  - **The server list's render no longer gets the window.** It was (out, view, window, cx) and is (out, view, cx). The function
-    was found without an error, and Cinder would have read the Context from a register that holds anything. The new
-    field `rail_render_cx` is 2 there, and the finder reads it from the code of every build. Cinder needs a window
-    from the first thing drawn after the sign-in, for the windows it opens itself: there it takes it from the server
-    list's items, which still get one. The finder checks that they do, else the whole server list is an error.
+  - **The server list's render** no longer writes to a place its caller gives it. It was (out, view, window, cx) and is
+    (view, window, cx), and returns what it made. The function itself was found without an error, so a hook with the old
+    arguments would have looked for the list inside the window. It has another name in such a map, `rail_render_direct` in
+    place of `rail_render`, and a hook of its own. An older Cinder finds neither, and its own windows wait for the first
+    chat. The finder reads from the code which argument the list, the window and the App come from and what is returned, and
+    any other mix is an error.
   - The builder of the channel menu has one argument more, in front of the last one. Cinder only reads the first two there
     and hands on all others as they are.
   - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).

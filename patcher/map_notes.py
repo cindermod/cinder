@@ -75,7 +75,6 @@ FIELDS = {
     "a11y_role": "gpui's element: its role for screen readers (0xff none)",
     "a11y_node_role": "accesskit's Node: its role",
     "rail_list": "RailView (server list): offset of its ListState",
-    "rail_render_cx": "RailView's render: which argument its Context is, counted from 0 (a number, not an offset; 3 where it isn't here)",
     "channel_row_view": "channel list row: offset of the list's WeakEntity in the second argument (0: it is the first argument)",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "ui_task_run": "a task for the UI thread (async-task): offset of 'run' in its vtable",
@@ -88,21 +87,6 @@ FIELDS = {
     "settings_jump_width": "settings body dispatcher: bytes per jump-table entry, 1 or 2 (a size, not an offset)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
                          "collector builds it (a flag)",
-    "menu_ctx_direct": "message context menu: 1 if the item builder's second argument is the menu's context and "
-                       "not a pointer to it (a flag)",
-    "menu_item_label": "context menu item: offset of the label (SmolStr); menu_item_* are only there for items of a "
-                       "size the runtime doesn't know",
-    "menu_item_id": "context menu item: offset of the id (SmolStr)",
-    "menu_item_icon": "context menu item: offset of the icon (0xffff: none)",
-    "menu_item_icon_2": "context menu item: offset of the second icon, which stock items have too",
-    "menu_item_disabled": "context menu item: offset of the disabled flag",
-    "menu_item_danger": "context menu item: offset of the variant byte (2: red)",
-    "menu_record_label": "server menu record: offset of the label (SmolStr); menu_record_* are only there for records "
-                         "of a size the runtime doesn't know",
-    "menu_record_id": "server menu record: offset of the id (SmolStr)",
-    "menu_record_disabled": "server menu record: offset of the disabled flag",
-    "menu_record_icon": "server menu record: offset of the icon (0xffff: none), as the emoji picker's menu stores it",
-    "menu_record_icon_2": "server menu record: offset of the second icon, which the picker's copy items have too",
     "menu_chain_item": "emoji menu: size of an item; menu_chain_* are only there for a layout the runtime doesn't know",
     "menu_chain_slot": "emoji menu item: offset of its element",
     "menu_chain_menu": "emoji menu: size of the menu value",
@@ -187,6 +171,13 @@ INSTEAD = {("win", "x64"): {
     "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
     "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets
     "click_msg_command_mods": [("#window_modifiers",)],                                 # click_actions.cpp, g_shift_off
+}, ("linux", "x64"): {
+    "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_collect_direct": [("message_menu_collect",)],
+    "ui_switch_row": [("ui_child_switch",)],
+    "ui_child_switch": [("ui_switch_row",)],
+    "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
+    "rail_render_direct": [("rail_render",)],
 }}
 HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
 GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has

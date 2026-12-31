@@ -134,6 +134,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_child_switch", "native", native::symbol),
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
+    ("message_menu_collect_direct", "menus", menus::symbol),   // since 2.0.102221, in place of message_menu_collect
     ("menu_user_build", "navmenus", navmenus::symbol),
     ("menu_user_collect", "navmenus", navmenus::symbol),
     ("menu_user_kind_build", "navmenus", navmenus::symbol),
@@ -177,6 +178,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("settings_page_subnav", "settings", settings::symbol),
     ("a11y_node_set", "access", access::symbol),
     ("rail_render", "rail", rail::symbol),
+    ("rail_render_direct", "rail", rail::symbol),          // since 2.0.102305, in place of rail_render
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
@@ -199,11 +201,11 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
     // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
-    (menus::fields, Some("menus")),           // menu_ctx_message, menu_ctx_direct
+    (menus::fields, Some("menus")),           // menu_ctx_message
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
     // Only where the layout is none the runtime knows by its size (2.0.102221):
     (navmenus::item_fields, Some("navmenus")),     // menu_item_label, _id, _icon, _icon_2, _disabled, _danger
-    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled, _icon, _icon_2
+    (navmenus::record_fields, Some("navmenus")),   // menu_record_label, _id, _disabled, _danger, _icon, _icon_2
     (navmenus::chain_fields, Some("navmenus")),    // menu_chain_item, _slot, _menu, _icon_2
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
@@ -560,11 +562,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_139() {
+    fn symbols_are_unique_and_141() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 139);
+        assert_eq!(n.len(), 141);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 139);
+        assert_eq!(n.len(), 141);
     }
 }

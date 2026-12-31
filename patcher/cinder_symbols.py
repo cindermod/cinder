@@ -73,7 +73,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
-        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
+        ("message_menu_collect_direct", "wl", ""),        # 2.0.102307 (Linux 2.0.102221): in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -184,6 +184,7 @@ GROUPS = [
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_render_direct", "l", ""),               # 2.0.102305: in its place where it is (view, window, cx) -> what it made
         ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
@@ -390,6 +391,7 @@ LINUX_RUST_ONLY = (
     "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
+    "message_menu_collect_direct",
     "menu_user_build",
     "menu_user_collect",
     "menu_user_kind_build",
@@ -433,6 +435,7 @@ LINUX_RUST_ONLY = (
     "settings_page_subnav",
     "a11y_node_set",
     "rail_render",
+    "rail_render_direct",
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
@@ -440,8 +443,7 @@ LINUX_RUST_ONLY = (
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
-    # since 2.0.102221: how the message menu's builder gets its context, and the layouts of the menus' items
-    "menu_ctx_direct",
+    # since 2.0.102221: the layouts of the menus' items
     "menu_item_label",
     "menu_item_id",
     "menu_item_icon",
@@ -451,6 +453,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "menu_record_label",
     "menu_record_id",
     "menu_record_disabled",
+    "menu_record_danger",
     "menu_record_icon",
     "menu_record_icon_2",
     "menu_chain_item",
@@ -466,8 +469,6 @@ LINUX_RUST_ONLY_FIELDS = (
     "a11y_role",
     "a11y_node_role",
     "rail_list",
-    # since 2.0.102305: which argument of the server list's render is its Context, where that isn't number 3
-    "rail_render_cx",
     "ui_task_run",
     "ui_task_location",
     "ui_task_time",

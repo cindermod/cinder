@@ -32,7 +32,7 @@ copies, so Discord's own 2.0.101989 has another sha256.
 The maps of Canary 2.0.102247, 2.0.102253 and 2.0.102305 are `cinder-scan`'s own as well, of the binaries in Discord's own packages. They
 stand for the stable build that comes after 2.0.102204: docs/discord-updates.md says what is different in them. The user
 menu, the send button, the typing row and the settings pages are found in another way in the second than in the first.
-In the third the server list's render has no window among its arguments, which `rail_render_cx` says.
+In the third the server list's render returns what it makes, so it is `rail_render_direct` there and not `rail_render`.
 
 One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
 picked the constructor's twin that takes the label as a SharedString, because it is called most often

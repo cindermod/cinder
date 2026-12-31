@@ -3,8 +3,7 @@
 // together. Phoenix's elements, its hover test and the symbols are stubbed below.
 // Built twice, as both files keep their state in unnamed namespaces: with ACCOUNTPANEL_CLICKS it is
 // click_actions.cpp and its stubs, without it ui_inject.cpp and the checks.
-// At the end the chat bar's buttons, from the same file: what counts as working without the gift button's hook. And the
-// server list's items, which give Cinder's windows the Window where the list's own render doesn't get it.
+// At the end the chat bar's buttons, from the same file: what counts as working without the gift button's hook.
 //   sh test/accountpanel_native_test.sh   (from runtime/; Linux)
 #include <algorithm>
 #include <cstdint>
@@ -68,8 +67,7 @@ static std::set<std::string> g_builders;   // the chat bar's buttons that the ma
 static void* button_stub(void* out, void*, void*, void*, uint64_t);
 uint8_t* cinder_symbol_opt(const char* name) { return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr; }
 int64_t cinder_field(const char*, int64_t v) { return v; }
-static int64_t g_rail_cx = 0;   // the map's rail_render_cx, 0 not in it
-int64_t cinder_field_opt(const char* name, int64_t absent) { return g_rail_cx && !strcmp(name, "rail_render_cx") ? g_rail_cx : absent; }
+int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
@@ -77,8 +75,7 @@ unsigned cinder_settings_generation() { return 1; }
 void* cinder_near_slot(void*) { return nullptr; }
 short cinder_key_state(int) { return 0; }   // no key is held
 bool cinder_write_code(uint8_t*, const uint8_t*, size_t) { return false; }
-static std::vector<std::pair<void*, void*>> g_captured;
-void modal_capture(void* window, void* app) { g_captured.push_back({window, app}); }
+void modal_capture(void*, void*) {}
 bool modal_redraw_pane() { return false; }
 bool modal_redraw_rail() { return false; }
 void modal_redraw_front() {}
@@ -178,27 +175,6 @@ static void chat_bar() {
     CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
 }
 
-static void* rail_item_stub(void* out, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) { return out; }
-static void rail_item_window() {
-    uint8_t window, app, rail[0x400] = {};
-    void* cx[2] = {&app, nullptr};
-    int out;
-    g_orig[0] = &rail_item_stub;
-    const auto item = [&](uint64_t w, uint64_t c) {
-        g_captured.clear();
-        CHECK(site_hook<0>(&out, rail, nullptr, nullptr, 0, 0, w, c, 0, 0, 0, 0) == &out);
-        return g_captured.size();
-    };
-    ui_inject_install(nullptr);
-    CHECK(item((uint64_t)&window, (uint64_t)cx) == 0);   // the list's render gives it
-    g_rail_cx = 2;
-    ui_inject_install(nullptr);
-    CHECK(item((uint64_t)&window, (uint64_t)cx) == 1 && g_captured[0].first == &window && g_captured[0].second == &app);
-    CHECK(item(0, (uint64_t)cx) == 0 && item((uint64_t)&window, 0) == 0);
-    g_rail_cx = 0;
-    ui_inject_install(nullptr);
-}
-
 int main() {
     using Order = std::vector<std::string>;
     g_cards_child = &card_stub;
@@ -254,7 +230,6 @@ int main() {
     CHECK(g_order == Order{"card"});  // and not tried again
 
     chat_bar();
-    rail_item_window();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);
     return g_bad ? 1 : 0;

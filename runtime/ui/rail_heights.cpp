@@ -6,12 +6,13 @@
 // So the first render of the server list with another part has the list forget its heights, as Discord does when the
 // density setting changes (Linux: scanner/src/finders/rail.rs, Windows: patcher/phxpatch.py _rail):
 // rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
+// Since 2.0.102305 the render writes to no place it is given: it is (RailView, window, cx) and returns what it made. Such a
+// build has rail_render_direct in place of rail_render.
 // cx is the RailView's Context, which says which view a changed part has to be drawn in. The App is the first thing in it.
 //
 // The server list is also the first thing drawn after the sign-in on every page. Cinder's own windows need the Window and
 // the App from a render: without this one they waited for the first chat, and what opens by itself at the start (the
-// welcome) gave up on the Friends page. 2.0.102305 leaves the Window out of this render, (out, RailView, cx): there the
-// server list's items, which still get it, give it instead (site_hook in ui/ui_inject.cpp).
+// welcome) gave up on the Friends page.
 #ifndef __APPLE__   // (not looked for there yet)
 #include <cstdint>
 #include <memory>
@@ -29,9 +30,11 @@ void modal_capture(void* window, void* app);                                    
 
 namespace {
 
-using RailRender = void* (*)(void* out, uint8_t* rail, void* a2, void* a3);
+using RailRender = void* (*)(void* out, uint8_t* rail, void* window, void* cx);
+using RailRenderDirect = void* (*)(uint8_t* rail, void* window, void* cx);
 using ListRemeasure = void (*)(void* list);
 RailRender g_render = nullptr;
+RailRenderDirect g_render_direct = nullptr;
 ListRemeasure g_remeasure = nullptr;
 size_t g_list = 0;
 std::shared_ptr<const nlohmann::json> g_measured;   // the part the heights are from (UI thread)
@@ -49,32 +52,39 @@ bool forget_heights(uint8_t* list) {
     }
 }
 
-bool g_no_window = false;   // Phoenix's render is (out, RailView, cx)
-
-void* hook_rail_render(void* out, uint8_t* rail, void* a2, void* a3) {
-    void* cx = g_no_window ? a2 : a3;
+void before_render(uint8_t* rail, void* window, void* cx) {
     modal_redraw_note_rail(cx);
-    if (!g_no_window) modal_capture(a2, *(void**)cx);
+    modal_capture(window, *(void**)cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");
         if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);
         if (g_failed) vp_log("server list: its list isn't where it was found, plugins' parts there may lie over an icon");
     }
-    return g_render(out, rail, a2, a3);
+}
+
+void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+    before_render(rail, window, cx);
+    return g_render(out, rail, window, cx);
+}
+
+void* hook_rail_render_direct(uint8_t* rail, void* window, void* cx) {
+    before_render(rail, window, cx);
+    return g_render_direct(rail, window, cx);
 }
 
 }  // namespace
 
 void rail_heights_install() {
     const int64_t list = cinder_field_opt("rail_list", 0);
-    g_no_window = cinder_field_opt("rail_render_cx", 3) == 2;
     g_remeasure = (ListRemeasure)cinder_symbol_opt("rail_remeasure");
-    if (!g_remeasure || !cinder_symbol_opt("rail_render") || list <= 0 || list > 0x4000) {
+    const bool direct = cinder_symbol_opt("rail_render_direct") != nullptr;
+    if (!g_remeasure || !(direct || cinder_symbol_opt("rail_render")) || list <= 0 || list > 0x4000) {
         vp_log("server list: its heights are not found on this build, plugins' parts there may lie over an icon");
         return;
     }
     g_list = (size_t)list;
-    if (!cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render))
+    if (!(direct ? cinder_hook("rail_render_direct", (void*)&hook_rail_render_direct, (void**)&g_render_direct)
+                 : cinder_hook("rail_render", (void*)&hook_rail_render, (void**)&g_render)))
         vp_log("server list: hook failed, plugins' parts there may lie over an icon");
 }
 #endif

@@ -15,9 +15,10 @@
 //!     call r`): of the functions loading that slot (or calling it directly), the one that walks
 //!     the entries ([iter + 8] up to [iter + 0x18], 0x10 each), passes &ctx (iter + 0x20) and writes
 //!     the empty Vec {0, dangling 8, 0}; Vec::extend, the other, has no such store;
-//!     2.0.102221 gives the builder the context itself instead of a pointer to it (`mov r, rsi`, field
-//!     menu_ctx_direct = 1) and calls it directly; the collector then loads the context from
-//!     [iter + 0x20] and passes it on. Everything else is as before;
+//!   - message_menu_collect_direct: the same function since 2.0.102221, which gives the builder the context itself
+//!     instead of a pointer to it (`mov r, rsi`) and calls it directly; the collector then loads the context from
+//!     [iter + 0x20] and passes it on. Everything else is as before. A name of its own, as on Windows: an older
+//!     Cinder would read every message id from the wrong place. A build has one of the two;
 //!   - field menu_ctx_message (the context's message pointer, its first field the message id): in
 //!     the builder's case for the kind whose leaf id is "copy-id" (Copy Message ID captures the
 //!     message id), the `mov r, [ctx + X]` whose value is read right after (`mov r2, [r]`).
@@ -47,17 +48,18 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     let m = find(s)?;
     Ok(match name {
         "message_menu_entry_item" => m.entry_item,
-        "message_menu_collect" => m.collect,
+        "message_menu_collect" if m.direct =>
+            return Err(Miss::Absent("message_menu_collect: the builder gets the context itself: see message_menu_collect_direct".into())),
+        "message_menu_collect_direct" if !m.direct =>
+            return Err(Miss::Absent("message_menu_collect_direct: the builder gets a pointer to the context: see message_menu_collect".into())),
+        "message_menu_collect" | "message_menu_collect_direct" => m.collect,
         _ => return Err(Miss::Error(format!("message menu has no {name}"))),
     })
 }
 
-/// The message menu's fields: menu_ctx_message, and menu_ctx_direct (1) where the builder gets the context itself.
+/// The message menu's field: menu_ctx_message.
 pub fn fields(s: &Scan) -> R<Fields> {
-    let m = find(s)?;
-    let mut out = vec![("menu_ctx_message".to_string(), m.ctx_message)];
-    if m.direct { out.push(("menu_ctx_direct".to_string(), 1)); }
-    Ok(out)
+    Ok(vec![("menu_ctx_message".to_string(), find(s)?.ctx_message)])
 }
 
 /// Where an item of `size` bytes keeps its parts: `template` is the function that fills a new item's

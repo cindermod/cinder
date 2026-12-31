@@ -337,7 +337,7 @@
       "rva": 244795972,
       "head": "554157415641554154534881ec780d00"
     },
-    "message_menu_collect": {
+    "message_menu_collect_direct": {
       "rva": 246724648,
       "head": "554157415641554154534881ec180500"
     },
@@ -509,7 +509,7 @@
       "rva": 415673916,
       "head": "415741564154534883ec284889d34080"
     },
-    "rail_render": {
+    "rail_render_direct": {
       "rva": 218333109,
       "head": "554157415641554154534881ec001000"
     },
@@ -558,7 +558,6 @@
     "text_run_size": 48,
     "rest_future_size": 8208,
     "menu_ctx_message": 64,
-    "menu_ctx_direct": 1,
     "menu_user_by_kind": 1,
     "menu_item_label": 248,
     "menu_item_id": 272,
@@ -569,6 +568,7 @@
     "menu_record_label": 584,
     "menu_record_id": 560,
     "menu_record_disabled": 1332,
+    "menu_record_danger": 1344,
     "menu_record_icon": 1318,
     "menu_record_icon_2": 1322,
     "menu_chain_item": 304,
@@ -583,7 +583,6 @@
     "a11y_role": 1265,
     "a11y_node_role": 124,
     "rail_list": 880,
-    "rail_render_cx": 2,
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
