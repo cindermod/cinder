@@ -20,6 +20,13 @@ const clip = s => { const all = Array.from(s.slice(0, 2 * LONG + 2).replace(/\s+
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// Vencord exports names for these choices. Translate just those strings before
+// checking the option so the preview and the saved value always agree.
+const shikiChoices = {
+    tryDiscordHighlighter: { NEVER: 0, SECONDARY: 1, PRIMARY: 2, ALWAYS: 3 },
+    useDevIcon: { DISABLED: 0, GREYSCALE: 1, COLOR: 2 },
+};
+
 // Whether Cinder's option can take this value.
 function fits(def, value) {
     if (typeof value === "number" && !Number.isFinite(value)) return false;   // (1e999 in the file)
@@ -68,8 +75,10 @@ export function planImport(text) {
         plan.matched++;
 
         const def = p.settings?.def ?? {};
-        for (const [key, value] of Object.entries(values)) {
-            if (key === "enabled" || value === null) continue;
+        for (const [key, raw] of Object.entries(values)) {
+            if (key === "enabled" || raw === null) continue;
+            const choices = name === "ShikiCodeblocks" && own(shikiChoices, key);
+            const value = choices && typeof raw === "string" ? own(choices, raw) ?? raw : raw;
             const option = own(def, key);
             if (!option && !p.settings?.privateKeys?.includes(key)) { plan.unknownOptions.push({ plugin: name, key, why: "not in Cinder" }); continue; }
             // The old MemberCount switches are import-only now. Keep the

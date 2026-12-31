@@ -21,7 +21,7 @@ const C = bootCinder({
     noticeShow: (id, message) => { noticeIds.push(id); notices.push(message); return true; },
     rest: (...a) => { sent.push(a); return true; }, fetch: (...a) => { sent.push(a); return true; },
 });
-const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro"].map(n => `plugins/${n}`);
+const real = ["customRPC", "greetStickerPicker", "expressionManager", "fakeNitro", "shikiCodeblocks"].map(n => `plugins/${n}`);
 const [{ planImport }] = await bundle(["cinder/vencordImport", ...real, { ts: `
     import { definePluginSettings } from "@api/Settings";
     import definePlugin, { OptionType } from "@utils/types";
@@ -86,6 +86,22 @@ const own = planImport(file({
 check("a plugin's private settings are known", [own.options.map(o => o.key), own.unknownOptions], [["profiles", "selectedProfileId", "appID", "multiGreetChoices"], []]);
 check("a plugin renamed since", own.on, ["ExpressionManager"]);
 check("the file's other parts", planImport(JSON.stringify({ quickCss: "a{}", settings: { plugins: {}, themeLinks: ["x"], enabledThemes: [], cloud: { url: "x" } } })).other, ["QuickCSS", "themes", "cloud settings"]);
+const shiki = values => file({ ShikiCodeblocks: values });
+for (const [key, names] of [
+    ["tryDiscordHighlighter", ["NEVER", "SECONDARY", "PRIMARY", "ALWAYS"]],
+    ["useDevIcon", ["DISABLED", "GREYSCALE", "COLOR"]],
+]) {
+    for (const [i, name] of names.entries()) {
+        const fromVencord = planImport(shiki({ [key]: name }));
+        const fromCinder = planImport(shiki({ [key]: i }));
+        check(`Shiki: ${name} maps to ${i}`, [fromVencord.options, fromVencord.unknownOptions], [fromCinder.options, []]);
+    }
+    for (const value of ["unknown", "0", names[0].toLowerCase(), [names[0]], names.length]) {
+        const other = planImport(shiki({ [key]: value }));
+        check(`Shiki: refuse an unknown ${key}`, [other.options, other.unknownOptions.map(o => o.key)], [[], [key]]);
+    }
+}
+check("Shiki: leave other strings alone", planImport(shiki({ customTheme: "COLOR" })).options.map(o => o.to), ["COLOR"]);
 check("looking changes nothing", [sets, backups.length], [[], 0]);
 
 // ---- the page ------------------------------------------------------------------------------------------
@@ -184,6 +200,17 @@ for (const [name, set, flush] of [["one was refused", false, true], ["the file c
     ok("... and not that it worked", !page().includes("Vencord settings imported") && !page().includes("Import these settings"), page());
     await click("Close");
 }
+
+// The names shown in the preview are the numeric settings saved by Cinder.
+sets.length = 0;
+const chosen = shiki({ tryDiscordHighlighter: "ALWAYS", useDevIcon: "COLOR" });
+C.previewVencordImport(chosen, "page");
+ok("Shiki: preview the chosen labels", page().includes(" → Always") && page().includes(" → Colored"), page());
+check("Shiki: preview has not written anything", sets, []);
+await click("Import these settings");
+check("Shiki: save both numeric choices", sets, [["ShikiCodeblocks", "tryDiscordHighlighter", "3"], ["ShikiCodeblocks", "useDevIcon", "2"]]);
+check("Shiki: the same export has no changes", planImport(chosen).options, []);
+await click("Close");
 
 notices.length = 0;
 C.previewVencordImport("not json", "page");
