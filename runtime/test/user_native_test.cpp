@@ -11,6 +11,10 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 #include "core/dev_files.h"
 #include "core/features.h"
@@ -261,8 +265,51 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     t.seconds = 1;
     r = run_tool(t);
     check("run_tool: it is ended in time", r.started && r.too_long && r.code == -1);
+#ifndef _WIN32
+    // Discord ends while the compiler works, also with a crash: nothing of the compiler goes on.
+    const std::string started = (dir / "started").string();
+    t.args = {"-c", "sleep 30 & echo $! $$ > '" + started + ".new'; mv '" + started + ".new' '" + started + "'; wait"}, t.seconds = 60;
+    const pid_t discord = fork();
+    if (discord == 0) { run_tool(t); _exit(0); }
+    auto soon = [](auto what) { for (int i = 0; i < 500; i++, usleep(20000)) if (what()) return true; return false; };
+    check("run_tool: a program that has started another", soon([&] { return fs::exists(started); }));
+    pid_t other = 0, program = 0;
+    std::ifstream(started) >> other >> program;
+    // (a number that is still there without a program: whoever has it now hasn't asked how it ended)
+    auto runs = [](pid_t p) {
+        if (kill(p, 0) != 0) return false;
+        std::ifstream f("/proc/" + std::to_string(p) + "/stat");
+        std::string line;
+        std::getline(f, line);
+        const size_t end = line.rfind(')');
+        return end == std::string::npos || end + 2 >= line.size() || line[end + 2] != 'Z';
+    };
+    check("... both run", other > 0 && program > 0 && runs(other) && runs(program));
+    kill(discord, SIGKILL);
+    waitpid(discord, nullptr, 0);
+    check("... and end when Discord is gone", soon([&] { return !runs(other) && !runs(program); }));
+    for (pid_t p : {other, program}) if (p > 0 && runs(p)) kill(p, SIGKILL);
+#endif
     t.program = dir / "nothing.exe";
     check("run_tool: none there", run_tool(t).code != 0);
+
+#ifndef _WIN32
+    // What a compiler gets from Cinder: none of Discord's libraries, and a temporary folder that goes with the build's own.
+    if (!kUnavailable) {
+        Tools odd;
+        odd.compiler = odd.sdk = odd.headers = true, odd.path = dir / "odd g++";
+        save(odd.path, "#!/bin/sh\necho \"error: libraries [$LD_LIBRARY_PATH$LD_PRELOAD] temporary [$TMPDIR]\"\n: > \"$TMPDIR/left.s\"\nexit 1\n");
+        fs::permissions(odd.path, fs::perms::owner_all);
+        const char* was = getenv("LD_LIBRARY_PATH");
+        const std::string before_it = was ? was : "";
+        setenv("LD_LIBRARY_PATH", "/nowhere", 1);
+        const size_t there = count_in(builds);
+        const Built none = build(builds, headers, odd, "My Plugin", s);
+        if (was) setenv("LD_LIBRARY_PATH", before_it.c_str(), 1); else unsetenv("LD_LIBRARY_PATH");
+        check("the compiler gets none of Discord's libraries", !none.ok && none.errors.find("libraries []") != std::string::npos, none.errors);
+        check("... and what it leaves in its temporary folder goes with the build", none.errors.find("/work-") != std::string::npos && count_in(builds) == there, none.errors);
+    }
+#endif
 
     // the compiler of this computer, then the whole way
     const Tools tools = find_tools(builds, headers);

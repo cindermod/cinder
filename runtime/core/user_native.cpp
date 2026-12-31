@@ -133,6 +133,7 @@ RanTool compile(const fs::path& work, const Tools& tools, size_t n) {
     t.env.push_back({"CINDER_VCVARS", utf8(fs::path(tools.path).make_preferred())});
 #else
     t.program = tools.path;
+    t.env.push_back({"TMPDIR", work.string()});   // (what a compiler that was ended leaves goes with the build's folder)
     t.args = {"-shared", "-O2", "-fno-optimize-sibling-calls", "-fPIC", "-std=c++20", "-fvisibility=hidden", "-pthread", "-I.", "-Ilinux", "native/glue.cpp"};
     for (size_t i = 0; i < n; i++) t.args.push_back("u" + std::to_string(i) + ".cpp");
     for (const char* a : {"-Wl,-z,defs", "-ldl", "-o", "plugin.so"}) t.args.push_back(a);
