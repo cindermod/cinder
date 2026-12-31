@@ -13,7 +13,7 @@ const C = bootCinder({
     notify: (title, body) => { notes.push([title, body]); },
     appendDraftText: () => false,
 });
-const [U, D, W] = await bundle(["@utils/clipboard", "@utils/discord", "@webpack/common"]);
+const [U, D, W, { default: FileCopy }] = await bundle(["@utils/clipboard", "@utils/discord", "@webpack/common", "plugins/copyFileContents/index.tsx"]);
 const M = { copyWithToast: U.copyWithToast, copyOld: D.copyWithToast, insertTextIntoChatInputBox: D.insertTextIntoChatInputBox, Clipboard: W.Clipboard };
 const tick = () => setImmediate();
 const taken = list => list.splice(0);
@@ -48,6 +48,48 @@ check("the failure says why", taken(toasts), [["Couldn't copy: install xclip", 2
 C.copyDone(one, "", "twice");
 C.copyDone("999", "", "nobody");
 check("an answer nobody waits for is ignored", taken(toasts), []);
+
+// A slow attachment must not overwrite a later choice, even when its body
+// is still being read after the response arrived.
+{
+    const pending = [];
+    globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
+    const pick = name => {
+        const children = [];
+        FileCopy.contextMenus.message(children, { message: { attachments: [
+            { filename: name + ".txt", url: "https://example.com/" + name, size: 2 },
+        ] } });
+        return children[0].props.action;
+    };
+    const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "test" }, guilds: [] } }));
+    answer = true;
+    taken(copied);
+    login("1");
+    const a = pick("first")();
+    let finish;
+    pending.shift()({ ok: true, text: () => new Promise(resolve => { finish = resolve; }) });
+    await tick();
+    const b = pick("second")();
+    pending.shift()({ ok: true, text: () => "B" });
+    await b;
+    finish("A");
+    await a;
+    check("only the chosen file is copied", [taken(copied).map(c => c[0]), taken(toasts).length], [["B"], 1]);
+
+    const old = pick("before");
+    const next = old();
+    login("2");
+    pending.shift()({ ok: true, text: () => "old" });
+    await next;
+    old();
+    check("a previous login cannot finish or start a copy", [taken(copied), pending.length], [[], 0]);
+
+    const stopped = pick("last")();
+    FileCopy.stop();
+    pending.shift()({ ok: false, status: 404 });
+    await stopped;
+    check("no late copy or error after stopping", [taken(copied), taken(toasts), taken(notes)], [[], [], []]);
+}
 
 canToast = false;
 answer = false;

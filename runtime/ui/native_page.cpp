@@ -37,6 +37,7 @@ typedef unsigned long DWORD;
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include "core/starter_click.h"
 #include <memory>
 #include <deque>
 #include <algorithm>
@@ -64,6 +65,7 @@ extern char** environ;
 #include <unordered_set>
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
+#include "core/plugin_start_notes.h"
 #include "core/plugin_notes.h"
 #include "core/safe_mode.h"
 #include "core/settings.h"
@@ -84,6 +86,8 @@ extern char** environ;
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
+#include "core/native_plugins.h"
+#include "core/user_native.h"
 #include "core/user_questions.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
@@ -266,10 +270,10 @@ const std::string& intern(const std::string& s) {
 // once the widget is dropped, so it comes from alloc_or_oom.
 //
 // The capture is an action: what to do, on which plugin and option. Plugin and option indexes are
-// stable (the registry only grows at startup), so a click on an old frame's widget still lands.
+// stable (a plugin keeps its place in the registry), so a click on an old frame's widget still lands.
 struct Capture { uint64_t action; };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER };
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -293,6 +297,12 @@ int notif_style() {
     for (int i = 0; i < 3; i++) if (v == kNotifStyles[i]) return i;
     return 0;
 }
+std::weak_ptr<const std::string> g_remove_ask;   // UI thread, expires with the displayed removal identity
+uint64_t g_remove_since = 0;
+uint32_t g_review_shown = 0;
+uint64_t g_review_since = 0;
+std::pair<size_t, uint64_t> g_live_ask{(size_t)-1, 0};   // UI thread: the plugin whose page asks about live reload, and since when
+uint64_t g_cpp_ask = 0;   // UI thread: the last click that brought the question about a plugin's C++
 std::atomic<int> g_filter{0};   // Plugins page: 0 all, 1 enabled, 2 disabled, 3 with settings
 const char* const kFilters[] = {"All plugins", "Enabled", "Disabled", "With settings"};
 std::mutex g_expand_mu;
@@ -320,9 +330,9 @@ void set_callback(uint8_t* widget, size_t slot, const void* const* vtable, uint6
     *(const void* const**)(widget + slot + 8) = vtable;
 }
 
-const PluginDef* plugin_at(size_t i) {
-    const auto& ps = cinder_plugins();
-    return i < ps.size() ? &ps[i] : nullptr;
+PluginList::Record plugin_at(size_t i) {
+    auto entry = cinder_plugins().pin(i);
+    return entry && !entry->gone ? entry : nullptr;
 }
 const PluginOption* option_at(const PluginDef* p, size_t i) {
     return p && i < p->options.size() ? &p->options[i] : nullptr;
@@ -364,6 +374,15 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
     }
     if (kind_of(a) == K_DEV_MODE) {
         cinder_setting_set_bool("Cinder", "developmentMode", checked != 0);
+        if (!checked) {
+            g_live_ask = {(size_t)-1, 0};
+            cinder_end_live_reload();
+        }
+        redraw_after_change(app);
+        return;
+    }
+    if (kind_of(a) == K_NATIVE_CODE) {   // (on only when everything for it is there; off always)
+        if (!checked || native_plugins::checks().ready) cinder_setting_set_bool("Cinder", "nativeCode", checked != 0);
         redraw_after_change(app);
         return;
     }
@@ -378,16 +397,19 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         native_page_request_redraw();
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
+    const auto p = plugin_at(plugin_of(a));
     if (kind_of(a) == K_ENABLE && p && p->off) {
         // turned off for this version of Discord: the saved choice stays
     } else if (kind_of(a) == K_ENABLE && p) {
         bool ok = cinder_setting_set_bool(p->name, "enabled", checked != 0);
         vp_log("native page: %s enabled -> %d%s", p->file_name ? "a user plugin" : p->name, (int)checked, ok ? "" : " (not saved)");
+    } else if (kind_of(a) == K_LIVE && p) {
+        if (checked) g_live_ask = {plugin_of(a), plat::now_ms()};   // the question stands below the switch now
+        else cinder_user_plugin_live(p->name, false), g_live_ask = {(size_t)-1, 0};
     } else if (kind_of(a) == K_BOOL && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p.get(), opt_of(a)); o && o->type == OptionType::Boolean) {
             cinder_setting_set_bool(p->name, o->key, checked != 0);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -521,7 +543,7 @@ const char kNotifModal[] = "notification-log", kLogsModal[] = "cinder-logs", kCr
 struct Credit { const char* name; uint64_t user; const char* role; const char* github; const char* website; };
 const Credit kCredits[] = {
     {"Inimi", 301062520679170066ull, "Creator", "InimicalPart", "https://inimi.dev"},
-    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", nullptr},
+    {"nathan", 443504332814417941ull, "Contributor", "narphaaa", "https://narphaaa.com/"}, // private-check: ok, unchanged public contributor ID
     {"Ray", 516333697163853828ull, "Contributor", "1rb", nullptr},   // private-check: ok, the account Ray chose for the credits
     {"SoulThread", 514961805517258772ull, "Contributor", "soulthread2597", "https://soulthread.dev"},
 };
@@ -831,6 +853,11 @@ bool spawn_after_exit(const char* run, std::vector<std::string> args) {
 
 void relaunch_now() {
 #ifdef _WIN32
+    const auto quiet = plugin_start_notes().try_relaunch();
+    if (!quiet) {
+        tell_user("Cinder is checking recently started plugins. Try Relaunch Discord again in a minute or quit normally.");
+        return;
+    }
     wchar_t exe[4096];
     DWORD n = GetModuleFileNameW(nullptr, exe, 4096);
     if (!n || n >= 4096) { vp_log("settings: relaunch failed (no exe path)"); return; }
@@ -902,7 +929,7 @@ void open_credit(size_t i) {
 
 // An author's Discord profile: Phoenix's own where Cinder can open it (Linux), else in the browser.
 void open_author(size_t plugin, size_t author) {
-    const PluginDef* p = plugin_at(plugin);
+    const auto p = plugin_at(plugin);
     if (!p || author >= p->author_ids.size()) return;
     const std::string url = author_profile_url(p->author_ids[author]);
     if (url.empty()) return;
@@ -997,12 +1024,28 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         themes_reload();
         return;
     }
+    if (kind_of(a) == K_DOWNLOAD) {
+        if (!g_review_shown || g_review_shown != plugin_of(a)) return;
+        if (opt_of(a) == 1 && plat::now_ms() - g_review_since < (uint64_t)userplugins::kReadMs)
+            return tell_user("Check the download first, then choose Save File again.");
+        cinder_download_answer(g_review_shown, opt_of(a) == 1);
+        g_review_shown = 0;
+        return;
+    }
     if (kind_of(a) == K_ANSWER) {   // plugin field: the question's id. opt 1: yes
         cinder_user_answer(plugin_of(a), opt_of(a) == 1);
         return;
     }
     size_t pi = plugin_of(a);
-    const PluginDef* p = plugin_at(pi);
+    const auto p = plugin_at(pi);
+    if (kind_of(a) == K_LIVE) {   // the question below that switch. opt 1: yes
+        if (!p || g_live_ask.first != pi) return;
+        if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.second < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
+        g_live_ask = {(size_t)-1, 0};
+        if (opt_of(a) == 1) cinder_user_plugin_live(p->name, true);
+        native_page_request_redraw();
+        return;
+    }
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
         std::wstring dir = native_page_cinder_dir();
@@ -1013,9 +1056,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (!folder) dir += L"\\cindercore.log";
         // Off the UI thread: the disk and Explorer can take a moment to answer.
         const bool types = opt_of(a) == 1 && cinder_dev_mode();
-        plat::start_thread(256 << 10, [dir, folder, types] {
+        const bool plugins = opt_of(a) == 1;
+        plat::start_thread(256 << 10, [dir, folder, types, plugins] {
             if (folder) CreateDirectoryW(dir.c_str(), nullptr);
-            if (types) cinder_dev_files(false);
+            if (types && !cinder_dev_files(false)) tell_user("Some editor files could not be saved. Check folder permissions and free space.");
+            if (plugins) cinder_watch_user_plugins();
 #ifdef _WIN32
             ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
@@ -1033,13 +1078,50 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     if (kind_of(a) == K_OPEN) { mac_open_dir(opt_of(a)); return; }   // platform/mac/backup_mac.mm
 #endif
     if (kind_of(a) == K_NEW_PLUGIN) {
-        plat::start_thread(256 << 10, [] {
+        static dev_files::StarterClick starter;
+        if (!cinder_dev_mode()) return;
+        auto started = starter.begin(plat::now_ms());
+        if (!started) return;
+        plat::start_thread(256 << 10, [started] {
+            started->store(true);
             const std::string name = cinder_new_plugin();
-            if (name.empty()) return tell_user("Couldn't make a new plugin. Check if your disk is full.");
-            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it the next time you open Discord.";
+            if (name.empty()) {
+                if (cinder_dev_mode()) tell_user("Couldn't create the plugin and its editor files. Check folder permissions and free space.");
+                return;
+            }
+            cinder_watch_user_plugins();
+            const std::string text = "Made " + name + " in your plugins folder. Cinder asks about it now.";
             if (toast_available()) toast_show(text, 1);
             else cinder_notify("Cinder", text, nullptr);
         });
+        if (starter.failed(started)) tell_user("Couldn't start New Plugin. Please try again.");
+        return;
+    }
+    if (kind_of(a) == K_ADD) {   // opt 0: a file, 1: a link, 2: an update of this plugin from its link
+        if (opt_of(a) == 0) cinder_add_plugin();
+        else if (opt_of(a) == 1) cinder_add_plugin_link();
+        else if (p && p->link) cinder_add_plugin_link(p->name);
+        return;
+    }
+    if (kind_of(a) == K_CPP) {   // opt 1: "Check Again" in the settings, 2 and 3: the answer to the question
+        if (opt_of(a) == 1) { native_plugins::check_again(); native_page_request_redraw(); }
+        else if (p && p->file && opt_of(a) == 3 && plat::now_ms() - g_cpp_ask < (uint64_t)userplugins::kReadMs) tell_user("That was quick. Read it first, then click again.");
+        else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
+        return;
+    }
+    if (kind_of(a) == K_REMOVE) {
+        if (!p || !p->removal || p->gone) return;
+        if (opt_of(a) == 0) {
+            g_remove_ask = p->removal;
+            g_remove_since = plat::now_ms();
+        } else {
+            if (g_remove_ask.lock() != p->removal) return;
+            if (opt_of(a) == 1 && plat::now_ms() - g_remove_since < (uint64_t)userplugins::kReadMs)
+                return tell_user("Read the list of affected files first, then choose Move Files again.");
+            g_remove_ask.reset();
+            if (opt_of(a) == 1) cinder_user_plugin_remove(p->name, *p->removal);
+        }
+        native_page_request_redraw();
         return;
     }
     if (kind_of(a) == K_EXPAND) {
@@ -1059,7 +1141,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
             modal_request_close(modal_key(*p));
         }
     } else if ((kind_of(a) == K_DEC || kind_of(a) == K_INC) && p) {
-        if (const PluginOption* o = option_at(p, opt_of(a))) {
+        if (const PluginOption* o = option_at(p.get(), opt_of(a))) {
             nlohmann::json v = option_value(*p, *o);
             double d = v.is_number() ? v.get<double>() : 0;
             bool up = kind_of(a) == K_INC;
@@ -1071,7 +1153,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
                     if (up ? (m > d + 1e-9 && m < next) : (m < d - 1e-9 && m > next)) next = m;
             }
             cinder_setting_set_number(p->name, o->key, next);
-            option_changed(p, o);
+            option_changed(p.get(), o);
         }
     }
     redraw_after_change(app);
@@ -1101,13 +1183,13 @@ void __fastcall on_select(Capture* self, SStr* value, void*, void* app) {
         redraw_after_change(app);
         return;
     }
-    const PluginDef* p = plugin_at(plugin_of(a));
-    const PluginOption* o = option_at(p, opt_of(a));
+    const auto p = plugin_at(plugin_of(a));
+    const PluginOption* o = option_at(p.get(), opt_of(a));
     if (!o) return;
     if (v.empty() || i >= o->choices.size()) return;
     cinder_setting_set(p->name, o->key, o->choices[i].value);
     vp_log("native page: %s.%s -> choice %zu", p->name, o->key, i);
-    option_changed(p, o);
+    option_changed(p.get(), o);
     redraw_after_change(app);
 }
 
@@ -2075,6 +2157,28 @@ void build_backup(DivBuf& root, const std::string& warning) {
 std::atomic<bool> g_themes_inline{false};
 std::atomic<bool> g_staff_visible{false};
 
+// The second switch of Development mode, and what it needs.
+void add_native_code(DivBuf& sec) {
+    space(sec, 8);
+    rule(sec);
+    space(sec, 8);
+    if (user_native::kUnavailable) return add_label(sec, user_native::kUnavailable, 14, 0, g_look.muted);
+    const native_plugins::Checks c = native_plugins::checks();
+    add_switch(sec, "cinder-native-code", native_plugins::wanted(), "Native code (C++)",
+               "Plugins in your plugins folder can have C++ code. Cinder builds it on your computer and asks before it does. Such code can do anything on your PC, not only in Discord, and Cinder can't stop it.",
+               action(K_NATIVE_CODE));
+    if (c.running) add_label(sec, "Looking for a compiler...", 14, 0, g_look.muted);
+    for (const auto& k : c.list) add_label(sec, pooled(k.name + ": " + k.text), 14, k.found ? 0 : 600, k.found ? g_look.muted : g_look.text);
+    if (!c.running && !c.ready) add_label(sec, "This can be turned on when everything is there.", 14, 0, g_look.muted);
+    if (!c.running) {
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, "cinder-native-check", "Check Again", action(K_CPP, 0, 1), {BV_SECONDARY, BS_SMALL});
+        space(sec, 4);
+        add_div(sec, row);
+    }
+}
+
 // Vencord's "Settings" section: its core switches, as rows (title and description on the left,
 // the switch on the right) with a thin line between them. Cinder's core settings: NoTrack's
 // "Block Discord Analytics" (Vencord shows the same option here) and, for accounts that see
@@ -2101,7 +2205,7 @@ void build_core_settings(DivBuf& root) {
                     "Shows at each plugin what it sends to others and what it keeps about people and messages. Security notes always show.",
                     action(K_PRIVACY_NOTES)});
     rows.push_back({"cinder-dev-mode", cinder_dev_mode(), "Development mode",
-                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it.",
+                    "For people who make plugins. Your plugins folder gets Cinder's types for your editor when you open it, New Plugin makes a first one, and an error shows the lines around it. When you turn this off, live reload stops. Loaded C++ stays active until Discord closes. Only the C++ part stays off at the next start.",
                     action(K_DEV_MODE)});
     DivBuf sec;
     section(sec, "Settings");
@@ -2111,6 +2215,7 @@ void build_core_settings(DivBuf& root) {
         if (r) { space(sec, 8); rule(sec); space(sec, 8); }
         add_switch(sec, rows[r].id, rows[r].on, rows[r].title, rows[r].desc, rows[r].act);
     }
+    if (cinder_dev_mode()) add_native_code(sec);
     add_div(root, sec);
 }
 
@@ -2497,6 +2602,8 @@ void build_cinder(DivBuf& root) {
         if (relaunch_possible()) qa.push_back({"cinder-relaunch", "Relaunch Discord", "Redo", action(K_RELAUNCH)});
         qa.push_back({"cinder-open-dir", "Open Cinder Folder", "Folder", action(K_OPEN, 0, 0)});
         qa.push_back({"cinder-open-userplugins", "Open Plugins Folder", "Folder", action(K_OPEN, 0, 1)});
+        qa.push_back({"cinder-add-plugin", "Add Plugin", "File", action(K_ADD)});
+        if (modal_ready()) qa.push_back({"cinder-add-link", "Add from a Link", "Link", action(K_ADD, 0, 1)});
         if (cinder_dev_mode()) qa.push_back({"cinder-new-plugin", "New Plugin", "File", action(K_NEW_PLUGIN)});
         qa.push_back({"cinder-source", "View Source Code", "LinkExternalSmall", action(K_SOURCE)});
         quick_actions(sec, qa);
@@ -2621,12 +2728,56 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
     }
+    if (p.live >= 0)
+        add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
+                   "Live reload: every change in its folder runs without asking, right after you save it.", action(K_LIVE, i));
+    if (p.live == 0 && g_live_ask.first == i) {
+        DivBuf ask;
+        card(ask, 16, 8);
+        st_border(ask, g_look.warn_line);
+        add_label(ask, pooled(std::string("Working on ") + p.name + "?"), 16, 600, g_look.text);
+        add_label(ask, "Every change in this folder runs without asking. Only do this with a plugin that you write yourself: whatever a program or another person puts into the folder runs too, and can read your messages and act as you.", 14, 0, g_look.text);
+        add_label(ask, "It switches itself off after 14 days without a change.", 14, 0, g_look.text);
+        DivBuf row;
+        hrow(row, 8);
+        add_button(row, pooled(std::string("cinder-live-no-") + p.name), "Keep Asking", action(K_LIVE, i, 0), {});
+        add_button(row, pooled(std::string("cinder-live-yes-") + p.name), "Run Every Change", action(K_LIVE, i, 1), {BV_SECONDARY});
+        add_div(ask, row);
+        add_div(c, ask);
+    }
     if (!p.authors.empty()) {
         DivBuf a;
         stack(a, 4);
         add_label(a, "Authors", 16, 600, g_look.text);
+        if (p.unchecked && std::none_of(p.author_ids.begin(), p.author_ids.end(), [](uint64_t id) { return id != 0; }))
+            add_label(a, "The plugin says this itself. Cinder hasn't checked it.", 13, 0, g_look.muted);   // (with profiles plugin_authors says it)
         plugin_authors(a, p, i);
         add_div(c, a);
+    }
+    if (p.unchecked) {
+        DivBuf can;
+        stack(can, 4);
+        add_label(can, "What it can do", 16, 600, g_look.text);
+        for (const char* t : plugin_notes::kPowers) add_label(can, t, 14, 0, g_look.muted);
+        if (p.authors.empty()) add_label(can, "It doesn't say who made it.", 14, 0, g_look.muted);
+        add_div(c, can);
+    }
+    if (p.cpp) {
+        DivBuf box;
+        stack(box, 4);
+        add_label(box, "C++ code", 16, 600, g_look.text);
+        std::istringstream lines(p.cpp);
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 14, 0, p.cpp_bad ? g_look.text : g_look.muted);
+        if (p.cpp_button) {
+            DivBuf row;
+            hrow(row, 8);
+            space(box, 4);
+            // The no is where "Build" was: a double click is no yes.
+            if (p.cpp_ask) add_button(row, pooled(std::string("cinder-cpp-no-") + p.name), "Don't Build It", action(K_CPP, i, 2), {BV_SECONDARY, BS_SMALL});
+            add_button(row, pooled(std::string("cinder-cpp-") + p.name), p.cpp_button, action(K_CPP, i, p.cpp_ask ? 3 : 0), {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        add_div(c, box);
     }
     if (!p.options.empty() || !p.components.empty()) {
         DivBuf box;
@@ -2642,6 +2793,32 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i) {
             if (!st.hidden.count(p.options[k].key)) add_option(box, p, i, p.options[k], k, st.disabled.count(p.options[k].key) > 0);
         for (const char* key : p.components)
             if (!st.hidden.count(key)) add_component(box, p, key);
+        add_div(c, box);
+    } else {
+        add_label(c, "There are no settings for this plugin.", 14, 0, g_look.muted);
+    }
+    if (p.file) {
+        DivBuf box, row;
+        stack(box, 8);
+        add_label(box, "File", 16, 600, g_look.text);
+        add_label(box, pooled(std::string(p.file) + " in your plugins folder"), 14, 0, g_look.muted);
+        hrow(row, 8);
+        if (p.link && modal_ready()) {
+            add_label(box, pooled(std::string("From ") + p.link + ". Cinder looks for an update only when you click the button, and that server then sees your IP address."), 14, 0, g_look.muted);
+            add_button(row, pooled(std::string("cinder-update-") + p.name), "Check for an Update", action(K_ADD, i, 2), {BV_SECONDARY, BS_SMALL});
+        }
+        add_button(row, pooled(std::string("cinder-remove-") + p.name), "Remove", action(K_REMOVE, i), {BV_SECONDARY, BS_SMALL});
+        add_div(box, row);
+        if (p.removal && p.removal == g_remove_ask.lock()) {
+            add_label(box, pooled(std::string("Move ") + p.file + " to userplugins-removed?"), 16, 600, g_look.text);
+            if (p.siblings) add_label(box, pooled(std::string("This also removes ") + p.siblings + "."), 14, 0, g_look.text);
+            add_label(box, "Your settings stay. Erasing Cinder data during uninstall deletes removed plugins and their settings.", 14, 0, g_look.text);
+            DivBuf choices;
+            hrow(choices, 8);
+            add_button(choices, pooled(std::string("cinder-keep-") + p.name), "Keep It", action(K_REMOVE, i, 2), {});
+            add_button(choices, pooled(std::string("cinder-move-") + p.name), "Move Files", action(K_REMOVE, i, 1), {BV_SECONDARY});
+            add_div(box, choices);
+        }
         add_div(c, box);
     }
 }
@@ -2696,6 +2873,25 @@ bool switch_on(const PluginDef& p) {
 
 // The files in the plugins folder that wait for an answer (core/user_questions.h), before everything else on the page.
 void user_questions(DivBuf& root) {
+    if (const auto review = cinder_download_review(); review.id) {
+        if (review.id != g_review_shown) {
+            g_review_shown = review.id;
+            g_review_since = plat::now_ms();
+        }
+        DivBuf c, row;
+        card(c, 16, 8);
+        st_border(c, g_look.warn_line);
+        add_label(c, pooled("Save " + review.file + " from " + review.host + "?"), 16, 600, g_look.text);
+        add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
+        if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
+        hrow(row, 8);
+        const auto id = std::to_string(review.id);
+        add_button(row, pooled("cinder-download-no-" + id), "Cancel", action(K_DOWNLOAD, review.id, 0), {});
+        add_button(row, pooled("cinder-download-yes-" + id), "Save File", action(K_DOWNLOAD, review.id, 1), {BV_SECONDARY});
+        add_div(c, row);
+        add_div(root, c);
+        space(root, 12);
+    }
     for (const userplugins::Shown& q : cinder_user_questions()) {
         const std::string id = std::to_string(q.id);
         DivBuf c;
@@ -2720,8 +2916,8 @@ void user_questions(DivBuf& root) {
 
 void build_plugins(DivBuf& root) {
     const auto& ps = cinder_plugins();
-    std::vector<size_t> order(ps.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < ps.size(); i++) if (!ps[i].gone) order.push_back(i);
     std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return _stricmp(ps[a].name, ps[b].name) < 0; });
     int filter = g_filter;
     bool icons = g_btn_icon > 0;
@@ -3561,7 +3757,7 @@ bool build_modal(const std::string& key, void* out) {
     if (key.compare(0, 7, "plugin:") != 0) return false;
     const auto& ps = cinder_plugins();
     for (size_t i = 0; i < ps.size(); i++) {
-        if (key.compare(7, std::string::npos, ps[i].name) != 0) continue;
+        if (ps[i].gone || key.compare(7, std::string::npos, ps[i].name) != 0) continue;
         read_look(g_app);
         DivBuf root;
         plugin_modal(root, ps[i], i);
@@ -3852,7 +4048,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text.
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed; std::deque<std::string> sent; };
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
@@ -3869,12 +4065,24 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
         if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
         return;
     }
-    TreeInput*& f = g_tree_inputs[id];
-    if (!f) {
+    // A controlled input can keep one field across profiles. Its listener
+    // changes on each switch, so pending edits belong to the previous form.
+    const std::string field = has_v ? n.value("field", std::string()) : std::string();
+    TreeInput*& f = g_tree_inputs[field.empty() ? id : field];
+    const bool created = !f;
+    if (created) {
         f = new TreeInput{};
         fn<FieldNew>(F_FIELD_NEW)(f->entity, app, g_tree_window);
         WATCH_FIELD(f->entity);
-        if (!v.empty()) entity_field_set(app, f->entity, v);
+    }
+    if (created || (!field.empty() && f->listener != id)) {
+        f->sent.clear();
+        if ((!created || !v.empty()) && !entity_field_set(app, f->entity, v) && !field.empty()) {
+            // Never bind the previous profile's text to a new listener.
+            if (!ph.empty() || !v.empty()) add_text(out, tree_text(v.empty() ? ph : v));
+            return;
+        }
+        if (!field.empty()) f->listener = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;

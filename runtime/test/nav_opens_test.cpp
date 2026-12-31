@@ -101,6 +101,7 @@ extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 static std::string g_items;
 std::string cinder_js_nav_menu(const char*, uint64_t, uint64_t) { return g_items; }
 void cinder_js_menu_action(const std::string&, const std::string&) {}
+bool cinder_js_menu_action_current(const std::string&, const std::string&) { return true; }
 void tooltip_note_menu() {}
 int phoenix_icon(const std::string&) { return -1; }
 std::vector<MenuItem> context_menu_message_items(uint64_t) { return {}; }

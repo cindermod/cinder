@@ -30,7 +30,8 @@
 #include <unistd.h>
 #endif
 #include <deque>
-#include <list>
+#include <map>
+#include <set>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -52,12 +53,18 @@ constexpr size_t kMaxCached = 5000;
 struct Cached {
     json full;                              // the message object as Discord sent it (latest)
     std::string original;                   // content before any of our markers
-    std::list<std::string>::iterator lru;
 };
 
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
-std::list<std::string> g_order;             // front = newest
+// An older page can arrive after newer messages and in either order.
+// Discord IDs are decimal strings. Compare their lengths before the digits.
+struct ByMessageId {
+    bool operator()(const std::string& a, const std::string& b) const {
+        return a.size() == b.size() ? a < b : a.size() < b.size();
+    }
+};
+std::set<std::string, ByMessageId> g_order;   // oldest first
 // The few cached messages that are deleted, have an edit history or keep an attachment: they are asked for several times a
 // second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
 std::unordered_set<std::string> g_with_history;
@@ -104,7 +111,7 @@ void say_unreadable(const char* ignore_setting) {
     std::lock_guard<std::mutex> lk(mu);
     if (said.insert(ignore_setting).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", ignore_setting);
 }
-// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: ids separated by commas or lines. A saved list that can't be
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
@@ -114,7 +121,7 @@ bool listed(const char* key, const std::string& id) {
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
-        size_t comma = s.find(',', pos);
+        size_t comma = s.find_first_of(",\r\n", pos);
         std::string part = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
         size_t a = part.find_first_not_of(" \t\r\n"), b = part.find_last_not_of(" \t\r\n");
         if (a != std::string::npos && part.substr(a, b - a + 1) == id) return true;
@@ -205,17 +212,22 @@ Cached* find(const std::string& id) {
 // Deleted messages whose highlight is on. A lock of its own: the UI thread asks for every row it
 // draws, and g_mu is held while READY is read.
 std::mutex g_red_mu;
-std::unordered_set<uint64_t> g_red;
+// Phoenix can still display a deleted row after its history has left g_cache.
+// Keep the newest marked IDs separately so ordinary traffic does not clear
+// those rows. Each index has the same limit as the message cache.
+std::set<uint64_t> g_red;
 bool (*g_can_overlay)() = nullptr;
 void set_red(const std::string& id, bool on) {
     const uint64_t n = strtoull(id.c_str(), nullptr, 10);
     if (!n) return;
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (on) g_red.insert(n);
-    else g_red.erase(n);
+    if (on) {
+        g_red.insert(n);
+        if (g_red.size() > kMaxCached) g_red.erase(g_red.begin());
+    } else g_red.erase(n);
 }
 // The pictures and videos of the messages an edit took one out of (keep_attachments): under g_red_mu too.
-std::unordered_map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
+std::map<uint64_t, std::vector<GreyAttachment>> g_gone_of;
 bool (*g_can_grey)() = nullptr;
 bool (*g_can_red_row)() = nullptr;
 void note_gone(const std::string& id, const json& full) {
@@ -231,26 +243,25 @@ void note_gone(const std::string& id, const json& full) {
         }
     }
     std::lock_guard<std::mutex> lk(g_red_mu);
-    if (n && gone) g_gone_of[n] = std::move(pictures);
-    else g_gone_of.erase(n);
+    if (n && gone) {
+        g_gone_of[n] = std::move(pictures);
+        if (g_gone_of.size() > kMaxCached) g_gone_of.erase(g_gone_of.begin());
+    } else g_gone_of.erase(n);
 }
 
 void put(const std::string& id, json full) {
     set_red(id, false);
     note_gone(id, full);
     touched(id);
-    if (Cached* c = find(id)) {
-        g_order.erase(c->lru);
-        g_cache.erase(id);
-    }
-    g_order.push_front(id);
+    g_order.insert(id);
     std::string original = str(full, "content");
-    g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
+    g_cache.insert_or_assign(id, Cached{std::move(full), std::move(original)});
     while (g_cache.size() > kMaxCached) {
-        touched(g_order.back());
-        g_with_history.erase(g_order.back());
-        g_cache.erase(g_order.back());
-        g_order.pop_back();
+        const auto oldest = g_order.begin();
+        touched(*oldest);
+        g_with_history.erase(*oldest);
+        g_cache.erase(*oldest);
+        g_order.erase(oldest);
     }
 }
 
@@ -861,7 +872,7 @@ static std::string handle(const std::string& t, json frame) {
 // Whether ignoreChannels lists anything: the channels' parents matter only then.
 static bool ignores_channels() {
     json v = cinder_setting("MessageLogger", "ignoreChannels");
-    return v.is_string() && v.get<std::string>().find_first_not_of(" ,") != std::string::npos;
+    return v.is_string() && v.get<std::string>().find_first_not_of(" ,\t\r\n") != std::string::npos;
 }
 
 // The frames waiting for Cinder's background thread, oldest first.
@@ -1060,7 +1071,7 @@ std::string msglog_clear_history(const std::string& id, bool can_remove) {
         // go on the next draw); the MESSAGE_DELETE removes the row.
         json d = {{"id", id}, {"channel_id", str(c->full, "channel_id")}};
         if (c->full.contains("guild_id")) d["guild_id"] = c->full["guild_id"];
-        g_order.erase(c->lru);
+        g_order.erase(id);
         g_cache.erase(id);
         set_red(id, false);
         note_gone(id, json::object());

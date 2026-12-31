@@ -62,7 +62,7 @@ for (const [what, session, send] of [
     ["the server sent again, another session", "third", v => event("GUILD_CREATE", guild("10", [v]))],
     ["a passive update", "new", v => event("PASSIVE_UPDATE_V2", { guild_id: "10", updated_voice_states: [v] })],
     ["a new connection", "new", v => event("READY", { user: { id: "1", username: "me" }, guilds: [guild("10", [v])] })],
-    ["a new connection that leaves the server out", "new", () => event("READY", { user: { id: "1", username: "me" }, guilds: [] })],
+    ["a new connection that says only what changed in the server", "new", () => event("READY", { user: { id: "1", username: "me" }, guilds: [{ id: "10", data_mode: "partial" }] })],
 ]) {
     event("VOICE_STATE_UPDATE", state("4", null, { guild_id: "10" }));
     event("VOICE_STATE_UPDATE", state("4", "102", { guild_id: "10", session_id: "new" }));

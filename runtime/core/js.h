@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -18,6 +19,30 @@ bool cinder_js_init(const std::filesystem::path& user_dir);
 bool cinder_dev_files(bool renew);
 // Makes a plugin to begin with. The name of its folder, or "".
 std::string cinder_new_plugin();
+// The plugins folder is there: from now on Cinder notices what changes in it. Again and again is fine.
+void cinder_watch_user_plugins();
+// The switch for live reload on a user plugin's page. On: it is asked about first.
+void cinder_end_live_reload();
+void cinder_user_plugin_live(const std::string& name, bool on);
+// "Remove" on a user plugin's page: asks, then moves its files to userplugins-removed.
+void cinder_user_plugin_remove(const std::string& name, const std::string& expected);
+// The button of a user plugin with C++ on its page: asks there, and builds it after a yes (core/native_plugins.h).
+enum class NativeClick { build, yes, no };
+void cinder_user_plugin_native(const std::string& name, NativeClick what);
+// Before cinder_install_native_patches: loads what was built of the C++ of the user's plugins.
+void cinder_user_native_start();
+// "Add Plugin": the system's file window, then the file is in the plugins folder and Cinder asks about it.
+void cinder_add_plugin();
+// "Add from a Link", and "Check for an Update" of a plugin that came from one (name).
+// A download stays in memory until a click on the native Plugins page.
+struct PluginDownload {
+    uint32_t id = 0;
+    std::string file, host;
+    bool update = false;
+};
+PluginDownload cinder_download_review();
+void cinder_download_answer(uint32_t id, bool save);
+void cinder_add_plugin_link(const std::string& name = "");
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
@@ -37,9 +62,17 @@ void cinder_key_want(int vk, int mods, bool on);
 void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 // A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.
 std::string cinder_js_open_link(const std::string& url);
+// Only joins and attachment reservations need to pair a request with its reply.
+// One local number per request, including simultaneous requests to the same address.
+inline std::string cinder_http_request_id(const std::string& route) {
+    if (route != "POST /channels/:id/attachments" && route != "POST /invites/:code" && route != "POST /invites/:id" &&
+        route != "PUT /guilds/:id/members/@me") return {};
+    static std::atomic<uint64_t> next{0};
+    return std::to_string(++next);
+}
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
 std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
-                           const std::string& asked = std::string(), const std::string& upload_id = std::string());
+                           const std::string& asked = std::string(), const std::string& request_id = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 // cinder_js_gateway_out is what the gateway hooks call: cinder_js_gateway_send (the plugins) and
 // then, for an IDENTIFY, identify_full (core/identify_state.h).

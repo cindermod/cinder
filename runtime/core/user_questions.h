@@ -50,7 +50,7 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
         s.important.push_back("This replaces Cinder's own " + ours + " (" + json_str(r, "ours", "") + ") with " + json_str(r, "version", "") + "." +
                               (what.empty() ? "" : " It protects " + what + ". That protection then comes from this file."));
     }
-    s.can = {"read your messages and what you type", "write, change and delete things in your name", "send what it sees to anybody on the internet"};
+    s.can = {"read your messages and what you type", "write, change and delete things in your name", "send what it sees to anybody on the internet", "open links, change your clipboard and keep files of its own"};
     s.trust = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
     return s;
 }

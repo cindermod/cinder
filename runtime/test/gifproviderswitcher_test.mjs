@@ -5,15 +5,17 @@
 // Run: node runtime/test/gifproviderswitcher_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const stored = new Map();
-let now = 1000, waits = 0;
+const stored = new Map([["Cinder.welcomeSeen", "true"]]);
+let closing, deferClose = false;
+let held = false, now = 1000, waits = 0;
 const C = bootCinder({
+    changesHeld: () => held,
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     waitIO: ms => { waits++; now += ms; },
     toast: msg => { toasts.push(msg); return true; }, uiSet: (slot, json) => uiSlots.set(slot, json),
     imageMarker: src => `[img:${src}]`,
-    modalOpen: () => windows, modalClose: key => C.modalClosed(key),
+    modalOpen: () => windows, modalClose: key => { if (deferClose) closing = key; else C.modalClosed(key); },
     rest: (id, method, url, body) => {
         sent.push([method, url, JSON.parse(body).content]);
         queueMicrotask(() => globalThis.__cinderRestDone(id, String(restStatus), "{}", restStatus === 200 ? "" : `HTTP ${restStatus}`));
@@ -148,12 +150,19 @@ await new Promise(r => setImmediate(r));
 check("select: Tenor's registershare told", [new URL(requests[0]).pathname, q(requests[0]).id, q(requests[0]).q], ["/v1/registershare", "123", "cat"]);
 
 // ---- /tenor ----
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
 const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => v).pop() ?? "null");
 const tiles = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img:"));
 const run = async line => { const ran = C.runCommand(line, "77"); await settle(); return ran; };
+
+reset(); s.provider = "klipy";
+globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => ({ results: [] }) }; };
+await run("/tenor cat");
+check("/tenor: Klipy stays in the picker and the command uses Tenor", [s.provider, new URL(requests[0]).hostname, toasts.at(-1), tree()],
+    ["klipy", "api.tenor.com", "Tenor found no GIFs", null]);
 
 reset(); s.provider = "tenor";
 globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => url.includes("/search?") ? { results: [tenorItem("1"), tenorItem("2")] } : {} }; };
@@ -188,4 +197,31 @@ for (const ch of ["77", "500", "501", "502", "999"]) {
 check("/tenor: says where the GIF goes", said, ["#general", "Eve", "the group", "Friends", "the channel you typed it in"]);
 check("/tenor: pictures keep their shape", [fit(498, 280), fit(100, 400), fit(0, 0)], [{ width: 170, height: 96 }, { width: 30, height: 120 }, { width: 170, height: 120 }]);
 
+const beforeSend = sent.length;
+await run("/tenor cat");
+const oldTile = tiles()[0].click;
+deferClose = true;
+held = true; C.accountsChanged();
+held = false; C.accountsChanged();
+C.uiClick(oldTile, 0);
+deferClose = false;
+C.modalClosed(closing);
+await settle();
+check("a second account retires tiles and late clicks", [tree(), sent.length], [null, beforeSend]);
+
+let release;
+globalThis.fetch = () => new Promise(resolve => { release = () => resolve({ ok: true, status: 200, json: async () => ({ results: [tenorItem("1")] }) }); });
+await run("/tenor delayed");
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "2", username: "other" }, guilds: [] } }));
+release();
+await settle();
+check("a late result cannot open for another login", [tree(), sent.length], [null, beforeSend]);
+globalThis.fetch = () => new Promise(resolve => { release = () => resolve({ ok: true, status: 200, json: async () => ({ tags: [{ searchterm: "old", image: "old" }] }) }); });
+const late = replacement("GET /gifs/trending", "/gifs/trending", discordTrending);
+s.provider = "giphy";
+s.provider = "tenor";
+release();
+check("a previous provider selection cannot refill the cache", await late, undefined);
+globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ tags: [{ searchterm: "new", image: "new" }] }) });
+check("the new selection gets fresh categories", (await replacement("GET /gifs/trending", "/gifs/trending", discordTrending))?.categories?.[0]?.name, "new");
 done();
