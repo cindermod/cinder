@@ -27,6 +27,23 @@ const plain = { options: [{ name: "user", type: 6, required: true }, { name: "co
 check("commands without subcommands: name:value options as before", parseArgs(plain, 'loud:yes user:<@123456789012345678> count:3'),
     [{ name: "user", type: 6, value: "123456789012345678", focused: undefined }, { name: "count", type: 4, value: 3, focused: undefined }, { name: "loud", type: T.BOOLEAN, value: true, focused: undefined }]);
 
+// SilentTyping toggles when its only option is omitted. Bad input must not count as
+// omission, or as false, since either can turn off hiding your typing.
+const toggle = { options: [{ name: "value", type: T.BOOLEAN }] };
+check("no argument still toggles", parseArgs(toggle, "   "), []);
+for (const [value, words] of [[true, ["true", "YES", "1", "on"]], [false, ["false", "No", "0", "OFF"]]]) {
+    for (const word of words)
+        check("boolean " + word, parseArgs(toggle, " value:" + word + " "), [{ name: "value", type: T.BOOLEAN, value, focused: undefined }]);
+}
+check("quoted boolean", parseArgs(toggle, 'value:"false"')[0].value, false);
+const rejected = (cmd, input) => {
+    try { parseArgs(cmd, input); return false; }
+    catch (e) { return String(e).includes("true") && String(e).includes("false"); }
+};
+for (const input of ["value:treu", "true", "value:", 'value:""', "hidden:true", "value:true extra", "value:true value:false", "x-value:false"])
+    check("reject " + input, rejected(toggle, input), true);
+check("invalid boolean beside another option", rejected(plain, "user:123456789012345678 loud:maybe"), true);
+
 // ATTACHMENT options: named on their own ("image", "image:", or with any value), they come with no
 // value; runCommand asks for the file with the Open dialog before execute() (petpet_test.mjs).
 const att = { options: [{ name: "image", type: 11 }, { name: "url", type: T.STRING }, { name: "n", type: 4 }] };

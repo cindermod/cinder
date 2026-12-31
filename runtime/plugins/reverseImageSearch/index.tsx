@@ -32,7 +32,12 @@ function search(src: string, engine: string) {
 function firstImage(message: any): string | undefined {
     for (const a of message?.attachments ?? []) {
         const url = a.url?.trim();
-        if (url && (a.content_type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|avif)([?#]|$)/i.test(url))) return url;
+        if (!url) continue;
+        // A filename in a query or fragment can belong to a different file.
+        // Match only the path, and only if Discord did not supply a media type.
+        const type = a.content_type?.split(";", 1)[0].trim().toLowerCase();
+        if (type ? type.startsWith("image/") && !type.startsWith("image/svg")
+            : /\.(apng|png|jpe?g|jfif|gif|webp|avif|bmp)$/i.test(url.split(/[?#]/, 1)[0])) return url;
     }
     for (const e of message?.embeds ?? []) {
         const url = e.image?.url?.trim() || e.thumbnail?.url?.trim();

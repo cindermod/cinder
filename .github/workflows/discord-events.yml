@@ -1,10 +1,10 @@
 name: Cinder notification event
-run-name: Cinder ${{ github.event_name }} ${{ github.event.number || github.event.release.id }}
+run-name: Cinder ${{ github.event_name }} ${{ github.event.number || github.event.release.id }}${{ github.event.action == 'synchronize' && ' updated' || '' }}
 
 on:
   pull_request:
     branches: [develop, main]
-    types: [opened]
+    types: [opened, synchronize]
   release:
     types: [published]
 

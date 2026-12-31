@@ -1350,14 +1350,20 @@ public:
         return false;
     }
 
-    // [{ key, sha256, file, name, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
+    // [{ key, sha256, file, name, multiple, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
     // "start", "soon": Discord crashed with it, so it was switched off.
     nlohmann::json questions() const {
         nlohmann::json out = nlohmann::json::array();
         for (const Item& u : items) {
             if (!u.question.open && u.crashed.empty()) continue;
             const nlohmann::json e = entry_of(record, u.files.key);
-            const std::string file = plugin_notes::short_name(u.files.key.substr(0, u.files.key.find('/')));   // "name.js", or the folder's name
+            // The entry key inside a zip looks like a folder. Show what the user actually added, including the suffix on a long zip name.
+            const std::string& item = u.files.item;
+            std::string file = plugin_notes::short_name(item.empty() ? u.files.key.substr(0, u.files.key.find('/')) : item);
+            if (u.files.zip && item.size() > 4 && file.size() >= 3 && file.compare(file.size() - 3, 3, "...") == 0) {
+                file = plugin_notes::short_text(item, 55, 0);
+                file.replace(file.size() - 3, 3, "\u2026" + item.substr(item.size() - 4));
+            }
             std::string shown;
             // They stand in the question above what allowing it means, so they can't push that away.
             const std::vector<std::string> names = names_of(e);
@@ -1366,8 +1372,10 @@ public:
             nlohmann::json replaces = nlohmann::json::array();
             for (const auto& [n, version] : u.files.replaces) replaces.push_back({{"name", n}, {"version", version}, {"ours", own_version(n)}});
             out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
-                           {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
+                           {"multiple", names.size() > 1}, {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
+            // Identical bytes can come from different items. Switching back must not revive an earlier click either.
+            if (u.question.open) out.back()["source"] = std::to_string(&u - items.data()) + "/" + std::to_string(u.source_change);
         }
         return out;
     }

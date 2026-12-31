@@ -71,7 +71,9 @@ export function sortUserRoles(roles: any[]) {
 function sortPermissionOverwrites<T extends { id: string; type: number; }>(overwrites: T[], guildId: string) {
     const roles = GuildRoleStore.getRolesSnapshot(guildId);
     return overwrites.sort((a, b) => {
-        if (a.type !== PermissionOverwriteType.ROLE || b.type !== PermissionOverwriteType.ROLE) return 0;
+        // Comparing members as equal to every role can leave roles out of order.
+        if (a.type !== b.type) return a.type - b.type;
+        if (a.type !== PermissionOverwriteType.ROLE) return 0;
         return (roles[b.id]?.position ?? 0) - (roles[a.id]?.position ?? 0);
     });
 }

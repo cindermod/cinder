@@ -45,10 +45,14 @@ class Image:
         return rva
 
 
-def in_the_map(*body, name="settings_page_dispatch", empty=(1, 2, 3)):
+def no_views(img):
+    raise P.PatchError("no function says whether a page has a view of its own")
+
+
+def in_the_map(*body, name="settings_page_dispatch", empty=(1, 2, 3), has_view=no_views):
     put = {"SYMBOLS": [(name, lambda img: F, "discord.exe")], "file_key": lambda img: "discord.exe",
            "_section_page_offset": lambda img: PAGE, "_anchor": lambda img, name: (F, None),
-           "_settings": lambda img: {"table": CATEGORIES}}
+           "_settings": lambda img: {"table": CATEGORIES}, "sym_settings_page_has_view": has_view}
     saved = {k: getattr(P, k) for k in put}
     try:
         for k, v in put.items():
@@ -153,6 +157,12 @@ def test_no_category_with_the_staff_pages():
         assert not in_the_map("mov rbx, rdx", *TABLE)
     finally:
         STAFF[:] = keep
+
+
+def test_a_page_drawn_somewhere_else_that_the_runtime_can_take_back():
+    found = lambda img: 0x4000
+    assert in_the_map(*CLOSURE, name="settings_page_dispatch_closure", empty=(1, 22), has_view=found)
+    assert not in_the_map("mov rbx, rdx", *TABLE, empty=(1, 22), has_view=found)      # only the closure's hook does
 
 
 if __name__ == "__main__":
