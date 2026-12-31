@@ -399,7 +399,9 @@ Checks checks() {
                                                         "That is several GB, under Microsoft's licence. Cinder doesn't install it.", t.compiler});
     if (t.compiler) c.list.push_back({"Windows SDK", t.sdk ? "Found" : "Missing. Add a Windows 11 SDK in the Visual Studio Installer.", t.sdk});
 #else
-    c.list.push_back({"Compiler", t.compiler ? t.name : "Missing. Install g++ or clang++ with your system's package manager.", t.compiler});
+    const std::string package = t.compiler ? "" : user_native::compiler_package();
+    c.list.push_back({"Compiler", t.compiler ? t.name : package.empty() ? "Missing. Install g++ or clang++ with your system's package manager." :
+                                                        "Missing. Install the package \"" + package + "\" with your system's package manager.", t.compiler});
 #endif
     if (t.compiler && t.sdk) c.list.push_back({"Cinder's headers", t.headers ? "A test file was built and loaded." : "A test file doesn't work. " + t.why, t.headers});
     return c;
