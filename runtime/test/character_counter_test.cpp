@@ -121,7 +121,21 @@ int main() {
     absent.expect_hidden();
     excess.by_count(2001, 2000);
     excess.expect_hidden();
-    // Native warning, overflow and other states keep all fields, including upsell and flair.
+    // Phoenix's own states: only the number stays, without its Nitro icon and upsell.
+    for (u64 kind : {0, 1}) {
+        for (u64 count : {2001, 4100}) {
+            Row nitro;
+            nitro.data[0] = kind;
+            nitro.data[1] = 4000 - count;
+            nitro.data[5] = 2;
+            nitro.data[6] = 4000;
+            nitro.data[7] = count;
+            nitro.data[8] = 1;
+            nitro.by_count(count, 4000);
+            nitro.expect(count, 4000);
+        }
+    }
+    // Props that aren't as expected, and an unknown state, keep all fields.
     for (u64 kind : {0, 1, 3}) {
         Row native;
         native.data[0] = kind;
