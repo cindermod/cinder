@@ -318,6 +318,7 @@ GROUPS = [
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_new_cx6", "w", ""),                  # 2.0.102307: in its place, where cx is argument 6
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps

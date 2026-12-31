@@ -412,6 +412,8 @@ some finders go by have other names or are gone. Not everything is found yet.
   a small function for each part. Records: what the functions that make them write.
 - **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
   8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
+  `gif_tab_new_cx6`.
 - **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
   older hook reads the spec from rdx, so this form is `typing_dots_anim_r9`.
 - **Opened spoilers.** The lookup has two more callers, which compare two whole sets of opened spoilers. They don't count.

@@ -6524,7 +6524,8 @@ def _gif_tab(img):
       passes it), track at +0x18; the tile's empty one is {0, 1, 0}. new's load only refreshes the
       favourite markers (the task gives the grid's list only for Some), so the runtime loads again
       with Some(("", false)) after new returns (load_favorites, symbol gif_tab_load_favorites), with
-      new's cx: its fourth argument, which new hands its own load (`mov C, r9` ... `mov r8, C`).
+      new's cx: its fourth argument, which new hands its own load (`mov C, r9` ... `mov r8, C`). On canary 2.0.102307 it
+      is the sixth, from the stack: gif_tab_new_cx6, a name of its own, since the older hook takes the fourth.
 
     The expression picker builds a GifTab when it switches to the GIF tab (0x11ff16be ->
     0x11ff1e3d -> new, traced statically). 0x11fe47f1 / 0x1201811a (V = 0x480) on 2.0.101989; 2.0.101321 and 2.0.101652
@@ -6576,11 +6577,18 @@ def _gif_tab(img):
         at, view = found[0]
         if not 0x100 <= view <= 0x2000:
             raise Refused(f"gif tab: view offset {view:#x}")
-        _gif_tab_new_checks(img, new, view, load)
+        cx = _gif_tab_new_checks(img, new, view, load)
     except (ValueError, StopIteration, IndexError) as ex:
         raise Refused(f"gif tab: unexpected code ({ex})")
-    cache["tab"] = {"new": new, "view_store": at, "view": view, "load": load}
+    cache["tab"] = {"new": new, "view_store": at, "view": view, "load": load, "cx": cx}
     return cache["tab"]
+
+
+def _gif_tab_new(img, cx):
+    tab = _gif_tab(img)
+    if tab["cx"] != cx:
+        raise Absent(f"gif tab: new's cx is its argument {tab['cx']}, not {cx}")
+    return tab["new"]
 
 
 def _gif_tab_methods(img, closure):
@@ -6602,7 +6610,8 @@ def _gif_tab_new_checks(img, new, view, load):
     the tab through its first argument: rcx is kept in a register R that nothing else writes,
     the built tab (at least view + 1 bytes) is copied to R (`mov r8d, size; mov rcx, R; call`)
     and `mov rax, R` comes before every `ret`. Its own favourites load passes None (`mov qword ptr
-    [rdx], -1`) and, as cx, new's fourth argument (`mov C, r9` in the prologue, `mov r8, C`)."""
+    [rdx], -1`) and, as cx, new's fourth argument (`mov C, r9` in the prologue, `mov r8, C`) or its sixth (`mov C, [rbp +
+    its place]`). Returns which."""
     import re
     b, e = img.func_of(new)
     ins = img.disasm(b, e)
@@ -6653,15 +6662,21 @@ def _gif_tab_new_checks(img, new, view, load):
     for k, x in enumerate(ins):
         if x.mnemonic == "ret" and not any(y.mnemonic == "mov" and y.op_str == f"rax, {reg}" for y in ins[max(0, k - 16):k]):
             raise Refused(f"gif_tab_new does not return its first argument at {x.address:#x}")
-    cx = next((x.op_str.split(",")[0] for x in ins[:40] if x.mnemonic == "mov" and re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), r9", x.op_str)), None)
     calls = [k for k, x in enumerate(ins) if x.mnemonic == "call" and x.op_str == f"{load:#x}"]
-    if cx is None or len(calls) != 1:
-        raise Refused(f"gif_tab_new: cx not kept ({cx}) or {len(calls)} favourites loads")
-    if any(x.op_str.split(",")[0] == cx and x.mnemonic not in ("push", "pop", "cmp", "test") and x.op_str != f"{cx}, r9" for x in ins):
+    if len(calls) != 1:
+        raise Refused(f"gif_tab_new: {len(calls)} favourites loads")
+    sixth = f"qword ptr [rbp + {arg7 - 8:#x}]"
+    given = next((x.op_str[4:] for x in reversed(ins[max(0, calls[0] - 8):calls[0]]) if x.mnemonic == "mov" and x.op_str.startswith("r8, ")), None)
+    kept = [x for x in ins[:120] if x.mnemonic == "mov" and x.op_str in (f"{given}, r9", f"{given}, {sixth}")]
+    if not re.fullmatch(r"rbx|rsi|rdi|r1[2-5]", given or "") or len(kept) != 1:
+        raise Refused(f"gif_tab_new: its favourites load is not (None, cx), cx not kept ({given})")
+    cx = given
+    if any(x is not kept[0] and x.op_str.split(",")[0] == cx and x.mnemonic not in ("push", "pop", "cmp", "test") for x in ins):
         raise Refused(f"gif_tab_new writes {cx} again")
     before = [(x.mnemonic, x.op_str) for x in ins[max(0, calls[0] - 8):calls[0]]]
     if ("mov", f"r8, {cx}") not in before or ("mov", "qword ptr [rdx], 0xffffffffffffffff") not in before:
         raise Refused(f"gif_tab_new: its favourites load is not (None, cx) ({before})")
+    return 4 if kept[0].op_str.endswith(", r9") else 6
 
 
 def _returns_struct(img, fn, size):
@@ -10596,7 +10611,8 @@ SYMBOLS.append(("member_list_child", sym_member_list_child, "discord.exe"))
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_picker_view_store", lambda img: _gif_picker(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_picker_chat_pick", _gif_paste, "discord.exe"))
-SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
+SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab_new(img, 4), "discord.exe"))
+SYMBOLS.append(("gif_tab_new_cx6", lambda img: _gif_tab_new(img, 6), "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
 # DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)

@@ -321,6 +321,7 @@ DESCRIPTIONS = {
     "gif_picker_view_store": "the GIF picker's Favorites view",
     "gif_picker_chat_pick": "picking a GIF for the chat box",
     "gif_tab_new": "the GIF tab",
+    "gif_tab_new_cx6": "the GIF tab",
     "gif_tab_view_store": "the GIF tab's Favorites view",
     "gif_tab_load_favorites": "the GIF tab's favourites",
     "relative_time_bucket": "the timestamp rounding",
