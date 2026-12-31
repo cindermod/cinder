@@ -526,6 +526,14 @@ function later(run, i, r, c, o, st, before) {
 
 let entering = null;   // the run the current (or last) Enter works on
 
+// A second account can send the same text in the same channel. Start its
+// checks from scratch. Pending callbacks already require their waiting entry.
+C.discardPreparedSends = () => {
+    prepared.length = 0;
+    waiting.clear();
+    entering = null;
+};
+
 // Enter precedes the upload reservation. Keep its decision attached to the
 // reservation even when the same caption is sent again before the upload ends.
 function rememberEnter(entry) {
@@ -878,6 +886,8 @@ export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(
 export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
 export function removeMessagePreSendListener(listener) { return sendListeners.delete(listener); }
 export function removeMessagePreEditListener(listener) { return editListeners.delete(listener); }
+
+C.removed?.add(name => { for (const set of [sendListeners, editListeners]) for (const l of [...set]) if (C.isOf(l, name)) set.delete(l); });
 
 // Message clicks: called with (message, channel, event) after the plugins' onMessageClick, for the
 // clicks those get (core: __cinder.messageClick).

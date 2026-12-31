@@ -20,8 +20,9 @@
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; std::printf("line %d: %s\n", __LINE__, #c); } } while (0)
 
-static const PluginDef* plugin(const char* name) {
-    for (const PluginDef& p : cinder_plugins()) if (!strcmp(p.name, name)) return &p;
+static PluginList::Record plugin(const char* name) {
+    const auto all = cinder_plugins();
+    for (size_t i = 0; i < all.size(); i++) if (!strcmp(all[i].name, name)) return all.pin(i);
     return nullptr;
 }
 
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
     cinder_js_start();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-    const PluginDef *pins = plugin("PinDMs"), *reply = plugin("QuickReply"), *info = plugin("ServerInfo"), *translate = plugin("Translate");
+    const auto pins = plugin("PinDMs"), reply = plugin("QuickReply"), info = plugin("ServerInfo"), translate = plugin("Translate");
     CHECK(pins && reply && info && translate);
     if (g_fail) return 1;
     CHECK(pins->off && !strcmp(pins->off, "Does nothing on this version of Discord: Cinder can't find what it changes there. It starts by itself once this works"));

@@ -18,7 +18,7 @@ const roleOf = (guildId, id) => GuildStore.getRole?.(guildId, id) ?? GuildStore.
 
 const pad = n => String(n).padStart(2, "0");
 const time = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-// Discord's <t:unix:style>: t, T, d, D, f (the default), F, R.
+// Discord's <t:unix:style>: t, T, d, D, f (the default), F, s, S, R.
 export function formatTimestamp(seconds, style = "f", now = Date.now()) {
     const d = new Date(seconds * 1000);
     if (isNaN(d)) return String(seconds);
@@ -26,6 +26,8 @@ export function formatTimestamp(seconds, style = "f", now = Date.now()) {
         case "t": return time(d);
         case "T": return `${time(d)}:${pad(d.getSeconds())}`;
         case "d": return d.toLocaleDateString();
+        case "s": return `${d.toLocaleDateString()} ${time(d)}`;
+        case "S": return `${d.toLocaleDateString()} ${time(d)}:${pad(d.getSeconds())}`;
         case "D": return d.toDateString().slice(4);
         case "F": return `${d.toDateString()} ${time(d)}`;
         case "R": {
@@ -61,7 +63,7 @@ const TOKEN = new RegExp([
     /<#(\d+)>/.source,                                   // 8 channel
     /<\/([\w -]+):\d+>/.source,                          // 9 slash command
     /<a?(:\w+:)\d+>/.source,                             // 10 custom emoji
-    /<t:(-?\d+)(?::([tTdDfFR]))?>/.source,               // 11, 12 timestamp
+    /<t:(-?\d+)(?::([tTdDfFRsS]))?>/.source,               // 11, 12 timestamp
     /@(?:everyone|here)\b/.source,                       // @everyone / @here
 ].join("|"), "g");
 function tokens(text, state, kept) {

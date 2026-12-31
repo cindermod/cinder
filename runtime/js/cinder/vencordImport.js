@@ -72,7 +72,13 @@ export function planImport(text) {
             if (key === "enabled" || value === null) continue;
             const option = own(def, key);
             if (!option && !p.settings?.privateKeys?.includes(key)) { plan.unknownOptions.push({ plugin: name, key, why: "not in Cinder" }); continue; }
-            if (option && !valid(option, value, p.settings)) { plan.unknownOptions.push({ plugin: name, key, why: "a value Cinder doesn't take" }); continue; }
+            // The old MemberCount switches are import-only now. Keep the
+            // original boolean check even without a visible option definition.
+            const legacyCount = name === "MemberCount" && (key === "memberList" || key === "toolTip");
+            if ((legacyCount && typeof value !== "boolean") || (option && !valid(option, value, p.settings))) {
+                plan.unknownOptions.push({ plugin: name, key, why: "a value Cinder doesn't take" });
+                continue;
+            }
             const from = stored(name, key) ?? (option ? C.defaultOf(option) : undefined);
             if (!same(from, value)) plan.options.push({ plugin: name, key, from, to: value });
         }

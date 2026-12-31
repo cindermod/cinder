@@ -131,3 +131,106 @@ def test_another_install_meanwhile_is_waited_for(pc, monkeypatch):
     cinder.update_state(lambda st: st.update(applier_says=11, applier=12, applier_at=cinder.time.time()))
     monkeypatch.setattr(cinder, "installers", lambda paths: ([11, 12], "it"))
     assert cinder.update_opens(args(), pc.paths) == "it" and cinder.load_state()["update_wish"] != "none"
+
+
+@pytest.mark.parametrize("rc", [0, 1])
+@pytest.mark.parametrize("later", ["none", "click", "link", "same", "open", "cancel"])
+def test_minimized_start_through_an_update(pc, monkeypatch, rc, later):
+    """The first launch needs the flag. Sending it after opening a normal window is too late."""
+    startup = ["--start-minimized"]
+    link = ["discord://-/channels/1"]
+    now = cinder.time.time()
+    # The previous launcher records this before handing over to the staged release.
+    cinder.update_state(lambda st: st.update(update_start={"version": "2.0.0", "at": int(now)}))
+
+    def install(*a):
+        cinder.leave_link(args(discord_args=startup))
+        if later == "cancel":
+            cinder.update_state(lambda st: st.update(update_wish="none"))
+        if later in ("click", "link", "same"):
+            monkeypatch.setattr(cinder, "installers", lambda paths: ([os.getpid()], "Cinder.exe"))
+            which = {"click": [], "link": link, "same": startup}[later]
+            assert cinder.update_opens(args(discord_args=which), pc.paths)
+        return rc, later == "open"
+
+    monkeypatch.setattr(updater, "_apply", install)
+    assert cinder.apply_update(args()) == rc
+    expected = ["--", *startup] if later in ("none", "same") else OPEN
+    assert pc.started == ([WATCH] if later in ("open", "cancel") else [WATCH, expected])
+    assert cinder.take_links() == ([link] if later == "link" else [])
+    assert not pc.boxes
+
+
+def test_minimized_click_while_the_watcher_installs(pc, monkeypatch):
+    """No requested restart. A sign-in entry arrives while the watcher installs."""
+    startup = ["--start-minimized"]
+    pc.refuse[("--", *startup)] = 2
+    monkeypatch.setattr(cinder, "installers", lambda paths: ([os.getpid()], "Cinder.exe"))
+
+    def install(*a):
+        assert cinder.update_opens(args(discord_args=startup), pc.paths)
+        return 0, False
+    monkeypatch.setattr(updater, "_apply", install)
+    assert cinder.apply_update(args(restart=False)) == 0
+    assert pc.started == [WATCH, ["--", *startup]]
+    assert pc.refused == [["--", *startup]] * 2 and not pc.boxes and not cinder.take_links()
+
+
+@pytest.mark.parametrize("other", [["discord://-/channels/1"], ["--start-minimized", "discord://-/channels/1"],
+                                   ["--watch"], ["--start-minimized-extra"]])
+def test_other_arguments_keep_using_the_normal_link_queue(pc, other):
+    cinder.update_state(lambda st: st.update(update_start={"version": "2.0.0", "at": int(cinder.time.time())}))
+    cinder.leave_link(args(discord_args=other))
+    assert cinder.apply_update(args()) == 0
+    assert pc.started == [WATCH, OPEN] and cinder.take_links() == [other]
+
+
+def test_an_old_minimized_request_does_not_change_this_restart(pc):
+    startup = ["--start-minimized"]
+    now = cinder.time.time()
+    cinder.update_state(lambda st: st.update(update_start={"version": "2.0.0", "at": int(now)}, links=[[now - 60, startup]]))
+    assert cinder.apply_update(args()) == 0
+    assert pc.started == [WATCH, OPEN] and cinder.take_links() == [startup]
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("user", [[], ["discord://-/channels/1"]])
+@pytest.mark.parametrize("restart", [False, True])
+def test_open_and_sign_in_in_either_order(pc, monkeypatch, first, user, restart):
+    """A delayed sign-in request cannot hide the window someone just asked for."""
+    startup = ["--start-minimized"]
+    monkeypatch.setattr(cinder, "installers", lambda paths: ([os.getpid()], "Cinder.exe"))
+
+    def install(*a):
+        for argv in ([user, startup] if first else [startup, user]):
+            assert cinder.update_opens(args(discord_args=argv), pc.paths)
+        return 0, False
+
+    monkeypatch.setattr(updater, "_apply", install)
+    assert cinder.apply_update(args(restart=restart)) == 0
+    assert pc.started == [WATCH, OPEN]
+    assert cinder.take_links() == ([user] if user else [])
+    assert not {"update_visible", "update_wish", "applier"} & cinder.load_state().keys()
+
+
+@pytest.mark.parametrize("original", ["bare", "startup", "legacy", "stale"])
+def test_sign_in_after_the_initial_start(pc, monkeypatch, original):
+    startup = ["--start-minimized"]
+    a = args()
+    mark = {"version": a.apply_update, "at": int(cinder.time.time())}
+    if original in ("bare", "stale"):
+        mark["visible_pid"] = a.wait_pid + int(original == "stale")
+    cinder.update_state(lambda st: st.update(update_start=mark, update_visible=True))
+    if original in ("startup", "stale"):
+        cinder.leave_link(args(discord_args=startup))
+    monkeypatch.setattr(cinder, "installers", lambda paths: ([os.getpid()], "Cinder.exe"))
+
+    def install(*a):
+        assert cinder.update_opens(args(discord_args=startup), pc.paths)
+        return 0, False
+
+    monkeypatch.setattr(updater, "_apply", install)
+    assert cinder.apply_update(a) == 0
+    expected = OPEN if original in ("bare", "legacy") else ["--", *startup]
+    assert pc.started == [WATCH, expected] and not cinder.take_links()
+    assert "update_visible" not in cinder.load_state()

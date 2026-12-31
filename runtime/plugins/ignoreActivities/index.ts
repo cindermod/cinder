@@ -32,6 +32,7 @@ const settings = definePluginSettings({
     },
     idsList: {
         type: OptionType.STRING,
+        displayName: "ID List",
         description: "Application ids, comma separated. Whitelist: always shown, even when their type is ignored. Blacklist: always hidden",
         default: "",
         ifUnreadable: null,
