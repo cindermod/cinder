@@ -190,7 +190,16 @@ s.hideWithActivity = false;
 const made = async change => { Object.assign(s, change); await updatePresence(); return send()[0]; };
 check("artist - song", (await made({ nameFormat: "artist-first" })).name, "Band & Co - Song 2");
 check("custom text", (await made({ nameFormat: "status-name", statusName: "{title} of {album}" })).name, "Song 2 of Album");
-check("an empty name isn't sent", (await made({ statusName: " " })).name, "some music");
+// Only the template supplies placeholders. A value never supplies another one.
+answer = plays(track({ name: "$&", artist: { "#text": "{album} $$" }, album: { "#text": "{title}" } }));
+const literal = "{artist} • {album} — {title} | {artist} {unknown}";
+check("literal values in the status name", (await made({ nameFormat: "status-name", statusName: literal })).name,
+    "{album} $$ • {title} — $& | {album} $$ {unknown}");
+answer = plays(track({ name: "One", artist: { "#text": "{title}" }, album: undefined }));
+check("literal values when the album is missing", (await made({ nameFormat: "album", statusName: "{artist}/{album}/{title}" })).name, "{title}//One");
+check("literal values when the service name is missing", (await made({ nameFormat: "service-name" })).name, "{title}//One");
+answer = plays(track({ name: "Song 2" }));
+check("an empty name isn't sent", (await made({ nameFormat: "status-name", statusName: " " })).name, "some music");
 const shared = await made({ shareUsername: true, clickableLinks: false, statusDisplayType: "track" });
 check("profile button, no links, song in the member list", [shared.buttons, shared.metadata, shared.details_url, shared.status_display_type], [["Last.FM Profile"], { button_urls: ["https://www.last.fm/user/alice"] }, undefined, 2]);
 check("no cover: the logo", (await made({ showAlbumCover: false })).assets, { large_text: "Album", large_image: "11" });

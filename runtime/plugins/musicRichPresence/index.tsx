@@ -297,10 +297,9 @@ function getLargeImage(track: TrackData): string | undefined {
 }
 
 function getStatusName(track: TrackData) {
-    const custom = () => settings.store.statusName
-        .replaceAll("{artist}", track.artist || "")
-        .replaceAll("{album}", track.album || "")
-        .replaceAll("{title}", track.name || "");
+    // Names are literal, even if a song contains "$&" or an artist is called "{title}".
+    const custom = () => settings.store.statusName.replace(/\{(artist|album|title)\}/g,
+        (_: string, field: string) => (field === "artist" ? track.artist : field === "album" ? track.album : track.name) || "");
     switch (settings.store.nameFormat) {
         case NameFormat.ArtistFirst: return `${track.artist} - ${track.name}`;
         case NameFormat.SongFirst: return `${track.name} - ${track.artist}`;
