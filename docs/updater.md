@@ -707,8 +707,8 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
   the same.
 - **A new one from `cinder --update`** or the installer has the same way back when it takes the place of the app that Cinder downloaded.
   `install.sh` writes the swap into `discord.json` before its renames (`swap_note`), and the next start puts the new one on trial. When the
-  one there is still on trial itself, the one before it stays. One that crashes too, has ended, is the same build or has no program
-  any more is no way back: it goes at once. So the old one's 1 GB stays on the disk until the new one has run for 90 seconds.
+  one there is still on trial itself, the one before it stays, also when that build is put in again by hand. One that crashes too, has
+  ended or has no program any more is no way back, nor is the one there when it is the same build: it goes at once. So the old one's 1 GB stays on the disk until the new one has run for 90 seconds.
 - **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
   Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
   back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with

@@ -2548,10 +2548,10 @@ sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "s
    [ "$wb_rc" != 3 ]
 }
 
-# spare_phoenix DIR (Linux): can the app in DIR go back in, should the picked one crash? Not the same build, one that has
-# ended, or a folder without its program.
+# spare_phoenix DIR (Linux): can the app in DIR go back in, should the picked one crash? Not one that has ended, or a folder
+# without its program.
 spare_phoenix() {
-   sp_bin=$(linux_phoenix_binary "$1") && [ "$(sed -n 1p "$1/.cinder-phoenix")" != "$pick_version" ] || return 1
+   sp_bin=$(linux_phoenix_binary "$1") || return 1
    ! sp_end=$(discord_end "$sp_bin") || [ "$sp_end" -gt "$(now_secs)" ]
 }
 
@@ -3010,14 +3010,16 @@ install_phoenix() {
          echo "$quit_first" | tee "$work/step.why"
          remove_tree "$un"; fail_step; return 1
       fi
-      # Which app stays until the new one has run ($ip_back): the one that worked before a Discord that is still tried, else the one there.
+      # Which app stays until the new one has run ($ip_back): the one that worked before a Discord that is still tried (also when that
+      # same build is put in again by hand: this run can be cut short), else the one there, when it is another build.
       # $ip_to: where the one there goes.
       ip_back='' ip_to=$old
       if way_back "$target" && cinders_phoenix "$old" && spare_phoenix "$old"; then
          ip_back=$old ip_n=1
          ip_to=$(dirname "$target")/.$(basename "$target").cinder-failed ip_first=$ip_to
          while there "$ip_to"; do ip_n=$((ip_n + 1)); ip_to=$ip_first-$ip_n; done
-      elif cinders_phoenix "$target" && same_folder "$target" "$prev_owned" && spare_phoenix "$target" && ! discord_crashes; then ip_back=$target; fi
+      elif cinders_phoenix "$target" && same_folder "$target" "$prev_owned" && [ "$(sed -n 1p "$target/.cinder-phoenix")" != "$pick_version" ] &&
+         spare_phoenix "$target" && ! discord_crashes; then ip_back=$target; fi
       # (one that could not be deleted would take the folder inside it at the rename below)
       if [ "$ip_to" = "$old" ] && ! clear_old "$old"; then
          echo "could not delete $old, which is in the way of the swap"

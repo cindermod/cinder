@@ -431,6 +431,16 @@ def test_the_one_that_worked_stays_and_not_the_one_that_is_tried(h):
     assert state(h)["ready"]["from"] == "2.0.99" and len(list(h.own.parent.iterdir())) == 2, said
 
 
+@pytest.mark.parametrize("n", [0, 1, 2])
+def test_the_one_that_worked_is_put_in_again(h, n):
+    """By hand, because of the one that is tried: also cut short, the copy that worked is not lost to a new one of the same build."""
+    one_aside(h)
+    code, said = h.run("choose_phoenix() { want_phoenix=1 pick_version=2.0.99 pick_size=5; }\n" + CUT % n + GO_ON, yes="1")
+    assert apps(h)[".cinder-phoenix.cinder-old"] == "2.0.99" and (code == 0) == h.new() == (n == 0), (apps(h), said)
+    discord(h, START)
+    assert apps(h)["cinder-phoenix"] == ("2.0.100" if n == 1 else "2.0.99") and state(h)["state"] == "trial" and h.exe.exists(), state(h)
+
+
 @pytest.mark.parametrize("n", [1, 2])
 def test_the_next_start_after_an_install_that_was_ended(h, n):
     h.run(CUT % n + GO_ON, yes="1")
