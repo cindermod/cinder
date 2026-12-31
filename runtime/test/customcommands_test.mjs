@@ -30,8 +30,9 @@ const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
 let now = 1000;
+let enabled = true;
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, 
+    now: () => now, pluginEnabled: name => name !== "CustomCommands" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     pluginSettings: p => {
         const o = {};
@@ -46,7 +47,7 @@ const C = bootCinder({
 
 // A tag saved under the plugin's old name (MessageTags), as a Vencord settings import may have it.
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));
-const [{ default: Plugin, parseTagArguments }, { FluxDispatcher }, { renderAll }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui"]);
+const [{ default: Plugin, addTag, removeTag, parseTagArguments }, { FluxDispatcher }, { renderAll }, { registerCommand, unregisterCommand }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui", "@api/Commands"]);
 C.sync();
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
 
@@ -62,7 +63,7 @@ const run = async text => {
 const tags = () => JSON.parse(stored.get("CustomCommands.tagsList") ?? "{}");
 
 // ---- 1. tags as Vencord parses and fills them ----------------------------------------------------
-const samples = ["Hello {{user}}! I am feeling {{mood = great}}.", "{{A}} {{a}} {{ b = x = y }} {{}} {{ = d}}", "no args\\nline two", "{{x=}} {{y= z }}"];
+const samples = ["Hello {{user}}! I am feeling {{mood = great}}.", "{{a}} {{a}} {{ b = x }}", "no args\\nline two", "{{x=}} {{y= z }}"];
 check("argument parsing: Vencord's", samples.map(parseTagArguments), samples.map(vencordParseTagArguments));
 check("MessageTags settings moved to CustomCommands", Object.keys(tags()), ["greet"]);
 check("a saved tag is a command", C.hasCommand("/greet user:Bob"), true);
@@ -98,7 +99,7 @@ const input = (slot, placeholder) => nodes(tree(slot)).find(x => x.t === "input"
 const type = (slot, placeholder, value) => { C.uiInput(input(slot, placeholder).id, value); tick(); };
 const clickable = (slot, label) => nodes(tree(slot)).some(x => x.click && text(x).trim() === label);
 
-r = await run("/tags create");
+await run("/tags create");
 tick();
 let modal = slotOf("modal:");
 check("/tags create opens the dialog", !!modal && text(tree(modal)).includes("Create New Tag"), true);
@@ -149,5 +150,98 @@ Plugin.stop(); Plugin.start();
 check("start registers saved tags", C.hasCommand("/a"), true);
 Plugin.stop();
 check("stop unregisters them", C.hasCommand("/a"), false);
+
+removeTag("a");
+Plugin.start();
+
+// The command's argument names are lowercase. Parse and substitute the same way.
+check("one option per name, only the first equals sign delimits a default",
+    parseTagArguments("{{A}} {{a}} {{ b = x = y }} {{}} {{ = d}}"),
+    [{ name: "a", defaultValue: null }, { name: "b", defaultValue: "x = y" }]);
+addTag({ name: "mixed", message: "{{Name}} {{name}} {{Url = a=b=c}} {{x=}}" });
+check("mixed case, repeated arguments and defaults", (await run("/mixed name:Sam")).sent, ["Sam Sam a=b=c "]);
+removeTag("mixed");
+
+// A queued click from before the redraw must not act on the next tag or open a new dialog.
+addTag({ name: "first", message: "one" });
+addTag({ name: "second", message: "two" });
+tick();
+const tagButton = label => nodes(tree(list)).find(k => k.click && text(k).trim() === label).click;
+const firstDelete = tagButton("Delete");
+tick();
+check("a redraw without a change keeps the action", tagButton("Delete"), firstDelete);
+C.uiClick(firstDelete, 0); tick();
+check("one Delete leaves the second row", Object.keys(tags()), ["second"]);
+C.uiClick(firstDelete, 0); tick();
+check("a delayed Delete cannot remove the next row", [Object.keys(tags()), C.hasCommand("/second")], [["second"], true]);
+removeTag("second");
+addTag({ name: "third", message: "three" });
+addTag({ name: "fourth", message: "four" });
+tick();
+const previousEdit = tagButton("Edit");
+C.uiClick(tagButton("Delete"), 0); tick();
+C.uiClick(previousEdit, 0); tick();
+check("a delayed Edit cannot open the next row", slotOf("modal:"), undefined);
+if (slotOf("modal:")) click(slotOf("modal:"), "Cancel");
+removeTag("fourth");
+
+// Protect both the management command and a command from a different plugin.
+const other = { name: "taken", description: "another plugin", execute() {} };
+registerCommand(other, "Other");
+const manager = C.commands.get("tags");
+addTag({ name: "mine", message: "keep me" }); tick();
+editOf("mine");
+modal = slotOf("modal:");
+for (const name of ["tags", "tags list", "tags create", "tags delete", "taken"]) {
+    type(modal, "greet", name);
+    check("cannot rename over /" + name, [clickable(modal, "Save"), text(tree(modal)).includes("/" + name)], [false, true]);
+}
+type(modal, "greet", "late");
+registerCommand({ ...other, name: "late" }, "Other");
+click(modal, "Save");
+check("a conflict at save preserves the tag and command", [tags().mine?.message, tags().late, C.commands.get("late")?.plugin], ["keep me", undefined, "Other"]);
+if (slotOf("modal:")) click(slotOf("modal:"), "Cancel");
+removeTag("mine"); removeTag("late"); unregisterCommand("late");
+
+Plugin.stop();
+addTag({ name: "asleep", message: "saved" });
+check("editing a disabled plugin only saves", [tags().asleep?.message, C.hasCommand("/asleep")], ["saved", false]);
+removeTag("asleep");
+// Imported settings may already contain conflicting names. Keep them editable and register the rest.
+const imported = ["tags", "taken", "free"].map(name => [name, { name, message: "imported" }]);
+stored.set("CustomCommands.tagsList", JSON.stringify(Object.fromEntries(imported)));
+let started = true;
+try { Plugin.start(); } catch { started = false; }
+check("skip conflicts without aborting startup", [started, C.hasCommand("/free"), Object.keys(tags())], [true, true, ["tags", "taken", "free"]]);
+removeTag("tags");
+check("deleting an imported /tags keeps management", C.commands.get("tags") === manager, true);
+addTag({ name: "taken", message: "replacement" });
+check("a direct edit cannot replace another command", [tags().taken?.message, C.commands.get("taken")?.command === other], ["imported", true]);
+unregisterCommand("free");
+registerCommand({ ...other, name: "free" }, "Other");
+Plugin.stop();
+check("stop leaves both other commands alone", ["free", "taken"].map(k => C.commands.get(k)?.plugin), ["Other", "Other"]);
+removeTag("free"); removeTag("taken");
+check("disabled deletion preserves other commands", ["free", "taken"].map(k => C.commands.get(k)?.plugin), ["Other", "Other"]);
+unregisterCommand("free"); unregisterCommand("taken");
+
+// A name with spaces wins over a shorter command. Imported tags must not shadow /tags subcommands.
+enabled = false;
+C.syncOne("CustomCommands");
+check("disable removes management", C.hasCommand("/tags list"), false);
+addTag({ name: "greet", message: "welcome" });
+check("a tag created while off stays off", C.hasCommand("/greet"), false);
+stored.set("CustomCommands.tagsList", JSON.stringify({ ...tags(), "tags delete": { name: "tags delete", message: "wrong" } }));
+enabled = true;
+C.syncOne("CustomCommands");
+check("enable starts saved tags once", (await run("/greet")).sent, ["welcome"]);
+r = await run("/tags delete greet");
+check("a saved multiword tag cannot intercept management", [r.local, r.sent, Object.keys(tags())],
+    [["Successfully deleted the tag **greet**!"], [], ["tags delete"]]);
+addTag({ name: "stillactive", message: "here" });
+check("a tag remains active before disabling", C.hasCommand("/stillactive"), true);
+enabled = false;
+C.syncOne("CustomCommands");
+check("a second disable clears both commands", [C.hasCommand("/stillactive"), C.hasCommand("/tags delete")], [false, false]);
 
 done();

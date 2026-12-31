@@ -56,4 +56,23 @@ ready("1");
 check("a reconnect retains loaded profiles", show("101"), "She/Her");
 ready("3");
 check("a different account starts without saved data", across(), ["", "", ""]);
+
+// ---- answers that come after another account signed in
+const SAVE = "PATCH /users/@me/profile", SAVE_PATH = "/users/@me/profile";
+const asks = (route, path) => C.http("req:" + route, path, 0, "{}");
+ready("1");
+asks(SAVE, SAVE_PATH);
+ready("3");
+profile("3", "10", "");
+check("the second account's own pronouns", show("33", "3"), "They/Them");
+C.http("res:" + SAVE, SAVE_PATH, 200, JSON.stringify({ pronouns: "It/Its" }));
+check("the first account's save, answered late, isn't the second one's", show("33", "3"), "They/Them");
+asks(SAVE, SAVE_PATH);
+C.http("res:" + SAVE, SAVE_PATH, 200, JSON.stringify({ pronouns: "She/They" }));
+check("the second one's own save counts", show("33", "3"), "She/They");
+asks("GET /users/:id/profile", "/users/2/profile");
+ready("1");
+profile("2", "10", "She/Her");
+check("a profile the other account asked for isn't kept", show("33"), "");
+
 done();

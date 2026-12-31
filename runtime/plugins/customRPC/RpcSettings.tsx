@@ -115,10 +115,11 @@ function isImageKeyValid(value: string) {
 // Vencord: resolveError from its settings page.
 const resolveError = (valid: true | string) => valid === true ? null : valid;
 
-const row = { display: "flex", gap: 16 };
-const column = { display: "flex", flexDirection: "column", gap: 8, flex: 1 };
+const row = { display: "flex", alignItems: "flex-start", gap: 16 };
+const column = { display: "flex", flexDirection: "column", gap: 8, width: "100%" };
 const errorStyle = { color: "var(--text-danger, #f23f43)" };
-const disabledStyle = { color: "var(--text-muted, #80848e)" };
+// As large as a text field, so a pair stays even when one of them is disabled.
+const disabledStyle = { color: "var(--text-muted, #80848e)", width: "100%", padding: "8px 12px", borderRadius: 4, background: "var(--background-mod-normal, #1e1f22)" };
 
 function PairSetting<T>(props: { data: [TextOption<T>, TextOption<T>]; }) {
     const [left, right] = props.data;

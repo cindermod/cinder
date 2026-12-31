@@ -62,7 +62,13 @@ before(async () => {
     logLevel: 'error',
   });
   folder = mkdtempSync(join(tmpdir(), 'cinder-download-'));
-  for (const [key, name, data] of [['good', NAME, original], ['bad', 'CinderInstaller-windows-x86_64 (1).exe', changed], ['photo', 'holiday.jpg', 'photo']])
+  for (const [key, name, data] of [
+    ['good', NAME, original],
+    ['bad', 'CinderInstaller-windows-x86_64 (1).exe', changed],
+    ['photo', 'holiday.jpg', 'photo'],
+    ['sameSize', 'notes.txt', changed],
+    ['backup', NAME + '.backup', 'saved'],
+  ])
     writeFileSync((paths[key] = join(folder, name)), data);
   const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/night.css"><main class="inner rail setup"><section class="setup-guide"><div><ol><li id="main"></li></ol></div></section></main><script type="module" src="/page.js"></script>';
   page = {
@@ -102,9 +108,19 @@ test('the picked file is checked', { skip }, async () => {
   assert.match(await said('original'), /This is the original installer/);
   await pick(paths.bad);
   const bad = await said('different');
-  assert.match(bad, /This file is different\. Delete it and download it again\./);
+  assert.match(bad, /This file is different\./);
+  assert.ok(bad.includes('Choose ' + NAME + ' or download a new copy.'));
+  assert.doesNotMatch(bad, /delete/i);
   assert.match(bad, /\(1\)\.exe/);
   assert.doesNotMatch(bad, /original/);
+  for (const file of [paths.sameSize, paths.backup]) {
+    await pick(paths.good);
+    await said('original');
+    await pick(file);
+    const message = await said('different');
+    assert.doesNotMatch(message, /delete|original/i);
+    assert.ok(message.includes(NAME));
+  }
   await pick(paths.photo);
   assert.doesNotMatch(await said('other'), /[Dd]elete|original/);
   await pick(paths.good);

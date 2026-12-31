@@ -40,20 +40,21 @@ struct Item {
     std::string loaded, not_loaded;        // the library that runs; or why it doesn't
 };
 
-std::mutex g_mu;                           // the rest
-std::map<std::string, Item> g_items;
-std::optional<user_native::State> g_state;
-std::optional<Tools> g_tools;
+// Never destroyed: a look at the files or a build can still run on its thread while Discord closes.
+std::mutex& g_mu = *new std::mutex;        // the rest
+std::map<std::string, Item>& g_items = *new std::map<std::string, Item>;
+std::optional<user_native::State>& g_state = *new std::optional<user_native::State>;
+std::optional<Tools>& g_tools = *new std::optional<Tools>;
 bool g_checking = false, g_safe = false, g_marker_failed = false;
-fs::path g_plugins;
-std::function<void()> g_changed;
-std::mutex g_build_mu;                     // one compiler at a time
+fs::path& g_plugins = *new fs::path;
+std::function<void()>& g_changed = *new std::function<void()>;
+std::mutex& g_build_mu = *new std::mutex;  // one compiler at a time
 std::atomic<int> g_look{0};
 
 void changed() { if (g_changed) g_changed(); }
 
 const std::vector<Header>& packed() {
-    static const std::vector<Header> all = [] {
+    static const std::vector<Header>& all = *new std::vector<Header>([] {
         std::vector<Header> v;
         for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
             if (strncmp(e->path, "native/", 7) != 0) continue;
@@ -64,7 +65,7 @@ const std::vector<Header>& packed() {
             else vp_log("plugins: a header for C++ can't be unpacked");
         }
         return v;
-    }();
+    }());
     return all;
 }
 
