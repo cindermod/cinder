@@ -3,13 +3,15 @@
 //!
 //!   - rail_render: RailView's render, `(out: rdi, RailView: rsi, window: rdx, cx: rcx)`: the one function that names both
 //!     "rail-list" and "rail-scroll". 2.0.102305 has no use for the window there and leaves it out, so cx is in rdx.
-//!   - rail_render_cx: which argument cx is, counted from 0; only in the map where it isn't the usual 3.
+//!   - rail_render_cx: which argument cx is, counted from 0; only in the map where it isn't the usual 3. The runtime then
+//!     takes the window from the list's items (ui_site_rail_item), so they have to get both on the stack.
 //!   - rail_remeasure: gpui's `ListState::remeasure(&self)`, which forgets every item's height. The server list calls it
 //!     when Discord's density setting changed, which the function naming "rail-measured-density" sees to:
 //!     `lea rdi, [RailView + a]; call`, there `add rdi, b; jmp`.
 //!   - rail_list: a + b, the ListState in the RailView: a pointer to {counts, RefCell flag +0x10, state}. rail_render
 //!     has to use the same one.
 use super::layout::family;
+use super::sites;
 use super::util::{one, parse_int, rmatch, Fields, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
@@ -53,6 +55,12 @@ fn search(s: &Scan) -> R<Rail> {
         miss!("the server list's render doesn't use the list at {list:#x}");
     }
     let Some(cx) = cx_arg(&ins) else { miss!("the server list's render {render:#x} doesn't start by reading the App from its Context") };
+    if cx != 3 {
+        // Without the items nobody asks them for a window.
+        if let Ok(item) = sites::symbol(s, "ui_site_rail_item") {
+            if !gets_window(&s.lx_body(item, None)?) { miss!("the server list's item {item:#x} doesn't get the window and the Context as its last arguments"); }
+        }
+    }
     Ok(Rail { render, remeasure, list, cx })
 }
 
@@ -69,6 +77,28 @@ fn cx_arg(ins: &[Ins]) -> Option<i64> {
         _ => return None,
     };
     (ins[at].mnemonic == "mov" && set(reg).is_none_or(|k| k > at)).then_some(n)
+}
+
+/// Whether a function gets the window and the Context as its first two arguments on the stack: its first call gets the App
+/// from the second (`mov rdx, [rsp + frame + 0x10]; mov rdi, [rdx]`), and it reads the first one too.
+fn gets_window(ins: &[Ins]) -> bool {
+    let mut frame = 0;
+    let mut first = 0;
+    for (k, x) in ins.iter().enumerate() {
+        match x.mnemonic.as_str() {
+            "push" => frame += 8,
+            "sub" if x.op_str.starts_with("rsp, ") => { frame += parse_int(&x.op_str[5..]).unwrap_or(0); first = k + 1; break; }
+            _ => return false,
+        }
+    }
+    let Some(call) = ins.iter().position(|x| x.mnemonic == "call") else { return false };
+    let arg = |n: i64| format!("qword ptr [rsp + {:#x}]", frame + 8 + 8 * n);
+    let Some(app) = ins[first..call].iter().rev().find(|x| x.op_str.starts_with("rdi, ") && x.mnemonic == "mov") else { return false };
+    let Some(cx) = rmatch(r"rdi, qword ptr \[(r\w+)\]$", &app.op_str).map(|m| m[1].to_string()) else { return false };
+    ins[first..call].iter().rev().skip_while(|x| x.address != app.address).skip(1)
+        .find(|x| x.op_str.split(", ").next().and_then(family).is_some_and(|f| f.0 == cx) && !matches!(x.mnemonic.as_str(), "cmp" | "test"))
+        .is_some_and(|x| x.mnemonic == "mov" && x.op_str.ends_with(&arg(1)))
+        && ins.iter().any(|x| x.mnemonic == "mov" && x.op_str.ends_with(&arg(0)) && !x.op_str.starts_with("qword"))
 }
 
 /// `add rdi, n; jmp f`, f (through more jumps) starting with the check that the RefCell isn't borrowed: (f, n).
@@ -90,12 +120,13 @@ fn remeasure(s: &Scan, f: u64) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
 
-    fn cx(lines: &str) -> Option<i64> {
-        cx_arg(&lines.lines().enumerate().map(|(k, l)| {
-            let (mnemonic, op_str) = l.split_once(' ').unwrap_or((l, ""));
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().enumerate().map(|(k, l)| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
             Ins { address: k as u64, size: 1, mnemonic: mnemonic.into(), op_str: op_str.into() }
-        }).collect::<Vec<_>>())
+        }).collect()
     }
+    fn cx(lines: &str) -> Option<i64> { cx_arg(&code(lines)) }
 
     #[test]
     fn the_context_is_what_the_first_call_gets_the_app_from() {
@@ -110,5 +141,19 @@ mod tests {
         assert_eq!(cx(&new.replace("[rdx]", "[rdx + 8]")), None);
         assert_eq!(cx("mov rdi, qword ptr [rcx]\nmov rdi, rbx\ncall 0x100"), None);
         assert_eq!(cx("mov rdi, qword ptr [rcx]"), None);
+    }
+
+    #[test]
+    fn an_item_gets_the_window_and_the_context_on_the_stack() {
+        // 2.0.102305, shortened: 0x30 for the registers, 0xd88 for its own, 8 for where it returns to.
+        let item = "push rbp\npush r15\npush r14\npush r13\npush r12\npush rbx\nsub rsp, 0xd88\nmov r14, rsi\nmov rdx, qword ptr [rsp + 0xdc8]\n\
+            mov rcx, qword ptr [rax + 4]\nmov rdi, qword ptr [rdx]\nmov bl, 1\ncall 0x100\nmov rbx, qword ptr [rsp + 0xdc0]\nret";
+        assert!(gets_window(&code(item)));
+        assert!(!gets_window(&code(&item.replace("0xdc8", "0xdd0"))));                    // one argument more in front
+        assert!(!gets_window(&code(&item.replace("0xdc8", "0xdc0"))));                    // one less: that is the Context
+        assert!(!gets_window(&code(&item.replace("rbx, qword ptr [rsp + 0xdc0]", "rbx, rax"))));   // the window is not used
+        assert!(!gets_window(&code(&item.replace("mov rcx, qword ptr [rax + 4]", "mov rdx, qword ptr [rax + 4]"))));
+        assert!(!gets_window(&code(&item.replace("push rbx\n", ""))));
+        assert!(!gets_window(&code("mov rdi, qword ptr [rdx]\ncall 0x100")));
     }
 }

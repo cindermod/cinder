@@ -453,7 +453,7 @@ newer Canary builds up to 2.0.102305. This list is about Linux only.
     was found without an error, and Cinder would have read the Context from a register that holds anything. The new
     field `rail_render_cx` is 2 there, and the finder reads it from the code of every build. Cinder needs a window
     from the first thing drawn after the sign-in, for the windows it opens itself: there it takes it from the server
-    list's items, which still get one.
+    list's items, which still get one. The finder checks that they do, else the whole server list is an error.
   - The builder of the channel menu has one argument more, in front of the last one. Cinder only reads the first two there
     and hands on all others as they are.
   - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).
