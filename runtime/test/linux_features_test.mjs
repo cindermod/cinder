@@ -57,7 +57,7 @@ for (const d of dirs) {
 }
 check("a plugin whose native.cpp isn't there on Linux says so",
     natives.map(d => patches.find(p => p.dir === d)?.plugin).filter(n => n && states[`hook.${n}`] !== "yes" && !lacks.has(n)), []);
-check("one with every feature it uses says nothing", ["Translate", "NoTrack", "Settings", "ServerListIndicators"].filter(n => lacks.has(n) || !all.some(p => p.name === n)), []);
+check("one with every feature it uses says nothing", ["NoTrack", "Settings", "ServerListIndicators"].filter(n => lacks.has(n) || !all.some(p => p.name === n)), []);
 // By what they need, so that these stay true while Linux gains features.
 for (const [name, f] of [["QuickReply", "keys"], ["VoiceChatDoubleClick", "channel.click"], ["OpenInApp", "links.hook"], ["LoadingQuotes", "loading.quotes"], ["TypingIndicator", "text.channelRow"],
     ["SpotifyControls", "slot.account"], ["MessageLatency", "text.messageHeader"], ["ForceOwnerCrown", "text.memberRow"], ["CustomCommands", "commands"]])

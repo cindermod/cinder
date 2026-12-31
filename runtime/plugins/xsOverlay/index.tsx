@@ -21,6 +21,7 @@ import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
+import { hideSpoilers, isSpoilerAttachment } from "cinder/markdown";
 import { accountCertain, accountGeneration, currentLogin } from "cinder/stores";
 import { ChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, MessageStore, RelationshipStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
@@ -28,6 +29,7 @@ const logger = new Logger("XSOverlay");
 
 const ChannelTypes = { DM: 1, GROUP_DM: 3 };
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
+const fileName = (file: any) => isSpoilerAttachment(file) ? "spoiler attachment" : file.filename;
 
 interface ApiObject {
     sender: string,
@@ -209,7 +211,7 @@ export default definePlugin({
 
             const pingColor = settings.store.pingColor.replaceAll("#", "").trim();
             const channelPingColor = settings.store.channelPingColor.replaceAll("#", "").trim();
-            let finalMsg = message.content ?? "";
+            let finalMsg = hideSpoilers(message.content ?? "", "[spoiler]");
             let titleString = "";
 
             if (channel.guild_id) {
@@ -251,11 +253,11 @@ export default definePlugin({
             );
 
             images.forEach(img => {
-                finalMsg += ` [image: ${img.filename}] `;
+                finalMsg += ` [image: ${fileName(img)}] `;
             });
 
             attachments.filter(a => a && !a.content_type?.startsWith("image")).forEach(a => {
-                finalMsg += ` [attachment: ${a.filename}] `;
+                finalMsg += ` [attachment: ${fileName(a)}] `;
             });
 
             // make mentions readable

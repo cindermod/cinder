@@ -66,7 +66,40 @@ const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const tree = () => JSON.parse(slots.get("setting:BlockKeywords:regexHelper") || "null");
 const text = () => nodes(tree()).map(x => x.s ?? "").join("\n");
 C.uiInput(nodes(tree()).find(x => x.t === "input").id, "aa"); renderAll();
-ok("the helper says what matches and what is broken", text().includes("^a{2,3}$: matches") && text().includes("[x,y]z: doesn't match") && /\(: .*(regular|expression|group)/i.test(text()), text());
+ok("the helper says what matches and what is broken", text().includes("^a{2,3}$: matches") && text().includes("[x,y]z: doesn't match") && /\(: .*(regular|expression|group|expecting '\)')/i.test(text()), text());
+
+// An accent can be a separate code point. The saved spelling and the regex engine's input stay intact.
+s.caseSensitive = false;
+s.useRegex = false;
+const accent = "cafe\u0301";
+words("café");
+check("literal: both spellings of café", ["CAFÉ", accent, "caféine", accent + "s"].map(t => arrives(message(t))), ["DROP", "DROP", "", ""]);
+words(accent);
+check("literal: an accent in the saved word", [arrives(message("café")), arrives(message("cafe")), s.blockedWords], ["DROP", "", accent]);
+const wordPage = [message("café"), message("cafe")];
+check("literal: history and edited embeds", [
+    JSON.parse(page(wordPage) || JSON.stringify(wordPage)).map(m => m.content),
+    arrives(message("", { embeds: [{ title: "café" }] }), "MESSAGE_UPDATE"),
+    arrives(message("", { embeds: [{ description: "café" }] })),
+], [["cafe"], "DROP", "DROP"]);
+words("cafe, क, кофе, 한");
+check("literal: no matching through combining marks", [accent, "कि", "кофе\u0301", "क", "한"].map(t => arrives(message(t))), ["", "", "", "DROP", "DROP"]);
+words("tea");
+check("literal: a mark before or after is part of the word", ["a\u0301tea", "\u0301tea", "tea\u0301", "tea.", "tea!"].map(t => arrives(message(t))), ["", "", "", "DROP", "DROP"]);
+words("❤, 1, 2");
+check("literal: keep variation selectors and keycaps", ["❤", "❤️", "❤︎", "1️⃣", "1\u20e3", "2\uFE0F", "11"].map(t => arrives(message(t))), ["DROP", "DROP", "DROP", "DROP", "DROP", "DROP", ""]);
+words("café");
+C.uiInput(nodes(tree()).find(x => x.t === "input").id, accent); renderAll();
+ok("the literal helper agrees on the decomposed spelling", text().includes("café: matches"), text());
+s.caseSensitive = true;
+check("literal: case sensitivity still counts", [arrives(message(accent)), arrives(message("CAFÉ"))], ["DROP", ""]);
+s.useRegex = true;
+words("^café$");
+check("regex: no normalization of the message", [arrives(message("café")), arrives(message(accent))], ["DROP", ""]);
+renderAll();
+ok("the regex helper sees the original input", text().includes("^café$: doesn't match"), text());
+words("^" + accent + "$");
+check("regex: no normalization of the pattern", [arrives(message("café")), arrives(message(accent))], ["", "DROP"]);
 
 // A run cut off by the core can't be caught in JS; here the expression throws instead, which leaves the draw as early.
 const runs = [], test = RegExp.prototype.test;

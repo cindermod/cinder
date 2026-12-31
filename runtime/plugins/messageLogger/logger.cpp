@@ -79,6 +79,8 @@ std::atomic<long> g_log_limit{10 << 20};
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
+std::unordered_set<std::string> g_own_gone;      // those of them Phoenix has dropped its copy of (msglog_keep_own)
+bool g_keeps_own = false;                        // msglog_set_keeps_own
 // Channel id -> its parent (a channel's category, a thread's channel), from READY and the channel
 // events: Vencord's ignoreChannels also ignores a channel whose parent is listed.
 std::unordered_map<std::string, std::string> g_parent;
@@ -565,7 +567,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     json rec = {{"type", "delete"}, {"at", now_iso()}, {"id", id}, {"channel_id", channel}};
     if (!guild.is_null()) rec["guild_id"] = guild;
     Cached* c = find(id);
-    bool own = g_own_deletes.erase(id) > 0;
+    const bool own = g_own_deletes.erase(id) > 0, gone = g_own_gone.erase(id) > 0 || (own && !g_keeps_own);
     if (!c) {
         rec["uncached"] = true;
         g_stats.deletes_uncached++;
@@ -579,7 +581,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     g_stats.deletes_logged++;
     if (c->full.value("_cinder_deleted", false)) return {};
     json d = deleted_message(id, c);
-    json out = {{"t", own ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
+    json out = {{"t", gone ? "MESSAGE_CREATE" : "MESSAGE_UPDATE"}, {"op", 0}, {"d", d}};
     if (frame.contains("s")) out["s"] = frame["s"];
     g_stats.frames_rewritten++;
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -1220,6 +1222,23 @@ void msglog_mark_own_delete(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_own_deletes.size() > 500) g_own_deletes.clear();
     g_own_deletes.insert(id);
+}
+
+void msglog_set_keeps_own(bool on) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_keeps_own = on;
+}
+
+bool msglog_keep_own(const std::string& id) {
+    if (!cinder_plugin_enabled("MessageLogger", false)) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    const Cached* c = find(id);
+    if (c && c->full.value("_cinder_deleted", false)) return true;   // the gateway was first
+    if (!g_own_deletes.count(id)) return false;
+    if (c && !ignored(c->full) && log_deletes()) return true;
+    if (g_own_gone.size() > 500) g_own_gone.clear();
+    g_own_gone.insert(id);
+    return false;
 }
 
 // ---- Helpers for index.tsx (VencordNative.pluginHelpers.MessageLogger) -------------------------

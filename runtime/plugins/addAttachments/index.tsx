@@ -8,15 +8,17 @@
  * Cinder port of Vencord's AddAttachments (Devs.Lumap).
  *
  * Vencord adds an "Add Attachments" button to the hover bar of your own messages and takes files
- * pasted while editing. Phoenix has neither a hover bar Cinder can add to nor a paste event, so it
- * is a message menu item on your own messages: it opens the Windows file picker and adds the file
+ * pasted while editing. Phoenix has no paste event for plugins, and where its bar takes no plugin buttons
+ * (@api/MessagePopover) this is a message menu item. It opens the system's file picker and adds the file
  * to the message, keeping its current attachments, through Discord's upload flow (@api/Upload) as
  * Vencord does. Repeat it to add more (up to Discord's 10 per message). Progress and errors are
  * shown in a notification.
  */
 
+import { messagePopoverWorks } from "@api/MessagePopover";
 import { showNotification } from "@api/Notifications";
 import { addFilesToMessage, MAX_ATTACHMENTS, openFile, uploadSession } from "@api/Upload";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
@@ -67,9 +69,20 @@ async function chooseAttachment(channelId: string, messageId: string, current: (
     }
 }
 
+// Opens the picker for this message, or undefined where nothing can be added to it.
+function chooser(message: any) {
+    if (!canAddAttachments(message)) return;
+    const channelId = message.channel_id, messageId = message.id;
+    const session = uploadSession(), started = generation;
+    const current = () => started === generation && session() && canAttach(channelId);
+    return current() ? () => chooseAttachment(channelId, messageId, current) : undefined;
+}
+
+const UploadIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="Upload" size={width} />;
+
 export default definePlugin({
     name: "AddAttachments",
-    description: "Adds an entry to the menu of your messages that adds new attachments to them",
+    description: "Adds a button to your messages that adds new attachments to them",
     authors: [Devs.Lumap],
     privacy: [],
     security: [],
@@ -80,20 +93,25 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            if (!canAddAttachments(message)) return;
-            const channelId = message.channel_id, messageId = message.id;
-            const session = uploadSession(), started = generation;
-            const current = () => started === generation && session() && canAttach(channelId);
-            if (!current()) return;
+            const choose = messagePopoverWorks() ? undefined : chooser(message);
+            if (!choose) return;
             children.push(
                 <Menu.MenuItem
                     id="vc-add-attachments"
                     label="Add Attachments"
                     icon="Upload"
                     freshMessageAction
-                    action={() => chooseAttachment(channelId, messageId, current)}
+                    action={choose}
                 />
             );
+        },
+    },
+
+    messagePopoverButton: {
+        icon: UploadIcon,
+        render(message) {
+            const choose = chooser(message);
+            return choose ? { label: "Add Attachments", icon: UploadIcon, onClick: choose } : null;
         },
     },
 });

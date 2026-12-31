@@ -181,6 +181,12 @@ declare function btoa(text: string): string;
 interface MouseEvent {
     /** 0: left, 1: middle, 2: right. */
     readonly button: number;
+    /** The keys held during the click, always `false` on macOS. */
+    readonly ctrlKey: boolean;
+    readonly shiftKey: boolean;
+    readonly altKey: boolean;
+    /** The Windows key. */
+    readonly metaKey: boolean;
     preventDefault(): void;
     stopPropagation(): void;
     /** Always `null`: Cinder has no web page with elements in it. */

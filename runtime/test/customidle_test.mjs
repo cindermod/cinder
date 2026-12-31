@@ -10,11 +10,16 @@ import path from "node:path";
 import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
+const notices = [], cleared = [];
+const settle = async () => { for (let i = 0; i < 3; i++) { C.tick(); await new Promise(r => setImmediate(r)); } };
+let wentOnline = 0;
 let found = true, enabled = true;   // the native side's timerFound, and the plugin's switch
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => enabled,
-    nativeHelpers: plugin => plugin === "CustomIdle" && found !== undefined ? '["timerFound"]' : "[]",
-    nativeCall: () => JSON.stringify(found),
+    nativeHelpers: plugin => plugin === "CustomIdle" && found !== undefined ? '["timerFound","canRemain","goOnline"]' : "[]",
+    nativeCall: (_p, name) => { if (name === "goOnline") wentOnline++; return JSON.stringify(found); },
+    noticeShow: (id, text, button) => { notices.push({ id, text, button }); return true; },
+    noticeClear: id => { cleared.push(id); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
 const { default: Plugin } = await bundle("plugins/customIdle/index.ts");
@@ -34,6 +39,7 @@ const identify = (status, since = 0, afk = false) => {
 };
 const AWAY = 1765000000000;
 
+Plugin.settings.store.remainInIdle = false;
 check("default timeout (10): Phoenix's idle left alone", [identify("online"), op3("idle", AWAY, true)], ["same", "same"]);
 Plugin.settings.store.idleTimeout = 0;
 check("timeout 0: online, then Phoenix goes idle by itself: sent as online (activities kept)", [identify("online"), op3("idle", AWAY, true)], ["same", ["online", 0, true, 1]]);
@@ -59,21 +65,64 @@ enabled = true; C.sync();
 check("on again while an idle is picked: not taken for an automatic one, until a status was seen",
     [op3("idle", AWAY, true), op3("online"), op3("idle", AWAY, true)], ["same", "same", ["online", 0, true, 1]]);
 
+// ---- remain in idle ----
+Plugin.settings.store.idleTimeout = 10;
+Plugin.settings.store.remainInIdle = true;
+const press = async what => { C.noticeEvent(notices.at(-1).id, what); await settle(); };
+check("online, then away: goes out as it is", [op3("online"), op3("idle", AWAY, true)], ["same", "same"]);
+check("back: still idle to others, since then, and no phone notifications", op3("online"), ["idle", AWAY, false, 1]);
+await settle();
+check("one notice with a button", [notices.length, notices.at(-1)?.button], [1, "Go online"]);
+check("another update meanwhile (a game): still idle", op3("online"), ["idle", AWAY, false, 1]);
+check("a reconnect meanwhile too", identify("online"), "idle");
+await settle();
+check("and no second notice", notices.length, 1);
+await press("button");
+check("the button asks Phoenix to send it again, and the notice goes", [wentOnline, cleared.includes(notices[0].id)], [1, true]);
+check("Phoenix's idle and online after it go out as they are", [op3("idle", AWAY + 9, true), op3("online"), op3("online")], ["same", "same", "same"]);
+await settle();
+check("without asking again", notices.length, 1);
+op3("idle", AWAY, true); op3("online"); await settle();
+await press("close");
+check("dismissed: stays idle", op3("online"), ["idle", AWAY, false, 1]);
+check("away again and back: asks again", [op3("idle", AWAY + 50, true), op3("online")], ["same", ["idle", AWAY + 50, false, 1]]);
+await settle();
+check("(a new notice)", notices.length, 3);
+check("picking a status ends it", [op3("dnd"), op3("online")], ["same", "same"]);
+await settle();
+check("and takes the notice away", cleared.includes(notices[2].id), true);
+check("a picked idle isn't held: online after it goes out", [op3("idle"), op3("online")], ["same", "same"]);
+check("do not disturb, away and back: left alone", [op3("dnd"), op3("idle", AWAY, true), op3("dnd")], ["same", "same", "same"]);
+op3("online"); op3("idle", AWAY, true); op3("online"); await settle();
+Plugin.settings.store.remainInIdle = false; await settle();
+check("the setting switched off while held: goes online", [wentOnline, op3("online")], [2, "same"]);
+Plugin.settings.store.remainInIdle = true;
+op3("online"); op3("idle", AWAY, true); op3("online"); await settle();
+enabled = false; C.sync(); await settle();
+check("the plugin switched off while held: goes online", [wentOnline, op3("online")], [3, "same"]);
+enabled = true; C.sync();
+Plugin.settings.store.idleTimeout = 0;
+check("never idle: nothing to hold", [op3("online"), op3("idle", AWAY, true), op3("online")], ["same", ["online", 0, true, 1], "same"]);
+
 // ---- the setting only offers what works ----
 const option = async value => {
     found = value;
     // A plugin's helpers are asked for once, so a Cinder of its own for each.
     bootCinder({ now: () => 1000, pluginEnabled: () => true, settingGet: () => undefined,
-        nativeHelpers: () => found === undefined ? "[]" : '["timerFound"]', nativeCall: () => JSON.stringify(found) });
+        nativeHelpers: () => found === undefined ? "[]" : '["timerFound","canRemain","goOnline"]', nativeCall: () => JSON.stringify(found) });
     const { default: P } = await bundle("plugins/customIdle/index.ts");
     return { keys: Object.keys(P.settings.def), ...P.settings.def.idleTimeout, off: !P.enabledByDefault };
 };
 let o = await option(true);
-check("one option, off by default, 10 minutes like Phoenix's own", [o.keys, o.off, o.default], [["idleTimeout"], true, 10]);
+check("two options, off by default, 10 minutes like Phoenix's own", [o.keys, o.off, o.default], [["idleTimeout", "remainInIdle"], true, 10]);
 check("the timer was found: also a minute, up to an hour", [o.markers.slice(0, 6), o.markers.at(-1)], [[0, 1, 2, 3, 5, 10], 60]);
+check("a working timer allows a time between markers", o.stickToMarkers, false);
+check("the panel explains the shortest active timeout", o.description.includes("round up to one minute"), true);
 check("and it says what a short time does to the phone", [/notifications on your phone/.test(o.description), /don't work/.test(o.description)], [true, false]);
 for (const [name, value] of [["not found on this build", false], ["no native side (macOS)", undefined]]) {
     o = await option(value);
+    check(`${name}: no "remain in idle"`, o.keys, ["idleTimeout"]);
+    check(`${name}: no custom time without the timer`, o.stickToMarkers, true);
     check(`${name}: only never and Phoenix's 10 minutes, and it says so`, [o.markers, /Other times don't work/.test(o.description), /phone/.test(o.description)], [[0, 10], true, false]);
 }
 
@@ -81,6 +130,8 @@ const native = fs.readFileSync(path.join(R, "plugins/customIdle/native.cpp"), "u
 check("native side registered and gated under the plugin's name",
     [/static NativePatch reg\{"CustomIdle", start, true\}/.test(native), /cinder_plugin_enabled\("CustomIdle", false\)/.test(native)],
     [true, true]);
+check("goOnline: the next input counts as gone idle, once",
+    /state == 0 && reason == 1 && g_go_online\.exchange\(false\)\) \{[\s\S]*?state = 1;/.test(native), true);
 const decls = fs.readFileSync(path.join(R, "../patcher/cinder_symbols.py"), "utf8");
 const patcher = fs.readFileSync(path.join(R, "../patcher/phxpatch.py"), "utf8");
 check("idle_timer_poll: looked up by the plugin and declared for the patcher",

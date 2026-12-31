@@ -819,6 +819,8 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
     if (g_count.load(std::memory_order_relaxed) == 0 && !g_have_images.load(std::memory_order_relaxed)) return 0;
     // The marker's room on a line of this font (no line layout here): gpui's default line height.
     const float lh = font_size * 1.25f;
+    size_t wide_end = 0;
+    float wide_base = 0, wide_right = 0, wide_next = 0;
     Draw draws[32];
     int got = 0;
     for (size_t i = 0; i + 7 <= n && got < 32; i++) {
@@ -862,6 +864,20 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
             if (sl->size > 0) size = (std::min)(size, sl->size);
             if (size < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - size) / 2;
+            // Some name fonts give THIN SPACE another full em. Start at the
+            // marker's measured position and keep adjacent icons two pixels
+            // apart, as in the member list. Only a matching neighbour can
+            // use the space saved when the last glyph has no measured end.
+            const bool adjacent = wide_end && i == wide_end && wide_base == base && std::abs(wide_right - x0) < .01f;
+            if (room && tip >= 0 && (adv >= 1.75f * font_size || (adjacent && !(x1 > x0)))) {
+                const float left = adjacent ? wide_next : x0;
+                const float step = (std::min)(x0 + adv - left, size + 2.f);
+                d.b[0] = left + (step - size) / 2;
+                wide_end = i + mlen;
+                wide_base = base;
+                wide_right = x0 + adv;
+                wide_next = left + step;
+            }
             d.b[1] = mid - size / 2;
             d.b[2] = d.b[3] = size;
             d.img = false;

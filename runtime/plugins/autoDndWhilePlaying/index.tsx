@@ -9,7 +9,9 @@
 // "Playing" activity (type 0) while it detects a game, so that is the detector: the presence goes
 // out unchanged. The status setting is changed as in Vencord, through Discord's settings API (PATCH
 // /users/@me/settings-proto/1, PreloadedUserSettings.status.status), so other sessions and
-// Phoenix's own status menu follow. The current setting comes from READY and later updates; Phoenix
+// Phoenix's own status menu follow. The game rules are Vencord's; as plugins can't read Discord's
+// Registered Games, the list shows the games this plugin has seen (their names stay on this computer).
+// The current setting comes from READY and later updates; Phoenix
 // identifies with the settings version it has cached, so READY often leaves the proto out, and then
 // it is fetched (GET /users/@me/settings-proto/1) when first needed. Discord resets whatever is missing
 // from the group of settings it is sent, and the custom status and activity sharing are in this one: so
@@ -25,19 +27,34 @@
 // old status of the account that is left.
 
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Flex } from "@components/Flex";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { isConnected, onAccountsChange, tellRefused, twoAccounts } from "cinder/accounts";
 import { accountGeneration } from "cinder/stores";
-import { FluxDispatcher, RestAPI, UserStore } from "@webpack/common";
+import { FluxDispatcher, RestAPI, Select, TextInput, UserStore, useState } from "@webpack/common";
 
 const logger = new Logger("AutoDNDWhilePlaying");
 const SETTLE_MS = 3000;
 
+interface Game { key: string; name: string; }
+type GameRule = "set" | "block";
+type GameRules = Record<string, { name: string; rule: GameRule; }>;
+const ruleOptions = [
+    { label: "Default", value: "default" },
+    { label: "Set status", value: "set" },
+    { label: "Block changes", value: "block" }
+];
+const MAX_SEEN = 200;
+
 let savedStatus: string | null = null;  // what to put back; null once you picked something yourself
 let lastStatus: string | null = null;   // the synced status setting, as last seen or written (null: not known)
 let shown: string | null = null;        // the status in the last presence that went out
+// playing: whether the games that run, by their rules, are to change the status.
+let games: Game[] = [], active = false;
 let playing = false, timer: any = null, seenPresence = false;
 // With savedStatus: until when it was set, and since when (raw, as Discord wrote it). For account `whose`.
 let savedTimes: { whose: string | null, status: string, expires: number, created: number[] } | null = null;
@@ -75,6 +92,7 @@ function switched() {
     clearTimeout(timer);
     timer = null;
     playing = owed = false;
+    games = [];
     return true;
 }
 
@@ -165,18 +183,130 @@ async function look() {
     }
 }
 
+const rulesNow = (): GameRules => {
+    const rules = settings.store.gameRules;
+    return rules && typeof rules === "object" ? rules : {};
+};
+
+// Vencord's: by the game's id, else by its name (a rule from before Discord knew the id).
+function getGameRule(game: Game, rules: GameRules) {
+    return (Object.hasOwn(rules, game.key) ? rules[game.key] : Object.values(rules).find(entry => entry?.name === game.name))?.rule;
+}
+
+function setGameRule(key: string, name: string, rule: GameRule | "default") {
+    const rules = { ...rulesNow() };
+    if (rule === "default") delete rules[key];
+    else rules[key] = { name, rule };
+    settings.store.gameRules = rules;
+}
+
+// Vencord's handleRunningGamesChange: whether these games change the status.
+function changesStatus(running: Game[]) {
+    const rules = rulesNow(), found = running.map(game => getGameRule(game, rules));
+    if (!found.length || found.includes("block")) return false;
+    return !Object.values(rules).some(entry => entry?.rule === "set") || found.includes("set");
+}
+
+const seenGames = (): Game[] => Array.isArray(settings.store.gamesSeen) ? settings.store.gamesSeen : [];
+
+// Keeps the games for the list in the settings, the last ones first.
+function remember(running: Game[]) {
+    const seen = seenGames(), fresh = running.filter(g => !seen.some(s => s.key === g.key && s.name === g.name));
+    if (fresh.length) settings.store.gamesSeen = [...fresh, ...seen.filter(s => !fresh.some(g => g.key === s.key))].slice(0, MAX_SEEN);
+}
+
+// Something that decides about the status is different: decided again once it has settled.
+function decide(why: string, again = false) {
+    const now = changesStatus(games);
+    if (now === playing && !(again && now)) return;
+    playing = now;
+    logger.info(`${now ? "playing" : "not playing"} (${why}); deciding in ${SETTLE_MS / 1000} s`);
+    clearTimeout(timer);
+    timer = setTimeout(apply, SETTLE_MS);
+}
+
+function GameList() {
+    const { gameRules } = settings.use(["gameRules"]);
+    const [search, setSearch] = useState("");
+
+    const rows = new Map<string, { name: string; seen: boolean; }>();
+    for (const [key, entry] of Object.entries(gameRules ?? {})) rows.set(key, { name: entry?.name || key, seen: false });
+    for (const { key, name } of seenGames()) rows.set(key, { name, seen: true });
+
+    const query = search.trim().toLocaleLowerCase();
+    const filteredGames = Array.from(rows)
+        .filter(([, game]) => game.name.toLocaleLowerCase().includes(query))
+        .sort(([, a], [, b]) => a.name.localeCompare(b.name));
+
+    return (
+        <Flex flexDirection="column" gap="12px">
+            <Paragraph>By default, your status is changed for all games.</Paragraph>
+            <Paragraph>• If you set a game to "Set status", only games set to "Set status" will change your status.</Paragraph>
+            <Paragraph>• If you set a game to "Block changes", your status will not be changed while that game is running.</Paragraph>
+
+            <Flex gap="8px">
+                <TextInput value={search} onChange={setSearch} placeholder="Search games..." />
+                <Button variant="secondary" disabled={!Object.keys(gameRules ?? {}).length} onClick={() => { settings.store.gameRules = {}; }}>
+                    Reset all
+                </Button>
+            </Flex>
+
+            {!filteredGames.length
+                ? <Paragraph>{query ? `No games match "${search}"` : "Play a game while this plugin is on to see it here."}</Paragraph>
+                : filteredGames.map(([key, { name, seen }]) => (
+                    <Flex key={key} gap="8px" alignItems="center">
+                        <div style={{ width: 160, flexShrink: 0 }}>
+                            <Select
+                                options={ruleOptions}
+                                isSelected={value => value === (gameRules?.[key]?.rule ?? "default")}
+                                select={value => setGameRule(key, name, value as GameRule | "default")}
+                                serialize={value => value}
+                                closeOnSelect
+                            />
+                        </div>
+                        <Flex flexDirection="column" gap="2px">
+                            <Paragraph>{name}</Paragraph>
+                            {!seen && <Paragraph size="xs">Not played yet. Choose "Default" to remove this rule.</Paragraph>}
+                        </Flex>
+                    </Flex>
+                ))}
+        </Flex>
+    );
+}
+
+function GameRulesSection() {
+    const [open, setOpen] = useState(false);
+    return (
+        <Flex flexDirection="column" gap="12px">
+            <div style={{ width: "100%" }} onClick={() => setOpen(!open)}>
+                <Paragraph weight="medium" size="md">{`${open ? "▾" : "▸"} Game rules`}</Paragraph>
+            </div>
+            {open && <GameList />}
+        </Flex>
+    );
+}
+
+const recheck = () => { if (active) decide("settings", true); };
+
 const settings = definePluginSettings({
     statusToSet: {
         type: OptionType.SELECT,
         description: "Status to set while playing a game",
+        onChange: recheck,
         options: [
             { label: "Online", value: "online" },
             { label: "Idle", value: "idle" },
             { label: "Do Not Disturb", value: "dnd", default: true },
             { label: "Invisible", value: "invisible" },
         ]
+    },
+    gameRules: {
+        type: OptionType.COMPONENT,
+        default: {} as GameRules,
+        component: () => <GameRulesSection />,
+        onChange: () => { if (active) decide("game rules"); }
     }
-});
+}).withPrivateSettings<{ gamesSeen?: Game[]; }>(["gamesSeen"]);
 
 // ---- PreloadedUserSettings.status.status (fields 11 > 1 > 1: a StringValue) ----
 const STATUS = 11;
@@ -410,26 +540,27 @@ function see(presence: any, from: string) {
     switched();
     if (typeof presence?.status === "string") shown = presence.status;
     if (!presence || !Array.isArray(presence.activities)) return;
-    const now = presence.activities.some((a: any) => a?.type === 0);
+    games = presence.activities.filter((a: any) => a?.type === 0).map((a: any) => {
+        const name = String(a.name ?? "");
+        return { key: String(a.application_id || name), name };
+    });
     const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
     if (!seenPresence) {
         seenPresence = true;
         logger.info(`first presence (${from}): activity types ${types}`);
     }
-    if (now === playing) return;
-    playing = now;
-    logger.info(`${now ? "playing" : "not playing"} (${from}, activity types ${types}); deciding in ${SETTLE_MS / 1000} s`);
-    clearTimeout(timer);
-    timer = setTimeout(apply, SETTLE_MS);
+    remember(games.filter(g => g.name));
+    decide(`${from}, activity types ${types}`);
 }
 
 export default definePlugin({
     name: "AutoDNDWhilePlaying",
     description: "Automatically updates your online status (online, idle, dnd) when launching games",
     tags: ["Activity", "Utility"],
-    authors: [Devs.thororen],
+    authors: [Devs.thororen, Devs.Guliveer],
     privacy: [
         { text: "Changes the status others see while you play a game." },
+        { text: "Remembers the names of the games you played, on this computer only, to list them in its settings." },
     ],
     security: [],
     settings,
@@ -465,11 +596,13 @@ export default definePlugin({
     },
 
     start() {
+        active = true;
         gen = accountGeneration();
         unlisten = onAccountsChange(accountsChanged);
     },
 
     stop() {
+        active = false;
         switched();
         unlisten?.();
         clearTimeout(looking);
@@ -483,6 +616,7 @@ export default definePlugin({
         clearTimeout(timer);
         timer = null;
         playing = false;
+        games = [];
         as = null;
         identified = null;
         seenPresence = false;
