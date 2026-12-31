@@ -18,7 +18,7 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "HeaderBar MessagePopover NicknameIcons Styles Themes UserSettings index",
+        "@api": "NicknameIcons Styles Themes UserSettings index",
         "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
         "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
         "@webpack": "index patcher types",
@@ -55,7 +55,7 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
         "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
@@ -166,8 +166,11 @@
         ["composer.refuse", "", "Keep a typed message from being sent"],
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.channelToolbar", "", "Buttons at the top of a channel"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
+        ["slot.memberList", "", "Elements above the member list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
@@ -341,7 +344,7 @@
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
-        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        chatBarButton: "slot.chatbar", messagePopoverButton: "slot.messagePopover", headerBarButton: "slot.channelToolbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
@@ -447,7 +450,7 @@
         return lines;
     }
     const host = {
-        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, works: f => there(hostSays(f)), full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };

@@ -58,6 +58,7 @@ const started = () => C.plugins.filter(p => p.started);
 let clicked = 0;
 async function everything() {
     event("READY", structuredClone(ready));
+    C.paneChannel(CHANNEL);
     for (const m of [message, reply]) event("MESSAGE_CREATE", structuredClone(m));
     event("MESSAGE_CREATE", { ...structuredClone(message), id: ID(10), author: user(ME) });
     event("PRESENCE_UPDATE", { user: { id: YOU }, status: "online", activities: [{ type: 0, name: "SECRET game" }], guild_id: GUILD });

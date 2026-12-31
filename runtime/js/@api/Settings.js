@@ -55,7 +55,7 @@ Object.defineProperty(Settings, "uiElements", {
     get() {
         let saved = {};
         try { saved = JSON.parse(N.settingGet("Cinder", "uiElements") ?? "{}") ?? {}; } catch { }
-        return { chatBarButtons: {}, messagePopoverButtons: {}, ...saved };
+        return { chatBarButtons: {}, messagePopoverButtons: {}, headerBarButtons: {}, ...saved };
     },
 });
 export function setUiElement(kind, id, enabled) {

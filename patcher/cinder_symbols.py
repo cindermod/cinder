@@ -170,6 +170,9 @@ GROUPS = [
         ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
+        ("ui_site_channel_toolbar", "w", ""),
+        ("member_list_child_call", "w", ""),          # a call site: plugin elements above the member list
+        ("member_list_child", "w", ""),               # what it calls
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
         ("ui_site_chatbar_sticker", "wlm", ""),
@@ -205,6 +208,9 @@ GROUPS = [
     ]),
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
+    ]),
+    ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
+        ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
@@ -329,6 +335,9 @@ GROUPS = [
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
+        ("quick_reactions_list", "w", ""),             # moreQuickReactions
+        ("quick_reactions_take", "w", ""),
+        ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink

@@ -8,15 +8,17 @@
  * and shows "Media Hidden" in their place. Phoenix draws what it is sent, so a hidden message is
  * handed to it without them: new and edited messages, history, and a MESSAGE_UPDATE when you hide
  * or show one. Their originals are kept here (Cinder's stores hold the message as Phoenix got it),
- * so Show Media puts them back. The hover button becomes a message menu item ("Hide Media" /
- * "Show Media"), shown when the message or a forwarded one has media. Hidden messages are kept
+ * so Show Media puts them back. Where the bar over a message takes no plugin buttons (@api/MessagePopover), the
+ * button is a message menu item. Both are there when the message or a forwarded one has media. Hidden messages are kept
  * by id in the DataStore under Vencord's key.
  */
 
 import { get, set } from "@api/DataStore";
 import { addGatewayInterceptor } from "@api/Gateway";
+import { messagePopoverWorks } from "@api/MessagePopover";
 import { updateMessage } from "@api/MessageUpdater";
 import { migratePluginSettings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { Menu } from "@webpack/common";
@@ -118,9 +120,21 @@ const stripAll = (messages: any[]) => {
 // Search answers with groups of messages. (threads: only their names)
 const searchResponse = (body: any) => Array.isArray(body?.messages) && stripAll(body.messages.flat()) ? body : undefined;
 
+// Whether the message has media to hide, or hidden media to show.
+function canToggle(message: any) {
+    if (hiddenMessages.has(message.id) || hasMedia(message)) return true;
+    // A stripped menu copy can be older than Show Media. Trust a later edit
+    // in the store over our saved copy if it has since cleared the media.
+    const kept = originals.get(message.id);
+    return !!kept && hasMedia(MessageStore.getMessage(kept.channelId, message.id) ?? kept.media);
+}
+
+const HideIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="EyeSlash" size={width} />;
+const ShowIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="Eye" size={width} />;
+
 export default definePlugin({
     name: "HideMedia",
-    description: "Choose Hide Media or Show Media in a message menu to hide or reveal attachments and embeds.",
+    description: "Hide attachments and embeds for individual messages via the hover button",
     tags: ["Chat", "Appearance"],
     authors: [Devs.Ven, Devs.c0nnorgg],
     privacy: [
@@ -131,14 +145,8 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            if (!message?.id) return;
+            if (!message?.id || messagePopoverWorks() || !canToggle(message)) return;
             const isHidden = hiddenMessages.has(message.id);
-            if (!isHidden && !hasMedia(message)) {
-                // A stripped menu copy can be older than Show Media. Trust a later edit
-                // in the store over our saved copy if it has since cleared the media.
-                const kept = originals.get(message.id);
-                if (!kept || !hasMedia(MessageStore.getMessage(kept.channelId, message.id) ?? kept.media)) return;
-            }
             children.push(
                 <Menu.MenuItem
                     id="vc-hide-media"
@@ -148,6 +156,19 @@ export default definePlugin({
                     action={() => toggleHide(message.channel_id, message.id)}
                 />
             );
+        },
+    },
+
+    messagePopoverButton: {
+        icon: HideIcon,
+        render(message) {
+            if (!canToggle(message)) return null;
+            const isHidden = hiddenMessages.has(message.id);
+            return {
+                label: isHidden ? "Show Media" : "Hide Media",
+                icon: isHidden ? ShowIcon : HideIcon,
+                onClick: () => toggleHide(message.channel_id, message.id),
+            };
         },
     },
 

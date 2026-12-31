@@ -23,6 +23,7 @@
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccessories";
 import { definePluginSettings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
@@ -320,10 +321,14 @@ const REMOVE_HISTORY_ID = "ml-remove-history";
 const EDIT_HISTORY_ID = "ml-edit-history";
 const TOGGLE_DELETE_STYLE_ID = "ml-toggle-style";
 
+const hasHistory = (message: any) => !!message.deleted || !!message.editHistory?.length || Native.historyIds(message.channel_id).includes(message.id);
+const clearMessageHistory = (id: string) => { Native.clearHistory(id); redraw(); };
+const HistoryIcon = ({ width = 20 }: { width?: number; }) => <PhoenixIcon name="Clock" size={width} />;
+
 const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { message }) => {
     const { deleted, id } = message;
 
-    if (!deleted && !message.editHistory?.length && !Native.historyIds(message.channel_id).includes(id)) return;
+    if (!hasHistory(message)) return;
 
     if (deleted) {
         for (const id of buttonsToRemove) {
@@ -368,7 +373,7 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, { messag
             icon="Clock"
             color="danger"
             freshMessageAction
-            action={() => { Native.clearHistory(id); redraw(); }}
+            action={() => clearMessageHistory(id)}
         />
     ));
 };
@@ -439,5 +444,13 @@ export default definePlugin({
         "thread-context": patchChannelContextMenu,
         "user-context": patchChannelContextMenu,
         "gdm-context": patchChannelContextMenu
+    },
+
+    messagePopoverButton: {
+        icon: HistoryIcon,
+        render(message: any) {
+            if (!hasHistory(message)) return null;
+            return { label: "Clear history", icon: HistoryIcon, onClick: () => clearMessageHistory(message.id) };
+        },
     },
 });
