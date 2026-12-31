@@ -371,7 +371,8 @@ server's icon. That needs a start where the list is drawn from Discord's cache b
 login then changes nothing in it, so it did not show at every start.
 
 `rail_render` (RailView's render, before the list measures) compares the slot with the one the heights are from, and
-calls `rail_remeasure` on the list at `rail_list` when it is another. Nothing is measured again otherwise.
+calls `rail_remeasure` on the list at `rail_list` when it is another. Nothing is measured again otherwise. Since Windows canary
+2.0.102307 the render is `(RailView, window, cx)` and returns what it made, `rail_render_direct` in the map.
 
 A change of the slot has to notify the RailView: gpui draws the view again as it was when only a whole frame is forced, so
 a new text showed up with the next hover over the list or the next thing that Discord changed there. Its id is in the
