@@ -39,7 +39,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { activitySharing, assetResolver, isLink } from "cinder/activities";
 
-import { RPCSettings } from "./RpcSettings";
+import { isButtonReady, RPCSettings } from "./RpcSettings";
 
 const logger = new Logger("CustomRPC");
 
@@ -158,7 +158,6 @@ const assets = assetResolver({
 });
 const getApplicationAsset = assets.resolve;
 
-const isTruthy = <T,>(v: T): v is NonNullable<T> => Boolean(v);
 
 type AssetResolver = (appID: string, key: string) => Promise<string | null> | string | null;
 
@@ -236,18 +235,12 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
         activity.state_url = stateURL;
     }
 
-    if (buttonOneText) {
-        activity.buttons = [
-            buttonOneText,
-            buttonTwoText
-        ].filter(isTruthy);
-
-        activity.metadata = {
-            button_urls: [
-                buttonOneURL,
-                buttonTwoURL
-            ].filter(isTruthy)
-        };
+    // An unfinished button must not put its neighbour's URL under the wrong label.
+    const buttons = [[buttonOneText, buttonOneURL], [buttonTwoText, buttonTwoURL]]
+        .filter(([label, url]) => isButtonReady(label, url));
+    if (buttons.length) {
+        activity.buttons = buttons.map(([label]) => label);
+        activity.metadata = { button_urls: buttons.map(([, url]) => url) };
     }
 
     if (imageBig) {
@@ -267,7 +260,7 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
         };
     }
 
-    if (partyMaxSize && partySize) {
+    if (activity.type === ActivityType.PLAYING && partyMaxSize && partySize) {
         activity.party = {
             size: [partySize, partyMaxSize]
         };

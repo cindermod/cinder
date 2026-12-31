@@ -101,8 +101,17 @@ function isNumberValid(value: number) {
 }
 
 function isUrlValid(value: string) {
-    if (value && !/^https?:\/\/.+/.test(value)) return "Must be a valid URL.";
-    return true;
+    if (!value) return true;
+    try {
+        if (/^https?:\/\/\S+$/i.test(value) && new URL(value).hostname) return true;
+    } catch { }
+    return "Must be a valid URL.";
+}
+
+const buttonText = makeValidator(31);
+export function isButtonReady(label?: string, url?: string) {
+    return typeof label === "string" && !!label.trim() && buttonText(label) === true
+        && typeof url === "string" && !!url && isUrlValid(url) === true;
 }
 
 function isImageKeyValid(value: string) {
@@ -182,7 +191,7 @@ function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOptio
                 select={v => {
                     editProfile(profile.id, { [settingsKey]: v });
                 }}
-                isSelected={v => v === profile[settingsKey]}
+                isSelected={v => v === (profile[settingsKey] ?? options.find(option => option.default)?.value)}
                 serialize={v => String(v)}
                 isDisabled={disabled}
             />
@@ -336,6 +345,9 @@ export function RPCSettings() {
 }
 
 function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
+    const playing = (s.type ?? ActivityType.PLAYING) === ActivityType.PLAYING;
+    const unfinished = [[s.buttonOneText, s.buttonOneURL], [s.buttonTwoText, s.buttonTwoURL]]
+        .flatMap(([text, url], i) => (text || url) && !isButtonReady(text, url) ? [i + 1] : []);
     return (
         <div style={{ ...column, gap: 12 }}>
             <SelectSetting
@@ -394,14 +406,14 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
                     label: "Party Size",
                     transform: parseNumber,
                     isValid: isNumberValid,
-                    disabled: s.type !== ActivityType.PLAYING,
+                    disabled: !playing,
                 },
                 {
                     settingsKey: "partyMaxSize",
                     label: "Maximum Party Size",
                     transform: parseNumber,
                     isValid: isNumberValid,
-                    disabled: s.type !== ActivityType.PLAYING,
+                    disabled: !playing,
                 },
             ]} />
 
@@ -422,13 +434,19 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
             <Divider />
 
             <PairSetting data={[
-                { settingsKey: "buttonOneText", label: "Button1 Text", isValid: makeValidator(31) },
+                { settingsKey: "buttonOneText", label: "Button1 Text", isValid: buttonText },
                 { settingsKey: "buttonOneURL", label: "Button1 URL", isValid: isUrlValid },
             ]} />
             <PairSetting data={[
-                { settingsKey: "buttonTwoText", label: "Button2 Text", isValid: makeValidator(31) },
+                { settingsKey: "buttonTwoText", label: "Button2 Text", isValid: buttonText },
                 { settingsKey: "buttonTwoURL", label: "Button2 URL", isValid: isUrlValid },
             ]} />
+
+            <Paragraph style={unfinished.length ? errorStyle : muted}>
+                {unfinished.length
+                    ? `Incomplete ${unfinished.length === 1 ? "button" : "buttons"} ${unfinished.join(" and ")}. Add text and a valid URL.`
+                    : "Each button needs text and a valid URL."}
+            </Paragraph>
 
             <Divider />
 

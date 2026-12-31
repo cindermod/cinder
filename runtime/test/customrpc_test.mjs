@@ -32,7 +32,7 @@ const C = bootCinder({
         return true;
     },
 });
-const [{ default: Plugin, setRpc }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
+const [{ default: Plugin, setRpc, createActivity, previewActivity }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
 C.sync();
 Object.assign(Plugin.settings.store, { profiles: [{ id: "a", label: "A", appID: "100000000000000001", appName: "Mine", type: 0 }], selectedProfileId: "a" });
 await setRpc();
@@ -174,6 +174,27 @@ await sharingTable({
     tick: async () => { added(); },
 });
 
+
+// A partially filled row cannot lend its address or label to another button.
+const game = { id: "g", label: "Game", appName: "Example", partySize: 2, partyMaxSize: 6 };
+const linkA = "https://example.test/a", linkB = "https://example.test/b";
+for (const build of [createActivity, previewActivity]) {
+    const buttons = async values => {
+        const a = await build({ ...game, ...values });
+        return [a.buttons, a.metadata?.button_urls];
+    };
+    check("one missing link cannot move the next address", await buttons({ buttonOneText: "A", buttonTwoText: "B", buttonTwoURL: linkB }), [["B"], [linkB]]);
+    check("a link without its own label stays out", await buttons({ buttonOneText: "A", buttonTwoURL: linkB }), [undefined, undefined]);
+    check("button two alone", await buttons({ buttonTwoText: "B", buttonTwoURL: linkB }), [["B"], [linkB]]);
+    check("both complete buttons keep their order",
+        await buttons({ buttonOneText: "A", buttonOneURL: linkA, buttonTwoText: "B", buttonTwoURL: linkB }), [["A", "B"], [linkA, linkB]]);
+    check("a blank label does not create a button", await buttons({ buttonOneText: " ", buttonOneURL: linkA }), [undefined, undefined]);
+    check("unusable address in a saved profile", await buttons({ buttonOneText: "A", buttonOneURL: "https://two words" }), [undefined, undefined]);
+    check("the text limit applies to a saved button", await buttons({ buttonOneText: "x".repeat(32), buttonOneURL: linkA }), [undefined, undefined]);
+    check("party size is for Playing", (await build(game)).party?.size, [2, 6]);
+    check("disabled party size stays out of Watching", (await build({ ...game, type: 3 })).party, undefined);
+}
+
 // ---- the form: the preview stands below the fields, so typing never moves them
 Plugin.settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
 C.settingsExpanded("CustomRPC", true);
@@ -237,6 +258,28 @@ store.profiles = [];
 store.selectedProfileId = undefined;
 renderAll();
 check("add the first profile directly", [press("Add profile"), store.profiles.length, store.profiles[0]?.label], [true, 1, "New profile"]);
+
+check("a new profile shows both defaults", profileNodes().filter(n => n.click && words(n).includes("▾")).map(n => words(n).replace("▾", "").trim()),
+    ["New profile", "Playing", "None"]);
+check("default Playing enables both party fields", [!!fieldFor("partySize"), !!fieldFor("partyMaxSize")], [true, true]);
+
+check("showing the defaults does not save them", [store.profiles[0].type, store.profiles[0].timestampMode], [undefined, undefined]);
+const hint = () => profileNodes().find(n => n.s?.startsWith("Incomplete button"))?.s;
+C.uiInput(inputFor("buttonOneText"), "First");
+renderAll();
+check("explain the missing address", hint(), "Incomplete button 1. Add text and a valid URL.");
+C.uiInput(inputFor("buttonOneURL"), "https://two words");
+renderAll();
+check("the field rejects the same unusable address", store.profiles[0].buttonOneURL, undefined);
+C.uiInput(inputFor("buttonTwoURL"), linkB);
+renderAll();
+check("explain two incomplete pairs", hint(), "Incomplete buttons 1 and 2. Add text and a valid URL.");
+C.uiInput(inputFor("buttonOneURL"), linkA);
+renderAll();
+check("the other button still has no label", hint(), "Incomplete button 2. Add text and a valid URL.");
+C.uiInput(inputFor("buttonTwoText"), "Second");
+renderAll();
+check("complete pairs need no warning", hint(), undefined);
 
 // The picker used to hide every option after the eighth, including Add profile, with no search box.
 store.profiles = Array.from({ length: 10 }, (_, i) => ({ id: "p" + i, label: "Profile " + i }));
