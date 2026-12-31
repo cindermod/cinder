@@ -342,6 +342,7 @@ GROUPS = [
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink

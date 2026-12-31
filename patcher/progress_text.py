@@ -240,6 +240,7 @@ DESCRIPTIONS = {
     "quick_reactions_take": "how many quick reactions show",
     "quick_reactions_ret": "the hover bar's quick reactions",
     "typing_dots_anim": "the typing dots",
+    "typing_dots_anim_r9": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",

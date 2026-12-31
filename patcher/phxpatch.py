@@ -7527,8 +7527,9 @@ def _typing_dots(img):
     (secs u64, nanos u32 at +8) is zero, or when the three-state value at +0x10 (a Duration, or one
     of two states without data niched into its nanos at +0x18 as 1_000_000_000 and 1_000_000_001)
     is in its first state. Checked here, since the plugin hands the dots' call a copy of its spec
-    with both set (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret"}:
-    the driver and the return address of the render's call to it."""
+    with both set (Vencord's NoTypingAnimation stops Discord's dots animating). Returns {"anim", "anim_ret", "spec"}:
+    the driver, the return address of the render's call to it and the register with the spec: rdx, or r9 since
+    canary 2.0.102307."""
     cache = img.__dict__.setdefault("_typing_dots", {})
     if "v" in cache:
         return cache["v"]
@@ -7552,23 +7553,30 @@ def _typing_dots(img):
     if len(hits) != 1:
         raise PatchError(f"typing_dots: expected 1 `anim(); test eax, eax; sete al; and al, [props]`, found {len(hits)}")
     anim, ret, call = hits[0]
-    _typing_dots_check_spec(ins, call)
-    _typing_dots_check_anim(img, anim)
-    cache["v"] = {"anim": anim, "anim_ret": ret}
+    spec = _typing_dots_check_spec(ins, call)
+    _typing_dots_check_anim(img, anim, spec)
+    cache["v"] = {"anim": anim, "anim_ret": ret, "spec": spec}
     return cache["v"]
+
+
+def _typing_dots_anim(img, spec):
+    v = _typing_dots(img)
+    if v["spec"] != spec:
+        raise Absent(f"typing_dots: the driver takes its spec in {v['spec']}, not {spec}")
+    return v["anim"]
 
 
 def _typing_dots_check_spec(ins, call):
     """The spec the render hands the driver is 0x50 bytes (the plugin copies that much): right
-    before the call, `lea rdx, [R + X]` and five 16-byte stores filling [R + X, R + X + 0x50)
-    (`movaps xmmword ptr [R + X + 0x10 * i], xmm`), the same on 2.0.101321 to 2.0.101989."""
+    before the call, `lea rdx, [R + X]` (or r9) and five 16-byte stores filling [R + X, R + X + 0x50)
+    (`movaps xmmword ptr [R + X + 0x10 * i], xmm`), the same on 2.0.101321 to 2.0.101989. Returns the register."""
     import re
     before = ins[max(0, call - 24):call]
     lea = next((m for i in reversed(before) if i.mnemonic == "lea"
-                for m in [re.match(r"^rdx, \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\]$", i.op_str)] if m), None)
+                for m in [re.match(r"^(rdx|r9), \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\]$", i.op_str)] if m), None)
     if lea is None:
         raise PatchError("typing_dots: the spec is not `lea rdx, [r + X]` before the driver call")
-    base, at = lea.group(1), int(lea.group(2), 16)
+    base, at = lea.group(2), int(lea.group(3), 16)
     stored = set()
     for i in before:
         m = re.match(r"^xmmword ptr \[(r[a-z0-9]+) \+ (0x[0-9a-f]+)\], xmm\d+$", i.op_str)
@@ -7576,10 +7584,11 @@ def _typing_dots_check_spec(ins, call):
             stored.add(int(m.group(2), 16) - at)
     if not {0, 0x10, 0x20, 0x30, 0x40} <= stored or 0x50 in stored:
         raise PatchError(f"typing_dots: the spec is not 0x50 bytes (stores at {sorted(hex(o) for o in stored)})")
+    return lea.group(1)
 
 
-def _typing_dots_check_anim(img, anim):
-    """The driver's start, the same on 2.0.101321 to 101989 (rbx = the spec, from rdx):
+def _typing_dots_check_anim(img, anim, arg):
+    """The driver's start, the same on 2.0.101321 to 101989 (rbx = the spec, from `arg`):
     it leaves early when the value at +0x10 is in its first state (its word at +0x18 is 1000000000),
     and again when the Duration at +0 is zero (both of its parts, +0 and +8). The early exit drops
     the id and returns 0."""
@@ -7587,22 +7596,23 @@ def _typing_dots_check_anim(img, anim):
     if beg != anim:
         raise PatchError("typing_dots: the driver call is not to a function start")
     ins = list(img.disasm(beg, min(end, beg + 0x140)))
-    spec = next((i.op_str.split(",")[0] for i in ins[:16] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")), None)
+    spec = next((i.op_str.split(",")[0] for i in ins[:16] if i.mnemonic == "mov" and i.op_str.endswith(f", {arg}")), None)
     if spec is None:
-        raise PatchError("typing_dots: the driver does not keep rdx (the spec)")
+        raise PatchError(f"typing_dots: the driver does not keep {arg} (the spec)")
     ops = [(i.mnemonic, i.op_str) for i in ins]
     none_exits, zero_exits = set(), set()
     for k, (m, o) in enumerate(ops):
-        if m == "sub" and o.endswith(", 0x3b9aca00") and any(x == ("mov", f"r15d, dword ptr [{spec} + 0x18]") for x in ops[max(0, k - 3):k]):
+        if m == "sub" and o.endswith(", 0x3b9aca00") and any(
+                x[0] == "mov" and x[1] in (f"r12d, dword ptr [{spec} + 0x18]", f"r15d, dword ptr [{spec} + 0x18]") for x in ops[max(0, k - 3):k]):
             tail = ops[k + 1:k + 6]
             j = next((t for t, x in enumerate(tail) if x == ("test", "eax, eax")), None)
             if j is not None and j + 1 < len(tail) and tail[j + 1][0] == "je":
                 none_exits.add(int(tail[j + 1][1], 16))
-        if (m, o) == ("mov", f"r15d, dword ptr [{spec} + 8]"):
+        if m == "mov" and o in (f"r12d, dword ptr [{spec} + 8]", f"r15d, dword ptr [{spec} + 8]"):
             near = ops[k + 1:k + 10]
             if ("mov", f"rax, {spec}") in near and ("mov", "rsi, qword ptr [rax]") in near:
                 for t, x in enumerate(ops[k + 1:k + 14]):
-                    if x == ("test", "r15d, r15d") and ops[k + 2 + t][0] == "je":
+                    if x == ("test", f"{o[:4]}, {o[:4]}") and ops[k + 2 + t][0] == "je":
                         zero_exits.add(int(ops[k + 2 + t][1], 16))
     if len(none_exits) != 1 or none_exits != zero_exits:
         raise PatchError(f"typing_dots: the driver's no-animation exits do not match the spec layout "
@@ -10604,7 +10614,8 @@ SYMBOLS.append(("pending_home_total", lambda img: _pending_counts(img)["home"], 
 SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["message_requests"], "discord.exe"))
 SYMBOLS.append(("message_requests_badge_ret", _message_requests_badge_ret, "discord.exe"))
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
-SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
+SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots_anim(img, "rdx"), "discord.exe"))
+SYMBOLS.append(("typing_dots_anim_r9", lambda img: _typing_dots_anim(img, "r9"), "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
 SYMBOLS.append(("spoiler_is_open", _spoiler_is_open, "discord.exe"))
