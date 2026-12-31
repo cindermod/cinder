@@ -27,7 +27,7 @@ void vp_log(const char* fmt, ...) {
 }
 
 // ---- Phoenix
-constexpr size_t kItem = 0x220;
+constexpr size_t kItem = 0x220, kLabelAt = 0xb0, kIdAt = 0xc8;   // as core/menu_layout.h has them for that size
 static char g_ws, g_app, g_window;
 
 // RawVec::grow_one(&vec) for 0x220-byte items, as nav_menus.cpp reads its size.
@@ -43,7 +43,7 @@ struct Opened { const void* ws = nullptr; std::string key; u64 cap = 0, len = 0;
 static Opened g_menu;
 extern "C" void menu_c(const void* ws, const u64* key, const u64* items, const void* app, float x, float y) {
     g_menu = {ws, std::string((const char*)key[0], key[1]), items[0], items[2], {}, app, x, y, g_menu.times + 1};
-    for (u64 i = 0; i < items[2]; i++) g_menu.ids.push_back((const char*)(items[1] + i * kItem + kAId));
+    for (u64 i = 0; i < items[2]; i++) g_menu.ids.push_back((const char*)(items[1] + i * kItem + kIdAt));
     free((void*)items[1]);   // moved in
 }
 extern "C" void phoenix_menu();
@@ -68,8 +68,8 @@ static uint8_t* item_new(uint8_t* out, const uint8_t* label, u64, u64, u64 captu
     *(u64*)out = 2;
     *(void**)(out + kAData) = rc;
     *(void**)(out + kAVtable) = vtable;
-    memcpy(out + kALabel, label, 24);
-    out[kAId] = 0xff;
+    memcpy(out + kLabelAt, label, 24);
+    out[kIdAt] = 0xff;
     return out;
 }
 static R20 plain(ARGS20) { return {}; }
@@ -107,12 +107,12 @@ int phoenix_icon(const std::string&) { return -1; }
 std::vector<MenuItem> context_menu_message_items(uint64_t) { return {}; }
 bool context_menu_layout_known() { return true; }
 bool context_menu_adopt_layout(size_t, size_t, const uint8_t*, size_t) { return true; }
-void context_menu_note_item_size(size_t) {}
+void context_menu_note_item_layout(const MenuItemLayout&) {}
 bool context_menu_click_args(void**) { return false; }
 static std::vector<MenuItem> g_made;
 void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
     g_made.push_back(item);
-    snprintf((char*)out + kAId, 24, "%s", item.id.c_str());
+    snprintf((char*)out + kIdAt, 24, "%s", item.id.c_str());
 }
 static bool g_modals = true;
 static int g_queued = 0;
