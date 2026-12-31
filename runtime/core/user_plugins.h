@@ -573,9 +573,9 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     r.plugins[p.key] = std::move(now);
 }
 
-// A zip that can't be used (core/user_zips.h), or a main file that can't be read.
+// A zip that can't be used (core/user_zips.h), a main file that can't be read, or a folder or link that can't be looked into.
 struct Broken {
-    std::string name;     // "name.zip"; the file's key
+    std::string name;     // "name.zip"; the file's key; the folder's name
     std::string folder;   // "name/": what the keys of its plugin start with; the file's key
     std::string why;      // for the page
     bool zip = true;
@@ -630,6 +630,7 @@ struct Disk {
     // Names of files and folders that can't be looked at now: a link whose disk isn't there, a folder without permission. What
     // is known of them stays as it is.
     std::vector<std::string> unseen;
+    std::vector<Broken> away;          // those of them that are links to what isn't there now
     bool record_exists = false;        // also when it can't be read: then record is ""
     std::string record;
     std::string note;                  // user-plugins-running.json, "" when there is none
@@ -788,6 +789,8 @@ public:
         if (!d.unseen.empty()) vp_log("js: links that lead nowhere or folders without permission in the user plugins folder: %d", (int)d.unseen.size());
         Start s = begin(d, host.on);
         record = std::move(s.record);
+        // (one that nobody has heard of isn't worth a word: Emacs makes such a link beside every file)
+        for (const Broken& b : d.away) if (known(b)) s.broken.push_back(b);
         bool revoked = false;
         if (!host.safe && host.dev && !host.dev())
             for (auto& entry : record.plugins) if (entry.is_object() && entry.erase("live")) revoked = true;
@@ -833,8 +836,12 @@ public:
         std::set<std::string> there;
         for (const auto& [p, what] : s.plugins) there.insert(p.key);
         for (const Broken& b : s.broken) there.insert(b.name);
+        // (what runs goes on when its link leads nowhere, and stops when it has a card that says why)
+        auto still = [&](const std::string& key) {
+            return there.count(key) || (under(d.unseen, key) && std::none_of(s.broken.begin(), s.broken.end(), [&](const Broken& b) { return key.compare(0, b.folder.size(), b.folder) == 0; }));
+        };
         for (size_t i = 0; i < items.size(); i++)
-            if (!items[i].gone && !there.count(items[i].files.key) && !under(d.unseen, items[i].files.key)) { vp_log("js: user plugin %d: its files are gone", number(items[i])); take_away(i); news = true; }
+            if (!items[i].gone && !still(items[i].files.key)) { vp_log("js: user plugin %d: its files are gone", number(items[i])); take_away(i); news = true; }
         forget_missing(record, d.keys, s.broken, d.unseen);
         if (notes != d.notes) { notes = d.notes; news = true; }
         for (const Broken& b : s.broken) {
@@ -1048,6 +1055,10 @@ public:
         return std::any_of(items.begin(), items.end(), [&](const Item& u) { return !u.gone && u.files.files.count(path); });
     }
 
+    bool known(const Broken& b) const {
+        for (const auto& [key, e] : record.plugins.items()) if (key == b.name || key.compare(0, b.folder.size(), b.folder) == 0) return true;
+        return false;
+    }
     static Item unusable(const Broken& b, int number) {
         Item u{{b.name, "", {}, "", number}, Load::Held, {}};
         u.files.item = b.zip ? b.name : b.name.substr(0, b.name.find('/'));
@@ -1067,7 +1078,7 @@ public:
             plain("A file in your plugins folder.", u.loses);
             vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
         } else if (!u.broken.empty() && !u.broken_zip) {
-            plain("A file in your plugins folder.", u.broken);
+            plain(plugin_file(u.files.key) ? "A file in your plugins folder." : "It is in your plugins folder.", u.broken);
             vp_log("js: user plugin %d can't be read, its page says why", number(u));
         } else if (!u.broken.empty()) {
             plain("A zip in your plugins folder.", "Cinder can't use this zip: " + u.broken);

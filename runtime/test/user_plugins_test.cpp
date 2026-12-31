@@ -212,6 +212,7 @@ int main() {
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
         std::vector<std::string> unseen;             // names that can't be looked at
+        std::vector<Broken> away, cards;             // ... links to what isn't there; what has a card
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
@@ -265,7 +266,7 @@ int main() {
         bool dev = false;
         Disk look() {
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen; d.away = away; d.broken = cards;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; if (shut.count(p)) return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             return d;
@@ -385,6 +386,19 @@ int main() {
         check("not there at a start: the others run, and its yes stays", t.ran("b.js") && parse(t.record).plugins.contains("one/index.ts"));
         t.files = all_there; t.unseen.clear(); t.end(); t.start();
         check("... back again: it runs without a question", t.ran("one/index.ts") && !t.asks("one/index.ts"));
+        auto why = [&] { return text_of(t.stub("one"), "off"); };
+        t.end();
+        t.unseen = {"one"}; t.files = without; t.away = {{"one", "one/", "It isn't there.", false}, {"new", "new/", "Nobody knows it.", false}};
+        t.start(); t.end(); t.start();
+        check("not there at a start: a card says why, and a link that nobody knows has none", why() == "It isn't there." && t.stub("new").is_null() && t.ran("b.js"));
+        check("... its card stays while others change", t.change({{"/u/b.js", "b2"}}) && !t.stub("one").is_null());
+        t.unseen.clear(); t.away.clear();
+        check("... back while Discord runs: it runs without a question, and the card is gone", t.change(all_there) && t.l.step().ok && t.ran("one/index.ts") && t.stub("one").is_null());
+        t.unseen = {"one"}; t.cards = {{"one", "one/", "No permission.", false}};
+        check("nobody may look into its folder any more: it stops, and a card says why", t.change(without) && t.logged() == "unload A" && why() == "No permission." && parse(t.record).plugins.contains("one/index.ts"));
+        check("... the same at a start", (t.end(), t.start(), why() == "No permission." && t.ran("b.js")));
+        t.unseen.clear(); t.cards.clear();
+        check("... and with permission it runs without a question", t.change(all_there) && t.l.step().ok && t.ran("one/index.ts") && t.stub("one").is_null());
         t.unseen = {"on"};
         t.files = without; t.end(); t.start();
         check("only the whole name counts", !parse(t.record).plugins.contains("one/index.ts"));
