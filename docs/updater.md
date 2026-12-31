@@ -364,8 +364,9 @@ later or more, without another question. Discord is not opened, and the watcher 
   (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
   sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
   Windows can also write `app.prev` into the shortcut that was clicked. `shortcut.open_app_again`
-  makes such a shortcut open `app\Cinder.exe` again, and names those it can't read or change; Repair and an
-  uninstall know them as Cinder's too.
+  makes such a shortcut open `app\Cinder.exe` again. In Replace mode this includes renamed shortcuts
+  and existing shortcuts in Startup that the installer recorded and backed up. Their arguments stay
+  the same. If one cannot be read or changed, Cinder names it and keeps the previous copy.
 - Why not a small starter outside `app` that everything points at: it would move every registered
   path of every install, be one more unsigned program, and need an update of its own. The entry
   exists for a moment during an update and changes nothing else.
@@ -381,6 +382,11 @@ name it at the end. Nothing of Cinder's deletes `kept-files`, an uninstall neith
 the folder stays where it is, the page and the installers say so, and the next update or install tries again.
 
 ## When Cinder cannot run a Discord build
+
+On Windows, **Open Discord without Cinder** starts Discord's own new desktop app.
+If it shows **No Access**, open [Discord in your browser](https://discord.com/app).
+You can also use the classic Discord app if you already have it. Cinder does not
+open the browser or start a second app for you.
 
 Each of these ends in Discord starting without Cinder, with one message saying why, and an
 automatic retry when something that could fix it changes (the Discord build, the Cinder runtime
@@ -687,15 +693,32 @@ own install. `patcher/linux_discord.py` warns, and renews the copy `install.sh` 
 - **Metered connections**: Cinder can't tell whether a connection is metered, neither for its own releases nor for Discord. On one,
   `cinder --updates notify` makes it ask before each download.
 - **The swap** is `linux.py --discord-start`, before the start's own checks, while no program runs from the app's folder: two renames, the old
-  app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back.
+  app stays aside as `.<name>.cinder-old`. A start after a power cut between them finishes the swap or puts the old one back, also when
+  `discord.json` knows nothing of a swap.
 - **The old one goes** as the installer deletes one: only what the download put there (`.cinder-phoenix-files`, which a renewal writes
   too) and is still the same. What else is in the folder stays in `<name>.kept` beside the app, and a notification says so.
 - **The way back**: until the new one has run for 90 seconds, two errors in a row right after its start put the old one back. This
-  Cinder then doesn't take that build again. `install.sh` keeps the old one for as long (`way_back`), also when it can't read
-  `discord.json`. An uninstall deletes it.
-- **No way back**: when the old one has ended or is gone, and the new one crashes with plugins off too, `discord.json` names it
+  Cinder then doesn't take that build again. Both are in `discord.json` before the first rename (`"swapping"` without `"ready"`), so
+  the next start finishes a way back that was cut short, also without a network, and the installer doesn't take that build either.
+  `install.sh` keeps the old one for as long (`way_back`), also when it can't read `discord.json`. An uninstall deletes it. A quit that got stuck and was ended for it (exit code 142) is no such error. The one that
+  crashed goes as an old one does, so files of yours in its folder stay in `<name>.kept`. What can't be moved at that moment waits as
+  `.<name>.cinder-failed` (a second one as `-2`) for the next look in the background, or for the uninstall. When that look can't move it
+  either, a notification names the folder, once. The first Cinder for Linux called it `.<name>.cinder-next.bad`: that one is treated
+  the same.
+- **A new one from `cinder --update`** or the installer has the same way back when it takes the place of the app that Cinder downloaded.
+  `install.sh` writes the swap into `discord.json` before its renames (`swap_note`), and the next start puts the new one on trial. When the
+  one there is still on trial itself, the one before it stays, also when that build is put in again by hand. One that crashes too, has
+  ended or has no program any more is no way back, nor is the one there when it is the same build: it goes at once. So the old one's 1 GB stays on the disk until the new one has run for 90 seconds.
+- **`cinder --update` and a refused build**: `install.sh` asks the installed Cinder which builds it refuses (`left_out`), keeps the
+  Discord that is there and says why. A build that crashed with another Cinder is left to the look in the background, which has the way
+  back (with updates off the command takes it). Once the Discord that is there has ended, nothing is left out: one that crashes only with
+  Cinder opens without it. When the one that is there crashes, only others that do are left out. The installer's menu always lists a
+  refused one, for whoever wants it. As long as `cinder --update` would leave it out, the warning and `cinder --status` don't name that
+  command.
+- **No way back**: when the old one has ended or is gone, or there was none, and the one there crashes with plugins off too, `discord.json` names it
   (`"crashed"`). The next start looks for another build right away, as for one that is `bad`, and `cinder --update` does as well.
-  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that.
+  `cinder --status` says that it closes right after its start. A run of 90 seconds or another Cinder ends that. The
+  same goes for a build that crashed before and was put in again by hand.
 
 **On Windows** the watcher does this (`launcher/cinder.py` `look_for_discord`, `launcher/discord_end.py`), also with `"updates": "off"`.
 Cinder's copy lies in `builds`, so it ends after 14 days for everybody, also when Discord's own app is the one that was copied.
@@ -738,7 +761,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 - **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Update now" or "Restart now", and a toast after an update went in or was
-  rolled back. The bar has room for one button, so the changelog is on the page, and the notice says so. The notices come where there is
+  rolled back. Where the bar can't be used it is a system notification. A click on that never closes Discord, and the text says what
+  it does instead. The bar has room for one button, so the changelog is on the page, and the notice says so. The notices come where there is
   a page, too, but never during a voice call in this Discord: then one comes at the next look after it, every 10 minutes. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,

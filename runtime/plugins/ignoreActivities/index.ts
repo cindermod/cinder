@@ -12,9 +12,12 @@
  * list; a Vencord import's toggled-off activities (ignoredActivities) are honoured.
  */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { React, showToast } from "@webpack/common";
 
 const enum FilterMode { Whitelist, Blacklist }
 
@@ -32,9 +35,15 @@ const settings = definePluginSettings({
     },
     idsList: {
         type: OptionType.STRING,
-        description: "Application ids, comma separated. Whitelist: always shown, even when their type is ignored. Blacklist: always hidden",
+        displayName: "ID List",
+        description: "Comma-separated IDs. Whitelist allows ignored types. Blacklist hides matches.",
         default: "",
+        multiline: true,
         ifUnreadable: null,
+    },
+    importCustomRPC: {
+        type: OptionType.COMPONENT,
+        component: ImportCustomRPC,
     },
     ignoredNames: {
         type: OptionType.STRING,
@@ -80,7 +89,48 @@ const settings = definePluginSettings({
     },
 });
 
-const list = (s: string) => s.split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+// A line of its own separates as well: the box for the ids has several.
+const list = (s: string) => s.split(/[,\n]/).map(x => x.trim().toLowerCase()).filter(Boolean);
+
+function ImportCustomRPC() {
+    const mode: FilterMode = settings.store.listMode;
+    const target = mode === FilterMode.Whitelist ? "whitelist" : mode === FilterMode.Blacklist ? "blacklist" : null;
+    const warn = (text: string) => showToast({ text, variant: "critical" });
+    const button = Button({
+        // Retire native clicks when switching between hiding and allowing a game.
+        "data-click-revision": mode,
+        children: target ? `Import CustomRPC ID into ${target}` : "Import CustomRPC ID",
+        onClick() {
+            const ids = settings.store.idsList;
+            if (!target || mode !== settings.store.listMode || typeof ids !== "string")
+                return warn("Check the filter list and its mode before importing.");
+
+            // Read the same profile the CustomRPC editor selects, even while the plugin
+            // is off. Only installations without a profile list use the old appID field.
+            const rpc = Settings.plugins.CustomRPC;
+            const profiles = rpc.profiles;
+            const selected = rpc.selectedProfileId;
+            const profile = Array.isArray(profiles)
+                ? (profiles.find(p => p?.id === selected) ?? profiles[0])
+                : undefined;
+            const id = profiles == null ? rpc.appID : profile?.appID;
+            if (!id) return warn("Set an application ID in CustomRPC first.");
+            if (typeof id !== "string" || !/^\d{16,21}$/.test(id))
+                return warn("Enter a valid Discord application ID in CustomRPC.");
+            if (list(ids).includes(id)) return warn("That CustomRPC ID is already in the list.");
+
+            const next = ids.trim() ? `${ids}, ${id}` : id;
+            settings.store.idsList = next;
+            if (settings.store.idsList !== next) return warn("Could not save the filter list.");
+            showToast({ text: `Added the CustomRPC ID to the ${target}.`, variant: "success" });
+        }
+    });
+    return React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
+        Paragraph({ children: "Import the application id of the CustomRPC plugin to the filter list" }),
+        // A row, so the button is as wide as its text.
+        React.createElement("div", { style: { display: "flex", flexDirection: "row" } }, button));
+}
+
 // undefined: the list can't be read
 const listed = (s: string | null, x: string) => s === null ? undefined : list(s).includes(x);
 

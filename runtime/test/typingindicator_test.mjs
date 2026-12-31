@@ -5,14 +5,14 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const stored = new Map(), urls = new Map();
 let clock = 1000, pictures = true, redraws = 0, listRows = 2;   // listRows: __native.channelListRows()
 const absent = new Set();   // the pictures that aren't there (yet)
-const who = url => /avatars\/(\d+)/.exec(url)?.[1];
+const who = url => /(?:avatars|users)\/(\d+)/.exec(url)?.[1];
 const C = bootCinder({
     now: () => clock, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     iconMarker: () => "[dots]",
     imageMarker: (url, w, h, radius, inText) => { urls.set(url, [w, h, radius, inText]); return pictures ? `[${who(url)}]` : ""; },
     imageReady: (url, w, h, radius) => pictures && urls.has(url) && w === 32 && h === 32 && radius === 16 && !absent.has(who(url)),
-    requestRedraw: () => redraws++, channelListRows: () => listRows,
+    channelNamesChanged: () => redraws++, channelListRows: () => listRows,
 });
 const { default: Plugin } = await bundle("plugins/typingIndicator");
 C.sync();
@@ -51,7 +51,7 @@ pictures = false;
 check("a system that can't draw pictures in text: the dots, never nothing", name(), "general [dots]");
 pictures = true;
 
-// The places for pictures are for every plugin, and for as long as Discord runs.
+// Shared pictures have a budget for the last minute.
 Plugin.settings.store.indicatorMode = 3;
 const channel = id => "3" + id.padStart(3, "0");
 const rows = ids.map(id => { typing(id, channel(id)); return C.channelListName(channel(id), "c"); });
@@ -73,7 +73,63 @@ const runOut = () => { for (let i = 0; i < 12; i++) { clock += 1000; C.tick(); }
 runOut();
 check("somebody typing draws the channel list again", during(() => typing("7")) > 0, true);
 check("and so does their typing running out", during(runOut) > 0, true);
+// Both an open thread and its parent count as current. A voice chat
+// elsewhere still shows typing, and its own message clears the row.
+flux("THREAD_CREATE", { id: "200", parent_id: "20", guild_id: "10", type: 11 });
+flux("CHANNEL_CREATE", { id: "201", guild_id: "10", type: 2 });
+C.openChannel("20");
+C.paneChannel("200");
+Plugin.settings.store.indicatorMode = 1;
+Plugin.settings.store.includeCurrentChannel = false;
+typing("3", "20"); typing("3", "200"); typing("3", "201");
+check("parent and thread hidden, voice dots remain", [name(), name("200"), name("201")], ["", "", "general [dots]"]);
+Plugin.settings.store.includeCurrentChannel = true;
+check("include the open thread", name("200"), "general [dots]");
+flux("MESSAGE_CREATE", { id: "501", channel_id: "201", guild_id: "10", content: "ok", author: { id: "3" } });
+check("message ends typing in voice only", [name("201"), name("200")], ["", "general [dots]"]);
+flux("USER_GUILD_SETTINGS_UPDATE", { guild_id: "10", channel_overrides: [{ channel_id: "20", muted: true }] });
+check("thread follows a muted parent", name("200"), "");
+Plugin.settings.store.includeMutedChannels = true;
+check("include muted threads", name("200"), "general [dots]");
+flux("THREAD_DELETE", { id: "200", guild_id: "10" });
+flux("THREAD_CREATE", { id: "200", parent_id: "20", guild_id: "10", type: 11 });
+check("a removed thread has no stale typing", name("200"), "");
+typing("3", "200");
+clock += 9001;
+check("expired even before the next timer tick", name("200"), "");
+check("typing again before the sweep refreshes the row", during(() => typing("3", "200")) > 0, true);
+check("a duplicate event does not request another draw", during(() => typing("3", "200")), 0);
+runOut();
 listRows = 0;
 check("no channel rows: typing draws nothing", during(() => typing("7")), 0);
 check("no channel rows: running out draws nothing", during(runOut), 0);
+
+// A single person in many servers can have a different picture in every row.
+clock += 60_000;
+C.tick();
+listRows = 2;
+Plugin.settings.store.indicatorMode = 3;
+absent.clear();
+urls.clear();
+const servers = Array.from({ length: 62 }, (_, i) => String(100 + i));
+for (const id of servers) flux("GUILD_CREATE", {
+    id, owner_id: "9", roles: [{ id, permissions: "3072" }],
+    channels: [{ id: "8" + id, guild_id: id, type: 0 }],
+    members: [{ user: { id: "2", username: "u2" }, roles: [], avatar: "face" + id }],
+});
+function inServer(id) {
+    const channel_id = "8" + id;
+    flux("TYPING_START", { channel_id, guild_id: id, user_id: "2", timestamp: 1 });
+    return name(channel_id);
+}
+const many = servers.map(inServer);
+check("only sixty different server photos", [urls.size, many.filter(row => row === "general [dots]").length], [60, 2]);
+clock += 59_999;
+C.tick();
+for (const id of servers.slice(0, 59)) inServer(id);
+check("new picture still waits", [inServer(servers[60]), urls.size], ["general [dots]", 60]);
+clock++;
+C.tick();
+check("a cold picture gives up its place", [inServer(servers[60]), urls.size], ["general [2][dots]", 61]);
+check("recently drawn pictures stay", [inServer(servers[61]), inServer(servers[0]), urls.size], ["general [dots]", "general [2][dots]", 61]);
 done();

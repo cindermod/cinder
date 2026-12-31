@@ -1691,6 +1691,19 @@ function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     return $false
 }
 
+# Keep the original process handle as in Pwsh-Starts. A quick decoder can exit before
+# Windows PowerShell looks up the process again, leaving the installer with no exit code.
+function Invoke-Decoder([string]$Exe, [string[]]$Parts, [string]$Text, [string]$Out, [string]$Source = '') {
+    $how = New-Object Diagnostics.ProcessStartInfo $Exe, ($Parts -join ' ')
+    $how.UseShellExecute = $false
+    if ($Source) {   # pass the two paths to pwsh as data, including any apostrophes
+        $how.EnvironmentVariables['CINDER_BROTLI_SOURCE'] = $Source
+        $how.EnvironmentVariables['CINDER_BROTLI_OUTPUT'] = $Out
+    }
+    $p = [Diagnostics.Process]::Start($how)
+    try { Wait-Process-Ticking $p $Text $Out } finally { $p.Dispose() }
+}
+
 function Expand-Brotli([string]$In, [string]$Out) {
     $d = Brotli-Decoder
     Log "unpack $In with $($d.how)"
@@ -1704,13 +1717,13 @@ function Expand-Brotli([string]$In, [string]$Out) {
             } finally { $dst.Dispose(); $src.Dispose() }
         }
         'pwsh' {
-            $cmd = "`$s=[IO.File]::OpenRead('$In');`$d=[IO.File]::Create('$Out');`$b=New-Object IO.Compression.BrotliStream(`$s,[IO.Compression.CompressionMode]::Decompress);`$b.CopyTo(`$d);`$d.Dispose();`$s.Dispose()"
-            Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-NoProfile', '-Command', $cmd -NoNewWindow -PassThru) 'unpacking (pwsh)' $Out
+            $cmd = '$ErrorActionPreference=''Stop'';$s=[IO.File]::OpenRead($env:CINDER_BROTLI_SOURCE);$d=[IO.File]::Create($env:CINDER_BROTLI_OUTPUT);$b=New-Object IO.Compression.BrotliStream($s,[IO.Compression.CompressionMode]::Decompress);$b.CopyTo($d);$d.Dispose();$s.Dispose()'
+            Invoke-Decoder $d.exe @('-NoProfile', '-NonInteractive', '-Command', $cmd) 'unpacking (pwsh)' $Out $In
         }
-        'brotli' { Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-d', '-f', '-o', "`"$Out`"", "`"$In`"" -NoNewWindow -PassThru) 'unpacking (brotli)' $Out }
+        'brotli' { Invoke-Decoder $d.exe @('-d', '-f', '-o', "`"$Out`"", "`"$In`"") 'unpacking (brotli)' $Out }
         'node' {
             $js = "require('fs').createReadStream(process.argv[1]).pipe(require('zlib').createBrotliDecompress()).pipe(require('fs').createWriteStream(process.argv[2]))"
-            Wait-Process-Ticking (Start-Process $d.exe -ArgumentList '-e', "`"$js`"", "`"$In`"", "`"$Out`"" -NoNewWindow -PassThru) 'unpacking (node)' $Out
+            Invoke-Decoder $d.exe @('-e', "`"$js`"", "`"$In`"", "`"$Out`"") 'unpacking (node)' $Out
         }
         default {
             if (-not $script:AppZip) {
@@ -2085,8 +2098,12 @@ function Do-Install {
     $tookLnk = $took.Count -gt 0
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
     $where = @(Shortcut-Places @($took | ForEach-Object { $_.path }))
+    $menu = Join-Path $script:ProgramsDir "$($script:LnkName).lnk"
+    $conflict = -not $tookLnk -and (Is-There $menu) -and -not (Opens-Cinder $menu)
+    if ($conflict -and $script:InUse -like '*from the Start Menu.') { $script:InUse = 'Close Discord completely first.' }
+    $direct = "The Start Menu shortcut name is in use. Open $script:AppDir\Cinder.exe instead."
     if ($script:Detailed) {
-        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links)" }
+        $start = if ($conflict) { $direct } elseif ($tookLnk) { "Discord ($($where -join ', '), discord:// links)" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
@@ -2109,7 +2126,7 @@ function Do-Install {
     elseif ($script:InUse) { $lines += $script:InUse }
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
-    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
+    $lines += $(if ($conflict) { $direct } elseif ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:SignIn) { $lines += 'Sign in once in Discord to finish setup.' }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
@@ -2352,7 +2369,7 @@ function Remove-OldEntries {
     try {
         if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$($script:LnkName))" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName } }
         $l = Join-Path $script:ProgramsDir "$($script:LnkName) (access gate only).lnk"
-        if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+        if (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     } catch { Log "left behind: $_" }
 }
 
@@ -2549,7 +2566,7 @@ function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$
 
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
+    return (Test-Path -LiteralPath $Lnk -PathType Leaf) -and -not (Is-Link $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2603,6 +2620,7 @@ function Set-OwnIcons([bool]$InMenu, [bool]$OnDesk) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     foreach ($i in @($script:ProgramsDir, $InMenu), @($script:DesktopDir, $OnDesk)) {
         $l = Join-Path $i[0] "$($script:LnkName).lnk"
+        if ((Is-There $l) -and -not (Opens-Cinder $l)) { continue }
         if ($i[1]) { New-Shortcut $l $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
         elseif (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } $l }
     }
@@ -3837,9 +3855,9 @@ $CinderData = '.cinder-save-<guid>.tmp', 'settings.json', 'settings.json.tmp', '
     'user-plugins.json', 'user-plugins.json.tmp', 'user-plugins-running.json', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
     'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
     'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
-    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'userplugins-removed'
-# The folders among them. plugin-types: what Cinder writes for a plugin author's editor. plugin-builds: what it compiled. userplugins-removed: plugins the user removed.
-$CinderDataFolders = 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'userplugins-removed'
+    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'plugin-data', 'userplugins-removed'
+# The folders among them. plugin-types: what Cinder writes for a plugin author's editor. plugin-builds: what it compiled. plugin-data: files that plugins keep. userplugins-removed: plugins the user removed.
+$CinderDataFolders = 'userplugins', 'themes', 'plugin-types', 'plugin-builds', 'plugin-data', 'userplugins-removed'
 # Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
 # gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
 # <ms> one in milliseconds, <n> a number up to 999, <nn> one up to 99 (neither is ever 0). The same rules as CinderInstaller.exe's matches().
@@ -4020,6 +4038,7 @@ function Remove-HalfIcons {
         }
     }
 }
+# cinder-check-own-icons
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -4032,7 +4051,7 @@ function Remove-Cinder {
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
-        if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+        if (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Remove-HalfIcons
     $script:StayedInApp = ''

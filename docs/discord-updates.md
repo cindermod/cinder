@@ -391,6 +391,41 @@ list is about Linux only.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 
+## What changes on Windows in canary 2.0.102307
+
+Discord's interface moved into new crates (`desktop-user-settings-view`, `desktop-shell-view` and more), so the source files that
+some finders go by have other names or are gone. Not everything is found yet.
+
+- **Settings.** `host/section.rs` is gone: the page's offset (0x428, before 0x3e8) comes from on_page_changed, and the body
+  dispatcher from its jump table. The staff pages are views of their own now, as on Linux since 2.0.102218:
+  `settings_page_has_view` is the same question there, and Cinder answers it the same way. Older Cinders have no settings on such
+  a build, and say so in the log.
+- **Buttons, switches and text fields.** A Button is 0x378 bytes, as on Linux, with its icon, size and look at 0x352, 0x369 and
+  0x370. Two more constructors start like Button::new, of much smaller values. The row around a switch is gone here too
+  (`ui_child_switch`). The closures that make a text field are the same code, each with its own copy of a TypeId.
+- **The settings footer** is found as since 2.0.102219, its last call now goes through two jumps.
+- **Message menu.** An item is 0x270 bytes, and its builder gets the menu's context itself, not a pointer to where that is. Read
+  the old way, every message id is wrong without an error. So the function that walks the entries has another name in such a
+  map, `message_menu_collect_direct`: a Cinder that doesn't know about it leaves its entries out.
+- **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
+  where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
+  a small function for each part. Records: what the functions that make them write.
+- **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
+  8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
+  `gif_tab_new_cx6`.
+- **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
+  older hook reads the spec from rdx, so this form is `typing_dots_anim_r9`.
+- **Opened spoilers.** The lookup has two more callers, which compare two whole sets of opened spoilers. They don't count.
+- **Time of a message.** `header_time_build` takes 21 arguments: the date for the tooltip is argument 18 (17 before), the
+  visible time still argument 10. The older hook passes on 20, so this form is `header_time_build_21`.
+- **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
+  found the same way, so the finder reads from its code which argument is which, and calls it `rail_render_direct`.
+- **Server menu.** The builder made some items itself that now come from functions of their own.
+- **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
+  `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
+  The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron

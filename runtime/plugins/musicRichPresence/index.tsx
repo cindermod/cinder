@@ -30,7 +30,6 @@
  * Not ported: reading the Last.fm page without an API key (see lastfm.ts).
  */
 
-import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
 import { LinkButton } from "@components/Button";
 import { Card } from "@components/Card";
@@ -40,7 +39,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
-import { activitySharing, assetResolver } from "cinder/activities";
+import { activitySharing, assetResolver, hiddenByPlugins } from "cinder/activities";
 
 import { LastFMScrobbler } from "./lastfm";
 import { invalidateListenBrainzCache, ListenBrainzScrobbler } from "./listenbrainz";
@@ -251,23 +250,23 @@ function About() {
     const { scrobblerBackend, apiKey, username } = settings.use(["scrobblerBackend", "apiKey", "username", "instanceBaseURL", "instanceAPIBaseUrl"]);
 
     return [
-        <Card>
+        <Card defaultPadding>
             <Paragraph>Discord only sends your status when something about it changes, and Cinder adds the song then. So a new song can take a while to show, and the last one can stay after you stop, change something here or turn this off. Changing your status shows it at once.</Paragraph>
         </Card>,
         !username && (
-            <Card variant="warning">
+            <Card variant="warning" defaultPadding>
                 <Paragraph>Enter your username below. Nothing is shown without it.</Paragraph>
             </Card>
         ),
         scrobblerBackend === "lastfm" && !apiKey && (
-            <Card variant="warning">
+            <Card variant="warning" defaultPadding>
                 <Heading tag="h4">Last.fm needs an API key</Heading>
                 <Paragraph>Set Application name and Application description to anything and leave the rest blank. Last.fm may ask for a Pro subscription. ListenBrainz needs no key.</Paragraph>
                 <LinkButton size="small" href="https://www.last.fm/api/account/create">Create API Key</LinkButton>
             </Card>
         ),
         hasInvalidCustomInstance() && (
-            <Card variant="danger">
+            <Card variant="danger" defaultPadding>
                 <Heading tag="h4">Invalid ListenBrainz compatible instance</Heading>
                 <Paragraph>Provide both the API Base URL and the Instance Base URL for your custom ListenBrainz instance or switch back to ListenBrainz/Last.FM</Paragraph>
             </Card>
@@ -278,7 +277,7 @@ function About() {
 // ---- The song's activity ---------------------------------------------------------------------------
 const MAX_LINKS = 200;
 const links = new Map<string, string>();   // cover links Discord has resolved, this session
-const { resolve } = assetResolver({
+const { resolve, known } = assetResolver({
     get: (key: string) => links.get(key),
     set(key: string, path: string) {
         if (links.size >= MAX_LINKS) links.delete(links.keys().next().value!);
@@ -298,10 +297,9 @@ function getLargeImage(track: TrackData): string | undefined {
 }
 
 function getStatusName(track: TrackData) {
-    const custom = () => settings.store.statusName
-        .replaceAll("{artist}", track.artist || "")
-        .replaceAll("{album}", track.album || "")
-        .replaceAll("{title}", track.name || "");
+    // Names are literal, even if a song contains "$&" or an artist is called "{title}".
+    const custom = () => settings.store.statusName.replace(/\{(artist|album|title)\}/g,
+        (_: string, field: string) => (field === "artist" ? track.artist : field === "album" ? track.album : track.name) || "");
     switch (settings.store.nameFormat) {
         case NameFormat.ArtistFirst: return `${track.artist} - ${track.name}`;
         case NameFormat.SongFirst: return `${track.name} - ${track.artist}`;
@@ -313,22 +311,26 @@ function getStatusName(track: TrackData) {
     }
 }
 
-export async function createActivity(scrobbler: ScrobblerBackend, track: TrackData) {
-    const { shareUsername, showLogo, clickableLinks, statusDisplayType, useListeningStatus, username } = settings.store;
+export async function createActivity(scrobbler: ScrobblerBackend, track: TrackData, wanted = () => true) {
+    const assets: any = { large_text: track.album || undefined };
     const largeImage = getLargeImage(track);
     const cover = largeImage && await getApplicationAsset(largeImage);
+    if (!wanted()) return;
 
-    const assets: any = { large_text: track.album || undefined };
     if (cover) {
         assets.large_image = cover;
-        if (showLogo) {
+        if (settings.store.showLogo) {
             assets.small_image = await getApplicationAsset(`${scrobbler.id}-small`);
             assets.small_text = scrobbler.id;
         }
     } else {
         assets.large_image = await getApplicationAsset(`${scrobbler.id}-large`);
     }
+    return activityText(scrobbler, track, assets);
+}
 
+function activityText(scrobbler: ScrobblerBackend, track: TrackData, assets: any = { large_text: track.album || undefined }) {
+    const { shareUsername, clickableLinks, statusDisplayType, useListeningStatus, username } = settings.store;
     const activity: any = {
         application_id: DISCORD_APP_ID,
         // Discord takes no activity without a name.
@@ -340,7 +342,7 @@ export async function createActivity(scrobbler: ScrobblerBackend, track: TrackDa
             "off": ActivityStatusDisplayType.NAME,
             "artist": ActivityStatusDisplayType.STATE,
             "track": ActivityStatusDisplayType.DETAILS
-        }[settings.store.statusDisplayType as string] ?? ActivityStatusDisplayType.STATE,
+        }[statusDisplayType as string] ?? ActivityStatusDisplayType.STATE,
 
         assets,
 
@@ -400,7 +402,15 @@ export async function updatePresence() {
         if (!track) {
             drop();
         } else if (JSON.stringify(track) !== currentTrack || made !== currentSettings) {
-            const activity = await createActivity(scrobbler, track);
+            const picture = getLargeImage(track) || `${scrobbler.id}-large`;
+            if (!known(DISCORD_APP_ID, picture) && !links.has(`${DISCORD_APP_ID} ${picture}`)) {
+                // A new song is known before its artwork. Only change what Phoenix can
+                // include on its next update. Never send an extra presence for artwork.
+                current = activityText(scrobbler, track);
+                currentTrack = "";   // another poll must not mistake it for the previous song
+                currentSettings = made;
+            }
+            const activity = await createActivity(scrobbler, track, wanted);
             if (!wanted()) return;
             current = activity;
             currentTrack = JSON.stringify(track);
@@ -426,28 +436,13 @@ const sharing = activitySharing((allowed: boolean) => {
     else if (!before) updatePresence();
 });
 
-// Vencord's activity goes through the filters of these two. Here they may have looked at the presence
-// already when this plugin's turn comes, so they are asked about the song on its own.
-function hiddenByPlugins(status: unknown) {
-    return ["IgnoreActivities", "GameActivityToggle"].some(name => {
-        if (!isPluginEnabled(name)) return false;
-        const plugin = plugins[name] as any;
-        const filter = plugin?.gatewaySend?.PRESENCE_UPDATE;
-        if (!plugin?.started || typeof filter !== "function") return true;
-        try {
-            const answer = filter.call(plugin, { status, activities: [current] });
-            return answer !== undefined && !answer?.activities?.length;
-        } catch { return true; }
-    });
-}
-
 function addTo(presence: any) {
     if (!current || !presence || presence.status === "invisible" || !sharing.allowed()) return;
     if (currentSettings !== settingsNow()) return drop();   // made with settings that changed since
     const others: any[] = Array.isArray(presence.activities) ? presence.activities : [];
     if (settings.store.hideWithActivity && others.some(a => a?.type !== ActivityType.CUSTOM_STATUS)) return;
     if (settings.store.hideWithSpotify && others.some(a => a?.type === ActivityType.LISTENING)) return;
-    if (hiddenByPlugins(presence.status)) return;
+    if (hiddenByPlugins(current, presence.status)) return;
     return { ...presence, activities: [...others, current] };
 }
 

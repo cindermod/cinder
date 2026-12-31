@@ -106,7 +106,7 @@ def refused(fn, *args):
         fn(*args)
     except P.PatchError as e:
         return str(e)
-    return None
+    return ""
 
 
 # ---------------------------------------------------------------- TextInput's size and layout
@@ -292,6 +292,24 @@ def test_different_closures_of_one_constructor_are_refused():
         assert "different code" in refused(P.sym_ui_field_state_new, img)
 
 
+def test_closures_with_their_own_copy_of_a_constant():
+    # canary 2.0.102307: each loads its own copy of the 16-byte TypeId, with something else behind it
+    def load(at, constant):                                                    # movups xmm0, [rip + x], after the two calls
+        return b"\x0f\x10\x05" + struct.pack("<i", constant - (at + 10 + 7))
+    typeid = bytes(range(1, 17))
+    for second, found in ((typeid, 0x2400), (typeid[:15] + b"\x99", None), (b"\x99" + typeid[1:], None)):
+        img, patch = field_states([(0x2000, CTOR_A, 3, load(0x2000, 0xf200)), (0x2400, CTOR_A, 4, load(0x2400, 0xf300)),
+                                   (0x3000, CTOR_B, 1, b"")],
+                                  [(CTOR_A, 7)])
+        img.put(0xf200, typeid + b"\x11" * 8)
+        img.put(0xf300, second + b"\x22" * 8)
+        with patch, replaced(same_code=lambda img, rvas: False):              # it also looks at what is behind
+            if found:
+                assert P.sym_ui_field_state_new(img) == found
+            else:
+                assert "different code" in refused(P.sym_ui_field_state_new, img)
+
+
 def test_only_the_other_constructor_is_refused():
     # FieldState::new's closures aren't there (or not found): the one left passes 1, however many callers
     img, patch = field_states([(0x2000, CTOR_B, 3, b""), (0x2400, CTOR_B, 4, b""), (0x3000, None, 5, b"")])
@@ -317,6 +335,89 @@ def test_a_flag_set_another_way_is_refused():
         img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 1, b"")], [(CTOR_A, 7)], (flag, FLAG_1))
         with patch:
             assert said in (refused(P.sym_ui_field_state_new, img) or ""), flag.hex()
+
+
+
+def test_the_field_of_several_lines():
+    # the same closure with the constructor that passes 1; one that does more is not taken, however many call it
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x2400, CTOR_B, 1, b""), (0x2800, CTOR_B, 2, b""),
+                               (0x3000, CTOR_B, 5, bytes.fromhex("4831c0"))], [(CTOR_A, 30)])
+    with patch:
+        assert P.sym_ui_field_state_new(img) == 0x2000
+        assert P.sym_ui_field_state_new_multi(img) == 0x2800
+
+
+def test_no_plain_field_of_several_lines_is_refused():
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 5, bytes.fromhex("4831c0"))], [(CTOR_A, 30)])
+    with patch:
+        assert "no closure is ui_field_state_new" in refused(P.sym_ui_field_state_new_multi, img)
+    # both constructors pass 0: none makes a field of several lines
+    img, patch = field_states([(0x2000, CTOR_A, 3, b""), (0x3000, CTOR_B, 1, b"")], [(CTOR_A, 30)], (FLAG_0, FLAG_0))
+    with patch:
+        assert "constructor that passes 1" in refused(P.sym_ui_field_state_new_multi, img)
+
+
+# ---------------------------------------------------------------- TextArea, the box of several lines
+
+AREA_NEW, AREA_ANY = 0x1000, 0x1200
+
+
+def text_area(size=0x1b0, entity=0x148, placeholder=0x110, rows=(b"\xc6\x86\x98\x01\x00\x00\x00", b"\xc6\x86\x9a\x01\x00\x00\x00")):
+    """TextArea::new as on 2.0.102170; rows: mov byte [rsi + 0x198], 0 and the same at 0x19a."""
+    img = FakeImage()
+    img.code(AREA_NEW, [bytes.fromhex("56" "4883ec20" "4889ce"), b"\x48\x81\xc1" + struct.pack("<I", entity), ("call", RET),
+                        b"\xc6\x86" + struct.pack("<I", placeholder) + b"\xff", *rows, bytes.fromhex("4889f0" "4883c420" "5e" "c3")])
+    img.put(AREA_ANY, b"\xc3")
+    return img, replaced(_win_type_into_any=lambda img, name, what: (AREA_ANY, size))
+
+
+def test_the_box_of_several_lines():
+    img, patch = text_area()
+    with patch:
+        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW, "size": 0x1b0, "placeholder": 0x110, "rows": 0x198}
+
+
+NEWER: dict = dict(size=0x1c0, entity=0x150, placeholder=0x118, rows=(b"\xc6\x86\xa0\x01\x00\x00\x00", b"\xc6\x86\xa2\x01\x00\x00\x00"))
+
+
+def test_the_box_of_several_lines_since_canary_102307():
+    img, patch = text_area(**NEWER)
+    with patch:
+        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW, "size": 0x1c0, "placeholder": 0x118, "rows": 0x1a0}
+        assert P.DERIVED_FIELDS["ui_text_area_rows"](img) == 0x1a0
+    # each size only with its own places
+    for part, old in (("size", 0x1b0), ("entity", 0x148), ("placeholder", 0x110)):
+        img, patch = text_area(**{**NEWER, part: old})
+        with patch:
+            assert "found 0" in refused(P._win_text_area, img), part
+
+
+def test_a_box_of_another_layout_is_refused():
+    both = b"\xc7\x86\x98\x01\x00\x00\x00\x00\x00\x00"               # mov dword [rsi + 0x198], 0: no Option<u8> pairs
+    for (img, patch), said in ((text_area(size=0x1b8), "0x1b8 bytes"), (text_area(entity=0x150), "found 0"),
+                               (text_area(placeholder=0x118), "found 0"), (text_area(rows=(both,)), "found 0"),
+                               (text_area(rows=()), "found 0")):
+        with patch:
+            assert said in refused(P._win_text_area, img), said
+
+
+def test_the_placeholder_of_the_box_of_several_lines():
+    code = [bytes.fromhex("4889c8" "488d8a10010000" "41b8b0010000"), ("call", RET), b"\xc3"]   # lea rcx, [rdx + 0x110]; 0x1b0
+    img, patch = text_area()
+    for at, n in ((0x2000, 1), (0x2100, 3), (0x2200, 0)):
+        img.code(at, code if n else [b"\x90"] + code)                    # the last: other code, but nothing calls it
+        callers(img, 0x8000 + 0x10 * at // 0x100 * 0x10, at, n)
+    # cleanup code of something else, which has a value at 0x110 and one at 0x1b0
+    img.code(0x2300, [bytes.fromhex("4889c8" "4883b9b0010000ff" "488d8a10010000"), ("call", RET), b"\xc3"])
+    callers(img, 0x9000, 0x2300, 6)
+    with patch:
+        assert P.sym_ui_text_area_placeholder(img) == 0x2100
+    img, patch = text_area()
+    for i, at in enumerate((0x2000, 0x2100)):
+        img.code(at, [b"\x90"] * i + code)
+        callers(img, 0x8000 + 0x400 * i, at, 1)
+    with patch:
+        assert "not copies of one" in refused(P.sym_ui_text_area_placeholder, img)
 
 
 if __name__ == "__main__":

@@ -14,13 +14,47 @@ import { findGroupChildrenByChildId } from "@api/ContextMenu";
 import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
 import { EquicordDevs } from "@utils/constants";
 import { getCurrentGuild } from "@utils/discord";
+import { closeModal } from "@utils/modal";
 import definePlugin from "@utils/types";
+import type { GuildMember } from "@vencord/discord-types";
 import { GuildMemberStore, GuildRoleStore, Menu } from "@webpack/common";
+
+import { onAccountsChange } from "cinder/accounts";
+import { accountCertain, currentLogin, onLoginLost } from "cinder/stores";
 
 import { showInRoleModal } from "./RoleMembersModal";
 
-const open = (guildId: string, role: any) =>
-    showInRoleModal(GuildMemberStore.getMembers(guildId).filter((m: any) => m.roles?.includes(role.id)), role);
+let active: { key: string; guild: string; role: string; } | undefined;
+let unsubscribe: (() => void) | undefined;
+let revision = 0;
+
+function reset() {
+    revision++;
+    const old = active;
+    active = undefined;
+    if (old) closeModal(old.key);
+}
+
+function action(guild: string, id: string) {
+    const login = currentLogin(), before = revision;
+    return () => {
+        if (before !== revision || !accountCertain() || login !== currentLogin() || getCurrentGuild()?.id !== guild) return;
+        const role = GuildRoleStore.getRole(guild, id);
+        if (!role) return;
+        reset();
+        const list = { key: "", guild, role: id };
+        active = list;
+        const current = () => active === list && accountCertain() && currentLogin() === login
+            && getCurrentGuild()?.id === guild && !!GuildRoleStore.getRole(guild, id);
+        // Discord leaves the server's own role out of members' assigned roles.
+        const everyone = id === guild;
+        const belongs = (member?: GuildMember) => !!member && (everyone || !!member.roles?.includes(id));
+        const members = GuildMemberStore.getMembers(guild).filter(belongs);
+        list.key = showInRoleModal(members, role, everyone, current,
+            user => belongs(GuildMemberStore.getMember(guild, user)),
+            () => { if (active === list) active = undefined; });
+    };
+}
 
 const MAX_ENTRIES = 5;
 
@@ -31,6 +65,25 @@ export default definePlugin({
     authors: [EquicordDevs.nin0dev],   // private-check: ok, the author's public credit
     privacy: [],
     security: [],
+
+    start() {
+        const accounts = onAccountsChange(() => { if (!accountCertain()) reset(); });
+        const lost = onLoginLost(reset);
+        unsubscribe = () => { accounts(); lost(); };
+    },
+    stop() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        reset();
+    },
+    flux: {
+        READY: reset,
+        RESUMED: reset,
+        LOGOUT: reset,
+        CHANNEL_SELECT() { if (active && getCurrentGuild()?.id !== active.guild) reset(); },
+        GUILD_DELETE({ guild }: any) { if (active && guild?.id === active.guild) reset(); },
+        GUILD_ROLE_DELETE({ guildId, roleId }: any) { if (active && active.guild === guildId && active.role === roleId) reset(); },
+    },
 
     commands: [
         {
@@ -46,12 +99,13 @@ export default definePlugin({
                 },
             ],
             execute: (args, ctx) => {
+                if (!accountCertain()) return;
                 if (!ctx.guild) {
                     return void sendBotMessage(ctx.channel.id, { content: "Make sure that you are in a server." });
                 }
                 const role = GuildRoleStore.getRole(ctx.guild.id, findOption(args, "role", ""));
                 if (!role) return void sendBotMessage(ctx.channel.id, { content: "That role isn't in this server." });
-                open(ctx.guild.id, role);
+                action(ctx.guild.id, role.id)();
             }
         }
     ],
@@ -60,17 +114,18 @@ export default definePlugin({
         "dev-context"(children, { id }: { id: string; }) {
             const guild = getCurrentGuild();
             const role = guild && GuildRoleStore.getRole(guild.id, id);
-            if (!role) return;
-            children.push(<Menu.MenuItem id="vc-view-inrole" label="View Members in Role" icon="Group" action={() => open(guild.id, role)} />);
+            if (!role || !accountCertain()) return;
+            children.push(<Menu.MenuItem id="vc-view-inrole" label="View Members in Role" icon="Group" action={action(guild.id, role.id)} />);
         },
         message(children, { message }: { message: any; }) {
             const guild = getCurrentGuild();
-            if (!guild || !message?.content) return;
+            if (!guild || !accountCertain() || !message?.content || message.deleted) return;
+            if (message.guild_id && message.guild_id !== guild.id) return;
             const ids = new Set([...message.content.matchAll(/<@&(\d+)>/g)].map(m => m[1]));
             const roles = GuildRoleStore.getManyRoles(guild.id, [...ids]).slice(0, MAX_ENTRIES);
             const group = findGroupChildrenByChildId("copy-text", children) ?? children;
             roles.forEach((role: any, i: number) => group.push(
-                <Menu.MenuItem id={`vc-inrole-${i}`} label={`View Members in ${role.name}`} icon="Group" action={() => open(guild.id, role)} />
+                <Menu.MenuItem id={`vc-inrole-${i}`} freshMessageAction label={`View Members in ${role.id === guild.id ? "Everyone" : role.name}`} icon="Group" action={action(guild.id, role.id)} />
             ));
         }
     }

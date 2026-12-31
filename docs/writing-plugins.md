@@ -53,8 +53,8 @@ These are the steps behind those commands and how to try the result in Discord.
    undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
-A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
-(see the table below).
+To use your own plugin without building Cinder, put a JavaScript file in the user plugins folder.
+See [user plugins in 1.1.0](#user-plugins-in-110) for TypeScript, JSX, ZIP files and platform support.
 
 ## Add a message menu action
 
@@ -224,6 +224,41 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 | Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `cindercore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.tsx` or `<name>\index.tsx` (or `.ts`, `.jsx`, `.js`; ES module) |
 
+On Linux, the default folder is `~/.local/share/cinder/userplugins`. On either system, use **Open Plugins Folder** to find the active folder.
+
+### User plugins in 1.1.0
+
+| Feature | Windows | First Linux release |
+|---|---|---|
+| JavaScript, TypeScript, JSX, TSX, folders and ZIPs | Yes | Yes |
+| Approval and startup recovery, editor types and version checks | Yes | Yes |
+| Folder live reload, Remove, Add Plugin and Add from a Link | Yes | No |
+| User plugin `native.ts` helpers | Yes | No |
+| Optional C++ for a user plugin | x64, folder only | No |
+
+On Linux, fully quit and reopen Discord after copying a file. Review it before choosing **Allow** under **Plugins**.
+Restart again for the approved code to run.
+**Keep It Off** takes effect without a second restart.
+
+On Windows, open **Cinder** and find **Quick Actions**. Only install plugins from sources you trust.
+
+- **Add Plugin** copies a local `.tsx`, `.ts`, `.jsx`, `.js` or `.zip` file up to 64 MiB. Use lowercase source extensions.
+  For a folder with an `index.tsx`, zip the whole folder first or copy the folder into `userplugins` yourself.
+  Keep a plugin with C++ in its own folder.
+- **Add from a Link** accepts a direct HTTPS link to a file up to 5 MiB. The server sees your IP address.
+  If this action is missing, use **Add Plugin** with a local copy.
+  Choose **Download**, then **Show** to read the recognized code files. Other ZIP contents may be absent from this preview.
+  Select **Review in Plugins**, check the source and choose **Save File** or **Cancel**.
+- Under **Plugins**, review the code before choosing **Allow**. This can turn on a new plugin and run it immediately.
+  Saving an update with changed code can stop the old version even if you decline the new code.
+  You can find the previous file in `userplugins-removed`.
+
+On Windows, **Remove** asks you to choose **Keep It** or **Move Files**. Moving a file, folder or ZIP moves every plugin it contains.
+Settings and plugin data stay in place.
+
+To restore a plugin, check the copy in `userplugins-removed` beside `userplugins`. Move it back without overwriting
+another version and review it again. Back up anything you want to keep before erasing Cinder data.
+
 People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
 error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
 `at user plugin 3 of 5:12`. The number counts the plugin files and the folders with an index file by name; on Windows
@@ -232,21 +267,33 @@ Discord: after you add or remove a file, an older log counts differently. A plug
 also the one that is missing on the Plugins page.
 
 **Cinder asks before a user plugin runs**, on top of its Plugins page, once for each new file and again whenever the file or one it
-imports has changed. A yes counts from the next start of Discord. The answers are in `user-plugins.json`
-next to `settings.json`; if that file is missing or damaged, Cinder asks about every file again. A user plugin:
-- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
-- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
-  code is gone after a restart;
-- can import files that it names in quotes (`"./helper"`). A path put together while it runs
-  (`import("./" + name)`) is refused, because nobody was asked about that file;
-- replaces a built-in plugin of the same name only with a higher `version: "1.2.0"` (compared number by number; a built-in one
-  without a version has 1.0.0). Name and version have to stand in `definePlugin({ ... })` as plain text, and the question
-  names what is replaced; without both, `definePlugin` refuses the name. Settings, Updater, NoTrack and what is `required` can't be
-  replaced. The two share their settings, the page says all the time which one runs, and Cinder's comes back with an update that
-  has the same version or a higher one. The C++ of a built-in plugin stays;
-- can't have a name that is empty or has a control character in it;
-- is on the Plugins page under its file's name when it runs without defining a plugin. Its switch then counts from the next start;
-- shows "Not checked by Cinder. It can read your messages and act as you." on the Plugins page, above its description. Without a
+imports has changed. On Windows, the system tells Cinder when something in the folder changes (`plat::watch_folder`), and
+Cinder looks once it has been quiet for half a second. Approval takes effect immediately on Windows.
+
+Cinder saves your answers in `user-plugins.json` next to `settings.json`. If that file is missing or damaged, Cinder asks
+about every file again.
+
+**`await` at the top of a file.** A plugin file is a module. You can use `await` before `definePlugin` when the result is available immediately, for example `await DataStore.get("key")`. If the file is still waiting for a timer or request and has defined no plugins when loading ends, Cinder explains why the load failed. A failed reload keeps the previous version. Define the plugin first and do longer work in `start()`. Cinder keeps plugins defined before a pending `await`.
+
+### How Cinder handles user plugins
+
+- A user plugin needs your approval to run. It cannot turn itself on with `enabledByDefault`, `required` or `hidden`.
+- Cinder skips disabled plugins. Enabling a plugin loads it. Disabling it stops the plugin. Restart Discord to unload the code.
+- A plugin can import files that it names in quotes (`"./helper"`). A path put together while it runs
+  (`import("./" + name)`) is refused because the new file was never approved.
+- A user plugin can replace a built-in plugin only when its version is higher. Cinder compares numbers in order and treats a
+  built-in plugin without a version as `1.0.0`. Use a literal name and version like `version: "1.2.0"` in `definePlugin({ ... })`.
+  The approval question names the plugin it replaces. Settings, Updater, NoTrack and required plugins cannot be replaced.
+  The two versions share settings. The Plugins page shows which one runs. The built-in plugin returns when its version
+  catches up or passes yours. Its C++ stays active unless your plugin supplies its own.
+- User plugins can use C++ on Windows x64. Keep `native.cpp` in the plugin folder. Cinder asks before building on your computer and
+  requires both "Development mode" and "Native code (C++)". It loads approved code on the next start (`core/user_native.h`).
+  The table in `runtime/native/api.h` describes the Cinder API. It provides no sandbox. C++ runs with your desktop account's
+  permissions. Only build code you trust. Close Discord fully to unload it. If several plugins share a library, enable all of
+  them for the library to load.
+- A plugin name must contain text and cannot contain control characters.
+- A file that runs without defining a plugin appears under its filename. Its switch takes effect on the next start.
+- The Plugins page shows "Not checked by Cinder. It can read your messages and act as you." above each user plugin's description. Without a
   [`privacy` list](#privacy-and-security-notes) the page also says that the plugin doesn't tell what it does with data.
 
 **When a user plugin misbehaves, Cinder switches it off** and says why on its page. Switched on again, it gets a new try:
@@ -259,12 +306,51 @@ next to `settings.json`; if that file is missing or damaged, Cinder asks about e
 
 Cinder can't notice a crash that a plugin causes later, and it can't always tell which of two plugins it was.
 
-**Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
-them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
-a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
-and underlines an import that Cinder doesn't have. "New Plugin" makes `MyPlugin/index.tsx`. A plugin that can't start has the
-lines around the error on its page. A `tsconfig.json` starts with a checksum: Cinder writes one again, after an update for
-example, only while it is still exactly what Cinder wrote. The code is `core/dev_files.h`; the texts are in `types/user`.
+**Live reload on Windows** loads the new module while the previous version is running. If the module fails to load, the
+previous version can keep running. Once loading succeeds, `forget()` in `js/cinder.js` calls the previous version's `stop()`
+and clears its timers, listeners, commands, buttons and menus.
+
+If the new `start()` fails, the previous version has already stopped. QuickJS keeps the old module in memory until
+Discord exits. Each new version gets a separate path
+(`userplugins::moved`) and a log name such as `user plugin 3, version 2`.
+
+Removing the file stops its plugin, keeps its settings and restores any built-in plugin it replaced.
+
+**On Windows**, a `native.ts` beside `index.tsx` runs first in the same JavaScript engine. Its exports are available through
+`VencordNative.pluginHelpers.<Plugin>`. Each function gets an empty event first and answers with a promise.
+
+Helpers have the same permissions as the rest of the plugin.
+
+Use `cinder/native` (`js/cinder/native.js`) for plugin files, Open and Save dialogs, copying text and opening a link.
+Files live in `plugin-data/<file or folder of the plugin>`. Use plain filenames, with a limit of 10 MiB per file,
+50 MiB total and 500 files (`core/plugin_data.h`).
+
+Cinder maps `"electron"` to `js/cinder/electron.js`. Importing a Node module stops the plugin and explains what that
+module does (`node_module()` in `core/user_plugins.h`). A `native.ts` in `runtime/plugins` works the same way
+(`tools/plugin_syntax.mjs`).
+
+Turn on **Development mode** in Cinder's settings to set up your editor. It is off by default. Cinder writes
+the types of everything a plugin can import to `plugin-types`, beside `userplugins`. It creates
+`userplugins/tsconfig.json` for single-file plugins and a project config in each plugin folder that needs one.
+Your editor can then complete imports and flag names Cinder doesn't provide.
+
+**New Plugin** leaves existing projects alone. On Windows it supplies
+missing TypeScript definitions, writes the new folder's `tsconfig.json` and creates `MyPlugin/index.tsx` last. The first
+Linux release writes the starter file first.
+
+**Open Plugins Folder** opens the folder. To restore missing project files, turn Development mode off and on again.
+Turning it off also stops live reload. You need to allow live reload again for each plugin.
+
+If a plugin fails to start, its page shows the lines around the error. Cinder puts a checksum at the start of
+`tsconfig.json` and only rewrites it if the file is unchanged.
+
+If creating a plugin fails, check the folder before trying again. Cinder leaves any partial folder intact and looks for the
+next free name, such as `MyPlugin2`.
+
+On Windows, choose **I'm working on this plugin** on a folder plugin's page to approve live reload for that folder.
+Changes inside the folder then run without another question. External dependencies still need ordinary approval.
+Live reload ends after 14 days without a change or when you turn off Development mode. Check the Plugins page for startup
+errors. Loading a new module and starting it are separate steps.
 
 While it runs, a user plugin can do what you can do in Discord, and what it says about itself is its own word: Cinder
 checks neither. That is what the line on the Plugins page means.
@@ -379,7 +465,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting), `savedValue(name, key)` (what is saved, unchecked). `withPrivateSettings<...>()` also takes the names, `withPrivateSettings(["profiles"])`: an import of Vencord settings only takes over private settings it knows by name |
 | `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `IconUtils`, `UserProfileStore`, `fetchUserLook` (see "How a person looks"), `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildAvailabilityStore` (servers in an outage, which you are still in: `isUnavailable`, `unavailableGuilds`, `totalUnavailableGuilds`, `totalGuilds`), `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`, `getGuildFlags`, `isOptInEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. A reconnect of the same account changes nothing. The stores don't keep everything: 20,000 people (those not heard of for longest go; you, friends, DMs, people in voice, the open server's members and the authors of kept messages stay) and 10,000 messages, up to 500 of the open channel and 100 of any other. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `IconUtils`, `UserProfileStore`, `fetchUserLook` (see "How a person looks"), `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildAvailabilityStore` (servers in an outage, which you are still in: `isUnavailable`, `unavailableGuilds`, `totalUnavailableGuilds`, `totalGuilds`), `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`, `getGuildFlags`, `isOptInEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. When the same account signs in again after a lost connection, the stores drop the servers, channels, groups and online states that are gone by then (servers and channels before `CONNECTION_OPEN`, groups, DMs and online states with `READY_SUPPLEMENTAL`, which follows it), and people not heard of since. The stores don't keep everything: 20,000 people (those not heard of for longest go; you, friends, DMs, people in voice, the open server's members and the authors of kept messages stay) and 10,000 messages, up to 500 of the open channel and 100 of any other. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`; a file that cannot be read is renamed to `datastore.json.bad-<time>` and logged before anything is saved. Changes are saved a quarter of a second later, on a thread that Discord doesn't wait for) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks a system notification or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for system notifications |
@@ -516,8 +602,9 @@ Timers made in these places belong to no plugin and are not cleared, so clear th
   node test sees the same owners as Discord; `runtime/test/plugintimers_test.mjs` checks them.
 
 Cinder's own modules (`js/cinder/*`, `js/@api/*`, `js/@utils/*`) are kept out of this. Their timers
-come from `cinder/timers` and belong to no plugin. A store's debounce or a DataStore save that a
-plugin's call happened to start is therefore not cleared when that plugin stops. Code under
+come from `cinder/timers` and belong to no plugin. Stopping a plugin leaves a shared store's debounce
+alone. When the store is writable, DataStore hands each completed change to the background file writer before its promise resolves.
+Synchronous calls can share a snapshot. Use `setMany` and `delMany` for batches. Code under
 `runtime/js/` imports `setTimeout` and the others from `cinder/timers`, and keeps each plugin
 callback it stores with `__cinder.claim(fn)`, calling it with `__cinder.callOwned(fn, ...)`. Plugins
 use the global timers.
@@ -737,6 +824,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
   as a failure. When it
   couldn't check a presence (not started yet, failed, over 0.1 s of work), it goes out without any activities.
+  When a plugin that is on has a handler for `IDENTIFY`, it waits for the plugins to start, up to 5 seconds (not on
+  macOS while they still load).
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
@@ -781,7 +870,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
   paths, `file:`, other protocol handlers) is refused and the original link opens.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
-  was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
+  was pressed in Phoenix within the last `ms`. This cannot tell you what opened a link.
+  To disable a shortcut, register it in `keybinds` (see NoF1).
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`
@@ -835,9 +925,13 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
-  to keep it. The first started plugin that answers wins. Only the header changes (the member
-  list, mentions and replies keep Phoenix's name), plain text in the name's own style. Asked
+  to keep it. The first started plugin that answers wins. Only the header changes (for the
+  member list and private chats there is `listUserName`), plain text in the name's own style. Asked
   while Phoenix draws and cached for 3 seconds per message, as decorations are.
+- `listUserName(user, name, { guildId, channelId })` (Cinder only, Windows only for now): the name in a
+  server's member list (`guildId`) and in the list of private chats (`channelId`; not for groups). Return a
+  string to show instead of `name`, or nothing to keep it. The first started plugin that answers wins. Plain
+  text in the name's own style; decorators stay after it. Cached for 3 seconds, as they are.
 - `channelListName(channel, name)` (Cinder only): the name a server's channel list shows for a
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
@@ -858,7 +952,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
   returns; other commands send what they want themselves (`sendMessage`), and
-  `sendBotMessage(channelId, { content })` shows a message only you see. An `ATTACHMENT` option is
+  `sendBotMessage(channelId, { content })` shows a message only you see. In Cinder, check
+  `if (!ctx.isCurrent?.()) return;` after awaiting a result and before using it. It stops a late
+  reply if the login changed, the command was replaced or the account became uncertain.
+  An `ATTACHMENT` option is
   named on its own (`/petpet image`, or `image:`): when the command runs, the system Open dialog asks
   for the file (one dialog per option; cancelling one cancels the command, and files over 25 MB
   are refused), and `execute` finds it as on Discord,
@@ -880,6 +977,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
   3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
+  `"memberList"` (a name in a server's member list, with `guildId`, `userId`, `name` and `colored`, the same
+  way; Windows only for now),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`

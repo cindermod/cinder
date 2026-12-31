@@ -9,10 +9,12 @@
 
 import { openImageModal } from "@utils/discord";
 import { copyWithToast } from "@utils/clipboard";
-import { ContextMenuApi, Menu, useState } from "@webpack/common";
+import { ContextMenuApi, Menu, useRef, useState } from "@webpack/common";
+import { graphemePrefix } from "cinder/graphemes";
+import { accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
-import { SpotifyStore } from "./SpotifyStore";
+import { SpotifyStore, type Track } from "./SpotifyStore";
 
 const WHITE = "#f2f3f5";
 const MUTED = "#b5bac1";
@@ -23,7 +25,7 @@ const PANEL_WIDTH = 358;  // the account panel card's width
 const INNER = PANEL_WIDTH - 24;
 
 // Phoenix's slots cannot ellipsize: long names are cut by length instead.
-const clip = (s: string, max: number) => s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+const clip = (s: string, max: number) => s.length > max ? graphemePrefix(s, max - 1).trimEnd() + "…" : s;
 
 const formatDuration = (ms: number) => {
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -77,9 +79,12 @@ function SeekBar() {
     const filled = duration ? Math.round(position / duration * SEGMENTS) : 0;
     const segments = [] as any[];
     for (let i = 0; i < SEGMENTS; i++) {
+        const at = (i + 0.5) / SEGMENTS * duration;
+        const named = (i + 1) % 5 === 0;
         segments.push(
             <div style={{ width: Math.floor((INNER - SEGMENTS + 1) / SEGMENTS), height: 4, background: i < filled ? WHITE : "#4e5058", borderRadius: 2 }}
-                onClick={() => SpotifyStore.seek((i + 0.5) / SEGMENTS * duration)} />
+                aria-hidden={!named} aria-label={named ? `Go to ${formatDuration(at)}` : undefined}
+                onClick={() => SpotifyStore.seek(at)} />
         );
     }
     return (
@@ -97,9 +102,9 @@ function SeekBar() {
 function CopyContextMenu({ type, name, path }: { type: string; name: string; path: string; }) {
     return (
         <Menu.Menu navId="spotify-copy-menu" onClose={() => { }} aria-label={`Spotify ${type} Menu`}>
-            <Menu.MenuItem id="vc-spotify-copy-name" label={`Copy ${type} Name`} action={() => copyWithToast(name)} />
-            <Menu.MenuItem id="vc-spotify-copy-link" label={`Copy ${type} Link`} action={() => copyWithToast("https://open.spotify.com" + path)} />
-            <Menu.MenuItem id="vc-spotify-open" label={`Open ${type} in Spotify`} action={() => SpotifyStore.openExternal(path)} />
+            <Menu.MenuItem id="vc-spotify-copy-name" label={`Copy ${type} Name`} freshNavAction action={() => copyWithToast(name)} />
+            <Menu.MenuItem id="vc-spotify-copy-link" label={`Copy ${type} Link`} freshNavAction action={() => copyWithToast("https://open.spotify.com" + path)} />
+            <Menu.MenuItem id="vc-spotify-open" label={`Open ${type} in Spotify`} freshNavAction action={() => SpotifyStore.openExternal(path)} />
         </Menu.Menu>
     );
 }
@@ -107,10 +112,11 @@ function CopyContextMenu({ type, name, path }: { type: string; name: string; pat
 function AlbumContextMenu({ track }: { track: any; }) {
     return (
         <Menu.Menu navId="spotify-album-menu" onClose={() => { }} aria-label="Spotify Album Menu">
-            <Menu.MenuItem id="open-album" label="Open Album" action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
-            <Menu.MenuItem id="view-cover" label="View Album Cover" action={() => openImageModal(track.album.image)} />
+            <Menu.MenuItem id="open-album" label="Open Album" freshNavAction action={() => SpotifyStore.openExternal(`/album/${track.album.id}`)} />
+            <Menu.MenuItem id="view-cover" label="View Album Cover" freshNavAction action={() => openImageModal(track.album.image)} />
             <Menu.MenuControlItem
                 id="spotify-volume"
+                freshNavAction
                 key="spotify-volume"
                 label="Volume"
                 control={(props: any, ref: any) => (
@@ -132,6 +138,8 @@ function AlbumContextMenu({ track }: { track: any; }) {
 function linkProps(type: "Song" | "Artist" | "Album", condition: unknown, name: string, path: string) {
     if (!condition) return {};
     return {
+        role: "link",
+        "aria-label": name,
         onClick: () => SpotifyStore.openExternal(path),
         onContextMenu: (e: any) => ContextMenuApi.openContextMenu(e, () => <CopyContextMenu type={type} name={name} path={path} />),
     };
@@ -145,7 +153,7 @@ function Info() {
     artists.forEach((a, i) => {
         if (room <= 0) return;
         const name = clip(a.name, room);
-        room -= name.length + 2;
+        room = a.name.length > room ? 0 : room - name.length - 2;
         parts.push(<span style={{ color: WHITE }} {...linkProps("Artist", a.id, a.name, `/artist/${a.id}`)}>{name}</span>);
         if (i !== artists.length - 1 && room > 0) parts.push(", ");
     });
@@ -163,14 +171,21 @@ function Info() {
     );
 }
 
-let pausedAt = 0;
 export function Player() {
     const { track, device, isPlaying } = SpotifyStore;
+    // Each player and each login gets its own five minutes of inactivity.
+    const paused = useRef<{ login: number; since: number; } | null>(null);
+    const login = accountGeneration();
+    if (isPlaying) paused.current = null;
+    else if (paused.current?.login !== login) paused.current = { login, since: Date.now() };
+    if (!track || !device?.is_active || (paused.current && Date.now() - paused.current.since >= 5 * 60 * 1000)) return null;
+
+    return <PlayerCard track={track} />;
+}
+
+// When the card disappears there is no mouse-leave event. Drop its hover state with it.
+function PlayerCard({ track }: { track: Track; }) {
     const [hovered, setHovered] = useState(false);
-    // Hide the player after 5 minutes of inactivity
-    if (isPlaying) pausedAt = 0;
-    else if (!pausedAt) pausedAt = Date.now();
-    if (!track || !device?.is_active || (pausedAt && Date.now() - pausedAt > 5 * 60 * 1000)) return null;
 
     // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
     // the player is a card of the same look just above it, over the end of the channel list.
@@ -184,7 +199,7 @@ export function Player() {
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}
+                {track.album.image?.url && <img src={track.album.image.url} alt="Album Image" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}
                     onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => <AlbumContextMenu track={track} />)} />}
                 <Info />
             </div>

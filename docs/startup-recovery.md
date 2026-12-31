@@ -123,6 +123,8 @@ This is the same on both systems.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
 - **Another file of Cinder's can't be written** (`datastore.json` with the plugins' data, `notification-log.json`): what is new stays in memory and is written as soon as it works again. Closing Discord before that loses it. `cindercore.log` says when it starts and when it works again.
+- **What you see when saving fails:** after three tries in a row, about 3 seconds, Discord shows a message, once. While it lasts, the Cinder, Plugins and Themes pages have a card on top that says what isn't saved and in which folder. Another message says when it works again. This is for `settings.json` and for `datastore.json`, the plugins' data. For the notification log there is only the line in the log.
+- **`datastore.json` can't be read, and not renamed either:** plugins start without their data, and Cinder writes nothing for them until you restart Discord, so that the file stays as it is. The same card and message say so.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
 ## Where to look

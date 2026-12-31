@@ -74,19 +74,26 @@ int main(int argc, char** argv) {
     std::ofstream(dir / "userplugins" / "Busy.js") << R"(import definePlugin from "@utils/types";
 // asks for the time, then does enough for QuickJS to look whether the call is over
 const work = d => { Date.now(); let n = 0; for (let i = 0; i < 100000; i++) n += i; return { ...d, changed: n > 0 }; };
-const forever = () => { for (;;); };
 export default definePlugin({ name: "Busy", description: "d", authors: [], enabledByDefault: true,
-    httpRequest: { "PUT /busy/work": work, "PUT /busy/forever": forever },
-    httpResponse: { "GET /busy/forever": forever },
-    gateway: { BUSY_WORK: work, BUSY_FOREVER: forever },
+    httpRequest: { "PUT /busy/work": work },
+    gateway: { BUSY_WORK: work },
     gatewaySend: { VOICE_STATE_UPDATE: work } });
+)";
+    // (a plugin of its own: one that is cut off five times within a minute is switched off, and on a busy computer the calls
+    // above may be cut off too)
+    std::ofstream(dir / "userplugins" / "Stuck.js") << R"(import definePlugin from "@utils/types";
+const forever = () => { for (;;); };
+export default definePlugin({ name: "Stuck", description: "d", authors: [], enabledByDefault: true,
+    httpRequest: { "PUT /busy/forever": forever },
+    httpResponse: { "GET /busy/forever": forever },
+    gateway: { BUSY_FOREVER: forever } });
 )";
     // (a protecting plugin comes before the others, and what it left is sent when one of them is cut off)
     std::ofstream(dir / "userplugins" / "Guard.js") << R"(import definePlugin from "@utils/types";
 export default definePlugin({ name: "Guard", description: "d", authors: [], enabledByDefault: true, protects: "names",
     httpResponse: { "GET /busy/forever": d => ({ ...d, name: "Al\0ice", path: "\\u0000" }) } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Guard": {"enabled": true}}})";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
     for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });

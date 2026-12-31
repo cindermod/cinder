@@ -181,6 +181,12 @@ declare function btoa(text: string): string;
 interface MouseEvent {
     /** 0: left, 1: middle, 2: right. */
     readonly button: number;
+    /** The keys held during the click, always `false` on macOS. */
+    readonly ctrlKey: boolean;
+    readonly shiftKey: boolean;
+    readonly altKey: boolean;
+    /** The Windows key. */
+    readonly metaKey: boolean;
     preventDefault(): void;
     stopPropagation(): void;
     /** Always `null`: Cinder has no web page with elements in it. */
@@ -214,7 +220,7 @@ interface KeyboardEvent {
 /** The same as `globalThis`: `window.open` and `window.setTimeout` work. There is no web page behind it. */
 declare const window: typeof globalThis & { [name: string]: any };
 
-/** The functions of a plugin's `native.ts`, for the plugins that come with Cinder. */
+/** The functions of a plugin's `native.ts`. Each answers with a promise. */
 declare const VencordNative: {
     readonly pluginHelpers: { readonly [plugin: string]: { readonly [name: string]: (...args: any[]) => any } };
 };

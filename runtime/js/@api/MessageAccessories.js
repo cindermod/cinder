@@ -21,6 +21,7 @@ const N = globalThis.__native;
 const C = globalThis.__cinder;
 
 const MESSAGES = 80;      // the open channel's newest messages get accessories
+const KEPT = 3;           // so many channels that were left keep theirs
 const TEXT_INSET = 72;    // a message's text starts this far from the row's left edge
 
 export function addMessageAccessory(identifier, render, position, options) {
@@ -29,6 +30,7 @@ export function addMessageAccessory(identifier, render, position, options) {
     sync();
 }
 
+C.removed?.add(name => { for (const [id, a] of [...accessories]) if (C.isOf(a.render, name)) removeMessageAccessory(id); });
 export function removeMessageAccessory(identifier) {
     accessories.delete(identifier);
     sync();
@@ -46,12 +48,27 @@ function sorted() {
     return [...accessories.entries()].sort(([, a], [, b]) => (a.position ?? Infinity) - (b.position ?? Infinity));
 }
 
+// What the channels that were on screen last had, as it was then: Phoenix draws a channel you go back to before anything
+// here runs, and without these its messages were drawn bare first. They are looked at again as soon as it is open.
+const left = new Map();   // channel id -> its slots, the one left last at the end
+
 // The provider is the API's own, no plugin's (even when added from one's start()).
 const provide = C.unowned(function provide() {
-    const out = new Map();
-    if (!accessories.size) return out;
+    if (!accessories.size) return new Map();
     // (a thread beside the open channel has messages of its own)
-    const list = channelsOnScreen().flatMap(id => MessageStore.getMessages(id).toArray().slice(-MESSAGES));
+    const open = channelsOnScreen();
+    for (const id of open) {
+        const now = slotsOf(id);
+        left.delete(id);
+        if (now.size) left.set(id, now);
+    }
+    const others = [...left.keys()].filter(id => !open.includes(id));
+    for (const id of others.slice(0, -KEPT)) left.delete(id);
+    return new Map([...left.values()].flatMap(slots => [...slots]));
+});
+
+function slotsOf(channel) {
+    const out = new Map(), list = MessageStore.getMessages(channel).toArray().slice(-MESSAGES);
     const topSlot = !!N?.messageTopSlot?.(), all = sorted();
     for (const message of list) {
         const props = { message, channel: ChannelStore.getChannel(message.channel_id), compact: false };
@@ -74,7 +91,7 @@ const provide = C.unowned(function provide() {
         }));
     }
     return out;
-});
+}
 
 // The events that can change an accessory: about a message of the open channel, an edit or a deletion anywhere (an
 // accessory can show a message of another channel), and what a plugin with an accessory handles itself. A plugin
@@ -85,6 +102,7 @@ const changes = (type, d) => handled.has(type) || type.startsWith("MESSAGE_") &&
 
 let on = false, topWanted = false;
 function sync() {
+    left.clear();   // an accessory that is gone must not stay in a channel that isn't open
     const owners = new Set([...accessories.values()].map(a => C.ownerOf(a.render)));
     handled = new Set([...C.plugins ?? []].filter(p => owners.has(p.name)).flatMap(p => Object.keys(p.flux ?? {})));
     // The slot "message-top" (no id) tells ui/message_top.cpp there are accessories for above messages.

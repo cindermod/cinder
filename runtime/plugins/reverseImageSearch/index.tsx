@@ -30,10 +30,17 @@ function search(src: string, engine: string) {
 }
 
 function firstImage(message: any): string | undefined {
-    for (const a of message?.attachments ?? [])
-        if (a.content_type?.startsWith("image/") || /\.(png|jpe?g|gif|webp|avif)(\?|$)/i.test(a.url ?? "")) return a.url;
+    for (const a of message?.attachments ?? []) {
+        const url = a.url?.trim();
+        if (!url) continue;
+        // A filename in a query or fragment can belong to a different file.
+        // Match only the path, and only if Discord did not supply a media type.
+        const type = a.content_type?.split(";", 1)[0].trim().toLowerCase();
+        if (type ? type.startsWith("image/") && !type.startsWith("image/svg")
+            : /\.(apng|png|jpe?g|jfif|gif|webp|avif|bmp)$/i.test(url.split(/[?#]/, 1)[0])) return url;
+    }
     for (const e of message?.embeds ?? []) {
-        const url = e.image?.url ?? e.thumbnail?.url;
+        const url = e.image?.url?.trim() || e.thumbnail?.url?.trim();
         if (url) return url;
     }
     return undefined;
@@ -44,9 +51,11 @@ function makeSearchItem(src: string) {
         <Menu.MenuItem label="Search Image" key="search-image" id="search-image">
             {Object.keys(Engines).map(engine => (
                 <Menu.MenuItem key={"search-image-" + engine} id={"search-image-" + engine} label={engine} icon="MagnifyingGlass"
+                    freshMessageAction
                     action={() => search(src, Engines[engine])} />
             ))}
-            <Menu.MenuItem key="search-image-all" id="search-image-all" label="All"
+            <Menu.MenuItem key="search-image-all" id="search-image-all" label="All" icon="MagnifyingGlass"
+                freshMessageAction
                 action={() => Object.values(Engines).forEach(e => search(src, e))} />
         </Menu.MenuItem>
     );
@@ -54,10 +63,10 @@ function makeSearchItem(src: string) {
 
 export default definePlugin({
     name: "ReverseImageSearch",
-    description: "Adds ImageSearch to image context menus",
+    description: "Choose Search Image in a message menu to search for its first available image. Attachments take priority over embeds.",
     authors: [Devs.Ven, Devs.Nuckyz],
     privacy: [
-        { text: "Sends the address of the image you search for to the search engine you pick.",
+        { text: "Sends the first available image address in the message to the engine you choose. Choosing All sends it to every listed engine.",
           contacts: ["lens.google.com", "yandex.com", "saucenao.com", "iqdb.org", "www.bing.com", "www.tineye.com", "imgops.com"] },
     ],
     security: [],

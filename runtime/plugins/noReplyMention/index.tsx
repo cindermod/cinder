@@ -53,11 +53,13 @@ const settings = definePluginSettings({
         ],
     },
     inverseShiftReply: {
-        description: "Invert Discord's shift replying behaviour (enable to make shift reply mention user)",
+        description: "Let Shift invert the suggested mention in a double-click reply when MessageClickActions does not require a modifier. Your lists still apply when sending.",
         type: OptionType.BOOLEAN,
         default: false,
     }
 });
+
+const listed = (ids: string, id: string) => !!id && ids.split(/[,\s]+/).includes(id);
 
 export default definePlugin({
     name: "NoReplyMention",
@@ -69,23 +71,23 @@ export default definePlugin({
     settings,
 
     shouldMention(message: Message, isHoldingShift: boolean) {
-        let isListed = settings.store.userList.includes(message.author.id);
+        let isListed = listed(settings.store.userList, message.author.id);
 
         const channel = ChannelStore.getChannel(message.channel_id);
         if (channel?.guild_id && !isListed) {
             const roles = GuildMemberStore.getMember(channel.guild_id, message.author.id)?.roles;
-            isListed = !!roles && roles.some(role => settings.store.roleList.includes(role));
+            isListed = !!roles && roles.some(role => listed(settings.store.roleList, role));
         }
 
         const isExempt = settings.store.shouldPingListed ? isListed : !isListed;
         return settings.store.inverseShiftReply ? isHoldingShift !== isExempt : !isHoldingShift && isExempt;
     },
 
-    // Cinder: Phoenix has no shift-click reply hook, so this decides on the reply as it is sent
-    // (holding shift is never seen; inverseShiftReply then means "always ping").
+    // Phoenix exposes the final reply request, without the Shift key. A list can suppress a
+    // ping, but must never turn one back on after the user has switched it off.
     onBeforeMessageSend(channelId, _msg, options) {
         const ref = options.messageReference;
-        if (!ref?.messageId || !options.allowedMentions) return;
+        if (!ref?.messageId || !options.allowedMentions || options.allowedMentions.repliedUser === false) return;
         const replied = MessageStore.getMessage(ref.channelId ?? channelId, ref.messageId);
         if (!replied?.author) return;
         options.allowedMentions.repliedUser = this.shouldMention(replied, false);

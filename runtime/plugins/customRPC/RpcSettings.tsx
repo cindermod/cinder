@@ -6,7 +6,7 @@
 
 /*
  * Cinder port of Vencord's CustomRPC profile editor (RpcSettings.tsx): the same fields, labels,
- * validation and options. Differs: no activity preview, the "Add profile" option has no plus icon,
+ * validation and options. The preview follows the fields. The first profile gets a direct Add button,
  * a disabled field is shown as text (Cinder's text field has no disabled state), and the notes
  * Vencord shows above the settings are at the top of the editor.
  */
@@ -71,10 +71,15 @@ const updateRPC = debounce(() => {
     }
 }, 1500);
 
-function editProfile(changes: Partial<RpcProfile>) {
-    const selected = selectedProfile()!;
+// Phoenix sends text changes asynchronously. Keep a field stable while
+// typing, and retire it on a profile switch even if the layout is identical.
+let showing: string | undefined, formNumber = 0;
+const fieldId = (key: SettingsKey | "label") => `rpc-${key}`;
+
+function editProfile(id: string, changes: Partial<RpcProfile>) {
+    if (selectedProfile()?.id !== id) return;
     settings.store.profiles = getProfiles().map(profile =>
-        profile.id === selected.id ? { ...profile, ...changes } : profile
+        profile.id === id ? { ...profile, ...changes } : profile
     );
     updateRPC();
 }
@@ -96,8 +101,17 @@ function isNumberValid(value: number) {
 }
 
 function isUrlValid(value: string) {
-    if (value && !/^https?:\/\/.+/.test(value)) return "Must be a valid URL.";
-    return true;
+    if (!value) return true;
+    try {
+        if (/^https?:\/\/\S+$/i.test(value) && new URL(value).hostname) return true;
+    } catch { }
+    return "Must be a valid URL.";
+}
+
+const buttonText = makeValidator(31);
+export function isButtonReady(label?: string, url?: string) {
+    return typeof label === "string" && !!label.trim() && buttonText(label) === true
+        && typeof url === "string" && !!url && isUrlValid(url) === true;
 }
 
 function isImageKeyValid(value: string) {
@@ -110,10 +124,11 @@ function isImageKeyValid(value: string) {
 // Vencord: resolveError from its settings page.
 const resolveError = (valid: true | string) => valid === true ? null : valid;
 
-const row = { display: "flex", gap: 16 };
-const column = { display: "flex", flexDirection: "column", gap: 8, flex: 1 };
+const row = { display: "flex", alignItems: "flex-start", gap: 16 };
+const column = { display: "flex", flexDirection: "column", gap: 8, width: "100%" };
 const errorStyle = { color: "var(--text-danger, #f23f43)" };
-const disabledStyle = { color: "var(--text-muted, #80848e)" };
+// As large as a text field, so a pair stays even when one of them is disabled.
+const disabledStyle = { color: "var(--text-muted, #80848e)", width: "100%", padding: "8px 12px", borderRadius: 4, background: "var(--background-mod-normal, #1e1f22)" };
 
 function PairSetting<T>(props: { data: [TextOption<T>, TextOption<T>]; }) {
     const [left, right] = props.data;
@@ -134,6 +149,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
     const current = state.id === profile.id ? state : { id: profile.id, value: profile[settingsKey] ?? "", error: null };
 
     function handleChange(newValue: any) {
+        if (selectedProfile()?.id !== profile.id) return;
         if (transform) newValue = transform(newValue);
 
         const valid = isValid?.(newValue) ?? true;
@@ -141,7 +157,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
         setState({ id: profile.id, value: newValue, error: resolveError(valid) });
 
         if (valid === true) {
-            editProfile({ [settingsKey]: newValue });
+            editProfile(profile.id, { [settingsKey]: newValue });
         }
     }
 
@@ -151,6 +167,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
             {disabled
                 ? <Paragraph style={disabledStyle}>{String(current.value) || "Enter a value"}</Paragraph>
                 : <TextInput
+                    id={fieldId(settingsKey)} inputRevision={formNumber}
                     type="text"
                     placeholder={"Enter a value"}
                     value={String(current.value)}
@@ -162,6 +179,7 @@ function SingleSetting<T>({ settingsKey, label, disabled, isValid, transform }: 
 }
 
 function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOption<T>) {
+    const profile = selectedProfile()!;
     return (
         <div style={column}>
             <Heading>{label}</Heading>
@@ -171,9 +189,9 @@ function SelectSetting<T>({ settingsKey, label, options, disabled }: SelectOptio
                 maxVisibleItems={5}
                 closeOnSelect={true}
                 select={v => {
-                    editProfile({ [settingsKey]: v });
+                    editProfile(profile.id, { [settingsKey]: v });
                 }}
-                isSelected={v => v === selectedProfile()![settingsKey]}
+                isSelected={v => v === (profile[settingsKey] ?? options.find(option => option.default)?.value)}
                 serialize={v => String(v)}
                 isDisabled={disabled}
             />
@@ -228,6 +246,11 @@ export function RPCSettings() {
     const profiles = getProfiles();
     const profile = selectedProfile();
 
+    if (showing !== profile?.id) {
+        showing = profile?.id;
+        formNumber++;
+    }
+
     function addProfile() {
         const id = newId();
         const newProfile = { id, label: "New profile" };
@@ -281,27 +304,31 @@ export function RPCSettings() {
             </Card>
 
             <Heading>Profile</Heading>
-            <Select
-                placeholder="Select a profile"
-                options={[
-                    ...profiles.map(p => ({ label: p.label || "Unnamed profile", value: p.id })),
-                    { label: "Add profile", value: "add" }
-                ]}
-                select={id => {
-                    if (id === "add") {
-                        addProfile();
-                    } else {
-                        selectProfile(id);
-                    }
-                }}
-                isSelected={id => id === profile?.id}
-                serialize={id => id}
-                closeOnSelect
-            />
+            {profiles.length === 0 ? (
+                <Button onClick={addProfile}>Add profile</Button>
+            ) : (
+                <Select
+                    placeholder="Select a profile"
+                    options={[
+                        ...profiles.map(p => ({ label: p.label || "Unnamed profile", value: p.id })),
+                        { label: "Add profile", value: "add" }
+                    ]}
+                    select={id => {
+                        if (id === "add") {
+                            addProfile();
+                        } else {
+                            selectProfile(id);
+                        }
+                    }}
+                    isSelected={id => id === profile?.id}
+                    serialize={id => id}
+                    closeOnSelect
+                />
+            )}
             {profile && (
                 <Card defaultPadding style={{ ...column, gap: 12 }}>
                     <Heading>Profile name</Heading>
-                    <TextInput value={profile.label} onChange={label => editProfile({ label })} />
+                    <TextInput id={fieldId("label")} inputRevision={formNumber} value={profile.label} onChange={label => editProfile(profile.id, { label })} />
 
                     <ActivityEditor profile={profile} />
                     {/* Vencord has it above the fields. It comes with the first letter and grows with the
@@ -318,6 +345,9 @@ export function RPCSettings() {
 }
 
 function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
+    const playing = (s.type ?? ActivityType.PLAYING) === ActivityType.PLAYING;
+    const unfinished = [[s.buttonOneText, s.buttonOneURL], [s.buttonTwoText, s.buttonTwoURL]]
+        .flatMap(([text, url], i) => (text || url) && !isButtonReady(text, url) ? [i + 1] : []);
     return (
         <div style={{ ...column, gap: 12 }}>
             <SelectSetting
@@ -376,14 +406,14 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
                     label: "Party Size",
                     transform: parseNumber,
                     isValid: isNumberValid,
-                    disabled: s.type !== ActivityType.PLAYING,
+                    disabled: !playing,
                 },
                 {
                     settingsKey: "partyMaxSize",
                     label: "Maximum Party Size",
                     transform: parseNumber,
                     isValid: isNumberValid,
-                    disabled: s.type !== ActivityType.PLAYING,
+                    disabled: !playing,
                 },
             ]} />
 
@@ -404,13 +434,19 @@ function ActivityEditor({ profile: s }: { profile: RpcProfile; }) {
             <Divider />
 
             <PairSetting data={[
-                { settingsKey: "buttonOneText", label: "Button1 Text", isValid: makeValidator(31) },
+                { settingsKey: "buttonOneText", label: "Button1 Text", isValid: buttonText },
                 { settingsKey: "buttonOneURL", label: "Button1 URL", isValid: isUrlValid },
             ]} />
             <PairSetting data={[
-                { settingsKey: "buttonTwoText", label: "Button2 Text", isValid: makeValidator(31) },
+                { settingsKey: "buttonTwoText", label: "Button2 Text", isValid: buttonText },
                 { settingsKey: "buttonTwoURL", label: "Button2 URL", isValid: isUrlValid },
             ]} />
+
+            <Paragraph style={unfinished.length ? errorStyle : muted}>
+                {unfinished.length
+                    ? `Incomplete ${unfinished.length === 1 ? "button" : "buttons"} ${unfinished.join(" and ")}. Add text and a valid URL.`
+                    : "Each button needs text and a valid URL."}
+            </Paragraph>
 
             <Divider />
 

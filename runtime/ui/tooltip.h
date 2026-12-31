@@ -3,6 +3,14 @@
 // both are no-ops.
 #include <string>
 
+// True after the host has seen a valid pointer move. Until then keep platform labels
+// available in the timestamp even while drawing the icons that register their regions.
+#ifdef _WIN32
+bool tooltip_hover_ready();
+#else
+inline bool tooltip_hover_ready() { return false; }
+#endif
+
 // From paint: `tip` is shown while the mouse is over `bounds` ({x, y, w, h}, window pixels), drawn
 // in the gpui Window `window`. app: the App of the paint (may be null).
 void cinder_tooltip_region(const float bounds[4], const std::string& tip, const void* window, void* app);

@@ -1354,8 +1354,9 @@ kept_note() {
 }! $kn_msg"
 }
 
-# clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. What the user put into it is kept in a
-# folder called like the app with .kept at the end. 1: something is still there, also while a program runs from it.
+# clear_old DIR: a Phoenix folder moved aside (phoenix_aside, or one that crashed: patcher/linux_discord.py failed) goes if it is
+# Cinder's, or empty. What the user put into it is kept in a folder called like the app with .kept at the end. 1: something is
+# still there, also while a program runs from it.
 clear_old() {
    there "$1" || return 0
    [ -z "$(programs_in "$1")" ] || return 1
@@ -1363,7 +1364,8 @@ clear_old() {
       co_rc=0; take_phoenix "$1" || co_rc=$?
       if [ "$co_rc" = 2 ]; then
          co_n=$(basename "$1") co_n=${co_n#.} co_i=1
-         co_to=$(dirname "$1")/${co_n%.cinder-old}.kept co_n=$co_to
+         case $co_n in *.cinder-old) co_n=${co_n%.cinder-old} ;; *.cinder-next.bad) co_n=${co_n%.cinder-next.bad} ;; *) co_n=${co_n%.cinder-failed*} ;; esac
+         co_to=$(dirname "$1")/$co_n.kept co_n=$co_to
          while there "$co_to"; do co_i=$((co_i + 1)); co_to=$co_n-$co_i; done
          mv "$1" "$co_to" && kept_phoenix "$co_to"
       fi
@@ -2131,10 +2133,34 @@ discord_until() {
    if [ -z "$phx_owned" ] && discord_ends_soon; then printf " Cinder didn't install it: get a newer one where you got this one."; fi
 }
 
+# discord_refused: Linux: lines "VERSION WHY", the builds that the installed Cinder doesn't put in place of the Discord there
+# ($phx) as long as that one works (patcher/linux_discord.py left_out). Nothing when it can't say.
+discord_refused() {
+   [ "$os" = linux ] && [ -n "$phx" ] && grep -q '"refused"' "$state_dir/discord.json" 2>/dev/null || return 0
+   python3 -I -c 'import sys
+sys.dont_write_bytecode = True
+root, phoenix, build, now = sys.argv[1:]
+sys.path.insert(0, root + "/app/patcher")
+import linux, linux_discord as d
+if hasattr(d, "left_out"): out = d.left_out(root, linux, phoenix, build, int(now))
+else:   # (a Cinder from before that function wrote the same list: the same rules)
+    st, end, patcher, out = d.load(root), d.end_of(phoenix, {}), linux.patcher_hash(), {}
+    broken = d.refused(st, build, patcher, False) == d.CRASHED
+    looks = d.LU.mode_now(d.LU.config(d.U.Paths(root))) != "off"
+    for version, r in () if end and end <= int(now) else (st.get("refused") or {}).items():
+        why = d.refused(st, version, patcher, False)
+        if not why and looks and not broken and isinstance(r, dict) and r.get("why") == d.CRASHED:
+            why = d.CRASHED + " with another Cinder. It is tried again in the background, where the old one can come back"
+        if why and (not broken or why == d.CRASHED): out[version] = why
+for version, why in out.items():
+    print(version, " ".join(why.replace("|", " ").split()))' "$state_dir" "$phx" "${phx_version:-}" "$(now_secs)" 2>/dev/null || :
+}
+
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first, unless it
 # ends within three days: then last, and not at all once it has ended. For
 # --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
-# answered for with a package of another one, which is never taken.
+# answered for with a package of another one, which is never taken. tested is "no" for a refused one (discord_refused): it is
+# only there for a choice in the menu.
 phoenix_offers() {
    offers=$work/offers po_wrong= po_net= po_late=$work/offers-late
    : >"$offers"
@@ -2175,10 +2201,15 @@ phoenix_offers() {
    while IFS= read -r line; do
       cut -d'|' -f2 "$offers" | grep -qx "$(printf '%s' "$line" | cut -d'|' -f2)" || printf '%s\n' "$line" >>"$offers"
    done <"$po_late"
+   discord_refused >"$work/refused"
+   while read -r v _; do
+      awk -F'|' -v OFS='|' -v v="$v" '$2 == v { sub(/ \([^()]*\)$/, "", $1); $1 = $1 " (didn\047t work with this Cinder)"; $6 = "no" } 1' \
+         "$offers" >"$offers.new" && mv "$offers.new" "$offers"
+   done <"$work/refused"
 }
 
-# stable_offer: the first line in $offers of a stable build, else $keep: never another channel unasked.
-stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
+# stable_offer: the first line in $offers of a stable build that isn't refused, else $keep: never another channel unasked.
+stable_offer() { awk -F'|' -v keep="$keep" '$7 == "stable" && $6 != "no" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers"; }
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
 # phx_adopted: install.conf didn't name phx_owned before this run.
@@ -2504,9 +2535,9 @@ remove_parts() {
    return 0
 }
 
-# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and
-# that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a folder too many is
-# better than no way back. The next look writes the state anew.
+# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py or this script
+# (swap_note) put in, and that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a
+# folder too many is better than no way back. The next look writes the state anew.
 way_back() {
    cinders_phoenix "$1" && [ -n "${prev_owned:-}" ] && same_folder "$1" "$prev_owned" && there "${state_dir:-}/discord.json" || return 1
    wb_rc=0
@@ -2515,6 +2546,51 @@ with open(sys.argv[1], encoding="utf-8-sig") as f:
     state = json.load(f)
 sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "swapping") else 0)' "$state_dir/discord.json" 2>/dev/null || wb_rc=$?
    [ "$wb_rc" != 3 ]
+}
+
+# spare_phoenix DIR (Linux): can the app in DIR go back in, should the picked one crash? Not one that has ended, or a folder
+# without its program.
+spare_phoenix() {
+   sp_bin=$(linux_phoenix_binary "$1") || return 1
+   ! sp_end=$(discord_end "$sp_bin") || [ "$sp_end" -gt "$(now_secs)" ]
+}
+
+# swap_note DIR NEW (Linux): discord.json says that the app in NEW is about to go in, and the one in DIR is what goes back in when
+# it crashes. That is how patcher/linux_discord.py notes its own swaps (READY, SWAPPING), so its start() finishes this one too when it
+# is cut short, and then has the new one on trial. 1: it could not be written.
+swap_note() {
+   [ -d "$state_dir" ] || return 1
+   sn_new=$(discord_end "$(linux_phoenix_binary "$2")") || sn_new=0
+   sn_old=$(discord_end "$(linux_phoenix_binary "$1")") || sn_old=0
+   python3 -I -c 'import fcntl, json, os, sys, tempfile, time
+folder, version, before, end, old_end = sys.argv[1:]
+path = os.path.join(folder, "discord.json")
+with open(os.path.join(folder, "discord.lock"), "a") as lock:
+    for _ in range(25):   # (a download in the background can hold it for minutes. It writes nothing once the app is another one)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(0.2)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    state = state if isinstance(state, dict) else {}
+    if state.get("state") == "swapping" and isinstance(state.get("ready"), dict):   # (Discord was not started since the last install)
+        state["trial"] = {**state["ready"], "crashes": 0}
+    state.update(schema=1, state="swapping", ready={"version": version, "from": before, "end": int(end), "old_end": int(old_end)})
+    fd, new = tempfile.mkstemp(prefix="discord.json.", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    except BaseException:
+        os.remove(new)
+        raise' "$state_dir" "$pick_version" "$(sed -n 1p "$1/.cinder-phoenix")" "$sn_new" "$sn_old"
 }
 
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
@@ -2934,26 +3010,39 @@ install_phoenix() {
          echo "$quit_first" | tee "$work/step.why"
          remove_tree "$un"; fail_step; return 1
       fi
+      # Which app stays until the new one has run ($ip_back): the one that worked before a Discord that is still tried (also when that
+      # same build is put in again by hand: this run can be cut short), else the one there, when it is another build.
+      # $ip_to: where the one there goes.
+      ip_back='' ip_to=$old
+      if way_back "$target" && cinders_phoenix "$old" && spare_phoenix "$old"; then
+         ip_back=$old ip_n=1
+         ip_to=$(dirname "$target")/.$(basename "$target").cinder-failed ip_first=$ip_to
+         while there "$ip_to"; do ip_n=$((ip_n + 1)); ip_to=$ip_first-$ip_n; done
+      elif cinders_phoenix "$target" && same_folder "$target" "$prev_owned" && [ "$(sed -n 1p "$target/.cinder-phoenix")" != "$pick_version" ] &&
+         spare_phoenix "$target" && ! discord_crashes; then ip_back=$target; fi
       # (one that could not be deleted would take the folder inside it at the rename below)
-      if ! clear_old "$old"; then
+      if [ "$ip_to" = "$old" ] && ! clear_old "$old"; then
          echo "could not delete $old, which is in the way of the swap"
          remove_tree "$un"; fail_step; return 1
       fi
+      [ -z "$ip_back" ] || swap_note "$ip_back" "$un" || { ip_back=; echo "could not write down that the new Discord is tried first"; }
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
-      if [ -e "$target" ] && ! mv "$target" "$old"; then
+      if [ -e "$target" ] && ! mv "$target" "$ip_to"; then
          echo "could not move $target aside to put the new app in its place"
          remove_tree "$un"; fail_step; return 1
       fi
       if [ -e "$target" ] || ! mv "$un" "$target"; then
          echo "could not move the new app to $target"
-         [ -e "$old" ] && [ ! -e "$target" ] && mv "$old" "$target"
+         [ -e "$ip_to" ] && [ ! -e "$target" ] && mv "$ip_to" "$target"
          remove_tree "$un"; fail_step; return 1
       fi
       # (now, and not only in save_record: this run can stop at any later step, and from now on Discord is there)
       own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
-      clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
+      for ip in "$ip_to" "$old"; do
+         [ "$ip" = "$old" ] && [ -n "$ip_back" ] || clear_old "$ip" || echo "the old app is still in $ip: it could not be deleted"
+      done
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }
@@ -3092,7 +3181,7 @@ do_install() {
    fi
 
    # ---- questions first, then the work runs without stopping
-   want_phoenix='' dry_skip=''
+   want_phoenix='' dry_skip='' cp_stays=''
    # (one that was chosen just now is used as it is, unless it is about to end: the next update looks for a newer one)
    if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && { [ -z "$phx_adopted" ] || renews; } && maybe_newer; }; then
       choose_phoenix
@@ -3100,9 +3189,11 @@ do_install() {
    [ -z "$want_phoenix" ] || download_place
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
       section "Up to date"
-      say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"
+      if [ -n "$cp_stays" ]; then say "  Cinder $release_build is installed. $cp_stays$(discord_until)"
+      else say "  Cinder $release_build is installed, and no newer Discord build for it was found.$(discord_until)"; fi
       return 0
    fi
+   [ -z "$cp_stays" ] || say "  $cp_stays$(discord_until)"
    if [ -z "$mode" ]; then
       if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode
       elif [ "$os" = linux ]; then auto_mode
@@ -3259,20 +3350,25 @@ maybe_newer() {
 }
 renews() { [ "$os" = linux ] && [ "$action" != repair ] && [ -n "$phx_owned" ] && { discord_ends_soon || discord_crashes; }; }
 
-# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran).
-discord_crashes() { [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] && [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ]; }
+# discord_crashes: Cinder's own Discord closed right after its starts, and no older one could go back in (linux_discord.py ran),
+# or it is a refused one that was put in by hand.
+discord_crashes() {
+   [ -n "$phx_version" ] && [ -r "$state_dir/discord.json" ] || return 1
+   [ "$(json_field crashed <"$state_dir/discord.json")" = "$phx_version" ] || discord_refused | grep -qxF "$phx_version it closed right after its start"
+}
 
-# newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
-# newer than VERSION, else $keep.
+# newest_offer VERSION [no]: the line in $offers of the newest build of $cp_own that this release supports ("no": that is
+# refused) and that is newer than VERSION, else $keep.
 newest_offer() {
-   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v ok="${2:-1}" -v keep="$keep" '
       function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
          for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
          return 1 }
-      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      $6 == ok && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
       END { print (line ? line : keep) }' "$offers"
 }
 
+# cp_stays: why a newer Discord isn't taken and the one there stays, when it is a refused one.
 choose_phoenix() {
    dsection "Discord Phoenix"
    if [ "$DOWNLOAD_PHOENIX_ALLOWED" != 1 ]; then
@@ -3311,7 +3407,7 @@ choose_phoenix() {
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
       cp_line=$(stable_offer)   # with --channel ptb or canary, that channel's build
       if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
-         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
+         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own && $6 != "no" { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
       fi
       # Never an older build than the installed one by itself: a repair keeps the app that is there, and so does an
       # install over Cinder's own app of that channel. Only a choice in the menu goes back.
@@ -3330,12 +3426,19 @@ choose_phoenix() {
       menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=$(stable_offer)   # the build this release was tested with, or Discord's newest once that one is about to end
+      # (an install or a repair over an app, with a refused one on offer: what is left can be older than the one there)
+      if [ -n "$phx" ] && cut -d'|' -f6 "$offers" | grep -qx no; then pick=$(newest_offer "${phx_version:-0}"); fi
       [ "$pick" != "$keep" ] || [ -n "$phx" ] || [ -z "$po_net" ] || die "could not ask Discord for its new app. $NET_HINT"
       [ "$pick" != "$keep" ] || [ -n "$phx" ] || die "Discord named no stable build of its new app for $osarch, and this release knows none that still works. Nothing was changed. Try again later"
       vlog "Phoenix build: $(sed -n "${pick}p" "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
-      if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
+      cp_line=$(newest_offer "${phx_version:-0}" no)
+      if [ "$cp_line" != "$keep" ]; then
+         cp_line=$(sed -n "${cp_line}p" "$offers" | cut -d'|' -f2)
+         cp_why="Discord $cp_line is out, but Cinder doesn't take it: $(awk -v v="$cp_line" '$1 == v { sub(/^[^ ]* /, ""); print; exit }' "$work/refused")"
+         cp_stays="$cp_why. Discord $phx_version stays."
+      elif grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
       elif case "$po_net " in *" $cp_own "*) ;; *) false ;; esac; then cp_why="Discord could not be asked for its $cp_name build (check your internet connection)"
       else cp_why="Discord named no $cp_name build for $osarch"; fi
       cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."
@@ -4577,15 +4680,23 @@ mac_uninstall() {
    else echo "Cinder.app is gone; nothing for its uninstaller to do"; fi
 }
 
-# What patcher/linux_discord.py keeps beside the app: a new one that waits, and the last one.
+# What patcher/linux_discord.py keeps beside the app: a new one that waits, the last one, and one that crashed.
 remove_phoenix_spares() {
    cinders_phoenix "$1" || return 0
-   ro_near=$(dirname "$1")/.$(basename "$1").cinder-next
+   ro_near=$(dirname "$1")/.$(basename "$1").cinder-next ro_failed=$(dirname "$1")/.$(basename "$1").cinder-failed
    if [ -n "$dry_run" ]; then act rm -rf "$(phoenix_aside "$1")" "$ro_near"; return 0; fi
-   clear_old "$(phoenix_aside "$1")" || return 1
-   for ro_s in "$ro_near" "$ro_near".*; do
-      if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || return 1; else rm -f "$ro_s"; fi
+   ro_rest=; clear_old "$(phoenix_aside "$1")" || ro_rest=1
+   for ro_s in "$ro_near.bad" "$ro_failed" "$ro_failed"-*; do   # (.bad: the name that the first Cinder for Linux gave them)
+      case ${ro_s#"$ro_failed"} in -*[!0-9]*) continue ;; esac   # (another app's)
+      # (without a marker nothing says what in it is Cinder's: only an empty one goes. Whatever stays doesn't hold up the uninstall)
+      clear_old "$ro_s" ||
+         printf 'left %s, from a Discord that crashed: it could not be cleared. Look through it, then move or delete it yourself.\n' "$(tilde "$ro_s")" >>"$work/phx.kept"
    done
+   for ro_s in "$ro_near" "$ro_near".*; do
+      [ "$ro_s" != "$ro_near.bad" ] || continue
+      if [ -d "$ro_s" ] && [ ! -L "$ro_s" ]; then remove_tree "$ro_s" || ro_rest=1; else rm -f "$ro_s"; fi
+   done
+   [ -z "$ro_rest" ]
 }
 
 phoenix_deletable() {
@@ -4710,7 +4821,7 @@ do_check_update() {
       channel=
       channel=$(own_channel)
       phoenix_offers
-      offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
+      offered=$(awk -F'|' '/^Latest/ && $6 != "no" { print $2; exit }' "$offers")
    fi
    net_by=
    [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }

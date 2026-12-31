@@ -14,7 +14,7 @@ $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
 . (Join-Path $PSScriptRoot 'copied.ps1'); . ([scriptblock]::Create((Not-Copied $ast)))
-$functions = 'Remove-Cinder', 'Remove-HalfIcons', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
+$functions = 'Read-Shortcut', 'Is-OurExe', 'Opens-Cinder', 'Remove-Cinder', 'Remove-HalfIcons', 'Get-SignInEntry', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Remove-Ours', 'Load-Remover', 'Start-Remover', 'Get-Place', 'Is-There', 'Holds-Cinder', 'Holds-Settings', 'Raw-Path', 'Linked-Elsewhere', 'Is-SharedPlace', 'Is-Marked', 'Is-Recorded', 'Folder-Times', 'Real-Path', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named', 'Copies-In', 'Full-Folder', 'In-Folder'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -49,6 +49,7 @@ function Run([string]$Side, [bool]$All) {
     $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @()
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
+    $script:AppDir = Join-Path $script:CinderHome 'app'
     $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'; $script:TaskbarDir = Join-Path $top 'taskbar'
     $script:RunKey = "$reg\Run"; $script:RunOnceKey = "$reg\RunOnce"; $script:UninstallKey = "$reg\Uninstall\Cinder$(if ($Side -ne 'stable') { "-$Side" })"
     Start-Remover   # (as Do-Uninstall: the folder can be a new one)
@@ -123,6 +124,15 @@ try {
     $mine = 'Discord.lnk', 'Discord.lnk.cinder-new', "Other.lnk.$half", 'Discord.lnk.0123.cinder-new', "Discord.lnk.$half.txt"
     foreach ($d in $icons) { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null
         foreach ($f in $mine + "Discord.lnk.$half", "Cinder.lnk.$half", "Cinder PTB.lnk.$half") { [IO.File]::WriteAllText("$top\$d\$f", 'x') } }
+    $mine += 'Cinder.lnk'
+    foreach ($d in $icons) {
+        $other = (New-Object -ComObject WScript.Shell).CreateShortcut("$top\$d\Cinder.lnk")
+        $other.TargetPath = "$top\outside\Other.exe"
+        $other.Save()
+    }
+    $ownIcon = (New-Object -ComObject WScript.Shell).CreateShortcut("$top\programs\Cinder (try again).lnk")
+    $ownIcon.TargetPath = "$top\Cinder\app.prev\Cinder.exe"
+    $ownIcon.Save()
     Run 'stable' $false
     foreach ($d in $icons) { Check "a half made icon goes, nothing else: $d" ((Get-ChildItem -LiteralPath "$top\$d" -File | ForEach-Object Name | Sort-Object) -join ' ') (($mine + "Cinder PTB.lnk.$half" + $(if ($d -in 'programs\Discord Inc', 'taskbar') { "Cinder.lnk.$half" }) | Sort-Object) -join ' ') }
     Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json settings.json.damaged-1700000000123-0 settings.json.last-good.json takeover themes userplugins'
