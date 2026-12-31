@@ -674,6 +674,10 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     check("no download when neither window appeared", calls, []);
     ok("explain how to add the plugin without the window", s.toasts.some(t => t.includes("Add Plugin")));
     calls.length = 0;
+    check("a zip whose list was never seen", [s.C.askZip(JSON.stringify({ problem: "", list: [{ name: "A", at: "" }, { name: "B", at: "" }] })), calls], [true, []]); await s.long();
+    s.C.modalClosed(key); s.C.modalClosed(key); await s.long();
+    check("... isn't kept in memory", calls, [["", ""]]);
+    calls.length = 0;
     s.C.askLink("Second", "Second"); await s.long();
     s.C.modalClosed(key);
     check("a reopened update waits for the frame too", calls, []);

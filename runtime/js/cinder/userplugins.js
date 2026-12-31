@@ -1,4 +1,5 @@
 // What the page of one of the user's own plugins does. The question before one runs is core/user_questions.h.
+import { setTimeout } from "cinder/timers";
 import { showToast, TextInput, Toasts } from "@webpack/common";
 import { CodeBlock } from "@components/CodeBlock";
 import { Button } from "@components/Button";
@@ -143,6 +144,7 @@ function askWindow(start, said) {
         onUnavailable() {
             const zip = link?.zip;
             link = null;
+            setTimeout(() => link || N.userPluginFetch("", ""), 0);   // (the core may be about to keep a zip for this window)
             showToast(zip ? "This Discord can't show the window for it. Make a zip of the plugin's own folder, then use Add Plugin." : "This Discord can't show the window for it. Download the file, then use Add Plugin.", Toasts.Type.FAILURE);
         },
     });
