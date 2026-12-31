@@ -332,6 +332,27 @@ int main() {
     {
         const fs::path me = dir / "Add", in = me / "userplugins", away = me / "userplugins-removed";
         auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
+        check("no file window: said why", user_add::not_opened("", "there is no file dialog, install xdg-desktop-portal, zenity or kdialog").text ==
+              "There is no file dialog, install xdg-desktop-portal, zenity or kdialog." && !user_add::not_opened("", "x").ok);
+#ifdef _WIN32
+        check("something can't be moved: Windows' own words", std::string(user_remove::stuck("Close it.")) == "Close it.");
+#else
+        check("something can't be moved: no program is to blame", std::string(user_remove::stuck("Close it.")).find("Check the permissions") == 0);
+#endif
+        check("a file that can't be opened", user_add::not_opened("a.tsx", "could not open the file").text == "The file couldn't be opened.");
+#ifndef _WIN32
+        // (root may write everywhere, so there the save works)
+        {
+            const fs::path shut = dir / "Shut";
+            fs::create_directories(shut / "userplugins", ec);
+            fs::create_directories(shut / "userplugins-removed", ec);
+            fs::permissions(shut / "userplugins", fs::perms::owner_read | fs::perms::owner_exec, ec);
+            const auto no = user_add::add(shut, "one.tsx", "1", save);
+            check("a folder that isn't writable: the permissions are named, no program is", no.ok || (no.text.find("permissions") != std::string::npos && no.text.find("programs") == std::string::npos));
+            check("... and nothing stays behind", no.ok || fs::is_empty(shut / "userplugins-removed", ec));
+            fs::permissions(shut / "userplugins", fs::perms::owner_all, ec);
+        }
+#endif
         auto files = [&](const fs::path& p) { int n = 0; std::error_code e; for (auto i = fs::directory_iterator(p, e); !e && i != fs::directory_iterator(); i.increment(e)) n++; return n; };
         const user_add::Added first = add("one.tsx", "1");
         check("a file is in the folder", first.ok && !first.replaced && first.text.empty() && at(in / "one.tsx") == "1" && files(away) == 0);
