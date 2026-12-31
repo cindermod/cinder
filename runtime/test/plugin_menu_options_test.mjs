@@ -10,6 +10,8 @@ const C = bootCinder({
     now: () => 1000,
     optionState: (name, state) => states.set(name, JSON.parse(state)),
     uiSet: (slot, json) => { if (json) slots.set(slot, json); else slots.delete(slot); },
+    // (MemberCount has its menu item where nothing can go above the member list.)
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", states: { "slot.memberList": "no" } }),
     settingsGen: () => generation,
     settingGet: (name, key) => values.get(name + "." + key),
     settingSet: (name, key, value) => { values.set(name + "." + key, value); generation++; },
@@ -31,7 +33,7 @@ check("a string has no numeric limits", ["min" in seed, "max" in seed], [false, 
 const labels = (plugin, key) => options(plugin).find(o => o.key === key).options.map(o => o.label);
 check("stationary typing dots", labels("TypingIndicator", "indicatorMode"), ["Avatars and dots", "Dots", "Avatars"]);
 check("timeout wording", labels("ShowTimeoutDuration", "displayStyle"), ["Include the username", "Duration only"]);
-check("only menu controls for counts", options("MemberCount").map(o => o.key), ["showInMenu", "voiceActivity"]);
+check("only menu controls for counts", options("MemberCount").map(o => o.key).filter(k => !states.get("MemberCount").hidden.includes(k)), ["showInMenu", "voiceActivity"]);
 const unicode = options("CopyEmojiMarkdown").find(o => o.key === "copyUnicode");
 check("the picker cannot identify standard emoji", [unicode.unavailable, unicode.default, states.get("CopyEmojiMarkdown").disabled], [true, false, ["copyUnicode"]]);
 const shift = options("NoReplyMention").find(o => o.key === "inverseShiftReply");
@@ -72,7 +74,7 @@ const menu = () => {
     return children.map(child => child.props.label);
 };
 const counts = ["12 online · 1,234 members"];
-check("both legacy choices off at startup", [options("MemberCount")[0].default, menu()], [false, []]);
+check("both legacy choices off at startup", [options("MemberCount").find(o => o.key === "showInMenu").default, menu()], [false, []]);
 const malformed = planImport(JSON.stringify({ plugins: { MemberCount: { toolTip: "false", memberList: 1 } } }));
 check("invalid old choices cannot overwrite the saved booleans", [malformed.options, malformed.unknownOptions.map(o => o.key), menu()],
     [[], ["toolTip", "memberList"], []]);
