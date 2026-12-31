@@ -15,6 +15,7 @@ function vencordMaxStickerSlots(guild) {
 const rests = [], toasts = [], uiSlots = new Map();
 let answer = () => [200, "{}", ""];
 let now = 1000, windows = true, bar = true, toastsWork = true, enabled = true;
+let hold = null;   // an array: downloads wait in it
 const notices = [], notifications = [];
 const stored = new Map();
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
@@ -32,7 +33,9 @@ const C = bootCinder({
         return true;
     },
     fetch: (id, method, url) => {
-        queueMicrotask(() => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer));
+        const go = () => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer);
+        if (hold) hold.push(go);
+        else queueMicrotask(go);
         return true;
     },
 }, { allowErrors: /Failed to clone a sticker Error, status 400, code 30039|Failed to edit Emoji Error, status 403, code 50013/ });   // the API errors the test answers with
@@ -258,5 +261,40 @@ check("no window: edit says so", toasts.at(-1), "Cinder can't open a window here
 
 stored.set("ExpressionManager.editAndDelete", false);
 check("setting off: neither item", [pickerLabels("70", "party"), stickerItems()], [[], []]);
+
+// ---- a download, dialog or question that outlasts the login or the plugin
+const logIn = id => {
+    C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: `u${id}` }, guilds: [guild("own", "Own", { owner_id: id })], merged_members: [[]] } }));
+    C.flux("GUILD_EMOJIS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_EMOJIS_UPDATE", d: { guild_id: "own", emojis: [emoji("90", "keep")] } }));
+};
+stored.set("ExpressionManager.editAndDelete", true);
+windows = bar = toastsWork = enabled = true;
+const cloned = async meanwhile => {
+    logIn("1");
+    rests.length = toasts.length = 0;
+    answer = () => [201, `{"id":"99","name":"x"}`, ""];
+    await open(menu({ sticker_items: [gif] }).find(i => i.label.startsWith("Clone Sticker")));
+    hold = [];
+    C.uiClick(rowOf("Own").click, 0); await settle();
+    meanwhile();
+    const held = hold; hold = null;
+    for (const go of held) go();
+    await settle(); tick(); close();
+    return [held.length, rests.filter(r => r.method === "POST").length, toasts.length];
+};
+check("clone: the file arrives, nothing changed: sent", (await cloned(() => { }))[1], 1);
+check("clone: another account signed in meanwhile: not sent, nothing said", await cloned(() => logIn("2")), [1, 0, 0]);
+check("clone: the plugin was turned off and on meanwhile: neither", await cloned(() => { for (enabled of [false, true]) C.syncOne("ExpressionManager"); }), [1, 0, 0]);
+for (const [what, label, go] of [["delete", "Delete Emoji", "Delete"], ["edit", "Edit Emoji", "Save"]]) {
+    logIn("1"); rests.length = 0;
+    await picker("90", "keep", label);
+    if (what === "edit") type(0, "renamed");
+    check(`${what}: its window is open`, !!button(go), true);
+    const click = button(go).click;
+    logIn("2");
+    C.uiClick(click, 0); await settle(); tick();
+    check(`${what}: a window opened before the switch changes nothing after it`, writes(), []);
+    close();
+}
 
 done();

@@ -27,6 +27,7 @@ export const UserRow = ({ id }: { id: string; guildId: string; }) => {
         <ErrorBoundary noop>
             <div
                 style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 12, padding: "8px 8px", borderRadius: 8 }}
+                hoverBackground="var(--background-modifier-hover, #3f4147)"
                 onClick={() => openUserProfile(id)}
             >
                 <img src={user.getAvatarURL(void 0, 64)} style={{ width: 32, height: 32, borderRadius: "50%" }} />
