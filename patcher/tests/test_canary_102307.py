@@ -434,3 +434,37 @@ def test_the_parts_of_known_sizes_stay_out_of_the_map(monkeypatch):
     for name in ("menu_item_label", "menu_record_danger"):
         with pytest.raises(P.FieldDefault):
             P.DERIVED_FIELDS[name](type("Img", (), {})())
+
+
+# ---- the user menu: its per-kind builder doesn't name builders.rs any more
+
+U_KIND, U_ITEMS, U_BUILD, U_COLLECT, U_OTHER = 0x1000, 0x2000, 0x3000, 0x4000, 0x5000
+CALLS_BACK = [f"call {U_ITEMS:#x}", f"call {U_COLLECT:#x}", "ret"]
+
+
+def user_menu(monkeypatch, in_file, labelled=(U_KIND, U_OTHER), other=("ret",)):
+    img = Image(CALLS_BACK, [f"call {U_KIND:#x}", f"call {U_OTHER:#x}", "ret"],
+                ["lea rcx, [rbp + 0x10]", f"call {U_ITEMS:#x}", "lea rdx, [rbp + 0x10]", f"call {U_COLLECT:#x}", "ret"], ["ret"], other)
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: [x.address for b, code in img.code.items() for x in img.disasm(b, b + len(code))
+                                                          if (x.mnemonic, x.op_str) == ("call", hex(f))])
+    monkeypatch.setattr(P, "_location_funcs_any", lambda img, path: set(in_file))
+    monkeypatch.setattr(P, "funcs_referencing", lambda img, text: [(f, None) for f in labelled])
+    monkeypatch.setattr(P, "func_refs", lambda img, f: set())
+    return P._user_menu_kinds_find(img)
+
+
+@pytest.mark.parametrize("in_file", [{U_BUILD}, {U_KIND}, {U_KIND, U_BUILD}])
+def test_the_user_menu_by_its_file_or_its_shape(monkeypatch, in_file):
+    v = user_menu(monkeypatch, in_file)
+    assert (v["kind"], v["items"], v["build"], v["collect"]) == (U_KIND, U_ITEMS, U_BUILD, U_COLLECT)
+
+
+@pytest.mark.parametrize("more", [
+    {"in_file": set()},                                                      # nothing of it is in builders.rs
+    {"in_file": {U_OTHER}},                                                  # another function with the label is, and it is no such builder
+    {"in_file": {U_BUILD}, "labelled": (U_OTHER,)},                          # the label is somewhere else only
+    {"in_file": {U_BUILD}, "other": CALLS_BACK},                             # two have the shape
+])
+def test_a_user_menu_that_is_not_sure(monkeypatch, more):
+    with pytest.raises(P.PatchError, match="user menu kinds"):
+        user_menu(monkeypatch, **more)

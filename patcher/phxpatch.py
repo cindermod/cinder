@@ -5557,17 +5557,27 @@ def _r8_some_to(img, f, callee):
 
 def _user_menu_kinds_find(img):
     here = _location_funcs_any(img, _DESKTOP + "discord-desktop-profile/src\\nav\\user_menu\\builders.rs")
-    kinds = set()
+    labelled = set()
     for f, _ in funcs_referencing(img, "Mark As Read"):
-        if f in here:
-            try:
-                kinds.add(img.func_of(f)[0])
-            except PatchError:
-                pass
+        try:
+            labelled.add(img.func_of(f)[0])
+        except PatchError:
+            pass
+
+    def back(f):
+        """What f calls that calls f too."""
+        return [t for t in _direct_callees(img, f) if t != f and f in _direct_callees(img, t)]
+
+    kinds = labelled & here
+    # canary 2.0.102307: the per-kind builder doesn't name its file any more. Of the functions with the label it is the
+    # one that the list builder calls back, and the menu's builder, found from it below, still names the file.
+    unnamed = not kinds
+    if unnamed:
+        kinds = {f for f in labelled if back(f)}
     if len(kinds) != 1:
         raise PatchError(f"user menu kinds: {len(kinds)} builders.rs functions label Mark As Read")
     kind = kinds.pop()
-    items = [t for t in _direct_callees(img, kind) if kind in _direct_callees(img, t)]
+    items = back(kind)
     if len(items) != 1:
         raise PatchError(f"user menu kinds: {[hex(t) for t in items]} call the per-kind builder back")
     items = items[0]
@@ -5587,6 +5597,8 @@ def _user_menu_kinds_find(img):
         raise PatchError("user menu kinds: the list builder's callers that hand its list to a collector: "
                          f"{[hex(b) for b, _, _ in hands]}, expected one that builds one list")
     build, collect, _ = hands[0]
+    if unnamed and build not in here:
+        raise PatchError(f"user menu kinds: neither the per-kind builder nor the menu's builder {build:#x} is in builders.rs")
     out = {"build": build, "items": items, "kind": kind, "collect": collect}
     others = {img.func_of(c)[0] for c in _call_sites(img, kind)} - {items}
     members = {f for f in others

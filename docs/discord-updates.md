@@ -411,7 +411,9 @@ some finders go by have other names or are gone. Not everything is found yet.
   where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
   a small function for each part. Records: what the functions that make them write.
 - **Server menu.** The builder made some items itself that now come from functions of their own.
-- **User menu, open.** It has one builder for each kind of user now, which adds the items itself.
+- **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
+  `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
+  The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
 
 ## Discord's own updates
 
