@@ -168,6 +168,7 @@ GROUPS = [
         ("user_panels_child", "l", ""),               # what it calls (on Windows ui_child_any)
         ("user_panels_space", "l", ""),               # the room it leaves for itself below the channel list and the DM list
         ("rail_height", "l", ""),                     # and how high the server list is above it
+        ("user_panels_hidden", "l", ""),              # whether this page has no panel, asked by rail_height
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
         ("ui_site_chatbar_gif", "wlm", ""),
@@ -422,6 +423,7 @@ LINUX_RUST_ONLY = (
     "user_panels_child",
     "user_panels_space",
     "rail_height",
+    "user_panels_hidden",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

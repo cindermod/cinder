@@ -15,8 +15,10 @@
 //! that is also a function that asks for the width of both columns, as the panel's builder does.
 //! rail_height(view, window, app) -> how high the server list is, in pixels: the window's height without the
 //! bars above and the same room, which it adds up itself (same density, same table).
+//! user_panels_hidden(view, app) -> bool: what rail_height asks first. On a page without the panel (applying to
+//! join a server, a server's onboarding) it leaves that room out.
 use super::calls::{address, put, target};
-use super::util::{one, rip_target, Miss, Scan, R};
+use super::util::{one, parse_int, rip_target, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::sync::Arc;
@@ -27,6 +29,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "user_panels_child" => Ok(find(s)?.1),
         "user_panels_space" => Ok(space(s)?.0),
         "rail_height" => Ok(space(s)?.1),
+        "user_panels_hidden" => Ok(space(s)?.2),
         _ => Err(Miss::Error(format!("panel has no {name}"))),
     }
 }
@@ -78,8 +81,8 @@ fn adds(ins: &[Ins]) -> Option<(u64, u64, u64)> {
     Some((stat, get, rip_target(&ins[5])?))
 }
 
-/// (user_panels_space, rail_height)
-fn space(s: &Scan) -> R<Arc<(u64, u64)>> {
+/// (user_panels_space, rail_height, user_panels_hidden)
+fn space(s: &Scan) -> R<Arc<(u64, u64, u64)>> {
     s.memo("_lx_user_panels_space", || {
         let small = |t: u64, most: u64| s.lx_fn(t).is_some_and(|(b, e)| b == t && e - b <= most);
         let panel = builder(s)?;
@@ -98,17 +101,29 @@ fn space(s: &Scan) -> R<Arc<(u64, u64)>> {
         for f in s.lx_callers(get).into_iter().filter_map(|at| s.lx_fn(at)).map(|(b, _)| b).collect::<std::collections::BTreeSet<_>>() {
             if f == space || !small(f, 0x200) { continue; }
             let ins = s.lx_body(f, None)?;
-            if (0..ins.len()).any(|k| density(&ins, k) == Some((stat, get))) && is_rail(&ins, table) { rails.push(f); }
+            if !(0..ins.len()).any(|k| density(&ins, k) == Some((stat, get))) { continue; }
+            if let Some(hidden) = rail(&ins, table) { rails.push((f, hidden)); }
         }
-        Ok((space, one(rails, "rail_height")?))
+        let (rail, hidden) = one(rails, "rail_height")?;
+        if !s.lx_fn(hidden).is_some_and(|(b, _)| b == hidden) { miss!("user_panels_hidden: {hidden:#x} is no function's start"); }
+        Ok((space, rail, hidden))
     })
 }
 
-/// Adds the gap from `table` to something, and takes something from the window's height, times the zoom.
-fn is_rail(ins: &[Ins], table: u64) -> bool {
-    let Some(t) = ins.iter().position(|x| x.mnemonic == "lea" && rip_target(x) == Some(table)) else { return false };
+/// Adds the gap from `table` to something, and takes something from the window's height, times the zoom. Before that it
+/// asks a function about the view and the app, and goes past the gap when that says yes: which function.
+fn rail(ins: &[Ins], table: u64) -> Option<u64> {
+    let t = ins.iter().position(|x| x.mnemonic == "lea" && rip_target(x) == Some(table))?;
     let after = |op: &str, from: usize| (from..ins.len()).find(|&k| ins[k].mnemonic == op);
-    after("addss", t).filter(|&k| ins[k].op_str.ends_with("*4]")).and_then(|k| after("mulss", k)).and_then(|k| after("subss", k)).is_some()
+    let gap = after("addss", t).filter(|&k| ins[k].op_str.ends_with("*4]"))?;
+    after("mulss", gap).and_then(|k| after("subss", k))?;
+    // the view, its first argument, is still in rdi there, and the app, its third, goes into rsi
+    let asks = after("call", 0).filter(|&k| k < t)?;
+    if put(ins, asks, "rsi", 12) != Some("rdx") || ins[..asks].iter().any(|x| x.op_str.split(", ").next() == Some("rdi")) { return None; }
+    let said = (asks + 1..t).find(|&k| ins[k].mnemonic == "test" && ins[k].op_str == "al, al")?;
+    let past = ins.get(said + 1).filter(|x| x.mnemonic == "jne").and_then(|x| parse_int(&x.op_str))?;
+    if past as u64 <= ins[gap].address { return None; }
+    target(&ins[asks])
 }
 
 fn find(s: &Scan) -> R<Arc<(u64, u64)>> {
@@ -150,8 +165,21 @@ mod tests {
             assert_eq!(adds(&code(&other)), None, "{line}");
         }
         let table = got.unwrap().2;
-        let rail = [&f[..7], &["addss xmm0, dword ptr [rcx + rax*4]", "call 0x2000", "mulss xmm0, dword ptr [rsp + 0xc]", "subss xmm1, xmm0", "ret "]].concat();
-        assert!(is_rail(&code(&rail), table) && !is_rail(&code(&rail), table + 4) && !is_rail(&code(&f), table));
+        assert_eq!(rail(&code(&f), table), None);
+        let height = ["mov rsi, rdx", "call 0x900", "test al, al", "jne 0xb", "lea rdi, [rip + 0x100]", "call 0x1000", "movzx eax, al", "lea rcx, [rip - 0x202]",
+            "movss xmm0, dword ptr [rsp + 4]", "addss xmm0, dword ptr [rcx + rax*4]", "movss dword ptr [rsp + 0xc], xmm0", "call 0x2000", "mulss xmm0, dword ptr [rsp + 0xc]",
+            "subss xmm1, xmm0", "ret "];
+        assert_eq!((rail(&code(&height), table), rail(&code(&height), table + 4)), (Some(0x900), None));
+        for (at, line) in [(0, "mov rsi, rcx"),                              // it isn't asked about the app
+                           (0, "mov rdi, rdx"),                              // nor about the view
+                           (1, "call qword ptr [rax + 0x18]"),               // no function that is known
+                           (3, "je 0xb"),                                    // the other way round
+                           (3, "jne 8"),                                     // the gap is added all the same
+                           (9, "addss xmm0, dword ptr [rcx + 4]")] {         // no gap from the table
+            let mut other = height.to_vec();
+            other[at] = line;
+            assert_eq!(rail(&code(&other), table), None, "{line}");
+        }
     }
 
     const CHILD: [&str; 22] = ["push r14", "push rbx", "sub rsp, 0x48", "mov rbx, rsi", "mov r14, rdi", "lea rdi, [rsp + 0x28]", "mov rsi, rdx",

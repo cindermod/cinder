@@ -150,6 +150,7 @@ DESCRIPTIONS = {
     "user_panels_child": "the account panel's cards, part 2",
     "user_panels_space": "the room below the channel list",
     "rail_height": "the height of the server list",
+    "user_panels_hidden": "whether a page has the account panel",
     "ui_site_typing": "the typing indicator",
     "ui_site_chatbar_gift": "the chat bar's gift button",
     "ui_site_chatbar_gif": "the chat bar's GIF button",

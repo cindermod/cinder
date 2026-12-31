@@ -67,6 +67,7 @@ static uint8_t* g_panel_call = nullptr;    // user_panels_child_call and user_pa
 static uint8_t* g_panel_child = nullptr;
 static uint8_t* g_space_symbol = nullptr;  // user_panels_space and rail_height
 static uint8_t* g_rail_symbol = nullptr;
+static uint8_t* g_hidden_symbol = nullptr; // user_panels_hidden
 static std::set<std::string> g_builders;   // the chat bar's buttons that the map has
 static void* button_stub(void* out, void*, void*, void*, uint64_t);
 uint8_t* cinder_symbol_opt(const char* name) {
@@ -74,6 +75,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
     if (!strcmp(name, "user_panels_child")) return g_panel_child;
     if (!strcmp(name, "user_panels_space")) return g_space_symbol;
     if (!strcmp(name, "rail_height")) return g_rail_symbol;
+    if (!strcmp(name, "user_panels_hidden")) return g_hidden_symbol;
     return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr;
 }
 int64_t cinder_field(const char*, int64_t v) { return v; }
@@ -213,6 +215,9 @@ static void install_checks() {
 // The room below the lists: as much as Discord wants, and the slot's card more.
 static float space_stub(float panel) { return panel + 19; }
 static float rail_stub(void* view, void* window, void* app) { return view && window && app && view != window && window != app ? 1200.f : -1.f; }
+static bool g_no_panel = false;            // a page without the panel
+static void *g_asked_view = nullptr, *g_asked_app = nullptr;
+static bool hidden_stub(void* view, void* app) { g_asked_view = view; g_asked_app = app; return g_no_panel; }
 static void space_checks() {
     int view, window, app;
     const auto more = [&] {   // the same above both
@@ -228,6 +233,10 @@ static void space_checks() {
     g_space_symbol = (uint8_t*)&space_stub;
     g_rail_symbol = (uint8_t*)&rail_stub;
     panel_space_install();
+    CHECK(g_logs.size() == 1 && g_panel_space == &space_stub && !g_rail_height);   // where there is no panel is unknown
+    g_logs.clear();
+    g_hidden_symbol = (uint8_t*)&hidden_stub;
+    panel_space_install();
     CHECK(g_logs.empty() && g_panel_space == &space_stub && g_rail_height == &rail_stub);
     CHECK(more() == 0);
     CHECK(with(R"({"t":"div","dir":"col","st":{"h":164,"m":[0,0,8,0]},"c":[{"t":"text","s":"0:31"}]})") == 172);
@@ -242,6 +251,10 @@ static void space_checks() {
     }
     CHECK(with(R"({"t":"div","st":{"h":1e39,"m":[-1e39,0,0,0]}})") == 0);   // (no number)
     CHECK(with(R"({"t":"div","st":{"h":100}})") == 100);
+    g_no_panel = true;                                                    // the server list has the whole height there
+    CHECK(rail_height(&view, &window, &app) == 1200 && g_asked_view == &view && g_asked_app == &app);
+    g_no_panel = false;
+    CHECK(more() == 100);
     ui_inject_set("chatbar-buttons", R"({"t":"div","st":{"h":7}})");      // another slot
     CHECK(more() == 100);
     ui_inject_set("chatbar-buttons", "");

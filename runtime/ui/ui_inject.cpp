@@ -760,8 +760,10 @@ uint8_t* panel_call_target(uint8_t* at, size_t* bytes) {
 // into view. Both run in every frame that draws the lists.
 using PanelSpaceFn = float (*)(float panel);
 using RailHeightFn = float (*)(void* view, void* window, void* app);
+using PanelHiddenFn = bool (*)(void* view, void* app);   // a page without the panel: applying to join a server, onboarding
 PanelSpaceFn g_panel_space = nullptr;
 RailHeightFn g_rail_height = nullptr;
+PanelHiddenFn g_panel_hidden = nullptr;
 std::atomic<float> g_card_space{0};   // the slot's height, 0 while it is empty (ui_inject_set)
 
 // A plugin can say any height, also one that Discord can't calculate with.
@@ -769,7 +771,10 @@ float card_space_of(float h) { return h > 0 ? std::min(h, 4000.f) : 0; }
 
 float card_space() { return g_failed || !native_page_ready() ? 0 : g_card_space.load(std::memory_order_relaxed); }
 float panel_space(float panel) { return g_panel_space(panel) + card_space(); }
-float rail_height(void* view, void* window, void* app) { return std::max(0.f, g_rail_height(view, window, app) - card_space()); }
+float rail_height(void* view, void* window, void* app) {
+    const float height = g_rail_height(view, window, app), card = card_space();
+    return card > 0 && !g_panel_hidden(view, app) ? std::max(0.f, height - card) : height;
+}
 
 void panel_space_install() {
     const auto hook = [](const char* name, void* to, void** orig) {
@@ -780,7 +785,9 @@ void panel_space_install() {
         else if (st != MH_OK) vp_log("ui: %s hook: %s, accountpanel-above covers the end of a list", name, MH_StatusToString(st));
     };
     hook("user_panels_space", (void*)&panel_space, (void**)&g_panel_space);
-    hook("rail_height", (void*)&rail_height, (void**)&g_rail_height);
+    g_panel_hidden = (PanelHiddenFn)cinder_symbol_opt("user_panels_hidden");
+    if (g_panel_hidden) hook("rail_height", (void*)&rail_height, (void**)&g_rail_height);
+    else vp_log("ui: user_panels_hidden not in the symbol map, accountpanel-above covers the end of the server list");
 }
 #endif
 

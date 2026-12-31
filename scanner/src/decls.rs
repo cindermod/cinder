@@ -109,6 +109,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("user_panels_child", 9, false),
     ("user_panels_space", 9, false),
     ("rail_height", 9, false),
+    ("user_panels_hidden", 9, false),
     ("ui_site_typing", 9, false),
     ("ui_site_chatbar_gift", 9, false),
     ("ui_site_chatbar_gif", 9, false),

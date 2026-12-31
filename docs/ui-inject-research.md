@@ -404,7 +404,10 @@ covered the last rows, however far one scrolled. Two functions work out that roo
 lists, and Cinder's hooks add the card's height:
 
 - `user_panels_space(f32 panel) -> f32` (0x1406da43 on 2.0.101989): the room below the channel list and the DM list.
-- `rail_height(view, window, app) -> f32` (0x11e153eb): how high the server list is, so less for a card.
+- `rail_height(view, window, app) -> f32` (0x11e153eb): how high the server list is, so less for a card. Two pages have no
+  panel, the application to join a server and a server's onboarding. The function first asks
+  `user_panels_hidden(view, app) -> bool` (0x11e31c62 on 2.0.102204) and leaves the panel's room out there, and Cinder's
+  hook asks the same.
 
 The height comes from the element's style, so only a card with a fixed height gets its room. Discord multiplies the first
 with its zoom and Cinder's elements keep their size, so with a zoom above 100 % there is a little more room than needed,

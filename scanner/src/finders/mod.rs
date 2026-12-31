@@ -183,6 +183,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("user_panels_child", "panel", panel::symbol),
     ("user_panels_space", "panel", panel::symbol),
     ("rail_height", "panel", panel::symbol),
+    ("user_panels_hidden", "panel", panel::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -559,11 +560,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_141() {
+    fn symbols_are_unique_and_142() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 141);
+        assert_eq!(n.len(), 142);
     }
 }

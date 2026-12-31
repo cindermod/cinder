@@ -33,7 +33,7 @@ linux-3eca16cabb13.json, where the right one was picked).
 
 `theme_def_id` (0xc24) was added by hand to the first two, when the finder came. The scan gives it on both builds.
 
-`user_panels_space` and `rail_height` are not in linux-3eca16cabb13.json: that binary wasn't at hand when their finder came.
+`user_panels_space`, `rail_height` and `user_panels_hidden` are not in linux-3eca16cabb13.json: that binary wasn't at hand when their finder came.
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
