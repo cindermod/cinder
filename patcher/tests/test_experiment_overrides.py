@@ -251,7 +251,7 @@ def test_declared_and_registered():
     import cinder_symbols
     assert ("experiment_eval_bool", P.sym_experiment_eval_bool, "discord.exe") in P.SYMBOLS
     decl = [d for _, group in cinder_symbols.GROUPS for d in group if d[0] == "experiment_eval_bool"]
-    assert decl == [("experiment_eval_bool", "w", "")]
+    assert decl == [("experiment_eval_bool", "wl", "")]
 
 
 if __name__ == "__main__":

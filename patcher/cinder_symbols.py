@@ -362,7 +362,7 @@ GROUPS = [
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
-        ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
+        ("experiment_eval_bool", "wl", ""),            # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
         ("idle_state_set", "w", ""),                   # customIdle (remain in idle)
     ]),
@@ -434,6 +434,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "experiment_eval_bool",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

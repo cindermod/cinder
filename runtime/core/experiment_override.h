@@ -47,13 +47,16 @@ int override_in(const Override (&list)[N], std::string_view name) {
 }
 inline int override_for(std::string_view name) { return override_in(kOverrides, name); }
 
-// The exe's read-only sections (no IMAGE_SCN_MEM_WRITE), from its PE headers: a definition there
-// can't change or go away, so its address always means the same name. Anything else (writable
-// .data, the heap, a header that doesn't parse) is never cached.
+// The exe's read-only parts, from its headers: a definition there can't change or go away, so its
+// address always means the same name. Anything else (writable .data, the heap, a header that doesn't
+// parse) is never cached. Windows: the PE sections without IMAGE_SCN_MEM_WRITE. Linux: the ELF
+// segments without write access, and the part the loader makes read-only once its pointers are filled
+// in (PT_GNU_RELRO, .data.rel.ro: where the definitions are).
 class ReadOnly {
 public:
     // image: the module's base as loaded (sections at their virtual addresses).
     static ReadOnly of(const uint8_t* image) {
+        if (image && std::memcmp(image, "\x7f" "ELF", 4) == 0) return of_elf(image);
         ReadOnly ro;
         if (!image || image[0] != 'M' || image[1] != 'Z') return ro;
         uint32_t pe = 0;
@@ -85,6 +88,32 @@ public:
     }
     size_t size() const { return n_; }
 private:
+    static ReadOnly of_elf(const uint8_t* image) {
+        ReadOnly ro;
+        if (image[4] != 2 || image[5] != 1) return ro;   // 64-bit, little-endian
+        uint64_t at = 0;
+        uint16_t each = 0, count = 0;
+        std::memcpy(&at, image + 0x20, 8);
+        std::memcpy(&each, image + 0x36, 2);
+        std::memcpy(&count, image + 0x38, 2);
+        if (each != 0x38 || count > 64 || at < 0x40 || at > 0x1000 - uint64_t(each) * count) return ro;
+        for (uint16_t i = 0; i < count && ro.n_ < kMax; i++) {
+            const uint8_t* ph = image + at + size_t(each) * i;
+            uint32_t type = 0, flags = 0;
+            uint64_t va = 0, size = 0;
+            std::memcpy(&type, ph, 4);
+            std::memcpy(&flags, ph + 4, 4);
+            std::memcpy(&va, ph + 0x10, 8);
+            std::memcpy(&size, ph + 0x28, 8);
+            constexpr uint32_t kLoad = 1, kRelro = 0x6474e552, kWrite = 2, kRead = 4;
+            // the loader protects whole pages: what is left of the last one stays writable
+            if (type == kRelro) size = ((va + size) & ~uint64_t(0xfff)) > va ? ((va + size) & ~uint64_t(0xfff)) - va : 0;
+            else if (type != kLoad || (flags & kWrite) || !(flags & kRead)) continue;
+            if (!size) continue;
+            ro.r_[ro.n_++] = {uintptr_t(image) + va, uintptr_t(image) + va + size};
+        }
+        return ro;
+    }
     static constexpr size_t kMax = 16;
     struct Range { uintptr_t lo, hi; } r_[kMax]{};
     size_t n_ = 0;
