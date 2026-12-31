@@ -13,7 +13,7 @@
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Paragraph } from "@components/Paragraph";
 import { copyToClipboard } from "@utils/clipboard";
-import { openImageModal } from "@utils/discord";
+import { getUniqueUsername, openImageModal } from "@utils/discord";
 import { ContextMenuApi, GuildRoleStore, Menu, Modal, openModal, PermissionsBits, UserStore, useState } from "@webpack/common";
 
 import { PermissionOverwriteType } from "..";
@@ -153,6 +153,9 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                             style={{ width: 20, height: 20 }}
                                         />
                                     )}
+                                    {permission.type === PermissionOverwriteType.ROLE && !role?.icon && role?.unicode_emoji && (
+                                        <span>{role.unicode_emoji}</span>
+                                    )}
                                     {permission.type === PermissionOverwriteType.MEMBER && user != null && (
                                         <img
                                             src={user.getAvatarURL(void 0, 32, false)}
@@ -164,7 +167,7 @@ function RolesAndUsersPermissionsComponent({ permissions, guild, modalProps, hea
                                             permission.type === PermissionOverwriteType.ROLE
                                                 ? (permission.id === guild.id ? "@everyone" : role?.name ?? permission.name ?? "Unknown Role")
                                                 : permission.type === PermissionOverwriteType.MEMBER
-                                                    ? (user != null && (user.globalName ?? user.global_name ?? user.username)) || "Unknown User"
+                                                    ? (user?.username ? getUniqueUsername(user) : user?.globalName ?? user?.global_name ?? "Unknown User")
                                                     : "@owner 👑"
                                         }
                                     </span>
