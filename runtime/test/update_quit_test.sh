@@ -46,5 +46,5 @@ JS
 }
 round change 'DataStore.set("color", "new"); quit();'
 round hang 'Promise.resolve().then(() => { for (;;); }); DataStore.set("color", "new"); quit();'
-round endless 'const again = () => Promise.resolve().then(again); again(); DataStore.set("color", "new"); quit();'
+round endless 'const again = () => { Promise.resolve().then(again); }; again(); DataStore.set("color", "new"); quit();'   # (no promise waits for the next one, or the memory runs out first)
 round twice 'DataStore.set("color", "new"); Promise.resolve().then(quit); quit();'
