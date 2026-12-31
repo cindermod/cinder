@@ -110,7 +110,7 @@ check("no: nothing is changed", [...s.settings], []);
 ok("... and back to the start, with both: a no isn't for ever", s.words().includes("Bring your settings from Vesktop or Vencord") && !s.words().includes("What this file"), s.words());
 await s.click("Look at Vencord's settings");
 ok("one that can't be read says so", s.words().includes("The settings of Vencord could not be read. Nothing was changed."), s.words());
-await s.click("Cancel");
+await s.click("Close");
 ok("... and isn't offered again, the other one is", s.words().includes("Bring your settings from Vesktop") && !s.words().includes("Vencord's settings"), s.words());
 await s.click("Look at Vesktop's settings");
 await s.click("Import these settings");
@@ -121,7 +121,7 @@ s = await session({ found: "Vesktop\n", files: { Vesktop: JSON.stringify({ plugi
 s.ready();
 await flush();
 await s.click("Look at Vesktop's settings");
-await s.click("Cancel");
+await s.click("Close");
 ok("a file with nothing to change: the plugins to start with", s.words().includes("Some plugins to start with") && !s.words().includes("Bring your settings"), s.words());
 
 s = await session({ found: "Equibop\n", files: { Equibop: VENCORD } });

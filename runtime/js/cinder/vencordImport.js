@@ -175,13 +175,15 @@ function LeftOut({ plan }) {
 // There is a list, and the person hasn't said yes to it yet.
 const undecided = at => !!at.plan && !at.problem && !at.result?.backup;
 const changes = ({ plan, withOff }) => plan.on.length + plan.options.length + (withOff ? plan.off.length : 0);
+// Something can still be said no to; with nothing to import the button only closes.
+const closing = at => undecided(at) && changes(at) ? "Cancel" : "Close";
 const choice = size => shown.busy ? [line("Importing...")] : [
     changes(shown) ? h(Button, { size, onClick: confirm }, "Import these settings") : null,
-    h(Button, { size, variant: "secondary", onClick: hide }, "Cancel")];
+    h(Button, { size, variant: "secondary", onClick: hide }, closing(shown))];
 
 function ImportPage({ footer }) {
     const { plan, withOff, result, stale, problem, app } = shown;
-    const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.backup ? "Close" : "Cancel");
+    const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, closing(shown));
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (problem) return box(line(problem), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
     if (!plan) return box(line("That file is not a Cinder or Vencord settings backup. Nothing was changed."), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
