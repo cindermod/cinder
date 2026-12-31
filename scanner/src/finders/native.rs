@@ -397,8 +397,8 @@ fn rc_setters(s: &Scan) -> Arc<Vec<(i64, usize)>> {
 }
 
 /// `_lx_type_into_any(img, type_name, what)`: (into_any, size), the short AnyElement::new::<T>
-/// that names T and moves the T in. 2.0.102305 has a second function like that for a Button, which only moves it into
-/// the larger element: of several, into_any is the one that calls what makes an AnyElement of that.
+/// that names T, moves the T in and calls what makes an AnyElement of it. 2.0.102305 has a second function like that
+/// for a Button, which calls nothing: it only moves the Button into the larger element.
 fn lx_type_into_any(s: &Scan, type_name: &str, what: &str) -> R<(u64, i64)> {
     let mut found = Vec::new();
     for (f, e) in s.funcs_referencing(type_name)? {
@@ -406,11 +406,10 @@ fn lx_type_into_any(s: &Scan, type_name: &str, what: &str) -> R<(u64, i64)> {
         let ins = s.disasm(f, e)?;
         let size = ins.iter().find(|x| x.mnemonic == "mov" && rmatch(r"^edx, 0x[0-9a-f]+$", &x.op_str).is_some())
             .map(|x| parse_int(x.op_str.split(", ").nth(1).unwrap()).unwrap());
-        if let Some(sz) = size { found.push((f, sz, !s.lx_direct(&ins).is_empty())); }
+        if let Some(sz) = size.filter(|_| !s.lx_direct(&ins).is_empty()) { found.push((f, sz)); }
     }
-    if found.len() > 1 { found.retain(|x| x.2); }
     if found.len() != 1 { miss!("{what}: expected 1 short into_any naming {type_name}, found {}", found.len()); }
-    Ok((found[0].0, found[0].1))
+    Ok(found[0])
 }
 
 /// Python's `S` (name -> rva, in insertion order) and `F` (fields, dict order).
