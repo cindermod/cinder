@@ -95,9 +95,11 @@ NEEDS = {
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
-        "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smol_str_new",
-        "modals": f"{MODALS} window_request_frame",
+        "modals": f"{MODALS} window_request_frame rail_render_direct?rail_render_direct",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
     },
@@ -141,7 +143,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
                            ("ui_text_input_size", 0x328): "0.96.0"}
          # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
-         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)}}
+         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)},
+         # None until the first Cinder for Linux is out: its number, if it has this change, or the next one's
+         ("linux", "x64"): {("rest_opts_size", 0x2e0): None}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
@@ -151,7 +155,11 @@ SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
-                                  "ui_child_switch": "1.0.1"}}
+                                  "ui_child_switch": "1.0.1"},
+                # None as in SINCE
+                ("linux", "x64"): {"message_menu_collect_direct": None,
+                                    # the server list's render has other arguments: older Cinders' windows wait for the first chat
+                                    "rail_render_direct": None}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
     ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
@@ -183,8 +191,6 @@ NICE = {
         "entries in the server menu and the emoji picker's, but only where its records have a size the runtime doesn't know: other builds don't have them",
     "#menu_chain_item #menu_chain_slot #menu_chain_menu #menu_chain_icon_2":
         "entries in the emoji picker's menu, but only where it is a chain of a size the runtime doesn't know: other builds don't have them",
-    "#menu_ctx_direct": "plugins' entries in the message menu on Linux, but only where the menu hands its context on as it is: other builds don't have it",
-    "#rail_render_cx": "Cinder's windows and redraws of the server list on Linux, but only where the list's render gets no window: other builds don't have it",
     "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
     "icon_names": "icons at menu entries and settings pages",
     "footer_copy_text footer_text_into_any footer_text_new footer_version_child footer_version_child_call #footer_copy_field #footer_row_bytes "

@@ -371,6 +371,28 @@ def test_a_message_menu_that_hands_over_its_context_needs_a_newer_cinder(allow, 
     assert set(mn.missing(m)) == {"menu"}
 
 
+def test_what_the_first_linux_release_may_not_know(allow, monkeypatch):
+    # since 2.0.102221, 2.0.102305 and 2.0.102220
+    linux = ("linux", "x64")
+    menu, rail = "message_menu_collect_direct", "rail_render_direct"
+    m = a_map(linux, channel="canary")
+    m["cinder_min"] = "9999.0.0"
+    assert mn.missing(m) == {}
+    m["symbols"][menu] = m["symbols"].pop("message_menu_collect")
+    assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's parts are
+    m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled", "danger")})
+    m["symbols"][rail], m["fields"]["rest_opts_size"] = m["symbols"][menu], 0x2e0
+    gone = mn.missing(m)
+    assert set(gone) == {"menu", "modals", "requests"}
+    assert gone["menu"].names == [f"{menu} (no released Cinder takes it yet)"] and gone["modals"].names == [f"{rail} (no released Cinder takes it yet)"]
+    assert gone["requests"].names == ["rest_opts_size (a field: no released Cinder takes 0x2e0 yet)"]
+    monkeypatch.setitem(mn.SINCE_SYMBOL, linux, {menu: "1.2.0", rail: "1.2.0"})
+    monkeypatch.setitem(mn.SINCE, linux, {("rest_opts_size", 0x2e0): "1.2.0"})
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "1.1.0"
+    assert set(mn.missing(m)) == {"menu", "modals", "requests"}
+
+
 def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
     old, new = "settings_page_dispatch", "settings_page_dispatch_closure"
     m = a_map(channel="canary")
