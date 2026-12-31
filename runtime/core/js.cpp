@@ -2696,7 +2696,8 @@ json list_said(const user_link::Several& found) {   // (on the JS thread: it kno
 }
 std::string for_js(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
 void link_done(uint64_t turn, user_link::Got got, json said) {
-    vp_log("js: a plugin from a link: %s", got.problem.empty() ? "downloaded" : "can't be used");   // (never what is wrong: it can have the address in it)
+    const bool usable = got.problem.empty();
+    vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");   // (never what is wrong: it can have the address in it)
     post([got = std::move(got), turn, said = std::move(said)] {
         if (turn != g_link_turn) return;
         g_link = got;
