@@ -22,7 +22,7 @@
  *
  * Where Cinder can change the channel list's names (Windows, Linux), hidden channels get Phoenix's lock
  * icon before the name (or an eye-slash after it); elsewhere, and for categories, a "🔒 " prefix.
- * On Linux not where Discord's own icon has a lock already (@everyone can't see the channel).
+ * On Linux not where Discord draws a lock there itself (hasDiscordsLock).
  * Vencord's lock screen is a modal here: it opens when you open a hidden channel, and from the
  * channel's context menu ("Hidden Channel Info", the only way for voice channels).
  */
@@ -87,6 +87,7 @@ export const settings = definePluginSettings({
 });
 
 const VIEW_CHANNEL = 1n << 10n;
+const CONNECT = 1n << 20n;
 const ADMINISTRATOR = 1n << 3n;
 const VOICE_TYPES = new Set([2, 13]);
 const THREAD_TYPES = new Set([10, 11, 12]);
@@ -109,7 +110,7 @@ function serverPerms(guild: Info, myRoles: string[]) {
     return perms;
 }
 
-function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
+function can(permission: bigint, channel: any, guild: Info, me: string, myRoles: string[]) {
     if (guild.ownerId === me) return true;
     let perms = guild.serverPerms ??= serverPerms(guild, myRoles);
     if (perms & ADMINISTRATOR) return true;
@@ -121,8 +122,9 @@ function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
     perms = (perms & ~deny) | allow;
     const mine = ows.find(o => o.type === 1 && o.id === me);
     if (mine) perms = (perms & ~big(mine.deny)) | big(mine.allow);
-    return (perms & VIEW_CHANNEL) !== 0n;
+    return (perms & permission) !== 0n;
 }
+const canView = (channel: any, guild: Info, me: string, myRoles: string[]) => can(VIEW_CHANNEL, channel, guild, me, myRoles);
 
 function wanted(channel: any, hasUsers: (channelId: string) => boolean) {
     switch (settings.store.channelFilter) {
@@ -144,12 +146,18 @@ function prefixFor(channel: any) {
     return settings.store.namePrefix || (iconRow(channel) ? "" : FALLBACK_PREFIX);
 }
 
-// Whether Discord draws a small lock on this channel's own icon: it does where @everyone can't see the channel. An
-// age-restricted one has the mark for that in its place, except a stage.
+// Whether Discord draws a lock at this channel itself: a small one on its icon where @everyone can't see the channel or,
+// for voice and stages, can't connect; and one in place of the icon where you can't connect. An age-restricted channel
+// has the mark for that instead, except a stage.
 function hasDiscordsLock(channel: any) {
     if (channel.nsfw && channel.type !== 13) return false;
     const g = GuildStore.getGuild(channel.guild_id);
-    return !!g && !canView(channel, { id: g.id, roles: guildInfo(g).roles }, "", []);
+    if (!g) return false;
+    const { id, ownerId, roles } = guildInfo(g), everyone = { id, roles };
+    if (!canView(channel, everyone, "", [])) return true;
+    if (!VOICE_TYPES.has(channel.type)) return false;
+    const me = UserStore.getCurrentUser()?.id ?? "";
+    return !can(CONNECT, channel, everyone, "", []) || !can(CONNECT, channel, { id, ownerId, roles }, me, rolesFromStore(id, me));
 }
 
 // Hidden channels Phoenix has been given with the overwrite (id -> the channel as Discord sent it).

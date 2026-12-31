@@ -22,18 +22,29 @@ const [, { settings }] = await bundle(["plugins/typingIndicator", "plugins/showH
 C.sync();
 check("told that names in the channel list are wanted", told.at(-1), 64);
 
-const VIEW = String(1n << 10n);
+const VIEW = String(1n << 10n), CONNECT = String(1n << 20n), BOTH = String(1n << 10n | 1n << 20n);
 const deny = (id, what = VIEW) => ({ id, type: 0, allow: "0", deny: what });
+const you = (denied, allow = "0") => ({ id: "1", type: 1, allow, deny: denied });
+// What hides a voice channel, and whether Discord then draws a lock at it (looked at on 2.0.102204).
+const voices = [
+    ["@everyone can't see it", [deny("10")], true],
+    ["@everyone can't connect", [deny("10", CONNECT), you(VIEW)], true],
+    ["@everyone can't connect, you could", [deny("10", CONNECT), you(VIEW, CONNECT)], true],
+    ["your role can't connect", [deny("70", BOTH)], true],
+    ["you can't connect", [you(BOTH)], true],
+    ["you only can't see it", [you(VIEW)], false],
+];
 const users = ["1", "2", "3"].map(id => ({ id, username: "u" + id, avatar: null }));
 const guild = (id, permissions, channels, roles = []) => ({ id, name: "g" + id, owner_id: "9", roles: [{ id, permissions }, ...roles], channels });
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: users[0], users, private_channels: [], relationships: [], merged_members: [[{ user_id: "1", roles: ["70"] }], [{ user_id: "1", roles: [] }]],
     guilds: [
-        guild("10", VIEW, [
+        guild("10", BOTH, [
             { id: "20", type: 0, name: "hall", permission_overwrites: [] }, { id: "21", type: 0, name: "attic", permission_overwrites: [] },
             { id: "22", type: 0, name: "nobody", permission_overwrites: [deny("10")] }, { id: "23", type: 0, name: "not-the-role", permission_overwrites: [deny("70")] },
             { id: "24", type: 2, name: "Not you", permission_overwrites: [{ id: "1", type: 1, allow: "0", deny: VIEW }] },
             { id: "25", type: 2, name: "Role again", permission_overwrites: [{ id: "10", type: 0, allow: VIEW, deny: "0" }, deny("70")] },
             { id: "26", type: 0, name: "aged", nsfw: true, permission_overwrites: [deny("10")] }, { id: "27", type: 13, name: "Aged stage", nsfw: true, permission_overwrites: [deny("10")] },
+            ...voices.flatMap(([, ows], i) => [[2, 0], [13, 0], [2, 1], [13, 1]].map(([type, nsfw], k) => ({ id: `4${i}${k}`, type, nsfw: !!nsfw, name: `v${i}${k}`, permission_overwrites: ows }))),
         ], [{ id: "70", permissions: "0" }]),
         guild("11", "0", [{ id: "30", type: 0, name: "all-shut", permission_overwrites: [] }, { id: "31", type: 0, name: "open", permission_overwrites: [{ id: "11", type: 0, allow: VIEW, deny: "0" }] }]),
     ] } }));
@@ -77,6 +88,8 @@ check("age-restricted: Discord's icon has that mark and no lock, so ours", name(
 check("... but a stage's has the lock", name("27", "Aged stage"), "");
 check("no channel of the server is open to @everyone: Discord's own", name("30", "all-shut"), "");
 check("not hidden", name("31", "open"), "");
+for (const [i, [what, , discords]] of voices.entries())
+    check(`voice, stage, age-restricted voice, age-restricted stage: ${what}`, [0, 1, 2, 3].map(k => name(`4${i}${k}`, "v") === ""), [discords, discords, false, discords]);
 settings.store.showMode = 1;
 for (let i = 0; i < 5; i++) await run(1000);
 check("the other mode's icon is at every one", [name("22", "nobody"), name("23", "not-the-role")], ["nobody [icons/EyeSlash.svg]", "not-the-role [icons/EyeSlash.svg]"]);
