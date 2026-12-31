@@ -33,7 +33,7 @@ async function session({ platform = "linux", found = "", files = {}, saves = tru
     const { definePlugin, W } = await bundle({ ts: `import definePlugin from "@utils/types"; import { definePluginSettings } from "@api/Settings"; import { OptionType } from "@utils/types";
         import * as W from "cinder/welcome";
         const plugin = (name, more = {}) => definePlugin({ name, description: name, authors: [], start() {}, ...more });
-        plugin("ReadAllNotificationsButton"); plugin("ServerListIndicators"); plugin("SilentMessageToggle"); plugin("JumpToTop");
+        plugin("ReadAllNotificationsButton"); plugin("ServerListIndicators"); plugin("SilentMessageToggle"); plugin("NoReplyMention"); plugin("JumpToTop");
         plugin("MemberCount", { settings: definePluginSettings({ toolTip: { type: OptionType.BOOLEAN, description: "", default: true } }) });
         export { definePlugin, W };` }, { imports: BOOT_IMPORTS });
     void definePlugin;
@@ -88,7 +88,7 @@ check("not again, and nothing is looked for", [s.asked, s.dialogs], [[], []]);
 s = await session({ opens: false, saves: false });
 s.ready();
 await flush();
-await s.toggle("JumpToTop");
+await s.toggle("NoReplyMention");
 check("a switch that can't be saved says so, as a failure", [s.toasts, s.kinds], [["That could not be saved."], [2]]);
 await s.click("Open Plugins");
 check("a Discord that doesn't open the page: where it is", s.toasts.slice(1), ["Your plugins are in User Settings → Cinder Settings → Plugins."]);
@@ -192,8 +192,10 @@ for (const [name, does] of s.W.STARTERS) {
     const folder = fs.readdirSync(path.join(R, "plugins")).find(d => d.toLowerCase() === name.toLowerCase());
     const source = fs.readFileSync(path.join(R, "plugins", folder, "index.tsx"), "utf8");
     ok(name + " sends nothing to anybody", /privacy: \[\s*\]/.test(source));
-    const seen = /^    chatBarButton: |addServerListElement\(/m.test(source);
-    ok(name + ": the words say if it is only in a menu", /^    contextMenus: /m.test(source) ? !seen && does.startsWith("Right-click a ") : seen && !/menu|click/i.test(does), does);
+    const menu = /^    contextMenus: /m.test(source), button = /^    chatBarButton: |addServerListElement\(/m.test(source), silent = /^    onBeforeMessageSend\(/m.test(source);
+    ok(name + " is in a menu, shows something, or only changes what is sent", menu !== (button || silent), [menu, button, silent].join());
+    ok(name + ": the words say if it is only in a menu, and promise no button that isn't there", does.startsWith("Right-click a ") === menu && (button || !/button/i.test(does)) && (menu || !/menu|click/i.test(does)), does);
+    ok(name + " opens no channel or message: another Discord may have the links for that", !/jumpToMessage|transitionTo|navigate/i.test(source));
 }
 
 // ---- other systems
