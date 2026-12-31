@@ -60,7 +60,7 @@ uint32_t g_state_off = 0;   // generator state byte of the request future (0 = n
 // response is cut back to that many items here, whatever the JS response handlers did in time:
 // its first items, or with limit_tail (the request had `after`) its last, the ones next to the
 // message it's after (Discord's pages are newest first; core/json_head.h).
-struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; std::string upload_id; };
+struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; std::string request_id; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -367,10 +367,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         Req r;
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
-            if (r.route == "POST /channels/:id/attachments") {
-                static std::atomic<uint64_t> next_upload{0};
-                r.upload_id = std::to_string(++next_upload);
-            }
+            r.request_id = cinder_http_request_id(r.route);
             // A request that a protecting plugin guards, while the plugins still start: it waits for
             // them (at most kRestHoldMs), and is blocked if they still haven't started by then.
             // Only this Phoenix worker waits, holding no lock of Cinder's (core/rest_hold.h).
@@ -429,7 +426,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = js ? cinder_js_http(key, req->url, status, text, req->asked, req->upload_id) : std::string();
+                std::string res = js ? cinder_js_http(key, req->url, status, text, req->asked, req->request_id) : std::string();
                 // A raised limit: Phoenix gets no more than it asked for, even when the handlers
                 // timed out or their plugin stopped (the first items: the page it asked for).
                 std::string cut;
@@ -474,13 +471,13 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     }
     if (!js && !message) return r;
     if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
-        if (js) cinder_js_http(key, req->url, 0, std::string());
+        if (js) cinder_js_http(key, req->url, 0, std::string(), {}, req->request_id);
         return r;
     }
     uint64_t* body = (uint64_t*)(out + 2);
     std::string text;
     if (!copy_bytes(body, &text)) return r;
-    std::string res = js ? cinder_js_http(key, req->url, 0, text, {}, req->upload_id) : std::string();
+    std::string res = js ? cinder_js_http(key, req->url, 0, text, {}, req->request_id) : std::string();
     // Last word: no history text Cinder wrote into a message may reach Discord (logger.cpp).
     if (message) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);

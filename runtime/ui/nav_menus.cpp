@@ -57,6 +57,7 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id);
 
 namespace {
 using u64 = uint64_t;
@@ -261,7 +262,8 @@ bool phoenix_action_ready(const nlohmann::json& j) {
     return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
 
-void run_phoenix_action(const std::string& plugin, const std::string& json) {
+void run_phoenix_action(const std::string& plugin, const std::string& key, const std::string& json) {
+    if (!cinder_js_menu_action_current(plugin, key)) return;
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = menu_json_str(j, "type");
     void* args[3] = {};
@@ -364,7 +366,7 @@ void append_a(void* vec, const Ctx& c) {
         std::string nav = c.nav, phoenix = it.phoenix;
         if (!it.disabled)
             m.action = [nav, plugin, id, native, phoenix](uint64_t) {
-                if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
+                if (!phoenix.empty()) run_phoenix_action(plugin, nav + "|" + id, phoenix);
                 else run_item(nav, plugin, id, native);
             };
         context_menu_convert_item(buf, m);
@@ -537,8 +539,8 @@ R20 __fastcall finish_a_hook(ARGS20) {
 // 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
 // 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
 // three such sites on 2.0.101652).
-// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: +0x496 of 0x4b0. Since
-// 2.0.102221 the map says where, and the picker's copy items have it in a second place too.
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it, for the server menu's too:
+// +0x496 of 0x4b0. Since 2.0.102221 the map says where, and the picker's copy items have it in a second place too.
 std::mutex g_guild_mu;
 struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
@@ -587,10 +589,10 @@ void append_b(void* vec, const Ctx& c) {
         } else {
             rows.emplace_back(std::move(id), GuildAction{c.nav, it.plugin, it.id, it.native});
         }
-        if (size_t ki = emoji && !it.icon.empty() ? g_b.icon : 0) {
-            int icon = phoenix_icon(it.icon);
-            if (icon >= 0) *(uint16_t*)(buf + ki) = (uint16_t)icon;
-            if (icon >= 0 && g_b.icon_2) *(uint16_t*)(buf + g_b.icon_2) = (uint16_t)icon;
+        if (int icon = it.icon.empty() ? -1 : phoenix_icon(it.icon); icon >= 0) {
+            // The same constructor makes the server menu's records and the picker's: "none" is what it leaves there.
+            for (size_t ki : {g_b.icon, g_b.icon_2})
+                if (ki && *(uint16_t*)(buf + ki) == 0xffff) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }

@@ -69,6 +69,8 @@ const d = new Date(1700000000 * 1000);
 const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 check("timestamp styles t, T, d", [words("<t:1700000000:t>"), words("<t:1700000000:T>"), words("<t:1700000000:d>")],
     [hm, `${hm}:${String(d.getSeconds()).padStart(2, "0")}`, d.toLocaleDateString()]);
+check("timestamp styles s, S", [words("<t:1700000000:s>"), words("<t:1700000000:S>")],
+    [`${d.toLocaleDateString()} ${hm}`, `${d.toLocaleDateString()} ${hm}:${String(d.getSeconds()).padStart(2, "0")}`]);
 check("timestamp default (f)", words("<t:1700000000>"), `${d.toDateString().slice(4)} ${hm}`);
 check("relative timestamps", [formatTimestamp(100, "R", 160000), formatTimestamp(1000, "R", 400000), formatTimestamp(1, "R", 1000)],
     ["1 minute ago", "in 10 minutes", "now"]);

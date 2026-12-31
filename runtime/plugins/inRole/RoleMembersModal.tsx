@@ -25,7 +25,7 @@ export function showInRoleModal(members: any[], role: any, current: () => boolea
         <Modal {...props} size="md" title={`Members of role ${role.name} (${people.length})`}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {people.slice(0, MAX_ROWS).map(({ id, name }) => (
-                    <div key={id} style={{ color: "var(--text-link)" }} onClick={() => { if (current() && canOpen(id)) openUserProfile(id); }}>{`@${name}`}</div>
+                    <div key={id} hoverBackground="var(--background-modifier-hover, #3f4147)" style={{ color: "var(--text-link)", padding: "2px 4px", borderRadius: 4 }} onClick={() => { if (current() && canOpen(id)) openUserProfile(id); }}>{`@${name}`}</div>
                 ))}
                 {people.length > MAX_ROWS && <Paragraph>{`and ${people.length - MAX_ROWS} more`}</Paragraph>}
                 {!people.length && <Paragraph>Looks like no online cached members with that role were found. Try scrolling down on your member list to cache more users!</Paragraph>}

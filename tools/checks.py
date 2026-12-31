@@ -59,6 +59,8 @@ THEMES = "runtime/test/theme_cases_test.sh"   # the C++ reader checks the websit
 BUILT_FROM = re.compile(r"runtime/((core|ui|js|plugins|platform|third_party|tools)/|build\.(cmd|sh)$)|tools/version\.py$")
 NOT_FOR = {"windows": re.compile(r"runtime/(platform/(linux|mac)/|build\.sh$)"), "linux": re.compile(r"runtime/(platform/(win_arm64|mac)/|build\.cmd$)")}
 START = "runtime/test/linux_start_test.sh"   # starts the finished Linux library: picked with anything that goes into it
+# File types read by sources_in() in runtime/core/user_native.cpp, including nested headers.
+NATIVE_PLUGIN_INPUT = re.compile(r"runtime/plugins/[^/]+/.+\.(cpp|cc|cxx|h|hpp|hh|hxx|inl|ipp|inc)", re.I)
 # Both installers use make_fixtures.py and make_manifest.py, including the two scripts and Debian packaging.
 FIXTURES = re.compile(r"install/(install\.ps1|install\.sh|compat\.json|linux-pkg/.*|tests/make_fixtures\.py|make_manifest\.py|dl_page\.py)$|tools/version\.py$")
 INSTALL = {"linux": re.compile(r"install/tests/(run_sh|own_home|test_uninstall_keeps)\.sh$|patcher/[^/]+\.py$"),
@@ -264,7 +266,7 @@ def family(path):
 
 
 @functools.lru_cache(None)
-def closure(test):
+def closure(test, *, linux_updater=False):
     """Every file a test stands on: what it names, and what those import or include, step by step. A file of another
     language counts itself, and goes no further: a JS test that reads core/js.cpp for its names doesn't run its headers.
     A page counts only for the test that names it and for one that uses the code that reads it directly. Code further away
@@ -274,7 +276,10 @@ def closure(test):
     # The two planners classify example paths. They do not run the files in their tables.
     # A missing file still picks every test through the deletion rule in pick().
     examples = test in ("tools/test_checks.py", "tools/test_update_levels.py")
-    roots = imports(test) if examples else reaches(test, True)
+    # This test bundles only the plugin definitions. Expanding a TypeScript import to the whole
+    # plugin folder would count the switch test as coverage for its native.cpp as well.
+    definitions = test == "runtime/test/native_controls_test.mjs"
+    roots = imports(test) if examples else reaches(test, not definitions)
     if test in UNREAD:
         return frozenset(files())
     near = {test, *roots}
@@ -293,6 +298,10 @@ def closure(test):
             followed.add(f)
             dependencies = imports(f) if f in ("tools/checks.py", "tools/update_levels.py") else reaches(f, False)
             for g in dependencies:
+                # The Linux installation carries updater.py without shortcut.py.
+                # Its icons_back returns before this local import outside Windows.
+                if linux_updater and f == "launcher/updater.py" and g == WIN_SHORTCUT:
+                    continue
                 # A Python source check reads the C++ file. It does not execute the runtime's
                 # list of scripts. A script read directly by the test is still in roots.
                 if mine == "c" and kind_of(test) == "py" and family(g) == "js":
@@ -354,6 +363,15 @@ NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
 ) for name in names.split()}
 
 
+# These Linux fixtures inspect temporary installations or the patcher sources.
+# They do not walk the Windows launcher tests. Other readers still count.
+WIN_SHORTCUT = "launcher/shortcut.py"
+LINUX_LAUNCHER = {f"patcher/tests/test_linux_{name}.py" for name in (
+    "check_deadline", "crash", "discord", "launcher_starts", "modules", "replace",
+    "start_lock", "steps", "update", "whole_files",
+)}
+
+
 def comes_past(test, path, modified=()):
     """Whether a test that goes through folders by itself can come past this file. Most of them only look into the folder that they
     made. One that looks into the repository's own lies in that part, or has its name in a path."""
@@ -376,6 +394,9 @@ def comes_past(test, path, modified=()):
                 or bool(re.search(r"(^|/)(test_\w+|\w+_test)\.[^/]+$", path)))
     if not known or test.startswith(top + "/") or WALKS_ALL.search(said):
         return True
+    if test in LINUX_LAUNCHER and path in modified and (
+            path == WIN_SHORTCUT or re.fullmatch(r"launcher/tests/test_\w+\.py", path) and path in tests()):
+        return False
     # The installation fixtures and production source walks above do not inspect
     # native test bodies. Keep the one that searches the entire runtime tree.
     if native_test and test in NATIVE_OR_DATA and test != "tools/test_mapai.py":
@@ -422,6 +443,11 @@ def pick(now, gone, modified=()):
             continue
         near = closure(t)
         hits = changed_files.intersection(near)
+        # Ignore just the shared updater's Windows import on an edit in place.
+        # Another route to the shortcut module still selects the test.
+        if (WIN_SHORTCUT in hits and WIN_SHORTCUT in modified and t in LINUX_LAUNCHER and
+                WIN_SHORTCUT not in closure(t, linux_updater=True)):
+            hits.remove(WIN_SHORTCUT)
         covered.update(hits)
         hit = min(hits, default=None)
         if hit:
@@ -434,6 +460,13 @@ def pick(now, gone, modified=()):
         for t, k in every.items():
             if k in part:
                 out.setdefault(t, f)
+    # user_native_test builds the bundled C++ examples it can use on each platform. A JS test
+    # reaching the same plugin can skip that build. Keep both drivers in addition to the fallback.
+    sample = next((f for f in now if NATIVE_PLUGIN_INPUT.fullmatch(f)), None)
+    if sample:
+        for t in ("runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"):
+            if t in every:
+                out.setdefault(t, sample)
     built = next((f for f in now if goes_into_build(f, "linux")), None)
     if built and START in every:
         out.setdefault(START, built)
@@ -624,7 +657,8 @@ def cargo_counts(said):
 
 def plugin_counts(what, said):
     """The Windows native runner puts its single test's numbers one line above '1 green'."""
-    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd"):
+    if what not in ("runtime/test/translate_test.cmd", "runtime/test/user_native_test.cmd",
+                    "runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
         return ""
     lines = said.strip().splitlines()
     if len(lines) < 2 or lines[-1] != "1 green":
@@ -671,6 +705,8 @@ def run(picked, minutes, within=None):
             detail = cargo_counts(said) if kind == "cargo" else ""
             if kind == "native" and code == 0:
                 detail = plugin_counts(what, said)
+                if not detail and what in ("runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
+                    code = "missing final plugin test result"
             last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
             skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
             state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"

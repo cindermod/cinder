@@ -89,6 +89,27 @@ check("fitted size", fitted, [400, 200]);
 check("the file that isn't an image: a line with its name", v?.text.some(t => t.includes("notes.txt")), true);
 check("file line with its size", fileLines({ attachments: [{ filename: "a.zip", size: 1536, content_type: "application/zip" }, { filename: "b.png", content_type: "image/png" }] }), ["\u{1F4CE} a.zip (1.5 KB)"]);
 
+// What has no text, image or file of its own still says what it is.
+{
+    let n = 0;
+    const words = extra => {
+        const id = `42000000000000${String(1000 + n++)}`, from = `43000000000000${String(1000 + n)}`;
+        gw("MESSAGE_CREATE", msg(id, GEN, extra.content ?? "", extra));
+        const v = view(msg(from, GEN, link(GEN, id)));
+        return { all: v.text.join("|"), img: v.img.slice(2) };
+    };
+    const bot = words({ embeds: [{ type: "rich", title: "Build 12", description: "All green", fields: [{ name: "Time", value: "3 min" }], image: { url: "https://x.test/b.png", width: 10, height: 10 } }] });
+    check("a bot's embed: its title, text, fields and image", [["Build 12", "All green", "Time: 3 min"].map(t => bot.all.includes(t)), bot.img], [[true, true, true], ["https://x.test/b.png"]]);
+    const fwd = words({ message_snapshots: [{ message: { content: "passed on", attachments: [{ filename: "a.txt", content_type: "text/plain" }], embeds: [] } }] });
+    check("a forwarded message: its text and files", ["Forwarded", "passed on", "a.txt"].map(t => fwd.all.includes(t)), [true, true, true]);
+    check("a sticker: its name", words({ sticker_items: [{ id: "1", name: "Wave", format_type: 1 }] }).all.includes("Sticker: Wave"), true);
+    check("a poll: its question", words({ poll: { question: { text: "Tea?" } } }).all.includes("Tea?"), true);
+    check("a Tenor GIF: its picture", words({ content: "x", embeds: [{ type: "gifv", url: "https://tenor.com/view/x", thumbnail: { url: "https://x.test/t.png", width: 9, height: 9 } }] }).img, ["https://x.test/t.png"]);
+    const secret = words({ content: "||https://x.test/plot||", embeds: [{ type: "article", url: "https://x.test/plot", title: "He did it", thumbnail: { url: "https://x.test/p.png" } }] });
+    check("the preview of a hidden link stays hidden", [secret.all.includes("He did it"), secret.img], [false, []]);
+    check("only buttons: not an empty card", words({ components: [{ type: 1, components: [] }] }).all.includes("Open the message"), true);
+}
+
 // Vencord's automod embeds setting, and what makes "prefer" fall back to the rich card.
 const pic = { attachments: [{ content_type: "image/png" }], embeds: [] };
 check("only images: the small embed can show it", requiresRichEmbed(pic), false);
