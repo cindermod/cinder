@@ -155,6 +155,17 @@ paused();
 draw();
 check("panel labels keep emoji and accents intact", labels(panel).slice(0, 5),
     ["t".repeat(28) + "…", "by ", "a".repeat(32) + "…", "on ", "b".repeat(32) + "…"]);
+const actions = node => node ? [...(node.ptr ? [node] : []), ...(node.c ?? []).flatMap(actions)] : [];
+const metadata = actions(panel).slice(0, 3);
+check("metadata links keep the full names", metadata.map(n => [n.link, n.al]),
+    [S.track.name, S.track.artists[0].name, S.track.album.name].map(name => [1, name]));
+const seekNames = actions(panel).slice(3, -5).map(n => n.al);
+check("every fifth seek position has its time", [seekNames.length, seekNames.filter(Boolean)],
+    [30, ["Go to 0:30", "Go to 1:03", "Go to 1:36", "Go to 2:10", "Go to 2:43", "Go to 3:16"]]);
+S.track.album.image = { url: "https://example.test/cover", width: 48, height: 48 };
+draw();
+check("album cover has a name", actions(panel)[0].al, "Album Image");
+delete S.track.album.image;
 S.track.name = "t".repeat(28) + "🙂";
 S.track.artists = [{ name: "a".repeat(29) + "👩‍💻zz", id: "1" }, { name: "Z", id: "2" }];
 draw();

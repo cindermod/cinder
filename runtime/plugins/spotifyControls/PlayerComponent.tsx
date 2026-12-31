@@ -79,9 +79,12 @@ function SeekBar() {
     const filled = duration ? Math.round(position / duration * SEGMENTS) : 0;
     const segments = [] as any[];
     for (let i = 0; i < SEGMENTS; i++) {
+        const at = (i + 0.5) / SEGMENTS * duration;
+        const named = (i + 1) % 5 === 0;
         segments.push(
             <div style={{ width: Math.floor((INNER - SEGMENTS + 1) / SEGMENTS), height: 4, background: i < filled ? WHITE : "#4e5058", borderRadius: 2 }}
-                onClick={() => SpotifyStore.seek((i + 0.5) / SEGMENTS * duration)} />
+                aria-hidden={!named} aria-label={named ? `Go to ${formatDuration(at)}` : undefined}
+                onClick={() => SpotifyStore.seek(at)} />
         );
     }
     return (
@@ -135,6 +138,8 @@ function AlbumContextMenu({ track }: { track: any; }) {
 function linkProps(type: "Song" | "Artist" | "Album", condition: unknown, name: string, path: string) {
     if (!condition) return {};
     return {
+        role: "link",
+        "aria-label": name,
         onClick: () => SpotifyStore.openExternal(path),
         onContextMenu: (e: any) => ContextMenuApi.openContextMenu(e, () => <CopyContextMenu type={type} name={name} path={path} />),
     };
@@ -194,7 +199,7 @@ function PlayerCard({ track }: { track: Track; }) {
             width: PANEL_WIDTH, height, marginTop: -(height + PANEL_SPACE), marginBottom: PANEL_SPACE, marginLeft: 8, marginRight: 8,
         }}>
             <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {track.album.image?.url && <img src={track.album.image.url} alt="" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}
+                {track.album.image?.url && <img src={track.album.image.url} alt="Album Image" style={{ width: 48, height: 48, borderRadius: 4 }} onClick={() => openImageModal(track.album.image)}
                     onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => <AlbumContextMenu track={track} />)} />}
                 <Info />
             </div>
