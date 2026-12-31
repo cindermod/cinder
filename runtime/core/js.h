@@ -7,8 +7,11 @@
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
 // them to the plugin registry. Call before the settings window starts (it lists the registry).
-// Before the gateway hooks go in: a READY from here waits for JS to be set up and the plugins to start.
+// Before the gateway hooks go in: a READY from here waits for JS to be set up and the plugins to start, and so does an
+// IDENTIFY that a plugin changes.
 void cinder_js_expect();
+// They won't start: Cinder's own start failed. Nothing waits for them any more.
+void cinder_js_not_started();
 // Discard cached plugin text after restoring a backup, even if all the same plugins are on.
 void cinder_refresh_decorations(bool can_wait = false);
 // The plugins are still being started (from cinder_js_expect or cinder_js_init until cinder_js_start is done).

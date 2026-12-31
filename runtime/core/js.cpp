@@ -2531,6 +2531,11 @@ static void js_off() {
 // the gateway hooks go in before JS is set up (core/vpcore.cpp gateway_hooks). Ended at once when JS
 // fails to start. Other events are kept meanwhile (EarlyEvents).
 void cinder_js_expect() { g_startup.begin(); }
+void cinder_js_not_started() {
+    if (!g_startup.running()) return;   // (JS runs already: only something after it failed)
+    g_startup.end();
+    js_queue_close(jsq());   // no thread will run the events that were kept, nor later ones
+}
 bool cinder_js_starting() { return g_startup.running(); }
 bool cinder_js_wait_started(uint32_t ms) {
     return g_startup.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms));
@@ -2889,6 +2894,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
         g_loaded_ms = plat::now_ms();
     }
     g_plugins_loaded.store(true, std::memory_order_release);
+    g_startup.loaded();
     cinder_sync_dev_files(true);
     return true;
 }
@@ -3698,7 +3704,8 @@ void cinder_js_notice_scope(uint64_t a, uint64_t b) {
 }
 
 // How long an outgoing command waits for the JS lock, and may then take in JS (core/js_budget.h: longer on a busy Linux
-// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, at a login neither.
+// computer). Phoenix sends its heartbeats from the same task, so nothing here waits longer, but for IDENTIFY while the plugins
+// start (js_lock.h kIdentifyStartupWaitMs).
 constexpr uint32_t kGatewaySendBudgetMs = 100;
 static JsFrameWait g_frame_wait;   // (core/js_lock.h)
 
@@ -3724,12 +3731,30 @@ void cinder_js_presence_unchecked(int op, const char* why) {
     post([] { call_cinder("presenceUnchecked", {}); });
 }
 
+// For the plugins to be loaded, and then to start if one that is on changes IDENTIFY. (One that asks for it only in its start
+// isn't known here.) Within kIdentifyStartupWaitMs.
+static void identify_waits() {
+    const uint64_t t0 = plat::now_ms();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kIdentifyStartupWaitMs);
+    g_startup.wait_loaded(until);
+    bool wanted = !g_plugins_loaded.load(std::memory_order_acquire);   // (JS is off, or the time is over)
+    if (!wanted) {
+        std::lock_guard<std::mutex> lk(g_flux_mu);
+        wanted = rewrites_locked("send:2");   // (Cinder's own stores only watch it)
+    }
+    const bool over = !wanted || g_startup.wait_until(until);
+    vp_log("js: IDENTIFY waited %llu ms for the plugins to %s%s", (unsigned long long)(plat::now_ms() - t0), wanted ? "start" : "load",
+           over ? "" : " and went on before all of them had");
+}
+
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
 // As a waiter for the lock it goes before the JS thread's next job (core/js_lock.h). When JS stays busy, or is cut off,
 // the command goes on without the plugins; a presence that one of them protects goes without its activities then
-// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD").
+// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD"). IDENTIFY waits
+// for the plugins' startup first (identify_waits). No other command does: a RESUME and heartbeats go on at once.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     const std::string type = "send:" + std::to_string(op), text((const char*)frame, len);
+    if (op == 2 && g_startup.running()) identify_waits();
     if (!g_plugins_loaded.load(std::memory_order_acquire)) {   // still loading, or JS is off
         bool guarded = false;
         if (op == 2 || op == 3) for (const char* name : kPresenceGuards) guarded = guarded || cinder_plugin_enabled(name, false);
