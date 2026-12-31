@@ -109,6 +109,14 @@ async function toggleHide(channelId: string, messageId: string) {
     await saveHiddenMessages(ids);
 }
 
+const stripAll = (messages: any[]) => {
+    let any = false;
+    for (const m of messages) any = strip(m) || any;
+    return any;
+};
+// Search answers with groups of messages. (threads: only their names)
+const searchResponse = (body: any) => Array.isArray(body?.messages) && stripAll(body.messages.flat()) ? body : undefined;
+
 export default definePlugin({
     name: "HideMedia",
     description: "Choose Hide Media or Show Media in a message menu to hide or reveal attachments and embeds.",
@@ -144,11 +152,17 @@ export default definePlugin({
 
     httpResponse: {
         "GET /channels/:id/messages"(body: any) {
-            if (!Array.isArray(body)) return;
-            let any = false;
-            for (const m of body) any = strip(m) || any;
-            return any ? body : undefined;
+            return Array.isArray(body) && stripAll(body) ? body : undefined;
         },
+        // Pinned messages and search results have copies of their own.
+        "GET /channels/:id/messages/pins"(body: any) {
+            return Array.isArray(body?.items) && stripAll(body.items.map((i: any) => i?.message)) ? body : undefined;
+        },
+        "GET /channels/:id/pins"(body: any) {
+            return Array.isArray(body) && stripAll(body) ? body : undefined;
+        },
+        "GET /channels/:id/messages/search": searchResponse,
+        "GET /guilds/:id/messages/search": searchResponse,
     },
 
     renderMessageAccessory({ message }: any) {

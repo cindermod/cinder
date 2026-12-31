@@ -620,7 +620,9 @@ def test_every_file_cinder_names_in_its_folder_is_in_a_list():
     not_written = {"linux.json", "install.sh", "blocked.json", version_file}
     assert not_written <= runtime - puts
     names |= runtime - not_written | {n + ".tmp" for n in puts}   # keep covering older versions
-    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix"]   # files of the user's, and Discord's copy
+    # The updater also reads the original shortcut backups. Leave any that could not be restored.
+    assert "takeover" in named - written and not gone("takeover")
+    assert [n for n in sorted(names) if not gone(n, purge=True)] == ["kept-files", "phoenix", "takeover"]
 
 
 def test_what_cinder_says_about_the_end_of_a_discord_goes_with_and_without_the_data():

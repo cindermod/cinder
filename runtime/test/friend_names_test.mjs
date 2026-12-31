@@ -51,6 +51,18 @@ check("nickname only", header("21", "Maple"), "Friend");
 prefs.mode = "user-nick";
 check("leave bot headers alone", header("100", "Bot", { author: { ...author, bot: true } }), "Bot");
 check("leave webhooks alone", header("100", "Webhook", { webhook_id: "5" }), "Webhook");
+const answered = (shown, fields = {}) =>
+    C.messageReplyName(JSON.stringify({ id: "31", channel_id: "100", author, ...fields }), shown, JSON.stringify({ id: "33" }), "ReplyTimestamp") || shown;
+check("the name above a reply stays", answered("Oak"), "Oak");
+prefs.inReplies = true;
+const before = { displayNames: prefs.displayNames, friendNicknames: prefs.friendNicknames };
+prefs.displayNames = false;
+prefs.friendNicknames = "dms";
+check("In Replies: as above a message", [answered("Oak"), answered("@Oak")], ["leaf (Oak)", "@leaf (Oak)"]);
+check("... not for a bot or a webhook", [answered("Bot", { author: { ...author, bot: true } }), answered("Hook", { webhook_id: "5" })], ["Bot", "Hook"]);
+flux("MESSAGE_CREATE", { id: "40", channel_id: "21", author, content: "hi" });
+check("... with the message known by its ID alone", C.messageReplyName(JSON.stringify({ id: "40", author: { id: "2" } }), "Maple", JSON.stringify({ id: "41" })), "leaf (Friend)");
+Object.assign(prefs, before, { inReplies: false });
 check("ordinary DMs are not counted as groups", labels("2"), [
     "2 Mutual Groups: Friend, Pine Tree (3 Members)", "2 Mutual Groups: Picnic (3 Members)",
 ]);

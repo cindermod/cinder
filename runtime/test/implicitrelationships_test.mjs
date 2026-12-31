@@ -64,7 +64,7 @@ const text = t => !t ? "" : t.t === "text" ? t.s : (t.c ?? []).map(text).join(""
 const panel = () => JSON.parse(uiSlots.get("setting:ImplicitRelationships:list") || "null");
 const panelText = () => text(panel());
 // A row: avatar, name, rank, Message, Profile. Read as "name#rank".
-const rowNodes = () => nodes(panel()).filter(x => x.dir === "row" && x.c?.some(c => text(c) === "Message"));
+const rowNodes = () => nodes(panel()).filter(x => x.dir === "row" && x.c?.length > 1 && x.c.some(c => text(c) === "Message"));
 const rows = () => rowNodes().map(r => r.c.filter(c => c.t === "text").map(c => c.s).join(""));
 const avatars = () => rowNodes().map(r => text(r.c[0]));
 const clickId = (label, nth = 0) => {

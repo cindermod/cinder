@@ -38,6 +38,8 @@ export function Button({ variant = "primary", color, look, size = "medium", disa
     return C.h("div", {
         ...rest,
         style: {
+            // The text is in the middle where the button is as wide as its window, as Discord's is.
+            textAlign: "center",
             padding: PADDING[size] ?? PADDING.medium, borderRadius: 4, fontWeight: 500, fontSize: 14,
             ...(bg && look !== "link" ? { background: bg } : {}), ...(text ? { color: text } : {}),
             ...(disabled ? { color: filled && off || "var(--icon-muted, #80848e)" } : {}), ...style,

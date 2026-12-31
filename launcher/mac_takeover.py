@@ -528,13 +528,22 @@ def _read_plist(path):
         return None
 
 
-def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backups=BACKUP_DIR):
+def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backups=BACKUP_DIR,
+                      *, already=None, problems=None):
     """Point Discord's login item(s) at Cinder.app. The original is saved first (keep.py: never over an earlier
-    one); one that cannot be saved or written stays as it is. Returns names changed."""
+    one); one that cannot be saved or written stays as it is. Returns names changed. The setup screen
+    also needs to distinguish an unchanged item from no item, or one we could not update."""
     changed = []
+    if already is None:
+        already = []
+    if problems is None:
+        problems = []
     try:
         names = sorted(os.listdir(agents))
+    except FileNotFoundError:
+        return changed
     except OSError:
+        problems.append("could not check Discord's login items")
         return changed
     rec = state.setdefault("login_items", {})
     for name in names:
@@ -546,6 +555,10 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
                 raw = f.read()
             d = plistlib.loads(raw)
         except Exception:
+            problems.append(f"could not read {name}")
+            continue
+        if points_at(d, app):
+            already.append(name)
             continue
         new = login_item_rewrite(d, hosts, app)
         if new is None:
@@ -554,6 +567,7 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
             keep.keep(path, backups, name)
             _write_plist_file(path, plistlib.dumps(new))
         except OSError as e:
+            problems.append(f"could not save or change {name}")
             log.warning("login item %s: could not save or change it: %s", name, e)
             continue
         rec[name] = {"backup": os.path.join(backups, name)}
@@ -727,9 +741,18 @@ def takeover_on(app=INSTALLED_APP, *, start_agent=True):
         else:
             lines.append("Dock: no Discord tile")
 
-    changed = login_items_apply(state, app)
+    already, problems = [], []
+    changed = login_items_apply(state, app, already=already, problems=problems)
     save_state(state)
-    lines.append("login item: " + (", ".join(changed) + " now opens Cinder" if changed else "Discord has none"))
+    if changed:
+        lines.append("login item: " + ", ".join(changed) + " now opens Cinder")
+    if already:
+        lines.append("login item: " + ", ".join(already) + " already opens Cinder")
+    if problems:
+        ok = False
+        lines.extend("login item: " + problem for problem in problems)
+    elif not changed and not already:
+        lines.append("login item: Discord has none")
     if start_agent:
         if agent_start(exe):
             lines.append("redirect watcher: running")

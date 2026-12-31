@@ -196,7 +196,8 @@ def w(tmp_path, fake_discord):
     for p in w.kids:
         if p.poll() is None:
             p.kill()
-        p.communicate()
+        if not p.stderr.closed:   # waiting() may already have read the error after a failed start
+            p.communicate()
     w.quit()
 
 
@@ -407,8 +408,10 @@ def test_a_discord_that_cannot_be_started_is_never_taken_for_open(w, why, where)
         T.write(exe, b"not a program")
     else:
         w.go("crash")
-    p = w.first("--", LINK, crash_settle=20, **({"press": "stock"} if where == "progress" else {}))
-    window = w.waiting(crash_settle=20, **({"press": "stock", "when": "press"} if where == "waiting" else {}))
+    # The waiting window must exist before either button can start the short-lived Discord.
+    button = {"press": "stock", "when": "press"}
+    p = w.first("--", LINK, crash_settle=20, **(button if where == "progress" else {}))
+    window = w.waiting(crash_settle=20, **(button if where == "waiting" else {}))
     w.go("press")
     w.until("boxes")
     assert "could not be opened without Cinder" in w.notes("boxes")[0] and not w.discord("open")

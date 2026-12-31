@@ -251,23 +251,23 @@ function About() {
     const { scrobblerBackend, apiKey, username } = settings.use(["scrobblerBackend", "apiKey", "username", "instanceBaseURL", "instanceAPIBaseUrl"]);
 
     return [
-        <Card>
+        <Card defaultPadding>
             <Paragraph>Discord only sends your status when something about it changes, and Cinder adds the song then. So a new song can take a while to show, and the last one can stay after you stop, change something here or turn this off. Changing your status shows it at once.</Paragraph>
         </Card>,
         !username && (
-            <Card variant="warning">
+            <Card variant="warning" defaultPadding>
                 <Paragraph>Enter your username below. Nothing is shown without it.</Paragraph>
             </Card>
         ),
         scrobblerBackend === "lastfm" && !apiKey && (
-            <Card variant="warning">
+            <Card variant="warning" defaultPadding>
                 <Heading tag="h4">Last.fm needs an API key</Heading>
                 <Paragraph>Set Application name and Application description to anything and leave the rest blank. Last.fm may ask for a Pro subscription. ListenBrainz needs no key.</Paragraph>
                 <LinkButton size="small" href="https://www.last.fm/api/account/create">Create API Key</LinkButton>
             </Card>
         ),
         hasInvalidCustomInstance() && (
-            <Card variant="danger">
+            <Card variant="danger" defaultPadding>
                 <Heading tag="h4">Invalid ListenBrainz compatible instance</Heading>
                 <Paragraph>Provide both the API Base URL and the Instance Base URL for your custom ListenBrainz instance or switch back to ListenBrainz/Last.FM</Paragraph>
             </Card>

@@ -106,12 +106,13 @@ bool put_deep(const fs::path& root, const std::string& name, const std::string& 
     return put(p, text);
 }
 
+using Environment = std::vector<std::pair<std::string, std::string>>;   // (kEnv is never destroyed, as in core/native_plugins.cpp)
 #ifdef _WIN32
 // The compiler answers in English and in UTF-8 where it can, and nobody's own CL variable changes what it does.
-const std::vector<std::pair<std::string, std::string>> kEnv = {{"CL", ""}, {"_CL_", ""}, {"LINK", ""}, {"_LINK_", ""}, {"VSLANG", "1033"}, {"NoDefaultCurrentDirectoryInExePath", "1"}, {"VSCMD_SKIP_SENDTELEMETRY", "1"}};
+const Environment& kEnv = *new Environment{{"CL", ""}, {"_CL_", ""}, {"LINK", ""}, {"_LINK_", ""}, {"VSLANG", "1033"}, {"NoDefaultCurrentDirectoryInExePath", "1"}, {"VSCMD_SKIP_SENDTELEMETRY", "1"}};
 #else
 // (Discord's own libraries aren't the compiler's, and Cinder isn't for it)
-const std::vector<std::pair<std::string, std::string>> kEnv = {{"LD_PRELOAD", ""}, {"LD_LIBRARY_PATH", ""}, {"LC_ALL", "C"}};
+const Environment& kEnv = *new Environment{{"LD_PRELOAD", ""}, {"LD_LIBRARY_PATH", ""}, {"LC_ALL", "C"}};
 #endif
 
 // Compiles units.cpp files that are there already and glue.cpp into library. n: how many u<i>.cpp there are.
@@ -190,11 +191,11 @@ Sources sources_in(const fs::path& folder) {
 }
 
 std::string input(const Sources& s, const std::vector<Header>& headers) {
-    static const std::string ours = [&] {
+    static const std::string& ours = *new std::string([&] {   // (never destroyed, as in core/native_plugins.cpp)
         std::string all = std::to_string(CINDER_NATIVE_API);
         for (const Header& h : headers) all += '\0' + h.path + '\0' + h.text;
         return userplugins::sha256(all);
-    }();
+    }());
     return userplugins::sha256(ours + s.hash);
 }
 
