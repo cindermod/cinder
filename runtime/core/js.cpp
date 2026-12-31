@@ -79,6 +79,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/updater_native.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
+#include "core/plugin_report.h"
 #include "core/translate.h"
 #include "core/flux_slices.h"
 #include "core/gateway_events.h"
@@ -1214,7 +1215,7 @@ JSValue n_composer_at_enter(JSContext*, JSValueConst, int, JSValueConst*) {
     return g_composer_at_enter.load() ? JS_TRUE : JS_FALSE;
 }
 
-JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+std::string host_info() {   // any thread
 #if defined(__linux__)
     const char* platform = "linux";
 #elif defined(__APPLE__)
@@ -1258,7 +1259,10 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
                   {"composer.refuse", false}, {"commands", false}, {"rest", rest_arm64_on()}};
     s += ", \"hookFeatures\": " + hooks.dump();
 #endif
-    s += "}";
+    return s + "}";
+}
+JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    const std::string s = host_info();
     return JS_NewStringLen(ctx, s.data(), s.size());
 }
 
@@ -1908,6 +1912,22 @@ void user_questions_changed() {
             const auto it = g_own_protects.find(name);
             return it == g_own_protects.end() ? std::string() : it->second;
         })) refresh_plugin_pages();
+}
+// What a plugin of the folder needs that this Cinder doesn't have (core/plugin_report.h): read when somebody asks for it, from a
+// copy of the files, on a thread that ends with it. Neither the start nor the JS lock waits for that.
+plugin_report::Reports& g_reports = *new plugin_report::Reports;   // (never destroyed: that thread can outlive this file's variables)
+void read_reports() {
+    std::string script, reader;
+    source_of("translator.js", script);
+    source_of("plugin_report.js", reader);   // (not in the engine that a start uses)
+    script += reader;
+    plat::start_thread(256 << 10, [script = std::move(script), host = host_info()] {
+        // An engine for each plugin: what one does to it is no other's business.
+        g_reports.work([&](const plugin_report::Plugin& p) {
+            translate::Translator t(script, plat::start_thread);
+            return plugin_report::read(t, p, host);
+        }, [] { post(refresh_plugin_pages); });
+    });
 }
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
@@ -2878,6 +2898,22 @@ void cinder_user_answer(uint64_t id, bool yes) {
         if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
         else if (yes && toast_available()) toast_show("Allowed.", 1);
     });
+}
+
+std::optional<plugin_report::Report> cinder_plugin_report(const std::string& key, const std::string& hash) {
+    if (hash.empty()) return plugin_report::Report{};   // (more files than Cinder looks at)
+    const std::string id = key + '\n' + hash;
+    bool ask = false;
+    auto report = g_reports.get(id, ask);
+    if (ask) post([key, hash, id] {
+        for (const auto& u : g_user_plugins.items)
+            if (!u.gone && u.files.key == key && u.files.hash == hash) {
+                if (g_reports.add(id, plugin_report::take(u.files))) read_reports();
+                return;
+            }
+        g_reports.forget(id);   // its files have changed since the page was drawn
+    });
+    return report;
 }
 
 // A Vencord settings export to show on Cinder's page (js/cinder/vencordImport.js), which imports it

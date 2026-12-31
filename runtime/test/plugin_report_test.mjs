@@ -121,6 +121,12 @@ check("its words are Cinder's", Object.keys(report(`flux: { constructor() {} }`,
 
 // ---- the lists
 ok("each kind once, in one order", new Set(KINDS).size === KINDS.length);
+const h = read("core/plugin_report.h");
+const list = name => [...h.match(new RegExp(`${name}\\[\\] = \\{([^}]*)\\}`))[1].matchAll(/"([\w-]+)"/g)].map(m => m[1]);
+check("core/plugin_report.h knows the same kinds", list("kKinds"), KINDS);
+check("... and verdicts", list("kVerdicts"), [...read("tools/plugin-report/read.mjs").matchAll(/^\/\/ {3}(?:verdict {2}| {9})"(\w+)"/gm)].map(m => m[1]));
+ok("... and limits", h.includes(`kNames = ${NAMES}, kLongest = ${LONGEST}`));
+
 const known = JSON.parse(read("tools/plugin-report/known.json"));
 for (const [path, feature] of Object.entries(known.does)) {
     const at = path.lastIndexOf("/"), [name, member] = path.slice(at + 1).split("."), inside = found.modules[path.slice(0, at)]?.[name];

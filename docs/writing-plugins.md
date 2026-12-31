@@ -371,6 +371,8 @@ its turn (`translate_ahead` in `runtime/core/js.cpp`). `runtime/test/translate_t
 (`runtime/tools/plugin-report/read.mjs`). It asks Cinder's own JavaScript what there is (`facts.mjs`), so a module, field or
 menu that you add is known by itself. By hand there is only `known.json`: names of Discord's gateway, of web pages and of
 Vencord, and which functions of Cinder's do something that people notice. Add a new one of those to `does`.
+Cinder has the same reader in the engine of its translator: `cinder_plugin_report` in `runtime/core/plugin_report.h`, on a thread of its
+own and only when a page asks.
 `<name>.zip` works like the folder `<name>`, with `index.tsx` at its top or in the one folder around everything. Cinder
 reads it in memory (`runtime/core/zip_read.cpp`), and a folder with the same name wins.
 The folder `runtime` open in an editor that knows TypeScript (VS Code does by itself) shows the parts of `definePlugin`, the
