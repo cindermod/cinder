@@ -383,9 +383,9 @@ bytes and fills in five fields. Phoenix's heap is glibc's here, so the finished 
 **RequestOpts** has the same layouts as on Windows: `0x2a0` bytes on 101686, `0x2b8` on 101989
 (one more field at `+0x210`). The map's `rest_opts_size` comes from `rest_encode_body`, which reads
 `+0x258` in the first and `+0x270` in the second. 2.0.102220 has the third, `0x2e0`. `rest_encode_body`
-reads it like the second, so the finder also looks at the executor: right before `x-client-trace-id` it
-asks a function in the opts whether the request may still be sent, at `+0x298` in the second and `+0x2b8`
-in the third. The defaults a Linux route writes inline (`0x18eecdbb` on 101989) are the ones
+reads it like the second, so the finder also looks at `rest_future_poll`: it clones the opts and moves the
+copy into the future with a memcpy of that many bytes (`mov edx, 0x2b8` on 101989 and 102204, `0x2e0` since
+2.0.102220). The defaults a Linux route writes inline (`0x18eecdbb` on 101989) are the ones
 `default_opts` writes.
 
 **The runtime handle.** tokio's `CONTEXT` is a thread-local in the main program, so it lies at one

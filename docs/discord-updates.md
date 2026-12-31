@@ -416,8 +416,8 @@ newer Canary builds up to 2.0.102305. This list is about Linux only.
   so do toasts without the lookup (their text needs `smol_str_new`).
 - **Cinder's own requests.** RequestOpts has the 0x2e0 bytes that Windows' Canary has since 2.0.102155 (`core/request_opts.h`), on
   2.0.102220 already. `rest_encode_body` reads both newer layouts alike, and the finder said 0x2b8: the first request of a
-  plugin ended in a fault and turned Cinder's requests off. `rest_opts_size` now also looks where the executor reads the
-  function that says whether a request may still be sent (+0x298 or +0x2b8).
+  plugin ended in a fault and turned Cinder's requests off. `rest_opts_size` now also reads how many bytes a
+  request future copies when it makes its own copy of the opts.
 - Moved between 2.0.102220 and 2.0.102247 without a change for Cinder: a Theme has 8 more bytes at +0x40, behind the two handles
   the runtime reads, and keeps a second set of resolved colour tables; the state of a text field is 8 bytes longer at its end;
   `ui_field_set_value_call` takes a plain String (the 8 bytes behind it are no longer read); the rows of the server list's
