@@ -9,7 +9,9 @@
 
 import { openImageModal } from "@utils/discord";
 import { copyWithToast } from "@utils/clipboard";
-import { ContextMenuApi, Menu, useState } from "@webpack/common";
+import { ContextMenuApi, Menu, useRef, useState } from "@webpack/common";
+import { graphemes } from "cinder/graphemes";
+import { accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
 import { SpotifyStore } from "./SpotifyStore";
@@ -23,7 +25,15 @@ const PANEL_WIDTH = 358;  // the account panel card's width
 const INNER = PANEL_WIDTH - 24;
 
 // Phoenix's slots cannot ellipsize: long names are cut by length instead.
-const clip = (s: string, max: number) => s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+function clip(s: string, max: number) {
+    if (s.length <= max) return s;
+    let end = 0;
+    for (const cluster of graphemes(s)) {
+        if (end + cluster.length >= max) break;
+        end += cluster.length;
+    }
+    return s.slice(0, end).trimEnd() + "…";
+}
 
 const formatDuration = (ms: number) => {
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -146,7 +156,7 @@ function Info() {
     artists.forEach((a, i) => {
         if (room <= 0) return;
         const name = clip(a.name, room);
-        room -= name.length + 2;
+        room = a.name.length > room ? 0 : room - name.length - 2;
         parts.push(<span style={{ color: WHITE }} {...linkProps("Artist", a.id, a.name, `/artist/${a.id}`)}>{name}</span>);
         if (i !== artists.length - 1 && room > 0) parts.push(", ");
     });
@@ -164,14 +174,15 @@ function Info() {
     );
 }
 
-let pausedAt = 0;
 export function Player() {
     const { track, device, isPlaying } = SpotifyStore;
     const [hovered, setHovered] = useState(false);
-    // Hide the player after 5 minutes of inactivity
-    if (isPlaying) pausedAt = 0;
-    else if (!pausedAt) pausedAt = Date.now();
-    if (!track || !device?.is_active || (pausedAt && Date.now() - pausedAt > 5 * 60 * 1000)) return null;
+    // Each player and each login gets its own five minutes of inactivity.
+    const paused = useRef<{ login: number; since: number; } | null>(null);
+    const login = accountGeneration();
+    if (isPlaying) paused.current = null;
+    else if (paused.current?.login !== login) paused.current = { login, since: Date.now() };
+    if (!track || !device?.is_active || (paused.current && Date.now() - paused.current.since >= 5 * 60 * 1000)) return null;
 
     // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
     // the player is a card of the same look just above it, over the end of the channel list.
