@@ -1580,6 +1580,46 @@ def sym_settings_page_title(img):
     return title
 
 
+def _page_offset_from_changed(img):
+    """The same offset without host/section.rs, which canary 2.0.102307 no longer has. on_page_changed, one of the
+    functions naming the settings panels, compares the page with the previous one and then keeps it there:
+    `mov cl, [r + page]; cmp cl, [r + prev]; ...; mov [r + prev], cl`."""
+    import re
+    offs = set()
+    for f, e in funcs_referencing(img, "account_paneldata_and_privacy_panel"):
+        ins = img.disasm(f, min(e, f + 0x600))
+        for k, x in enumerate(ins):
+            m = re.fullmatch(r"cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", x.op_str)
+            if x.mnemonic != "mov" or not m:
+                continue
+            near = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 8]]
+            for mnemonic, ops in near[:3]:
+                prev = re.fullmatch(rf"cl, (byte ptr \[{m[1]} \+ 0x[0-9a-f]+\])", ops)
+                if mnemonic == "cmp" and prev and ("mov", f"{prev[1]}, cl") in near:
+                    offs.add(int(m[2], 16))
+    return _one(offs, "settings page offset (on_page_changed)")
+
+
+def _dispatch_by_table(img, off):
+    """The body dispatcher without host/section.rs: the one function with a jump table on the page byte that has a
+    case for each of the 31 pages, where many pages share page 1's empty case (16 on 2.0.102170, 24 on canary
+    2.0.102307). on_page_changed has such a table too, but there page 1 has a case of its own."""
+    import re
+    t, hits = bytes(img.text), set()
+    for m in re.finditer(rb"\x0f\xb6[\x80-\xbf]\x24?" + re.escape(struct.pack("<I", off)), t, re.S):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        ins = list(img.disasm(img.text_rva + m.start(), min(e, img.text_rva + m.start() + 0x20)))
+        if len(ins) < 3 or ins[1].mnemonic != "lea" or ins[2].mnemonic != "movsxd" or (table := rip_target(ins[1])) is None:
+            continue
+        cases = [table + c for c in struct.unpack_from("<31i", img.data, img.rva_to_off(table))]
+        if all(b <= c < e for c in cases) and cases.count(cases[1]) >= 8:
+            hits.add(b)
+    return _one(hits, "settings body dispatcher (by its jump table)")
+
+
 def _section_page_offset(img):
     """Offset of the selected page in HostState, from the body dispatcher in host/section.rs."""
     funcs = set()
@@ -1593,6 +1633,8 @@ def _section_page_offset(img):
                             funcs.add(img.func_of(site))
                         except PatchError:
                             pass
+    if not funcs:
+        return _page_offset_from_changed(img)
     offs = set()
     for b, e in funcs:
         ins = img.disasm(b, e)
@@ -1757,6 +1799,8 @@ def sym_settings_page_dispatch(img):
                             if x.mnemonic == "movzx" and x.op_str.endswith(f"+ {off:#x}]") \
                                     and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd":
                                 hits.add(b)
+    if not hits and not img.is_elf:
+        return _dispatch_by_table(img, off)
     return _one(hits, "settings body dispatcher")
 
 
