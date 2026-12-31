@@ -14,6 +14,7 @@ const gets = [], slots = new Map();
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
 let enabled = true;
 const posts = [];     // what Discord was asked about pictures
+let heldAssets = null;
 let held = null;        // when set, the GET's answer waits until release()
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: () => enabled,
@@ -27,12 +28,13 @@ const C = bootCinder({
         } else {
             posts.push(`${method} ${url}`);
             const out = url.endsWith("/external-assets") ? JSON.parse(body).urls.map(u => ({ url: u, external_asset_path: "external/" + u.length })) : {};
-            setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(out), ""));
+            const reply = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(out), "");
+            if (heldAssets && url.endsWith("/external-assets")) heldAssets.push(reply); else setImmediate(reply);
         }
         return true;
     },
 });
-const [{ default: Plugin, setRpc, createActivity, previewActivity }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
+const [{ default: Plugin, setRpc, createActivity, previewActivity, selectProfile }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
 C.sync();
 Object.assign(Plugin.settings.store, { profiles: [{ id: "a", label: "A", appID: "100000000000000001", appName: "Mine", type: 0 }], selectedProfileId: "a" });
 await setRpc();
@@ -97,6 +99,62 @@ update(SHARING_ON, true); await flush();
 check("sharing is on: asked, and the activity is there", [posts.length > 1, posts.every(p => p.endsWith("/external-assets")), added()], [true, true, true]);
 Plugin.settings.store.profiles = profiles;
 await setRpc();
+
+
+// A switch must stop advertising the previous profile while the new image is pending.
+const second = { id: "b", label: "B", appName: "Next", appID: "100000000000000001", imageBig: "https://img.example/pending.png" };
+const third = { id: "c", label: "C", appName: "Third" };
+Plugin.settings.store.profiles = [...profiles, second, third];
+heldAssets = [];
+selectProfile("b");
+check("a switch retires the previous profile immediately", names(3, "online"), []);
+await flush();
+check("a delayed picture does not keep the old activity", [heldAssets.length, names(3, "online")], [1, []]);
+selectProfile("c");
+check("a different choice is shown", names(3, "online"), ["Third"]);
+for (const answer of heldAssets) answer();
+heldAssets = null;
+await flush();
+check("a late picture cannot replace the latest profile", names(3, "online"), ["Third"]);
+selectProfile("b");
+check("switching back can use the resolved picture immediately", names(3, "online"), ["Next"]);
+
+const change = async patch => {
+    Plugin.settings.store.profiles = [{ ...second, ...patch }, third];
+    heldAssets = [];
+    const result = setRpc();
+    await flush();
+    return async () => {
+        for (const answer of heldAssets) answer();
+        heldAssets = null;
+        await result;
+    };
+};
+const edited = await change({ details: "editing", imageBig: "https://img.example/edit.png" });
+check("an edit of the same app keeps its activity", [heldAssets.length, names(3, "online")], [1, ["Next"]]);
+await edited();
+const switched = await change({ appID: "100000000000000002", appName: "Other", imageBig: "https://img.example/other.png" });
+check("a new application retires the previous one", [heldAssets.length, names(3, "online")], [1, []]);
+await switched();
+check("a new application with its picture", names(3, "online"), ["Other"]);
+Plugin.settings.store.profiles = [{ ...third, imageBig: "https://img.example/third.png" }];
+heldAssets = [];
+selectProfile("c");
+await flush();
+check("deleting the active profile stops showing it", [heldAssets.length, names(3, "online")], [1, []]);
+enabled = false;
+C.sync();
+for (const answer of heldAssets) answer();
+heldAssets = null;
+await flush();
+enabled = true;
+C.sync();
+check("stopping while a picture loads leaves no old activity", names(3, "online"), []);
+Plugin.settings.store.profiles = profiles;
+selectProfile("a");
+ready(SHARING_ON);
+await flush();
+check("the original choice works again", names(3, "online"), ["Mine"]);
 
 // ---- Another account ----
 ready(SHARING_ON, "1");
