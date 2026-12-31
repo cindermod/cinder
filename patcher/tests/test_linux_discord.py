@@ -1581,6 +1581,17 @@ def test_an_old_one_that_was_deleted_in_part_does_not_come_back():
         assert linux.EXIT_RELAUNCH not in [linux.exited(h.root, "k", 139, 2) for _ in range(3)] and h.here() == NEW and h.state["crashed"] == NEW
 
 
+def test_a_way_back_without_the_old_one():
+    """It was cut short before the first rename, and a part of the old one was deleted since: the one that is there stays."""
+    with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
+        swapped(h)
+        linux.exited(h.root, "k", 139, 2)
+        assert cut_off(5, lambda: linux.exited(h.root, "k", 139, 2)) and h.here() == NEW and h.state["state"] == LD.SWAPPING, h.state
+        os.remove(os.path.join(LD.aside(h.folder), "bin", "discord-phoenix"))
+        assert h.start() == 0 and h.here() == NEW and h.state["state"] == "" and "trial" not in h.state
+        assert os.path.isfile(linux.load_conf(h.root)["phoenix"])
+
+
 def test_a_start_finds_the_app_between_two_renames():
     """Whatever the state says: install.sh of an earlier Cinder wrote none."""
     for state in ({}, {"state": ""}, {"state": LD.TRIAL, "trial": {"version": NEW, "from": OLD, "crashes": 2}}):
@@ -1618,7 +1629,7 @@ def test_one_that_was_put_in_by_hand_is_on_trial_too():
         with home(mode="off", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
             by_hand(h)
             assert h.start() == linux.EXIT_RELAUNCH and h.state["state"] == LD.TRIAL and h.here() == NEW and "ready" not in h.state
-            assert h.beside() == [".cinder-phoenix.cinder-old"]
+            assert h.beside() == [".cinder-phoenix.cinder-old"] and not h.said                    # (nothing the person doesn't know)
             if works:
                 linux.exited(h.root, "k", 0, linux.CRASH_SECS)
                 assert h.here() == NEW and h.beside() == [] and h.state["state"] == ""
@@ -1669,6 +1680,12 @@ def test_one_that_crashes_and_was_never_on_trial_gives_way_too():
         h.server.offer(NEW, fresh(NEW))
         h.look()
         assert h.start() == linux.EXIT_RELAUNCH and h.here() == NEW and "crashed" not in h.state
+    with home(mode="off", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):     # (another Cinder doesn't help either)
+        for cinder in ("one", "another"):
+            with mock.patch.object(linux, "patcher_hash", return_value=cinder):
+                for safe in (False, False, True):
+                    linux.exited(h.root, cinder, 139, 2, safe=safe)
+                assert LD.crashed(LD.load(h.root), OLD, cinder), h.state
     with home(own=False) as h:                                           # (somebody else's Discord)
         for safe in (False, False, True):
             linux.exited(h.root, "k", 139, 2, safe=safe)

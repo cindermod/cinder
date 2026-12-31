@@ -1261,6 +1261,8 @@ def _swapped(root, lx, st, folder, now, say):
     drop(folder)   # (what waited while install.sh put in this one)
     write_end(root, r.get("end"))
     _log(f"Discord {r['version']} is in (it was {r.get('from')})")
+    if not r.get("patcher"):   # (install.sh put it in, so the person knows)
+        return lx.EXIT_RELAUNCH
     end = r.get("old_end") or 0
     say("You have a new Discord", f"Cinder put Discord {r['version']} in place of {r.get('from')}"
         + (f", which {'stopped' if end <= now else 'stops'} connecting on {day(end)}." if end else ".") + (" " + r["less"] if r.get("less") else ""))
@@ -1293,11 +1295,16 @@ def settle(root, st, folder, say):
     _log("the new Discord runs: the old one is deleted")
 
 
+def _whole(lx, path):
+    """An app that can go back in: a delete that was cut short leaves a part of it, with the marker."""
+    return bool(marker(path) and lx.phoenix_binary(path))
+
+
 def _go_back(root, lx, st, folder, say):
     """The old Discord comes back for the one on trial, which crashes. What this does is saved before the first rename (see
     "swapping"), so that start() can finish it wherever it is cut short. True when the old one is in."""
     t, old, here = st.get("trial") or {}, aside(folder), (marker(folder) or ("",))[0]
-    if here and here == t.get("version") and marker(old):
+    if here and here == t.get("version") and _whole(lx, old):
         if in_use(folder, old):
             return False
         refuse(st, here, lx.patcher_hash(), CRASHED, cinder=LU.installed_build(root))
@@ -1316,6 +1323,7 @@ def _go_back(root, lx, st, folder, say):
             save(root, st)
             raise
     elif not here or here != t.get("from"):   # (the old one is gone, or somebody put another one in)
+        st.pop("trial", None)
         st["state"] = ""
         save(root, st)
         return False
@@ -1333,9 +1341,10 @@ def _go_back(root, lx, st, folder, say):
 
 def _note_crash(root, lx, st, version):
     """The installed Discord crashes at its start, and no older one can go back in: the next look gets another one."""
-    if st.get("crashed") == version:
+    patcher = lx.patcher_hash()
+    if st.get("crashed") == version and crashed(st, version, patcher):   # (else it was noted for another Cinder)
         return
-    refuse(st, version, lx.patcher_hash(), CRASHED, cinder=LU.installed_build(root))
+    refuse(st, version, patcher, CRASHED, cinder=LU.installed_build(root))
     st["crashed"] = version
     save(root, st)
     _again_in(root, 0)
@@ -1387,8 +1396,7 @@ def ran(root, lx, rc, secs, now=None, say=None):
             old, patcher = aside(folder), lx.patcher_hash()
             if t["crashes"] < lx.CRASH_LIMIT:
                 return False
-            whole = marker(old) and lx.phoenix_binary(old)   # (a delete that was cut short leaves a part of it)
-            if not whole or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
+            if not _whole(lx, old) or 0 < t.get("old_end", 0) <= now or refused(st, t.get("from"), patcher, False):
                 # Nothing works that could go back in. (The start after CRASH_LIMIT crashes has plugins off: they may be at fault.)
                 if t["crashes"] > lx.CRASH_LIMIT:
                     _note_crash(root, lx, st, t["version"])
