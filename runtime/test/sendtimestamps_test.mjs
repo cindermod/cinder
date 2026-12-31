@@ -99,6 +99,27 @@ type("2028-02-29T00:34:00+02:00");
 await click("Insert");
 check("a quick format change and a leap day with an offset are both kept", inserted.at(-1),
     "<t:" + Date.UTC(2028, 1, 28, 22, 34) / 1000 + ":R> ");
+// The day buttons use the calendar. Do both directions over each change to
+// summer time and back. Only this test process uses the selected time zone.
+const oldZone = process.env.TZ;
+process.env.TZ = "Europe/Stockholm";
+for (const [from, direction, expected] of [
+    ["2027-03-27 14:15:12", "+", "2027-03-28T12:15:12Z"],
+    ["2027-03-28 14:15:12", "-", "2027-03-27T13:15:12Z"],
+    ["2027-10-30 14:15:12", "+", "2027-10-31T13:15:12Z"],
+    ["2027-10-31 14:15:12", "-", "2027-10-30T12:15:12Z"],
+    ["2028-03-01 14:15:12", "-", "2028-02-29T13:15:12Z"],
+]) {
+    button.props.onClick({});
+    type(from);
+    await click(direction); // the first pair of buttons moves by one day
+    const raw = "<t:" + Date.parse(expected) / 1000 + ":f>";
+    ok(from + " " + direction + " day preview", sent.at(-1).includes(raw));
+    await click("Insert");
+    check(from + " " + direction + " day inserted", inserted.at(-1), raw + " ");
+}
+if (oldZone === undefined) delete process.env.TZ;
+else process.env.TZ = oldZone;
 const prior = inserted.length;
 button.props.onClick({});
 closing = [];

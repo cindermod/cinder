@@ -136,13 +136,19 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     );
 }
 
-function Stepper({ label, step, setTime }: { label: string; step: number; setTime(f: (t: number) => number): void; }) {
-    const move = (n: number) => () => setTime(t => t + n);
+function Stepper({ label, step, setTime }: { label: string; step: number | "day"; setTime(f: (t: number) => number): void; }) {
+    const move = (direction: number) => () => setTime(t => {
+        if (step !== "day") return t + direction * step;
+        // The same local time tomorrow can be 23 or 25 hours away.
+        const d = new Date(t * 1000);
+        d.setDate(d.getDate() + direction);
+        return d.getTime() / 1000;
+    });
     return (
         <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
-            <Button label="-" onClick={move(-step)} />
+            <Button label="-" onClick={move(-1)} />
             <div style={{ padding: "6px 4px", width: 64, textAlign: "center" }}>{label}</div>
-            <Button label="+" onClick={move(step)} />
+            <Button label="+" onClick={move(1)} />
         </div>
     );
 }
@@ -200,7 +206,7 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
                 />
                 <span style={{ fontSize: 16, fontWeight: 600 }}>{valid ? preview(time, "F") : "Enter a valid date and time."}</span>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="day" step={86400} setTime={step} />
+                    <Stepper label="day" step="day" setTime={step} />
                     <Stepper label="hour" step={3600} setTime={step} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
