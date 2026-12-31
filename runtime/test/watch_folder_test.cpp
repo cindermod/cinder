@@ -59,6 +59,28 @@ int main(int argc, char** argv) {
     n = quiet();
     fs::rename(dir / "other.ts", fs::path(argv[1]) / "out.ts");
     check("a file moved out", wait_for(g_changes, n));
+#ifdef __linux__
+    fs::create_directories(fs::path(argv[1]) / "elsewhere" / "ui");
+    fs::create_directory(fs::path(argv[1]) / "far");
+    write(fs::path(argv[1]) / "elsewhere" / "index.ts", "1");
+    n = quiet();
+    fs::create_directory_symlink(fs::path(argv[1]) / "elsewhere", dir / "link");
+    check("a link to a folder", wait_for(g_changes, n));
+    n = quiet();
+    write(fs::path(argv[1]) / "elsewhere" / "index.ts", "2");
+    check("a file in the folder that it leads to", wait_for(g_changes, n));
+    n = quiet();
+    write(fs::path(argv[1]) / "elsewhere" / "ui" / "a.ts", "1");
+    check("... and further down", wait_for(g_changes, n));
+    n = quiet();
+    fs::create_directory_symlink(fs::path(argv[1]) / "far", fs::path(argv[1]) / "elsewhere" / "more");
+    fs::create_directory_symlink(dir, fs::path(argv[1]) / "elsewhere" / "up");
+    check("links in there", wait_for(g_changes, n));
+    n = quiet();
+    write(fs::path(argv[1]) / "far" / "a.ts", "1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    check("... aren't followed", g_changes == n);
+#endif
     n = quiet();
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     check("silent when nothing happens", g_changes == n && g_over == 0);

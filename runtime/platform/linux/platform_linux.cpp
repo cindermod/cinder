@@ -14,6 +14,7 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 #include "core/log.h"
 #include "core/no_throw.h"
@@ -208,10 +209,22 @@ void watch_folder(const fs::path& folder, std::function<void(bool over)> changed
             if (inotify_add_watch(in, folder.c_str(), kWhat) < 0) return false;
             std::error_code ec;
             int n = 1;
-            fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
-            for (; !ec && it != end && n < kMost; it.increment(ec)) {
-                std::error_code kind;
-                if (it->is_directory(kind) && !it->is_symlink(kind) && inotify_add_watch(in, it->path().c_str(), kWhat) >= 0) n++;
+            // A link in the folder itself that leads to a plugin somebody keeps elsewhere: that folder is watched too. Links
+            // further down aren't followed, they may lead back up, or to a library with thousands of folders.
+            std::vector<fs::path> tops{folder};
+            auto plugin = [](const fs::path& p) {
+                for (const char* index : {"index.tsx", "index.ts", "index.jsx", "index.js"}) if (access((p / index).c_str(), F_OK) == 0) return true;
+                return false;
+            };
+            for (size_t top = 0; top < tops.size(); top++) {
+                ec.clear();
+                fs::recursive_directory_iterator it(tops[top], fs::directory_options::skip_permission_denied, ec), end;
+                for (; !ec && it != end && n < kMost; it.increment(ec)) {
+                    std::error_code kind;
+                    if (!it->is_directory(kind)) continue;
+                    if (it->is_symlink(kind)) { if (top == 0 && it.depth() == 0 && plugin(it->path())) tops.push_back(it->path()); else continue; }
+                    if (inotify_add_watch(in, it->path().c_str(), kWhat) >= 0) n++;
+                }
             }
             return true;
         };
