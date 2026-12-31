@@ -161,7 +161,7 @@ export function cutText(text, max) {
     }
     return text.slice(0, max);
 }
-function hideSpoilers(text) {
+export function hideSpoilers(text, replacement = "||spoiler||") {
     if (!text.includes("||")) return text;
     let out = "";
     for (let i = 0; i < text.length;) {
@@ -176,7 +176,7 @@ function hideSpoilers(text) {
             if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
             // Every spoiler, one-line ones too: its words are hidden anyway, and handed on as typed a
             // || in its code or escapes would end it early in inlineText.
-            out += "||spoiler||";
+            out += replacement;
             i = e + 2;
             continue;
         }

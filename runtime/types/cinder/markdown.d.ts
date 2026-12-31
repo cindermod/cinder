@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 export function formatTimestamp(seconds: number, style?: string, now?: number): string;
 /** A message's text without its marks, and with names in place of ids. */
 export function inlineText(text: string, state?: Record<string, any>): string;
+/** Replace each closed spoiler, leaving code and escaped markers alone. */
+export function hideSpoilers(text: string, replacement?: string): string;
 /** The first `max` letters. Never cuts a spoiler in the middle. */
 export function cutText(text: string, max: number): string;
 /** Turns a message's text into something to draw. `inline` leaves out lists, quotes and blocks. */
