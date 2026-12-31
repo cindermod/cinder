@@ -21,6 +21,7 @@ import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import type { MessageReference } from "@vencord/discord-types";
+import { hideSpoilers } from "cinder/markdown";
 import { accountCertain, currentLogin } from "cinder/stores";
 import { ChannelStore, FluxDispatcher, Menu, MessageStore, RestAPI, UserStore } from "@webpack/common";
 
@@ -68,7 +69,7 @@ function updateReply(raw: any, referenced: any) {
 function preview(message: any) {
     const author = message.author ? UserStore.getUser(message.author.id) ?? message.author : undefined;
     const name = author ? author.globalName || author.global_name || author.username : "Unknown";
-    const text = message.content || (message.attachments?.length ? `[${message.attachments.length} attachment(s)]` : message.embeds?.length ? "[embed]" : "");
+    const text = hideSpoilers(message.content || "", "[spoiler]") || (message.attachments?.length ? `[${message.attachments.length} attachment(s)]` : message.embeds?.length ? "[embed]" : "");
     return { title: `Reply to ${name}`, body: text.length > 300 ? text.slice(0, 300) + "…" : text || "(no text)" };
 }
 

@@ -2,9 +2,10 @@
 // Run: node runtime/test/message_lookups_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const notices = [], updates = [], pending = [];
+const logged = [], notices = [], updates = [], pending = [];
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true,
+    notifLogAdd: value => { logged.push(JSON.parse(value)); },
     notify: (...args) => { notices.push(args.join(" ")); return true; },
     inject: frame => { updates.push(JSON.parse(frame).d); return true; },
 });
@@ -103,4 +104,24 @@ for (const why of ["removed", "deleted", "stopped", "switched"]) {
     await task;
     check("no next lookup or old names after " + why, counts(), [0, 0, 0]);
 }
+
+clear();
+const hidden = "answer ||a `||` \n number 42|| end";
+create(msg("151", hidden));
+reply("152", "151");
+await action(Reply, "152")();
+check("reply notification hides spoilers", notices[0]?.includes("answer [spoiler] end"), true);
+check("the original reply keeps its markup", updates[0]?.referenced_message.content, hidden);
+clear();
+reply("153", "154");
+task = action(Reply, "153")();
+finish("154", "a".repeat(280) + " ||answer" + "b".repeat(100) + "|| ok");
+await task;
+check("hide before the preview limit", [notices[0]?.includes("answer"), notices[0]?.includes("[spoiler] ok")], [false, true]);
+check("the notification log only saves the masked body", logged.at(-1)?.body, "a".repeat(280) + " [spoiler] ok");
+clear();
+create(msg("155", "literal `||code||` and ||other|| ok"));
+reply("156", "155");
+await action(Reply, "156")();
+check("code markers are literal", notices[0]?.includes("literal `||code||` and [spoiler] ok"), true);
 done();
