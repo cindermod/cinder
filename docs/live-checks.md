@@ -428,7 +428,8 @@ Linux. Everything here is checked against a pretend Discord only.
 1. The log says "menus: profiles open inside the client".
 2. ImplicitRelationships' settings, Profile on a row: Discord's full profile opens over the settings, with the right person.
 3. The same from the Friends page, so with no server and no channel open.
-4. A plugin's author in its settings, "View Profile": that person's profile.
+4. A plugin's settings, a click on its author: that person's profile, on top of the settings. Escape goes back to them. The same with
+   "View Profile" of somebody in Cinder's credits.
 5. AccountPanelServerProfile: your account panel, "...", "View Server Profile" in a server shows your profile there, with its roles.
 
 **Plugins' own menus**

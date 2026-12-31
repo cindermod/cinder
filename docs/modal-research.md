@@ -21,7 +21,8 @@ runs, and 10 open/close cycles ran without a crash. What the static notes below 
   `0x9b93e00` reads them) every 250 ms while a modal is open.
 - **Where to call from:** a message-only window created on the UI thread from the first chat bar render;
   `PostMessage` to it runs open/close between frames, outside any entity lease. No window subclassing.
-- **Not working yet:** Escape (the modal's content holds no focus) and enter/exit animation.
+- **Escape** closes the top window (seen on Linux 2.0.102204), one at a time.
+- **Not working yet:** enter/exit animation.
 - **`opts`** (passed as Phoenix's own phone-verification modal does: `1, 0x11624c60`) sets one byte of the
   default options: the window lies above all others and what is under it stays visible. A window opened from it
   without that byte, as Discord's profile is, is then drawn under its dark backdrop. On Linux Cinder puts the byte back
