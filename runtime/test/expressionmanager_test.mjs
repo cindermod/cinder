@@ -82,6 +82,20 @@ const png = { id: "42", name: "wave", format_type: 1 }, lottie = { id: "44", nam
 check("menu: one sticker, Lottie left out", menu({ sticker_items: [png, lottie] }).filter(i => i.label.startsWith("Clone Sticker")).map(i => i.label), ["Clone Sticker"]);
 check("menu: several stickers are named", menu({ sticker_items: [png, gif] }).filter(i => i.label.startsWith("Clone Sticker")).map(i => i.label), ["Clone Sticker (wave)", "Clone Sticker (dance)"]);
 
+// The limit is on choices. Emojis already in the selected server cannot be cloned there.
+C.setSelected("c", "full");
+const local = Array.from({ length: 5 }, (_, i) => ({ id: String(300 + i), name: "local" + i }));
+C.flux("GUILD_EMOJIS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_EMOJIS_UPDATE", d: { guild_id: "full", emojis: local } }));
+const prefix = local.map(e => `<:${e.name}:${e.id}>`).join(" ");
+const other = "<:one:401> <a:two:402> <:one:401> <:three:403> <:four:404> <:five:405> <:six:406>";
+const labels = msg => menu(msg).map(i => i.label).filter(s => s.startsWith("Clone :"));
+const firstFive = ["one", "two", "three", "four", "five"].map(n => `Clone :${n}: to Full (owner, 5/5)`);
+check("skip local emojis before counting clone choices", labels({ content: prefix + " " + other }), firstFive);
+check("a forwarded message keeps five eligible emojis", labels({ message_snapshots: [{ message: { content: prefix + " " + other } }] }), firstFive);
+check("duplicates do not use a slot and there is no sixth choice", labels({ content: other }), firstFive);
+check("no clone choices for local emojis alone", labels({ content: prefix }), []);
+C.setSelected(undefined, undefined);
+
 // ---- 4. the dialog -------------------------------------------------------------------------------
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");

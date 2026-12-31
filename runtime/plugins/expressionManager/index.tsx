@@ -516,9 +516,12 @@ function patchMessageContextMenu(children, { message: msg }: { message: any; }) 
     const canUpload = selected && canCreate(selected);
 
     if (canUpload) {
-        for (const { id, animated } of messageEmojis(message).slice(0, MAX_ITEMS)) {
+        // Count the choices we actually show. Local emojis must not use up the menu.
+        for (const { id, animated } of messageEmojis(message)) {
+            if (items.length >= MAX_ITEMS) break;
+            if (EmojiStore.getCustomEmojiById(id)?.guildId === selected.id) continue;
             const name = resolveEmojiName(id, message);
-            if (!name || EmojiStore.getCustomEmojiById(id)?.guildId === selected.id) continue;
+            if (!name) continue;
             items.push(
                 <Menu.MenuItem
                     id={`vc-em-clone-${items.length}`}
