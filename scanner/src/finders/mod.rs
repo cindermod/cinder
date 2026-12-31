@@ -25,6 +25,7 @@ pub mod tasks;
 pub mod text;
 pub mod themes;
 pub mod toast;
+pub mod tray;
 pub mod util;
 
 use util::{Fields, Miss, Scan, R};
@@ -177,6 +178,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("tray_icon_load", "tray", tray::symbol),
+    ("app_badge_sum", "tray", tray::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -553,11 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_139() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
     }
 }

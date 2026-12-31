@@ -12,13 +12,15 @@
  * The tray's other icons (in a call, speaking, muted, deafened) stay. Both are Phoenix's native
  * calls, so the work is in this plugin's native.cpp. Turning the plugin on clears a badge that is
  * already shown; the tray icon changes when Phoenix next updates it (when unread, call or mute state
- * changes). Turning it off shows them again at Phoenix's next such change. Windows only for now.
+ * changes). Turning it off shows them again at Phoenix's next such change. On Linux the badge is the
+ * number the desktop shows on the app's icon (docks and taskbars that know Unity's launcher counts); a
+ * number already there goes at Phoenix's next change.
  */
 
 import { Devs, IS_MOBILE } from "@utils/constants";
 import definePlugin from "@utils/types";
 
-// Absent where the native side is not built (macOS): the plugin then does nothing.
+// Windows only: nowhere else is a badge taken off when the plugin starts.
 const Native = VencordNative.pluginHelpers.NoSystemBadge as { clearOverlay?(): void; } | undefined;
 
 export default definePlugin({

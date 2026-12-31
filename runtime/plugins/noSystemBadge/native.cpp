@@ -28,6 +28,13 @@
 // unread is state 1 only outside a call) and keep the flags, not the state: the update path loads a
 // new image only when the flags differ from the kept ones. So nothing keyed by the state sees the
 // 1 -> 0 change, and turning the plugin on or off shows at Phoenix's next change of those flags.
+//
+// Linux (2.0.101989 to 2.0.102204; scanner/src/finders/tray.rs): the tray icon loader takes the same
+// state in sil and only picks its picture by it, so the hook gives it 0 for 1. The number on the
+// app's icon goes to the desktop as com.canonical.Unity.LauncherEntry's count, made from what all
+// accounts' badges come to (app_badge_sum -> its kind in eax, 0 nothing, 1 a dot, 2 a count, and the
+// count in edx), which nothing else asks. While the plugin is on the answer is nothing: the desktop
+// is told to hide the count, as with no unread messages. Both show again at Phoenix's next change.
 #include "core/features.h"
 #include "core/plugins.h"
 #include "core/log.h"
@@ -177,6 +184,53 @@ static NativePatch reg{"NoSystemBadge", install, true};
 static NativeHelper clear{"NoSystemBadge", "clearOverlay", clear_overlay, true};
 
 #else
-// Linux and macOS: nothing yet (no taskbar overlay; the tray loader is a Windows symbol).
-static NativePatch reg{"NoSystemBadge", [] { cinder_feature_none(); vp_log("NoSystemBadge: Windows only for now, off on this platform"); }, true};
+// (macOS: neither function is found there yet, so nothing goes in.)
+#include <windows.h>
+#include <atomic>
+#include <cstdint>
+#include "MinHook.h"
+#include "core/settings.h"
+#include "core/symbols.h"
+
+namespace {
+
+constexpr char kPlugin[] = "NoSystemBadge";
+std::atomic<bool> g_logged_count{false}, g_logged_tray{false};
+
+using load_t = void* (*)(void* out, uint64_t state, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
+load_t g_load_orig = nullptr;
+
+void* load_hook(void* out, uint64_t state, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
+    if ((state & 0xff) == 1 && cinder_plugin_enabled(kPlugin, false)) {
+        state = 0;
+        if (!g_logged_tray.exchange(true)) vp_log("NoSystemBadge: the tray's unread icon was drawn as the plain one (logged once)");
+    }
+    return g_load_orig(out, state, a3, a4, a5, a6);
+}
+
+struct Badge { uint64_t kind, count; };   // u32 each, in eax and edx
+using sum_t = Badge (*)(void* badges);
+sum_t g_sum_orig = nullptr;
+
+Badge sum_hook(void* badges) {
+    Badge b = g_sum_orig(badges);   // it also frees the list it is given
+    if ((uint32_t)b.kind == 0 || !cinder_plugin_enabled(kPlugin, false)) return b;
+    if (!g_logged_count.exchange(true)) vp_log("NoSystemBadge: the count on the app's icon was left out (logged once)");
+    return {0, 0};
+}
+
+// Each alone: without one, the other still works.
+void start() {
+    if (!cinder_exe_base()) return;
+    if (cinder_symbol_opt("tray_icon_load")) cinder_hook("tray_icon_load", (void*)&load_hook, (void**)&g_load_orig);
+    else vp_log("NoSystemBadge: tray icon loader not found on this build, the tray's unread icon stays");
+    if (cinder_symbol_opt("app_badge_sum")) cinder_hook("app_badge_sum", (void*)&sum_hook, (void**)&g_sum_orig);
+    else vp_log("NoSystemBadge: the app icon's count not found on this build, it stays");
+}
+
+}  // namespace
+
+// Portable: no offsets, only the two functions of the map and their arguments and answers.
+static NativePatch reg{"NoSystemBadge", start, true};
+
 #endif

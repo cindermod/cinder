@@ -359,7 +359,8 @@ GROUPS = [
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
-        ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("tray_icon_load", "wl", ""),                  # noSystemBadge
+        ("app_badge_sum", "l", ""),                    # Linux: the count on the launcher's icon
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
@@ -434,6 +435,8 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "tray_icon_load",
+    "app_badge_sum",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
