@@ -122,6 +122,39 @@ function getRules(key: RuleKey): Rule[] {
     return Array.isArray(rules) ? rules : [];
 }
 
+// A settings import can replace both lists while the editor is already open. Keep unreadable
+// entries in their original positions. Missing names and conditions were valid in older versions.
+function readableRule(rule: Rule) {
+    return rule != null && typeof rule.find === "string" && typeof rule.replace === "string"
+        && (rule.name == null || typeof rule.name === "string")
+        && (rule.onlyIfIncludes == null || typeof rule.onlyIfIncludes === "string");
+}
+
+// The two lists share input ids and open sections. The first occurrence keeps its id.
+// Repair a list in one write and return the stored array so subsequent edits still save.
+function editorRules(key: RuleKey): Rule[] {
+    const rules = getRules(key);
+    const used = new Set<string>();
+    if (key === "regexRules") {
+        for (const rule of getRules("stringRules")) if (readableRule(rule)) used.add(rule.id);
+    }
+    let fixed: Rule[] | undefined;
+    for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!readableRule(rule)) continue;
+        let { id } = rule;
+        if (typeof id !== "string" || !id.trim() || used.has(id)) {
+            do { id = randomId(); } while (used.has(id));
+            fixed ??= rules.slice();
+            fixed[i] = { ...rule, id };
+        }
+        used.add(id);
+    }
+    if (!fixed) return rules;
+    settings.store[key] = fixed;
+    return getRules(key);
+}
+
 function stringToRegex(str: string) {
     const match = str.match(/^(\/)?(.+?)(?:\/([gimsuyv]*))?$/); // Regex to match regex
     return match
@@ -168,7 +201,7 @@ function matchesRuleSearch(rule: Rule, query: string) {
     if (!query) return true;
 
     const normalizedQuery = query.trim().toLowerCase();
-    return [rule.name ?? "", rule.find, rule.replace, rule.onlyIfIncludes]
+    return [rule.name ?? "", rule.find, rule.replace, rule.onlyIfIncludes ?? ""]
         .some(value => value.toLowerCase().includes(normalizedQuery));
 }
 
@@ -234,7 +267,7 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
                         id={`tr-${rule.id}-only`}
                         label="Only if includes"
                         description="Text the message must contain (optional)"
-                        value={rule.onlyIfIncludes}
+                        value={rule.onlyIfIncludes ?? ""}
                         onChange={e => onChange(e, "onlyIfIncludes")}
                     />
                     {isRegex && renderFindError(rule.find)}
@@ -259,10 +292,11 @@ function RuleSection({ rule, index, count, isRegex, rulesArray, canMove }: { rul
 
 function TextReplace({ title, description, ruleKey, isRegex = false }: { title: string; description: string; ruleKey: RuleKey; isRegex?: boolean; }) {
     const [searchQuery, setSearchQuery] = useState("");
-    const store = getRules(ruleKey);   // the stored array: changes made in place are saved
+    const store = editorRules(ruleKey);
+    const unreadable = store.some(rule => !readableRule(rule));
 
     const filteredRules = store.reduce((acc: { rule: Rule; index: number; }[], rule, index) => {
-        if (matchesRuleSearch(rule, searchQuery)) acc.push({ rule, index });
+        if (readableRule(rule) && matchesRuleSearch(rule, searchQuery)) acc.push({ rule, index });
         return acc;
     }, []);
 
@@ -284,15 +318,16 @@ function TextReplace({ title, description, ruleKey, isRegex = false }: { title: 
                 {!filteredRules.length && searchQuery && (
                     <Paragraph>No rules match your search criteria.</Paragraph>
                 )}
+                {unreadable && <Paragraph>Some saved rules could not be read. They have been left unchanged.</Paragraph>}
                 {filteredRules.map(({ rule, index }) =>
-                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} rulesArray={store} canMove={!searchQuery} />
+                    <RuleSection key={rule.id} rule={rule} index={index} count={store.length} isRegex={isRegex} rulesArray={store} canMove={!searchQuery && !unreadable} />
                 )}
                 <Button
                     onClick={() => {
                         setSearchQuery("");
                         store.push(makeEmptyRule());
                     }}
-                    disabled={store.length > 0 && isEmptyRule(store[store.length - 1])}
+                    disabled={readableRule(store[store.length - 1]) && isEmptyRule(store[store.length - 1])}
                     style={{ textAlign: "center" }}
                 >
                     Add Rule
@@ -325,14 +360,14 @@ export function applyRules(content: string): string {
     }
 
     for (const rule of getRules("stringRules")) {
-        if (!rule.find) continue;
+        if (!readableRule(rule) || !rule.find) continue;
         if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
 
         content = ` ${content} `.replaceAll(rule.find, rule.replace.replaceAll("\\n", "\n")).replace(/^\s|\s$/g, "");
     }
 
     for (const rule of getRules("regexRules")) {
-        if (!rule.find) continue;
+        if (!readableRule(rule) || !rule.find) continue;
         if (rule.onlyIfIncludes && !content.includes(rule.onlyIfIncludes)) continue;
 
         try {
@@ -361,6 +396,8 @@ export default definePlugin({
 
     start() {
         migrateRules();
+        editorRules("stringRules");
+        editorRules("regexRules");
     },
 
     onBeforeMessageSend(channelId, msg) {

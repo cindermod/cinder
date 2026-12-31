@@ -24,12 +24,13 @@ function vencordApply(content, stringRules, regexRules) {
     return content.trim();
 }
 
+const writes = [];
 const stored = new Map();
 const uiSlots = new Map();
 let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
-    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { if (p === "TextReplace") writes.push(k); return stored.set(`${p}.${k}`, v); },
     uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: id => { queueMicrotask(() => C.settingsDone(id, "copy.json")); return true; }, settingsFlush: id => { queueMicrotask(() => C.settingsDone(id, "1")); return true; },
 }, { allowErrors: /Invalid regex in a rule$/ });   // the bad patterns the test enters
 const [{ default: Plugin, applyRules, migrateRules }, { renderAll }, { planImport, applyImport }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui", "cinder/vencordImport"],
@@ -193,6 +194,81 @@ type("The regex pattern", "/a(/");
 check("editor: bad regex shows the error", /SyntaxError|Invalid|unterminated/i.test(text(tree())), true);
 check("editor: bad regex does not break sending", send("ok brb"), "brb");
 C.settingsExpanded("TextReplace", false);
+
+// ---- 5. older arrays can arrive while the editor is open ------------------------------------------
+stored.clear();
+put("stringRules", vStr);
+put("regexRules", vRe);
+C.settingsExpanded("TextReplace", true);
+tick();
+const previousRules = [
+    { find: "alpha", replace: "one", extra: "kept" },
+    { find: "beta", replace: "two", id: "shared" },
+    { find: "again", replace: "twice", id: "shared" },
+    { find: "delta", replace: "four", id: "   " },
+];
+const previousRegex = [
+    { find: "gamma", replace: "three" },
+    { find: "/last/g", replace: "end", id: "shared" },
+    { find: "kept", replace: "ok", id: "unchanged" },
+];
+const oldPlan = planImport(JSON.stringify({ settings: { plugins: {
+    TextReplace: { enabled: true, stringRules: previousRules, regexRules: previousRegex },
+} } }));
+check("live import: done", (await applyImport(oldPlan, false)).ok, true);
+tick();
+const ids = () => [...get("stringRules"), ...get("regexRules")].map(r => r.id);
+const repairedIds = ids();
+check("live import: distinct nonempty ids in both lists", new Set(repairedIds.filter(id => typeof id === "string" && id.trim())).size, 7);
+check("live import: keep the first and all other valid ids", [repairedIds[1], repairedIds[6]], ["shared", "unchanged"]);
+check("live import: preserve rule data and order", [strip(get("stringRules")), strip(get("regexRules"))], [strip(previousRules), strip(previousRegex)]);
+click("Rule 1 - alpha");
+const editInputs = () => inputs().filter(x => x.ph === "The text to replace" || x.ph === "The regex pattern");
+check("live import: only the chosen rule opens", editInputs().map(x => x.v), ["alpha"]);
+type("The text to replace", "first");
+check("live import: typing changes the chosen rule only", [get("stringRules").map(r => r.find), get("regexRules").map(r => r.find)],
+    [["first", "beta", "again", "delta"], ["gamma", "/last/g", "kept"]]);
+check("live import: test the edited rules", applyRules("first beta gamma"), "one two three");
+type("Search for a rule...", "one");
+check("live import: search with no names or conditions", titles()[0], "Rule 1 - first");
+type("Search for a rule...", "");
+writes.length = 0;
+tick(); Plugin.start(); tick();
+check("live import: no writes on redraw or restart", [writes, ids()], [[], repairedIds]);
+C.settingsExpanded("TextReplace", false);
+
+// Starting directly with old arrays repairs only the list that needs it.
+put("stringRules", previousRules);
+put("regexRules", vRe);
+writes.length = 0;
+Plugin.start();
+check("start: one write to the affected list", writes, ["stringRules"]);
+check("start: never change the other array", get("regexRules"), vRe);
+check("start: rule ids persist", ids().filter(Boolean).length, 8);
+writes.length = 0;
+Plugin.start();
+check("start: no redundant writes", writes, []);
+
+// A broken entry must neither eat its neighbours nor stop later, valid rules from applying.
+const malformed = [null, 7, {}, { find: "first" }, { find: 3, replace: "bad" }, { find: "one", replace: null }];
+const mixed = [...malformed, { find: "one", replace: "two", id: "only" }];
+put("stringRules", mixed);
+put("regexRules", [{ find: "[", replace: "invalid", id: "wrong" }, { find: "/(two)/g", replace: "[$1]", id: "right" }]);
+writes.length = 0;
+Plugin.start();
+let result;
+try { result = applyRules("one one"); } catch { result = "threw"; }
+check("invalid entries and a bad pattern do not block later matches", result, "[two] [two]");
+C.settingsExpanded("TextReplace", true);
+tick();
+check("editor: unreadable entries leave valid ones visible", titles().includes("Rule 7 - one"), true);
+check("editor: no rewrite or removal of unreadable entries", [get("stringRules"), writes], [mixed, []]);
+C.settingsExpanded("TextReplace", false);
+put("stringRules", []);
+put("regexRules", [{ find: "/(?=b)/g", replace: "!", id: "zero" }]);
+check("regex: zero-width matches", applyRules("abb"), "a!b!b");
+put("regexRules", [{ find: "/(ab)(c)/g", replace: "$$:$2:$1:$&", id: "groups" }]);
+check("regex: dollar, captures and whole match", applyRules("abc"), "$:c:ab:abc");
 
 // ---- timing --------------------------------------------------------------------------------------
 put("stringRules", vStr);
