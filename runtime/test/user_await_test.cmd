@@ -10,5 +10,5 @@ set "QJ=out\qjs\quickjs.obj out\qjs\libregexp.obj out\qjs\libunicode.obj out\qjs
 cl /nologo /O1 /MT /EHsc /std:c++20 /W3 /I. /Ithird_party\json test\user_await_test.cpp @out\obj\objs.rsp %QJ% /Fo:%O%\ /Fe:%O%.exe /link shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >%O%\build.log 2>&1 || (type %O%\build.log & exit /b 1)
 %O%.exe %O% >"%O%\result.log" || (type "%O%\result.log" & exit /b 1)
 type "%O%\result.log"
-findstr /L /X /C:"9/9 checks passed, user plugin await" "%O%\result.log" >nul || (echo Missing final await check & exit /b 1)
+findstr /L /X /C:"11/11 checks passed, user plugin await" "%O%\result.log" >nul || (echo Missing final await check & exit /b 1)
 exit /b 0

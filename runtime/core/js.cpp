@@ -2127,7 +2127,8 @@ void list_plugins(bool start) {
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
             d.off = keep(p["off"].get<std::string>());
-            cinder_plugin_block(d.name);
+            // (A name stays blocked until Discord is closed. A file can be put right before that.)
+            if (!user || !d.file_name) cinder_plugin_block(d.name);
         }
         if (user) std::tie(d.part, d.note) = user_plugin_note(p.value("name", ""));
         for (const json& o : p["options"]) {

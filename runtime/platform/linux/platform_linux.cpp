@@ -203,7 +203,8 @@ void start_thread(size_t stack, std::function<void()> fn) { thread_started(stack
 void watch_folder(const fs::path& folder, std::function<void(bool over)> changed) {
     const bool started = thread_started(256 << 10, [folder, changed] {
         const int in = inotify_init1(IN_CLOEXEC);
-        constexpr uint32_t kWhat = IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR | IN_EXCL_UNLINK;
+        // (IN_ATTRIB: a file that couldn't be read has other permissions now)
+        constexpr uint32_t kWhat = IN_CLOSE_WRITE | IN_ATTRIB | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR | IN_EXCL_UNLINK;
         constexpr int kMost = 2000;   // (node_modules of somebody's; the system has a limit for all programs together)
         auto watch_all = [&] {
             if (inotify_add_watch(in, folder.c_str(), kWhat) < 0) return false;
