@@ -106,6 +106,7 @@ export default definePlugin({
     privacy: [],
     security: [],
     requires: ["text.channelRow"],
+    uses: ["image.paint"],   // the avatars; without them, the dots
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },
