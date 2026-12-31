@@ -119,7 +119,7 @@ export default definePlugin({
     requires: ["keys"],
     privacy: [],
     security: [],
-    description: `Reply to (${PRIMARY_KEY} + up/down) and edit (${PRIMARY_KEY} + shift + up/down) messages via keybinds`,
+    description: `Reply to (${PRIMARY_KEY} + up/down) and edit (${PRIMARY_KEY} + Shift + up/down) messages via keybinds`,
     tags: ["Chat", "Shortcuts"],
     settings,
 

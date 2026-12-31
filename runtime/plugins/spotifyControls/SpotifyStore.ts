@@ -117,8 +117,9 @@ class CinderSpotifyStore {
 
     setPlaying(playing: boolean) {
         if (!this.timer || !accountCertain()) return Promise.resolve(null);
+        const at = this.position;   // with the time played since the last poll
         this.isPlaying = playing;   // shown at once; the next poll corrects it
-        this.position = this.mPosition;
+        this.position = at;
         this.emitChange();
         return this._req("put", playing ? "/play" : "/pause");
     }

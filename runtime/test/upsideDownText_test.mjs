@@ -27,6 +27,7 @@ check("default send", send("Hello!"), "¡ollǝH");
 check("link", send("abc https://example.invalid/path hi"), "ᴉɥ https://example.invalid/path ɔqɐ");
 check("inline and block code", send("a `b` ```c``` d"), "p ```c``` `b` ɐ");
 check("markup", send("a <@123> <:wave:456> <t:10:R> b"), "q <t:10:R> <:wave:456> <@123> ɐ");
+check("timestamps of every style, and from before 1970", send("a <t:10:s> <t:-10:S> <t:-10> b"), "q <t:-10> <t:-10:S> <t:10:s> ɐ");
 check("grapheme clusters", send("abc 👩🏽‍💻 🇸🇪 a\u0301"), "a\u0301 🇸🇪 👩🏽‍💻 ɔqɐ");
 check("CRLF", send("a\r\nb"), "q\r\nɐ");
 check("empty draft", send(""), "");

@@ -536,9 +536,15 @@
     }
     // What a file of the user's registers while it loads belongs to no plugin yet. When its plugin is taken away, or a newer
     // file takes its place, that goes too.
-    let loadingFile = null;            // { fns, timers } between beginUser and endUser
+    let loadingFile = null;            // { fns, timers, load } between beginUser and endUser
     const fileOf = new Map();          // plugin -> { fns: WeakSet, timers }
     const isOf = (fn, name) => (ownerOf(fn) === name || !!fileOf.get(name)?.fns.has(fn));
+    // A badge or an override can be added without a callback, or with a
+    // callback shared by several plugins. Track who added the entry itself.
+    // Plugin names are strings. A file being evaluated has a number, so a
+    // failed edit can be removed without touching the previous version.
+    const registrationSource = () => owner ?? loadingFile?.load ?? null;
+    const registeredBy = (source, name) => source === name || (typeof source === "number" && source === fileOf.get(name)?.load);
     const removed = new Set();         // (name) => {}: the shared modules' part of forget()
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
@@ -1085,6 +1091,9 @@
     let defining = null, usersOnly = false;
     let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
+        // Once user files start, only a staged load or an explicit developer reload can register a plugin.
+        // A continuation from a file that failed to load may still resume after its registrations were removed.
+        if (usersOnly && !loadingFile && !reloading) return p;
         const name = p?.name;
         if (typeof name !== "string") throw mistake("definePlugin: name required");
         // (the core would know it under another name, and its switch would do nothing)
@@ -2310,10 +2319,15 @@
         return JSON.stringify(out);
     }
 
-    function menuAction(pluginName, id) {
+    function currentMenuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
-        if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
+        if (!current(a)) return;   // switched off while the menu was open
         if (a.login !== undefined && (a.login !== menuLogin() || N.changesHeld?.())) return;
+        return a;
+    }
+    function menuAction(pluginName, id) {
+        const a = currentMenuAction(pluginName, id);
+        if (typeof a?.fn !== "function") return;
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`, a.owner); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -2601,7 +2615,7 @@
         } catch { }
     }
 
-    function httpBody(key, path, status, text, asked, uploadId) {
+    function httpBody(key, path, status, text, asked, requestId) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
@@ -2620,7 +2634,10 @@
         // A deferred send still belongs to the account that started it.
         const sendGeneration = key === "req:POST /channels/:id/messages" && hostFull() && !hostHas("wait") ? globalThis.__cinder.accountGeneration?.() : undefined;
         if (key === SLOT_KEY) Object.defineProperty(info, "sendGeneration", { value: globalThis.__cinder.accountGeneration?.() });
-        if (uploadId) info.uploadId = uploadId;   // local to one attachment reservation and its response
+        if (requestId) {
+            if (route === "POST /channels/:id/attachments") info.uploadId = requestId;
+            else if (route === "POST /invites/:code" || route === "POST /invites/:id" || route === "PUT /guilds/:id/members/@me") info.joinId = requestId;
+        }
         // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
         for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
         // (cut off before any handler ran: never the body as it came while a protecting one is due;
@@ -2978,7 +2995,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
-        isOf, removed,
+        isOf, removed, registrationSource, registeredBy,
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
@@ -3150,14 +3167,17 @@
             staged = [];
             nativeLoad++;
             nativeOfFile = null;
-            loadingFile = { fns: [], timers: [] };
+            loadingFile = { fns: [], timers: [], load: nativeLoad };
         },
-        endUser(ok = "1") {
-            const { fns, timers: ids } = loadingFile ?? { fns: [], timers: [] };
+        endUser(ok = "1", pending = "") {
+            const { fns, timers: ids, load } = loadingFile ?? { fns: [], timers: [] };
             loadingFile = null;
             const next = staged;
             staged = null;
-            if (next && ok === "1") {
+            // An empty staged list is a valid result only when evaluation has finished. Decide before
+            // replacing the old version, so a failed load uses the same cleanup as an exception.
+            const commit = ok === "1" && !(pending === "1" && next?.length === 0);
+            if (next && commit) {
                 for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name); else removeUser(name);
                 for (const [p, hides] of next) {
                     const known = olds.has(p.name);
@@ -3166,13 +3186,13 @@
                 }
             }
             const names = new Set(defining ?? []);
-            const file = { fns: new WeakSet(fns), timers: ids };
+            const file = { fns: new WeakSet(fns), timers: ids, load };
             for (const name of names) {
                 fileOf.set(name, file);
                 if (nativeOfFile) nativeSides.set(name, nativeOfFile); else nativeSides.delete(name);
             }
             nativeOfFile = null;
-            if (next && ok !== "1") {   // nothing of it stays
+            if (next && !commit) {   // nothing of it stays
                 const nobody = "\x01";   // (no plugin can have this name)
                 fileOf.set(nobody, file);
                 forget(nobody);
@@ -3392,10 +3412,10 @@
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
-        http(key, path, status, text, asked, uploadId) {
+        http(key, path, status, text, asked, requestId) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            return httpBody(key, path, status, text, asked, uploadId);
+            return httpBody(key, path, status, text, asked, requestId);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
@@ -3596,11 +3616,18 @@
         },
 
         // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
-        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
-        messageReplyName(answeredJson, name, replyJson) {
-            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name. without:
+        // a plugin whose part the host does itself (the time, on a PC).
+        messageReplyName(answeredJson, name, replyJson, without) {
+            if (!plugins.some(p => p.name !== without && can(p, "messageReplyName"))) return "";
+            let answered = JSON.parse(answeredJson);
+            const reply = JSON.parse(replyJson), C = globalThis.__cinder;
+            if (!answered.channel_id) answered = { ...C.findMessage?.(answered.id), ...answered };
+            const user = answered.author?.id && !answered.author.username ? C.userById?.(answered.author.id) : undefined;
+            if (user) answered.author = { ...user, ...answered.author };
+            if (answered.channel_id) answered.guild_id ??= C.channelGuild?.(answered.channel_id) ?? undefined;
             for (const p of plugins) {
-                if (!can(p, "messageReplyName")) continue;
+                if (p.name === without || !can(p, "messageReplyName")) continue;
                 try {
                     const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
@@ -3722,6 +3749,7 @@
         },
 
         messageMenu, messageMenus, messageMenusRest, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        menuActionCurrent: (pluginName, id) => !!currentMenuAction(pluginName, id),
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         fileSaved: (...a) => globalThis.__cinderFileSaved?.(...a),

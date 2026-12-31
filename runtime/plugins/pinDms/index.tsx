@@ -71,7 +71,7 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         displayName: "Can Collapse DM Section",
         description: "Allow uncategorised DMs section to be collapsable",
-        unavailable: "Not on Cinder yet: only your own categories can be folded.",
+        unavailable: headersDrawn ? "Not on Cinder yet: only your own categories can be folded." : "Not on Cinder yet: DMs can't be folded in Discord's list.",
         default: false
     },
     userBasedCategoryList: {
