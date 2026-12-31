@@ -29,6 +29,8 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
+import { graphemePrefix } from "cinder/graphemes";
+import { hideSpoilers, isSpoilerAttachment, spoilerLinkTest } from "cinder/markdown";
 import { accountCertain, currentLogin, onLoginLost } from "cinder/stores";
 
 const messageLinkRegex = /(?<!<)https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(?:\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})/g;
@@ -46,7 +48,7 @@ const settings = definePluginSettings({
         type: OptionType.SELECT,
         options: [
             { label: "Always use automod embeds", value: "always" },
-            { label: "Prefer automod embeds, but use rich embeds if some content can't be shown", value: "prefer" },
+            { label: "Prefer automod embeds when they can show everything", value: "prefer" },
             { label: "Never use automod embeds", value: "never", default: true },
         ],
     },
@@ -202,7 +204,7 @@ export function linksIn(message: any) {
     const out: { channelId: string, messageId: string, channel: any; }[] = [];
     const seen = new Set<string>();
     const { listMode, idList } = settings.store;
-    for (const [, channelId, messageId] of String(message?.content ?? "").matchAll(messageLinkRegex)) {
+    for (const [, channelId, messageId] of hideSpoilers(String(message?.content ?? ""), " ").matchAll(messageLinkRegex)) {
         if (seen.has(messageId) || out.length >= 5) continue;
         seen.add(messageId);
         const channel = ChannelStore.getChannel(channelId);
@@ -235,24 +237,22 @@ export const plainText = (content: string, guildId?: string) => Parser.inlineTex
 
 // Discord covers a picture that is marked as a spoiler (a flag, or its name's start), and one from a link in
 // ||hidden text||. So does the preview, until it is clicked. (Hidden text itself is "[spoiler]" already.)
-const IS_SPOILER = 8;
-const hiddenLink = (message: any, url?: string) => !!url
-    && (String(message.content ?? "").match(/\|\|[\s\S]+?\|\|/g) ?? []).some(hidden => hidden.includes(url));
 const shown = new Set<string>();            // the covered pictures that were clicked
 
 export function images(message: any) {
+    const hidden = spoilerLinkTest(String(message.content ?? ""));
     const out: { url: string, width: number, height: number, spoiler: boolean; }[] = [];
     for (const a of message.attachments ?? [])
         if (a.content_type?.startsWith("image/")) out.push({
             url: a.proxy_url ?? a.url, width: a.width, height: a.height,
-            spoiler: ((a.flags ?? 0) & IS_SPOILER) !== 0 || String(a.filename ?? "").startsWith("SPOILER_"),
+            spoiler: isSpoilerAttachment(a),
         });
     for (const e of message.embeds ?? []) {
         if (e.type === "image" && (e.image ?? e.thumbnail)) {
             const i = e.image ?? e.thumbnail;
-            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height, spoiler: hiddenLink(message, e.url) || hiddenLink(message, i.url) });
+            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height, spoiler: hidden(e.url) || hidden(i.url) });
         } else if (e.url && e.type === "gifv" && !tenorRegex.test(e.url) && e.thumbnail) {
-            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height, spoiler: hiddenLink(message, e.url) });
+            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height, spoiler: hidden(e.url) || hidden(e.thumbnail.url) });
         }
     }
     return out;
@@ -268,9 +268,10 @@ function fit(width: number, height: number) {
     return { width: Math.round(width / (height / h)), height: h };
 }
 
-function Picture({ url, width, height, spoiler }: { url: string, width: number, height: number, spoiler: boolean; }) {
+function Picture({ url, width, height, spoiler, owner }: { owner: string, url: string, width: number, height: number, spoiler: boolean; }) {
     const size = fit(width, height);
-    if (!spoiler || shown.has(url)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
+    const key = `${owner}:${url}`;
+    if (!spoiler || shown.has(key)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
     const opened = session;
     // The address isn't even loaded before the click.
     return (
@@ -278,7 +279,7 @@ function Picture({ url, width, height, spoiler }: { url: string, width: number, 
             onClick={() => {
                 if (!active() || opened !== session) return;
                 if (shown.size > LIMIT) shown.clear();
-                shown.add(url);
+                shown.add(key);
                 redraw();
             }}
             style={{
@@ -315,7 +316,7 @@ export function fileLines(message: any): string[] {
     const size = (n: number) => !(n >= 0) ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`;
     return (message.attachments ?? [])
         .filter((a: any) => !a.content_type?.startsWith("image/"))
-        .map((a: any) => `\u{1F4CE} ${a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
+        .map((a: any) => `\u{1F4CE} ${isSpoilerAttachment(a) ? "spoiler attachment" : a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
 }
 
 // What else Discord draws in a message: link previews and bots' embeds, a forwarded message, stickers and a poll. Without
@@ -323,6 +324,9 @@ export function fileLines(message: any): string[] {
 const EMBED_TEXT = 500;
 export function extras(message: any): { title?: string, text?: string, pics: ReturnType<typeof images>; }[] {
     const out: ReturnType<typeof extras> = [];
+    const hidden = spoilerLinkTest(String(message.content ?? ""));
+    // A cut inside a spoiler would lose its closing bars. Mask each field first.
+    const mask = (text?: string) => hideSpoilers(text ?? "", "[spoiler]");
     for (const { message: m } of message.message_snapshots ?? []) {
         if (!m) continue;
         out.push({ title: "Forwarded", text: [m.content, ...fileLines(m)].filter(Boolean).join("\n"), pics: images(m) }, ...extras(m));
@@ -330,14 +334,14 @@ export function extras(message: any): { title?: string, text?: string, pics: Ret
     for (const e of message.embeds ?? []) {
         if (e.type === "image" || (e.type === "gifv" && !tenorRegex.test(e.url ?? ""))) continue;   // (images() has it)
         // Discord covers the preview of a link in ||hidden text||, words and all.
-        if (hiddenLink(message, e.url)) { out.push({ text: "[spoiler]", pics: [] }); continue; }
-        const pic = e.image ?? e.thumbnail, about: string = e.description ?? "";
-        const fields = (e.fields ?? []).map((f: any) => `${f.name}: ${f.value}`).join("\n");
+        if (hidden(e.url)) { out.push({ text: "[spoiler]", pics: [] }); continue; }
+        const pic = e.image ?? e.thumbnail, about = mask(e.description);
+        const fields = (e.fields ?? []).map((f: any) => `${mask(f.name)}: ${mask(f.value)}`).join("\n");
         const text = [e.type === "gifv" ? "" : about, fields].filter(Boolean).join("\n");
         out.push({
-            title: e.type === "gifv" ? undefined : e.title || e.author?.name || e.provider?.name,
-            text: text.length > EMBED_TEXT ? `${text.slice(0, EMBED_TEXT)}\u2026` : text,
-            pics: pic?.url ? [{ url: pic.proxy_url ?? pic.url, width: pic.width, height: pic.height, spoiler: false }] : [],
+            title: e.type === "gifv" ? undefined : mask(e.title || e.author?.name || e.provider?.name) || undefined,
+            text: text.length > EMBED_TEXT ? `${graphemePrefix(text, EMBED_TEXT)}\u2026` : text,
+            pics: pic?.url ? [{ url: pic.proxy_url ?? pic.url, width: pic.width, height: pic.height, spoiler: hidden(pic.url) }] : [],
         });
     }
     for (const s of message.sticker_items ?? []) out.push({ text: `Sticker: ${s.name}`, pics: [] });
@@ -372,7 +376,7 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div style={{ fontSize: 13 }}>{text}</div>}
-            {pics.map(p => <Picture {...p} />)}
+            {pics.map(p => <Picture {...p} owner={message.id} />)}
             </div>
         </div>
     );
@@ -404,13 +408,13 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div>{text}</div>}
-            {pics.map(p => <Picture {...p} />)}
+            {pics.map(p => <Picture {...p} owner={message.id} />)}
             {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
             {more.map(x => (
                 <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
                     {x.title && <span style={{ fontWeight: 600 }}>{x.title}</span>}
                     {x.text && <div>{Parser.parse(x.text, false, { guildId: channel.guild_id })}</div>}
-                    {x.pics.map(p => <Picture {...p} />)}
+                    {x.pics.map(p => <Picture {...p} owner={message.id} />)}
                 </div>
             ))}
             {!text && !pics.length && !files.length && !more.length && <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Open the message to see what it has.</span>}
@@ -420,7 +424,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
 
 function Accessory({ message }: { message: any; }) {
     const cards = [] as any[];
-    for (const { channelId, messageId, channel } of linksIn(message)) {
+    for (const { channelId, messageId, channel } of linksIn(current(message))) {
         const linked = linkedMessage(channelId, messageId, message);
         if (linked) cards.push(useAutomod(linked)
             ? <AutomodMessage message={linked} channel={channel} />

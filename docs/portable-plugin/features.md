@@ -63,8 +63,11 @@ design. Verify behavior on each client and Discord build you support.
 | `composer.refuse` | keeping messages from being sent | Assumed | Check host |
 | `composer.stickerToDraft` | stickers in the message box | Assumed | Excluded |
 | `slot.chatbar` | buttons next to the message box | Assumed | Check host |
+| `slot.channelToolbar` | buttons at the top of a channel | Assumed | Check host |
 | `slot.message` | additions below messages | Functions | Check host |
+| `slot.messagePopover` | buttons in the bar over a message | Functions | Check host |
 | `slot.serverList` | additions to the server list | Assumed | Check host |
+| `slot.memberList` | the place above the member list | Assumed | Check host |
 | `slot.account` | the panel of your account | Assumed | Check host |
 | `slot.settingsFooter` | text below Discord’s settings | Assumed | Check host |
 | `message.click` | tapping messages | Functions | Check host |
@@ -79,6 +82,7 @@ design. Verify behavior on each client and Discord build you support.
 | `color.user` | the colour of names | Assumed | Check host |
 | `color.voice` | the colour of names in a voice channel | Assumed | Check host |
 | `message.authorColor` | the colour of message authors | Assumed | Excluded |
+| `color.memberRow` | the colour of names in the member list | Assumed | Excluded |
 | `redraw` | updating what is on screen | Functions | Check host |
 | `spoilers.reveal` | showing the spoilers in a message’s text as opened | Functions | Excluded |
 | `image.inline` | small pictures in text | Functions | Check host |

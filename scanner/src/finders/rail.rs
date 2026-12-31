@@ -1,4 +1,4 @@
-//! The server list's own list, whose items have remembered heights. For platform/linux/rail_heights.cpp. cinder-scan only
+//! The server list's own list, whose items have remembered heights. For ui/rail_heights.cpp. cinder-scan only
 //! (patcher/cinder_symbols.py LINUX_RUST_ONLY). The same code on 2.0.101686 and 2.0.101989.
 //!
 //!   - rail_render: RailView's render, `(out: rdi, RailView: rsi, window: rdx, cx: rcx)`: the one function that names both

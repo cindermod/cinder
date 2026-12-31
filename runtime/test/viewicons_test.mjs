@@ -14,7 +14,13 @@ const { default: Plugin } = await bundle("plugins/viewIcons", { imports: BOOT_IM
 C.sync();
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     user: { id: "1", username: "me" }, relationships: [], private_channels: [],
-    users: [{ id: "42", username: "alice", avatar: "aaa" }],
+    users: [
+        { id: "42", username: "alice", avatar: "aaa" },
+        { id: "43", username: "still", avatar_decoration_data: { asset: "a_111", expires_at: 5 } },
+        { id: "44", username: "partial", avatar_decoration_data: {} },
+        { id: "45", username: "current", avatar_decoration_data: { asset: "a_222", sku_id: "73" } },
+        { id: "46", username: "limited", avatar_decoration_data: { asset: "a_333", expires_at: 2000000000 } },
+    ],
     guilds: [{ id: "77", name: "Forge", icon: "iii", banner: "bbb", channels: [], members: [{ user: { id: "42", username: "alice", avatar: "aaa" }, avatar: "mmm", roles: [] }] }],
 } }));
 
@@ -33,6 +39,30 @@ async function open(nav, label, a, b) {
 const profile = (body, status = 200) => C.http("res:GET /users/:id/profile", "/users/42/profile", status, JSON.stringify(body));
 
 check("user menu", labels("user-context", "42", "77"), ["View Avatar", "View Server Avatar"]);
+// The two entry points share the same decoration command. Discord can retain an expired object.
+for (const nav of ["user-context", "user-profile-actions"]) {
+    check(`${nav}: expired decoration`, labels(nav, "43", "77"), ["View Avatar"]);
+    check(`${nav}: no decoration picture`, labels(nav, "44", "77"), ["View Avatar"]);
+    check(`${nav}: available decoration`, labels(nav, "45", "77"), ["View Avatar", "View Avatar Decoration"]);
+}
+check("decoration opens the picture, with the selected size", await open("user-context", "View Avatar Decoration", "45", "77"),
+    "https://cdn.discordapp.com/media/v1/collectibles-shop/73/animated?size=1024 512x512");
+
+const originalNow = Date.now;
+try {
+    Date.now = () => 1999999999000;
+    const before = menu("user-context", "46", "77").find(i => i.label === "View Avatar Decoration");
+    check("temporary decoration is visible before expiry", !!before, true);
+    Date.now = () => 2000000001000;
+    slots.clear();
+    if (before) C.menuAction("ViewIcons", `user-context|${before.id}`);
+    await settle();
+    check("no viewer after expiry between opening the menu and clicking", slots.size, 0);
+    check("the next menu drops the expired command", labels("user-context", "46", "77"), ["View Avatar"]);
+} finally {
+    Date.now = originalNow;
+}
+
 check("server menu", labels("guild-context", "77"), ["View Icon", "View Banner"]);
 check("a server's banner keeps its shape", await open("guild-context", "View Banner", "77"),
     "https://cdn.discordapp.com/banners/77/bbb.webp?size=1024 800x450");
@@ -64,4 +94,25 @@ ready("2");
 check("another account: gone", labels("user-profile-actions", "42").includes("View Banner"), false);
 ready("1");
 check("and back: not kept from before", labels("user-profile-actions", "42").includes("View Banner"), false);
+
+// ---- profiles asked for by the account before
+const banner = () => labels("user-profile-actions", "42").includes("View Banner");
+const ask = () => C.http("req:GET /users/:id/profile", "/users/42/profile", 0, "");
+const mine = { user: { id: "42", banner: "a_ubb" } };
+profile(mine);
+check("loaded", banner(), true);
+ready("2"); ready("1");
+check("another account and back, nothing opened in between: gone", banner(), false);
+ask(); ready("2"); profile(mine);
+check("a profile the account before asked for: not kept", banner(), false);
+ready("1"); profile(mine);
+ask(); ready("2"); ready("3"); ask(); profile(mine); profile(mine);
+check("asked for by both, answers in any order: neither is kept", banner(), false);
+ready("4"); C.http("req:GET /users/:id/profile", "/users/43/profile", 0, "");
+C.http("res:GET /users/:id/profile", "/users/43/profile", 200, JSON.stringify({ user: { id: "43", banner: "a_vcc" } }));
+check("its own is", labels("user-profile-actions", "43").includes("View Banner"), true);
+ready("5"); C.http("req:GET /users/:id/profile", "/users/43/profile", 0, ""); ready("6");
+C.http("res:GET /users/:id/profile", "/users/44/profile", 200, JSON.stringify({ user: { id: "44", banner: "a_vcc" } }));
+C.http("res:GET /users/:id/profile", "/users/43/profile", 404, "{}");
+check("a late refusal takes nothing away from the others", labels("user-profile-actions", "44").includes("View Banner"), true);
 done();

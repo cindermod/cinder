@@ -2,10 +2,11 @@
 // Run: node runtime/test/viewraw_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const slots = new Map();
+const slots = new Map(), copied = [], toasts = [];
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, settingGet: () => undefined, settingSet() {},
     uiSet: (slot, json) => slots.set(slot, json), modalOpen: () => true, modalClose() {},
+    copy: text => { copied.push(text); return true; }, toast: text => { toasts.push(text); return true; },
 });
 const [{ default: Plugin }, { UserStore }] = await bundle(["plugins/viewRaw", "@webpack/common"], { imports: BOOT_IMPORTS });
 C.sync();
@@ -37,5 +38,18 @@ inServer.find(i => i.props.label === "View Raw").props.action();
 for (let i = 0; i < 5; i++) await new Promise(setImmediate);
 const channel = [...slots.values()].join().replaceAll("\\", "");
 check("a channel's server is listed once", [channel.includes("\"guild_id\""), channel.includes("\"guildId\"")], [true, false]);
+
+// Copy Raw: a forwarded message's text is in its snapshot, the message has none of its own.
+const copy = async message => {
+    const items = [];
+    copied.length = toasts.length = 0;
+    Plugin.contextMenus.message(items, { message: { author, ...message } });
+    items.find(i => i.props.label === "Copy Raw").props.action();
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+    return copied[0] ?? toasts[0];
+};
+check("Copy Raw", await copy({ id: "5", content: "**hi**" }), "**hi**");
+check("... of a forwarded message", await copy({ id: "6", content: "", message_snapshots: [{ message: { content: "*forwarded*" } }] }), "*forwarded*");
+check("... of one without text", await copy({ id: "7", content: "", message_snapshots: [{ message: { content: "" } }] }), "Can't copy empty message.");
 
 done();

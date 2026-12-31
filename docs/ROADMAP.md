@@ -143,7 +143,7 @@ Build on `docs/render-hooks-plan.md` and #16 (element trees); don't restart:
 4. Phoenix actions: open settings or the image viewer. Navigate and jump to message are done
    (#98, through Phoenix's discord:// handler).
 5. Overlays with hit regions (tooltips).
-6. Hover-bar buttons (`@api/MessagePopover`) and Cinder commands in Phoenix's command picker.
+6. Cinder commands in Phoenix's command picker.
 
 Plugin ports continue alongside as each capability lands. A port that only
 works on one OS is marked so in PROGRESS.md.

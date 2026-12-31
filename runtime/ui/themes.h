@@ -14,7 +14,12 @@ struct ThemeInfo {
     bool enabled = false;
     int colours = 0;           // overrides this theme sets
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
+    uint64_t revision = 0;    // shared by a folder load, unchanged when a switch is clicked
 };
+
+inline const ThemeInfo* theme_for_switch(const std::vector<ThemeInfo>& list, uint64_t revision, size_t index) {
+    return revision && index < list.size() && list[index].revision == revision ? &list[index] : nullptr;
+}
 
 // Finds Phoenix's theme functions, reads the token names, loads the theme files and hooks the
 // theme resolver. Call once at startup, before Phoenix builds its first theme.

@@ -182,7 +182,7 @@ function ThemeSettings() {
                 ))}
             </div>
             {poorContrast && (
-                <div style={{ padding: 8, borderRadius: 4, background: "#da373c33" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 8, borderRadius: 4, background: "#da373c33" }}>
                     <span style={{ fontWeight: 600 }}>Your theme won't look good!</span>
                     <span>{"> Selected color won't contrast well with text"}</span>
                 </div>

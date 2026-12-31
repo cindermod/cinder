@@ -35,12 +35,25 @@ KINDS = {
 # Fields: what struct and member each one is (an offset unless the note says otherwise).
 FIELDS = {
     "menu_ctx_message": "message context menu: offset of the menu context's Message pointer",
+    "menu_item_label": "message, user, channel and group DM menus' items: offset of the label",
+    "menu_item_id": "message, user, channel and group DM menus' items: offset of the id",
+    "menu_item_icon": "message, user, channel and group DM menus' items: offset of the icon (0xffff: none)",
+    "menu_item_icon_2": "message, user, channel and group DM menus' items: offset of the second icon, which stock items set to the first's",
+    "menu_item_disabled": "message, user, channel and group DM menus' items: offset of the greyed out flag",
+    "menu_item_danger": "message, user, channel and group DM menus' items: offset of the look byte (2: red)",
+    "menu_record_label": "server and emoji menus' records: offset of the label",
+    "menu_record_id": "server and emoji menus' records: offset of the id",
+    "menu_record_icon": "server and emoji menus' records: offset of the icon (0xffff: none)",
+    "menu_record_icon_2": "server and emoji menus' records: offset of the second icon, which stock items set to the first's",
+    "menu_record_disabled": "server and emoji menus' records: offset of the greyed out flag",
+    "menu_record_danger": "server and emoji menus' records: offset of the look byte (2: red)",
     "channel_item_id": "channel list sidebar item: offset of the channel id",
     "channel_item_name": "channel list sidebar item: offset of the channel name (SmolStr)",
     "row_message_id": "message row render: offset of the row's message id",
     "rail_items": "RailView (server list): offset of its item slice (pointer; length follows)",
     "pane_composer": "chat pane: offset of the composer's Entity<RichTextState>",
     "content_props_message_id": "MessageContentProps: offset of the message id",
+    "hover_bar_quick_id": "message hover bar, quick reactions: offset of the pointer to the message's id in the second argument",
     "reply_ref_id": "reply preview props: offset of the replied-to message id",
     "reply_author_name_len": "reply preview props: offset of the author name's Arc<str> length "
                              "(the pointer is the word before)",
@@ -62,6 +75,7 @@ FIELDS = {
     "a11y_role": "gpui's element: its role for screen readers (0xff none)",
     "a11y_node_role": "accesskit's Node: its role",
     "rail_list": "RailView (server list): offset of its ListState",
+    "channel_row_view": "channel list row: offset of the list's WeakEntity in the second argument (0: it is the first argument)",
     "rest_opts_size": "sizeof(RequestOpts) for REST calls (core/rest.cpp knows 0x2a0, 0x2b8 and 0x2e0)",
     "ui_task_run": "a task for the UI thread (async-task): offset of 'run' in its vtable",
     "ui_task_location": "a task for the UI thread: offset of its source Location",
@@ -138,8 +152,11 @@ INSTEAD = {("win", "x64"): {
     "menu_guild_items_push": [("menu_guild_items_grow",)],
     "rc_alloc": [("ui_alloc_or_oom",), ("rust_alloc",)],                                # nav_menus.cpp, nav_menus_install
     "ui_alloc_or_oom": [("rust_alloc",)],                                               # native_page.cpp, win_alloc
-    "message_menu_item": [("message_menu_entry_item", "message_menu_collect")],         # context_menu.cpp
-    "message_menu_next": [("message_menu_collect",)],
+    "message_menu_item": [("message_menu_entry_item", "message_menu_collect"),          # context_menu.cpp
+                          ("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_next": [("message_menu_collect",), ("message_menu_collect_direct",)],
+    "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built

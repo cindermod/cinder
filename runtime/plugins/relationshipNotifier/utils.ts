@@ -66,18 +66,27 @@ async function runMigrations() {
     DataStore.delMany(["relationship-notifier-guilds", "relationship-notifier-groups", "relationship-notifier-friends"]);
 }
 
+// A quick off and on is a new run, even if Discord has kept the same login.
+let run = 0;
+export const currentRun = () => run;
+export function stopChecks() {
+    run++;
+    groupRound++;
+}
+
 export async function syncAndRunChecks() {
+    const started = run;
     const who = noticeAccountNow();
     const login = currentLogin();
     await runMigrations();
-    if (login !== currentLogin() || !accountCertain() || UserStore.getCurrentUser() == null) return;
+    if (started !== run || login !== currentLogin() || !accountCertain() || UserStore.getCurrentUser() == null) return;
     // Cinder: another account can sign in while a name is looked up. The rest of the lists isn't about that one, which has a
     // check of its own.
     const me = UserStore.getCurrentUser().id;
     // After saving, a reconnect of this same account must still finish the old lookup.
     // The replacement check sees the new list and cannot recover that notification.
     const generation = accountGeneration();
-    const switched = () => generation !== accountGeneration() || !accountCertain() || UserStore.getCurrentUser()?.id !== me;
+    const switched = () => started !== run || generation !== accountGeneration() || !accountCertain() || UserStore.getCurrentUser()?.id !== me;
 
     const [oldGuilds, oldFriends] = await DataStore.getMany([
         guildsKey(),
