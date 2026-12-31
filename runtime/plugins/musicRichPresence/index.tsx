@@ -277,7 +277,7 @@ function About() {
 // ---- The song's activity ---------------------------------------------------------------------------
 const MAX_LINKS = 200;
 const links = new Map<string, string>();   // cover links Discord has resolved, this session
-const { resolve } = assetResolver({
+const { resolve, known } = assetResolver({
     get: (key: string) => links.get(key),
     set(key: string, path: string) {
         if (links.size >= MAX_LINKS) links.delete(links.keys().next().value!);
@@ -312,22 +312,26 @@ function getStatusName(track: TrackData) {
     }
 }
 
-export async function createActivity(scrobbler: ScrobblerBackend, track: TrackData) {
-    const { shareUsername, showLogo, clickableLinks, statusDisplayType, useListeningStatus, username } = settings.store;
+export async function createActivity(scrobbler: ScrobblerBackend, track: TrackData, wanted = () => true) {
+    const assets: any = { large_text: track.album || undefined };
     const largeImage = getLargeImage(track);
     const cover = largeImage && await getApplicationAsset(largeImage);
+    if (!wanted()) return;
 
-    const assets: any = { large_text: track.album || undefined };
     if (cover) {
         assets.large_image = cover;
-        if (showLogo) {
+        if (settings.store.showLogo) {
             assets.small_image = await getApplicationAsset(`${scrobbler.id}-small`);
             assets.small_text = scrobbler.id;
         }
     } else {
         assets.large_image = await getApplicationAsset(`${scrobbler.id}-large`);
     }
+    return activityText(scrobbler, track, assets);
+}
 
+function activityText(scrobbler: ScrobblerBackend, track: TrackData, assets: any = { large_text: track.album || undefined }) {
+    const { shareUsername, clickableLinks, statusDisplayType, useListeningStatus, username } = settings.store;
     const activity: any = {
         application_id: DISCORD_APP_ID,
         // Discord takes no activity without a name.
@@ -339,7 +343,7 @@ export async function createActivity(scrobbler: ScrobblerBackend, track: TrackDa
             "off": ActivityStatusDisplayType.NAME,
             "artist": ActivityStatusDisplayType.STATE,
             "track": ActivityStatusDisplayType.DETAILS
-        }[settings.store.statusDisplayType as string] ?? ActivityStatusDisplayType.STATE,
+        }[statusDisplayType as string] ?? ActivityStatusDisplayType.STATE,
 
         assets,
 
@@ -399,7 +403,15 @@ export async function updatePresence() {
         if (!track) {
             drop();
         } else if (JSON.stringify(track) !== currentTrack || made !== currentSettings) {
-            const activity = await createActivity(scrobbler, track);
+            const picture = getLargeImage(track) || `${scrobbler.id}-large`;
+            if (!known(DISCORD_APP_ID, picture) && !links.has(`${DISCORD_APP_ID} ${picture}`)) {
+                // A new song is known before its artwork. Only change what Phoenix can
+                // include on its next update. Never send an extra presence for artwork.
+                current = activityText(scrobbler, track);
+                currentTrack = "";   // another poll must not mistake it for the previous song
+                currentSettings = made;
+            }
+            const activity = await createActivity(scrobbler, track, wanted);
             if (!wanted()) return;
             current = activity;
             currentTrack = JSON.stringify(track);
