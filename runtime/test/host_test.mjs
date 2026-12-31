@@ -25,6 +25,8 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);
     check("no function is in two features", listed.length, new Set(listed).size);
+    check("desktop slash commands describe submission without promising suggestions", C.host.words("commands"),
+        "run plugin slash commands when you submit them");
     const mac = bootCinder(base, { without: ["hoverEnd"] });
     check("a host without hoverEnd still has settings components", mac.host.has("settings.component"), true);
     check("a host without hoverEnd gets no stand-in for it", typeof globalThis.__native.hoverEnd, "undefined");

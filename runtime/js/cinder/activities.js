@@ -3,6 +3,7 @@
 
 // What plugins need that add an activity of their own to the presence Discord sends (CustomRPC,
 // MusicRichPresence): Discord's asset lookup and its "Share your detected activities" setting.
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { RestAPI } from "cinder/rest";
 import { currentLogin } from "cinder/stores";
 
@@ -56,6 +57,21 @@ export function assetResolver(cache) {
     }
 
     return { resolve, known: (appId, key) => byApp.get(appId)?.[key]?.id };
+}
+
+// Apply both visibility settings to a plugin's own activity before it is added.
+// The filters may already have processed the original presence in this load order.
+export function hiddenByPlugins(activity, status) {
+    return ["IgnoreActivities", "GameActivityToggle"].some(name => {
+        if (!isPluginEnabled(name)) return false;
+        const plugin = plugins[name];
+        const filter = plugin?.gatewaySend?.PRESENCE_UPDATE;
+        if (!plugin?.started || typeof filter !== "function") return true;
+        try {
+            const answer = filter.call(plugin, { status, activities: [activity] });
+            return answer !== undefined && !answer?.activities?.length;
+        } catch { return true; }
+    });
 }
 
 // ---- Activity Sharing -------------------------------------------------------------------------------

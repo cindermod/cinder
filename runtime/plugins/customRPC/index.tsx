@@ -37,9 +37,9 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { activitySharing, assetResolver, isLink } from "cinder/activities";
+import { activitySharing, assetResolver, hiddenByPlugins, isLink } from "cinder/activities";
 
-import { RPCSettings } from "./RpcSettings";
+import { isButtonReady, RPCSettings } from "./RpcSettings";
 
 const logger = new Logger("CustomRPC");
 
@@ -158,15 +158,26 @@ const assets = assetResolver({
 });
 const getApplicationAsset = assets.resolve;
 
-const isTruthy = <T,>(v: T): v is NonNullable<T> => Boolean(v);
+// Known pictures can be used in the same update, even when switching profiles.
+// A missing field needs no lookup (null). An unknown picture still needs one (undefined).
+function knownImage(appID: string, key?: string): string | null | undefined {
+    if (!key) return null;
+    if (!isLink(key)) return assets.known(appID, key);
+    const path = settings.store.externalAssets?.[`${appID} ${key}`];
+    return path ? `mp:${path}` : undefined;
+}
 
 type AssetResolver = (appID: string, key: string) => Promise<string | null> | string | null;
 
 export async function createActivity(profile: RpcProfile, resolveAsset: AssetResolver = getApplicationAsset): Promise<any | undefined> {
-    if (!profile.appName) {
-        return;
-    }
+    if (!profile.appName) return;
+    const id = profile.appID || "0";
+    const large = profile.imageBig ? await resolveAsset(id, profile.imageBig) : null;
+    const small = profile.imageSmall ? await resolveAsset(id, profile.imageSmall) : null;
+    return activityWithImages(profile, large, small);
+}
 
+function activityWithImages(profile: RpcProfile, large: string | null, small: string | null) {
     const {
         appID,
         appName,
@@ -236,23 +247,17 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
         activity.state_url = stateURL;
     }
 
-    if (buttonOneText) {
-        activity.buttons = [
-            buttonOneText,
-            buttonTwoText
-        ].filter(isTruthy);
-
-        activity.metadata = {
-            button_urls: [
-                buttonOneURL,
-                buttonTwoURL
-            ].filter(isTruthy)
-        };
+    // An unfinished button must not put its neighbour's URL under the wrong label.
+    const buttons = [[buttonOneText, buttonOneURL], [buttonTwoText, buttonTwoURL]]
+        .filter(([label, url]) => isButtonReady(label, url));
+    if (buttons.length) {
+        activity.buttons = buttons.map(([label]) => label);
+        activity.metadata = { button_urls: buttons.map(([, url]) => url) };
     }
 
     if (imageBig) {
         activity.assets = {
-            large_image: await resolveAsset(applicationId, imageBig),
+            large_image: large,
             large_text: imageBigTooltip || undefined,
             large_url: imageBigURL || undefined
         };
@@ -261,13 +266,13 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
     if (imageSmall) {
         activity.assets = {
             ...activity.assets,
-            small_image: await resolveAsset(applicationId, imageSmall),
+            small_image: small,
             small_text: imageSmallTooltip || undefined,
             small_url: imageSmallURL || undefined
         };
     }
 
-    if (partyMaxSize && partySize) {
+    if (activity.type === ActivityType.PLAYING && partyMaxSize && partySize) {
         activity.party = {
             size: [partySize, partyMaxSize]
         };
@@ -310,18 +315,29 @@ export const previewActivity = (profile: RpcProfile) => createActivity(profile, 
 let revision = 0;
 // The activity added to Phoenix's presence (Vencord's LOCAL_ACTIVITY_UPDATE activity).
 let current: any = null;
+let currentProfileId: string | undefined;
 
 export async function setRpc(disable = !settings.store.enablePresence) {
     const currentRevision = ++revision;
     if (!sharing.allowed()) {
         current = null;
+        currentProfileId = undefined;
         return;
     }
     const profile = selectedProfile();
     let activity: any;
-    if (!disable && profile) {
+    if (!disable && profile?.appName) {
         try {
-            activity = await createActivity(profile, (appID, key) => currentRevision === revision ? getApplicationAsset(appID, key) : null);
+            const id = profile.appID || "0";
+            const large = knownImage(id, profile.imageBig), small = knownImage(id, profile.imageSmall);
+            if (large !== undefined && small !== undefined) {
+                activity = activityWithImages(profile, large, small);
+            } else {
+                // A field edit can keep the same activity while it refreshes. A different profile or
+                // application must not keep advertising the previous one while a picture is pending.
+                if (profile.id !== currentProfileId || id !== current?.application_id) current = null;
+                activity = await createActivity(profile, (appID, key) => currentRevision === revision ? getApplicationAsset(appID, key) : null);
+            }
         } catch (error) {
             logger.error("Failed to publish a profile", error);
         }
@@ -329,6 +345,7 @@ export async function setRpc(disable = !settings.store.enablePresence) {
 
     if (currentRevision === revision) {
         current = activity ?? null;
+        currentProfileId = activity ? profile?.id : undefined;
     }
 }
 
@@ -374,7 +391,7 @@ export default definePlugin({
     gatewaySend: {
         ...sharing.gatewaySend,
         PRESENCE_UPDATE(d: any) {
-            if (!d || !shouldAdd(d.status)) return;
+            if (!d || !shouldAdd(d.status) || hiddenByPlugins(current, d.status)) return;
             return { ...d, activities: withActivity(d.activities) };
         },
     },

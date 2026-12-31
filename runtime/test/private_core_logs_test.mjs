@@ -60,7 +60,7 @@ const KNOWN = {
         "why", "what"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
-    "ui/message_top.cpp": ["why", "f.sym"],
+    "ui/node_slots.cpp": ["slot.what", "what", "f.sym", "why"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
     "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
         // why: os_open_path()'s, one of a few fixed texts and an exit status
@@ -73,7 +73,7 @@ const KNOWN = {
     // names of colours in the theme file inside Discord's exe ("mention-foreground"), never one of a theme file of the user
     "ui/themes.cpp": ["plugin.c_str()", "g_tokens[g_mention].c_str()", "like.c_str()"],
     "ui/tooltip.cpp": ["why"],
-    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym"],
+    "ui/ui_inject.cpp": ["name", "s.name", "k.name", "f.sym", "what"],
     // argv[0]: wl-copy, xclip or xsel. why: fixed texts
     "platform/linux/clipboard.cpp": ["argv[0]", "why.c_str()"],
     // the kind of an error: one of dbus.cpp's fixed texts or a D-Bus error's name, never what a service says

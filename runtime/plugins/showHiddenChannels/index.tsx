@@ -30,7 +30,7 @@ import { sendBotMessage } from "@api/Commands";
 import { definePluginSettings, savedValue } from "@api/Settings";
 import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
-import { requestRedraw } from "@utils/misc";
+import { redrawChannelNames } from "@utils/misc";
 import { closeModal, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, FluxDispatcher, GuildMemberStore, GuildStore, Menu, Modal, SelectedChannelStore, SelectedGuildStore, SnowflakeUtils, UserStore, VoiceStateStore } from "@webpack/common";
@@ -251,7 +251,7 @@ function go(b: Batch) {
     }
     // The last one: rows Phoenix built while JS was busy (they got no name from the plugin) are
     // asked again.
-    if (!batches.length) requestRedraw();
+    if (!batches.length) redrawChannelNames();
 }
 
 // Hands the queued ids to Phoenix BATCH per tick, after what is already waiting; right away if

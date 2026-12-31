@@ -24,6 +24,21 @@ private:
     bool drawn = false;   // UI thread
 };
 
+// A row asks plugins while Phoenix draws it, and never waits: while JS is busy (a plugin that is just being switched on) it
+// keeps what it had. Phoenix's cached lists don't ask again by themselves, so such a miss asks for one more redraw, at
+// most kTries for each change, and none for what can wait (presences, which come all the time).
+struct DecoRetry {
+    static constexpr int kTries = 5;
+    // Any thread: something changed that has to show, from generation gen on.
+    void changed(uint32_t gen) { forced = gen; tries = 0; }
+    // UI thread: a row got no answer and shows one from generation had (0: none). True: draw again.
+    bool missed(uint32_t had) { return had < forced.load() && tries.fetch_add(1) < kTries; }
+
+private:
+    std::atomic<uint32_t> forced{0};
+    std::atomic<int> tries{0};
+};
+
 // UI thread only. A key and the first wheel turn can share a posted message.
 // Refresh the cached view once per burst, keeping the lighter frames in between.
 struct WheelRefresh {

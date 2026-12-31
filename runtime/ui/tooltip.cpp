@@ -1,6 +1,6 @@
 // Hover tooltips for what Cinder paints into Phoenix's UI: an icon inside text (core/inline_icons.cpp)
 // whose plugin put it in a Tooltip (PlatformIndicators' "Desktop" in the member list). For now the
-// member list and DM rows' decorators only (js/cinder.js iconOf). Hit-testing is by position only;
+// member list, DM rows and message platform icons (js/cinder.js iconOf). Hit-testing is by position only;
 // while one of Phoenix's user, channel, group DM or server context menus is open (its builder ran
 // since the last click or key: tooltip_note_menu) none is shown. Popouts and modals are not known.
 //
@@ -135,7 +135,7 @@ ULONGLONG g_menu_at = 0;         // when it opened, for how long its end is look
 bool g_menu_mouse = false;       // the mouse was the last input since: a key after that may have closed it
 #endif
 float g_host[2] = {}, g_host_h = 0;
-bool g_host_known = false;
+std::atomic<bool> g_host_known{false};
 std::atomic<bool> g_any{false};   // a region was ever drawn: the host is wrapped from then on
 std::atomic<bool> g_off{false};
 std::atomic<bool> g_no_listener{false};
@@ -371,6 +371,12 @@ void CALLBACK watch_timer(HWND, UINT, UINT_PTR id, DWORD) {
         if (g_expire_at && t - g_expire_at >= kSettleMs && g_last_region_at < g_expire_at) g_expire_at = 0;
         if (g_expire_at && t - g_expire_at >= kSettleMs) {
             ULONGLONG at = g_expire_at;
+            // The refresh painted icons but never rebuilt their mouse listener. Restore the
+            // timestamp fallback once, without starting a redraw loop.
+            if (g_host_at < at && g_host_known.exchange(false, std::memory_order_relaxed)) {
+                if (g_target_set) drop_target();
+                hide = true;
+            }
             g_regions.erase(std::remove_if(g_regions.begin(), g_regions.end(), [at](const Region& r) { return r.seen < at; }), g_regions.end());
             g_expire_at = 0;
         }
@@ -496,7 +502,10 @@ void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window
         if (g_log_moves < kLogFirst)
             vp_log("tooltips: move %d: mouse %.1f,%.1f, host %.1f,%.1f %.1fx%.1f, hovered %d, %zu region(s)", ++g_log_moves,
                    pos[0], pos[1], hb[0], hb[1], hb[2], hb[3], hovered, g_regions.size());
+        const bool ready = g_host_known.load(std::memory_order_relaxed);
         r = target_changed(pos, hb, hovered, window);
+        // Refresh the timestamp fallback on the first valid move, even outside an icon.
+        if (!ready && g_host_known.load(std::memory_order_relaxed)) r = Redraw::NOW;
     }
     if (r != Redraw::NONE) refresh(app, r == Redraw::NOW ? 0 : kLeaveMs);   // outside the lock
 }
@@ -514,6 +523,8 @@ Redraw target_changed(const float* pos, const float* hb, int hovered, const void
     }
     g_host[0] = hb[0];
     g_host[1] = hb[1];
+    // A valid move also proves a cached host still works after a refresh.
+    g_host_at = std::max<ULONGLONG>(g_host_at, g_last_refresh);
     g_host_known = true;
     const Region* hit = nullptr;
     for (size_t i = g_regions.size(); i-- > 0;) if (g_regions[i].window == window && inside(g_regions[i].b, pos, 0)) { hit = &g_regions[i]; break; }
@@ -643,6 +654,10 @@ bool init() {
 }
 
 }  // namespace
+
+bool tooltip_hover_ready() {
+    return g_host_known.load(std::memory_order_relaxed) && !g_off.load(std::memory_order_relaxed);
+}
 
 void cinder_tooltip_region(const float bounds[4], const std::string& tip, const void* window, void* app) {
     if (tip.empty() || g_off.load(std::memory_order_relaxed)) return;

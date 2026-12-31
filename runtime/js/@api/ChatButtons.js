@@ -21,7 +21,15 @@ const C = globalThis.__cinder;
 export const ChatBarButtonMap = new Map();   // id -> { render, icon }
 
 // Each button renders, and its handlers run, under the owner that added it (js/cinder.js "owners").
-export const addChatBarButton = (id, render, icon) => { ChatBarButtonMap.set(id, { render: C.claim(render), icon }); sync(); };
+// Drawn as a component of its own, so that its hooks (useState, useEffect) keep their state between
+// redraws. The number in its name: a button added again starts afresh.
+let nextButton = 0;
+export const addChatBarButton = (id, render, icon) => {
+    const component = props => render(props);
+    component.displayName = `ChatBarButton:${id}:${++nextButton}`;
+    ChatBarButtonMap.set(id, { render: C.claim(render), icon, component });
+    sync();
+};
 export const removeChatBarButton = id => { ChatBarButtonMap.delete(id); sync(); };
 
 // Vencord's ChatBarButton: an icon button with a tooltip. Right-click calls onContextMenu.
@@ -101,7 +109,7 @@ const render = C.unowned(function render() {
         if (!enabled(id)) continue;
         const Button = entry.render;
         try {
-            const el = C.callOwned(Button, undefined, props);
+            const el = C.runAs(C.ownerOf(Button), C.h, undefined, entry.component ?? Button, props);
             if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button), clickTarget(id, entry, channelId, login)));
         } catch (e) { C.report?.(`${id} chat bar button`, e); }
     }

@@ -46,7 +46,9 @@ void read_import(const std::string& text, bool ok) {
     } else if (d.contains("cinder") && d["cinder"].is_number_integer() && d["cinder"] > 1) {
         set_status("This backup is from a newer version of Cinder. Update Cinder first, then import it.");
     } else if (d.contains("cinder")) {
-        set_status(cinder_settings_import(d) ? "Settings imported."
+        const bool restored = cinder_settings_import(d);
+        if (restored) cinder_refresh_decorations();
+        set_status(restored ? "Settings imported."
             : "Could not import settings. Check that the backup is valid and the Cinder folder is writable.");
     } else {
         set_status(cinder_js_preview_vencord(text, false) ? "" : "Could not read the file: Cinder's plugins are off. Nothing was changed.");
@@ -60,7 +62,6 @@ void mac_open_dir(int which) {
     if (which == 1) dir /= "userplugins";
     std::error_code ec;
     fs::create_directories(dir, ec);
-    if (which == 1 && cinder_dev_mode()) cinder_dev_files(false);
     if (which == 1) cinder_watch_user_plugins();
     std::string p = dir.string();
     dispatch_async(dispatch_get_main_queue(), ^{

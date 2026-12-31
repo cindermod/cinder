@@ -43,6 +43,35 @@ check("joined emoji, flags and accents", format("x &&a\u0301👩🏽‍💻🇸�
 check("keycap and line break", format("&&a\r\n1️⃣b&&"), "q1️⃣\r\nɐ");
 check("upside down without reordering", format("&&a😀b&&", { ...M.default.settings.store, reorderUpsidedown: false }), "ɐ😀q");
 
+// Two settings can share a wrapper after the user edits one of them.
+const reused = { ...M.default.settings.store, superscriptFormat: false, smallcapsWrapper: "^^" };
+check("a disabled superscript wrapper can be reused for smallcaps", format("^^hi^^", reused), "ʜɪ");
+check("a disabled reverse wrapper cannot reverse or flip smallcaps",
+    format("&&abc&&", { ...reused, smallcapsWrapper: "&&", upsidedownFormat: false }), "ᴀʙᴄ");
+check("an inactive fullwidth wrapper can be reused for superscript",
+    format("##hi##", { ...reused, fullwidthFormat: false, superscriptFormat: true, superscriptWrapper: "##" }), "ʰᶦ");
+check("no active format leaves reused wrappers as typed", format("^^hi^^", { ...reused, smallcapsFormat: false }), "^^hi^^");
+check("reusing a wrapper does not change escaped text", format("\\^^hi^^", reused), "\\^^hi^^");
+
+// The menu wraps the whole draft, including markup and links.
+for (const token of [
+    "<@123>", "<@!123>", "<@&123>", "<#123>", "<:wave:456>", "<a:wave:456>", "</go home:123>",
+    "<t:123:F>", "<t:-1:s>", "<t:-20:S>", "@everyone", "@here", ":wave:",
+    "`code`", "``a ` b``", "```js\n##hi##\n```", "<https://example.invalid/x>",
+    "https://example.invalid/a", "HTTPS://example.invalid/b", "[A](https://example.invalid/a_(b))",
+]) {
+    check("fullwidth keeps " + token, format("##a " + token + " b##"), "ａ　" + token + "　ｂ");
+    check("reverse keeps " + token, format("&&a " + token + " b&&"), "q " + token + " ɐ");
+}
+check("a trailing URL keeps the fullwidth closer outside", format("##hi https://example.invalid/a##"), "ｈｉ　https://example.invalid/a");
+check("a time is not an emoji", format("##at 12:30:45##"), "ａｔ　１２：３０：４５");
+check("an emoji made of digits is kept", format("##a :100: b##"), "ａ　:100:　ｂ");
+check("a wrapper in a link is plain text", format("https://example.invalid/a##hi##"), "https://example.invalid/a##hi##");
+check("links and mentions reverse as units", format("&&<@123> https://example.invalid/a&&"), "https://example.invalid/a <@123>");
+check("private-use characters are ordinary input", format("&&\ue000<@123>\ue001&&"), "\ue001<@123>\ue000");
+check("a custom private-use wrapper still works",
+    format("\ue000a <@123>\ue000", { ...reused, smallcapsWrapper: "\ue000" }), "ᴀ <@123>");
+
 check("default active formats", activeFormats().map(f => f.wrapper), ["^^", "%%", "##", "&&", "=="]);
 check("custom wrapper and an extra format", activeFormats({ ...Object.fromEntries(activeFormats().map(f => [f.id + "Format", true])),
     superscriptWrapper: "^^", smallcapsWrapper: "%%", fullwidthWrapper: "##", upsidedownWrapper: "&&", variedWrapper: "~~",

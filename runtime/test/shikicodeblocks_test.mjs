@@ -40,7 +40,7 @@ const fetched = [];
 globalThis.fetch = async url => {
     fetched.push(url);
     const light = url.includes("light");
-    return { text: async () => JSON.stringify({
+    return { ok: true, text: async () => JSON.stringify({
         colors: { "editor.background": light ? "#ffffff" : "#1e1e1e", "editor.foreground": light ? "#000000" : "#d4d4d4" },
         tokenColors: [{ scope: "keyword", settings: { foreground: light ? "#0000ff" : "#569cd6" } }],
     }) };

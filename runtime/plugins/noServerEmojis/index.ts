@@ -57,11 +57,45 @@ export function allGuilds(): Guilds {
     return { selected: SelectedGuildStore.getGuildId() ?? null, guilds, replace: true };
 }
 
-const send = (g: Guilds) => Native?.setGuilds?.(g);
+// Keep the channel arrays already sent for servers with emoji. Most updates change only a
+// name or thread metadata and need no new snapshot across the native bridge.
+const mapped = new Map<string, string[]>();
+function send(g: Guilds) {
+    Native?.setGuilds?.(g);
+    if (g.replace) mapped.clear();
+    if (g.guilds) for (const [id, entry] of Object.entries(g.guilds)) {
+        if (entry) mapped.set(id, entry.channels);
+        else mapped.delete(id);
+    }
+}
 const sync = () => { if (Native?.setGuilds) send(allGuilds()); };
 // One server changed (joined, its emoji or channels): only that one is sent again.
 const syncGuild = (id: string | undefined | null) => { if (id && Native?.setGuilds) send({ guilds: { [id]: guildEntry(id) } }); };
-type Ev = { id?: string; guildId?: string; guild_id?: string; guild?: { id?: string; unavailable?: boolean; }; channel?: { guild_id?: string; }; };
+type Ev = {
+    id?: string;
+    guildId?: string;
+    guild_id?: string;
+    guild?: { id?: string; unavailable?: boolean; };
+    channel?: { id?: string; guild_id?: string; };
+    threads?: { id: string; }[];
+};
+
+// A pane can open before its channel's server is known. Its eventual update does not
+// cause another CHANNEL_SELECT. The stores have already incorporated the payload.
+function syncNewChannel(e: Ev) {
+    const guild = e.channel?.guild_id ?? e.guildId ?? e.guild_id;
+    const id = e.channel?.id ?? e.id;
+    const known = guild && mapped.get(guild);
+    if (id && known && !known.includes(id)) syncGuild(guild);
+}
+
+function syncThreads(e: Ev) {
+    const guild = e.guildId ?? e.guild_id;
+    const known = guild && mapped.get(guild);
+    if (!known || !e.threads?.length) return;
+    const ids = new Set(known);
+    if (e.threads.some(t => !ids.has(t.id))) syncGuild(guild);
+}
 
 export default definePlugin({
     name: "NoServerEmojis",
@@ -90,6 +124,9 @@ export default definePlugin({
         CHANNEL_DELETE: (e: Ev) => syncGuild(e.channel?.guild_id ?? e.guildId),
         THREAD_CREATE: (e: Ev) => syncGuild(e.channel?.guild_id ?? e.guildId),
         THREAD_DELETE: (e: Ev) => syncGuild(e.channel?.guild_id ?? e.guildId),
+        CHANNEL_UPDATE: syncNewChannel,
+        THREAD_UPDATE: syncNewChannel,
+        THREAD_LIST_SYNC: syncThreads,
         CONNECTION_OPEN: sync,
     },
 });

@@ -104,11 +104,20 @@ export default definePlugin({
         const channel = ChannelStore.getChannel(SelectedChannelStore.getShownChannelIds()[0]);
         if (!channel) return "";
         const me = UserStore.getCurrentUser()?.id;
-        const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
-            .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
-        if (ids.length <= 3) return "";
-        const named = ids.slice(0, 2).map(id => ({ id, name: avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) }));
-        const text = named.map(n => n.name + ", ").join("") + `and ${ids.length - 2} others are typing...`;
+        // A typing event can precede its user's profile. Only count people we can name,
+        // keeping their original order when more profiles arrive.
+        const named: Named = [];
+        let count = 0;
+        for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
+            if (id === me || RelationshipStore.isBlockedOrIgnored(id)) continue;
+            const name = displayName(id, channel.guild_id);
+            if (!name) continue;
+            if (count < 2) named.push({ id, name });
+            count++;
+        }
+        if (count <= 3) return "";
+        for (const n of named) n.name = avatarMark(n.id, channel.guild_id) + n.name;
+        const text = named.map(n => n.name + ", ").join("") + `and ${count - 2} others are typing...`;
         remember(text, channel.guild_id, named);
         return text;
     },

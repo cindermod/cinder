@@ -18,7 +18,7 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "HeaderBar MessagePopover NicknameIcons Styles Themes UserSettings index",
+        "@api": "NicknameIcons Styles Themes UserSettings index",
         "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
         "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
         "@webpack": "index patcher types",
@@ -55,7 +55,7 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
         "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
@@ -133,7 +133,7 @@
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
-        ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
+        ["settings.component", "uiSet pointerInside largeText", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
         ["fetch", "fetch", "The plugin’s own web requests"],
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
@@ -161,13 +161,16 @@
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
         ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
-        ["commands", "", "Slash commands: run them when sent, and list them while typing"],
+        ["commands", "", "Run plugin slash commands when you submit them"],
         ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
         ["composer.refuse", "", "Keep a typed message from being sent"],
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.channelToolbar", "", "Buttons at the top of a channel"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
+        ["slot.memberList", "", "Elements above the member list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
@@ -182,7 +185,8 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["color.voice", "", "The colour of names in a voice channel’s list"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
-        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["color.memberRow", "", "The colour of a name in the member list"],
+        ["redraw", "requestRedraw decorationsChanged channelNamesChanged", "Draw again after something a plugin shows has changed"],
         ["spoilers.reveal", "revealSpoilers", "Show the spoilers in a message’s text as opened"],
         ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.paint", "", "Pictures in what Cinder shows: avatars, icons and previews"],
@@ -340,7 +344,7 @@
         flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
-        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        chatBarButton: "slot.chatbar", messagePopoverButton: "slot.messagePopover", headerBarButton: "slot.channelToolbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
@@ -446,7 +450,7 @@
         return lines;
     }
     const host = {
-        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, works: f => there(hostSays(f)), full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };
@@ -545,7 +549,7 @@
     // failed edit can be removed without touching the previous version.
     const registrationSource = () => owner ?? loadingFile?.load ?? null;
     const registeredBy = (source, name) => source === name || (typeof source === "number" && source === fileOf.get(name)?.load);
-    const removed = new Set();         // (name) => {}: the shared modules' part of forget()
+    const removed = new Set();         // (name, replacing) => {}: the shared modules' part of forget()
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
     // Calls a kept callback under the owner it was added under (null if never claimed).
@@ -977,19 +981,38 @@
         return wrap(root);
     }
 
+    const restrictedOptions = new Set(), optionGenerations = new Map();
+    let inactiveOptions = new Set();   // the page is for a user plugin that has not run
+    function clearOptionState(name) {
+        optionGenerations.delete(name);
+        if (restrictedOptions.delete(name)) N.optionState(name, '{"hidden":[],"disabled":[]}');
+    }
     // Vencord's isSettingHidden / isSettingDisabled for settings with a hidden() or disabled()
     // function: the keys they hide or disable now go to the settings page (N.optionState). Static
     // `hidden` options are left out in describe(). An option with unavailable: "why", for something of
     // Vencord's that Cinder doesn't have, is always disabled.
     function refreshHidden(s) {
-        if (!s?.pluginName || !N.optionState) return;
+        if (!s?.pluginName || !N.optionState || inactiveOptions.has(s.pluginName) || byName.get(s.pluginName)?.settings !== s) return;
         const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
             if (prop === "disabled" && d?.unavailable) return true;
             if (typeof d?.[prop] !== "function") return false;
             try { return !!runAs(settingsOwner(s.pluginName), d[prop], s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
         }).map(([key]) => key);
-        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function" || d?.unavailable)) return;
-        N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
+        const fields = Object.values(s.def);
+        if (fields.some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function"))
+            optionGenerations.set(s.pluginName, N.settingsGen?.());
+        else {
+            optionGenerations.delete(s.pluginName);
+            if (!fields.some(d => d?.unavailable)) return clearOptionState(s.pluginName);
+        }
+        const hidden = keysWhere("hidden"), disabled = keysWhere("disabled");
+        if (hidden.length || disabled.length) restrictedOptions.add(s.pluginName);
+        else restrictedOptions.delete(s.pluginName);
+        N.optionState(s.pluginName, JSON.stringify({ hidden, disabled }));
+    }
+    function refreshPageOptions(name) {
+        try { refreshHidden(byName.get(name)?.settings); }
+        catch (e) { report(`${name}: which settings it hides`, e); }
     }
 
     function definePluginSettings(def, checks) {
@@ -1014,8 +1037,9 @@
             const obj = has ? value : JSON.parse(JSON.stringify(value));
             const entry = { raw: has ? raw : null, proxy: null };
             entry.proxy = savingProxy(obj, () => {
-                N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                const ok = N.settingSet(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                if (ok !== false) redrawPluginRows(s.pluginName);
             });
             cache.set(key, entry);
             return entry.proxy;
@@ -1037,9 +1061,10 @@
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
                     cache.delete(key);
-                    N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
+                    const ok = N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
+                    if (ok !== false) redrawPluginRows(s.pluginName);
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -1127,7 +1152,11 @@
         return enlist(p, hides);
     }
     function enlist(p, hides) {
+        // A built-in may be covered by a file with the same keys but no conditions.
+        clearOptionState(p.name);
+        if (fromUser.has(p.name)) inactiveOptions.delete(p.name);
         byName.set(p.name, p);
+        globalThis.__cinder.refreshSettingComponents?.(p.name);
         try { checkProtects(p); } catch { console.error(`plugin ${p.name}: protects can't be read`); }
         const sends = type => handlerOf(p, "gatewaySend", type);
         if (protects(p.name) && !sends("send:2") !== !sends("send:3"))
@@ -1143,7 +1172,7 @@
     let staged = null, olds = new Set();   // [plugin, what it hides]; the names of the ones from before
     const covered = new Map();             // name -> Cinder's own, while one of the user's is in its place
     // Everything that it registered and didn't take away itself.
-    function forget(name) {
+    function forget(name, replacing = false) {
         const p = byName.get(name);
         if (p) stopPlugin(p);
         const sweep = (map, unwant) => { for (const [key, set] of map) for (const fn of [...set]) if (isOf(fn, name) && set.delete(fn)) unwant?.(key); };
@@ -1156,14 +1185,15 @@
         if (drawn) N.decorationsChanged?.();
         for (const [id, t] of [...timers]) if (t.owner === name || t.by === name) timers.delete(id);
         for (const id of fileOf.get(name)?.timers ?? []) timers.delete(id);
-        for (const fn of removed) try { fn(name); } catch (e) { report("a plugin was taken away", e); }
+        for (const fn of removed) try { fn(name, replacing); } catch (e) { report("a plugin was taken away", e); }
+        clearOptionState(name);
         fileOf.delete(name);
         unread.delete(name); helperCache.delete(name);
     }
     function removeUser(name) {
         const p = byName.get(name);
         if (!p || !fromUser.has(name)) return;
-        forget(name);
+        forget(name, covered.has(name));
         fromUser.delete(name);
         nativeSides.delete(name);
         const { own, native } = covered.get(name) ?? {};
@@ -1173,6 +1203,7 @@
             own.cinderFailed = own.cinderCut = false;
             plugins[plugins.indexOf(p)] = own;
             enlist(own, hideable(own));
+            refreshPageOptions(name);
             return;
         }
         plugins.splice(plugins.indexOf(p), 1);
@@ -1834,8 +1865,30 @@
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
     // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
-    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
-        || plugins.some(p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName"].some(f => can(p, f)));
+    const drawsRows = p => ["renderMemberListDecorator", "renderMessageDecoration", "messageAuthorName", "listUserName"].some(f => can(p, f));
+    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0 || plugins.some(drawsRows);
+
+    // Registration through the two APIs above already invalidates cached rows. A hook on
+    // definePlugin does not go through either API. Remember it until stop, even if stop()
+    // removes the hook before we can ask again.
+    const rowPlugins = new WeakSet();
+    pluginHooks.add({
+        start(p) {
+            if (!drawsRows(p)) return;
+            rowPlugins.add(p);
+            N.decorationsChanged?.();
+        },
+        stop(p) {
+            if (rowPlugins.delete(p)) N.decorationsChanged?.();
+        },
+    });
+    function redrawPluginRows(name) {
+        if (!rowPlugins.has(byName.get(name))) return false;
+        N.decorationsChanged?.();
+        return true;
+    }
+    // Whose DM it is; a group is not one user's.
+    const dmUser = channel => channel?.type === 1 ? channel.recipients?.[0] : undefined;
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => can(p, "renderMemberListDecorator"))) return "";
@@ -1946,13 +1999,16 @@
     }
     // An icon inside Discord's Tooltip carries its text (the Tooltip puts it in the icon's props,
     // @webpack/common), shown by Phoenix's native side when the icon is hovered (ui/tooltip.cpp).
-    // Member list and DM rows only for now; messages keep theirs in the time's tooltip (tipSink).
+    // Member and DM rows have per-icon tooltips. On Windows the message's platform icons
+    // also use them. Other decorations still contribute to the time's tooltip.
     // An icon that can't be drawn (no icons in text on this build, or every icon slot used) is
     // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
-        const tip = iconTips && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
+        const sink = globalThis.__cinder.tipSink;
+        const individual = sink?.iconStart !== undefined;
+        const tip = (iconTips || individual) && typeof p["data-cinder-tip"] === "string" ? Array.from(p["data-cinder-tip"].trim()).slice(0, 200).join("") : "";
         let marker = "";
         const [color, theme] = iconColor(node.type === "phoenix-icon" ? p.color : p.fill ?? p.color);
         if (node.type === "phoenix-icon") {
@@ -1963,7 +2019,16 @@
             const size = Math.max(+p.width || 0, +p.height || 0, +p.size || 0) * scale;
             marker = N.iconMarker?.("", svgMarkup(node, true), color, size, tip, theme) ?? "";
         }
-        if (marker) return marker;
+        if (marker) {
+            // inline_icon_marker_tip adds a selector after the tag only when it has a tooltip
+            // slot. Keep missing labels under the time, as well as any from earlier plugins.
+            // (U+E0100 to U+E01EF as surrogates: in an expression with the u flag, Node 26 misses such a range before a $.)
+            if (individual && sink.iconStart >= 0 && tip && /\u200c\udb40[\udd00-\uddef]\u2009\u2002?$/.test(marker)) {
+                const at = sink.indexOf(tip, sink.iconStart);
+                if (at >= 0) sink.splice(at, 1);
+            }
+            return marker;
+        }
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
@@ -2969,7 +3034,9 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
+        redrawPluginRows,
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
+        isOptionStub: name => inactiveOptions.has(name),
         isOf, removed, registrationSource, registeredBy,
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId, noticeOff,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
@@ -3008,14 +3075,31 @@
             addStandIns();
         },
 
+        // The page can include saved settings for plugins that have not run yet.
+        // Keep the built-in's callbacks away from the saved fields shown on that card.
+        optionStubs(names) {
+            const before = inactiveOptions;
+            inactiveOptions = new Set(JSON.parse(names));
+            for (const name of inactiveOptions) {
+                clearOptionState(name);
+                if (!before.has(name)) globalThis.__cinder.refreshSettingComponents?.(name);
+            }
+            for (const name of before) if (!inactiveOptions.has(name)) {
+                refreshPageOptions(name);
+                globalThis.__cinder.refreshSettingComponents?.(name);
+            }
+        },
+
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
         settingChanged(name, key) {
+            if (inactiveOptions.has(name)) return;
             const s = byName.get(name)?.settings;
             const d = s?.def?.[key];
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
+            redrawPluginRows(name);
         },
 
         // Metadata for the native plugin registry and settings page. Where the host lacks something
@@ -3030,6 +3114,8 @@
             // A BigInt (Vencord's OptionType.BIGINT), or a value that contains itself, isn't JSON.
             const plain = v => { if (typeof v === "bigint") return String(v); try { JSON.stringify(v); return v ?? null; } catch { return null; } };
             // Half an emoji ("text".slice(0, 100)) stands alone as \ud83d in JSON: the core's parser refuses the whole list for it.
+            // A short text of the plugin's own for a setting. Anything else there counts as nothing.
+            const words = v => typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim().slice(0, 100) : undefined;
             const text = v => JSON.stringify(v).replace(/\\(?:u(d[89a-f][0-9a-f]{2})|.)/g, (all, half) => half ? "\\ufffd" : all);
             // A setting whose type isn't one of OptionType has no row. Said once: whoever writes the plugin looks for it.
             const shown = (p, key, type) => {
@@ -3095,10 +3181,15 @@
                         key, type: shown(p, key, d.type), description: String(d.description ?? ""), default: plain(defaultOf(d)),
                         ...("ifUnreadable" in d ? { ifUnreadable: plain(d.ifUnreadable) } : {}),
                         options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: plain(o.value) })) : undefined,
+                        title: words(d.displayName), placeholder: words(d.placeholder),
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
+                        min: d.type === OptionType.NUMBER && Number.isFinite(d.min) ? d.min : undefined,
+                        max: d.type === OptionType.NUMBER && Number.isFinite(d.max) ? d.max : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
+                        // Keep the marker buttons, but also accept a typed value when the slider allows it.
+                        fineInput: d.type === OptionType.SLIDER && d.stickToMarkers === false ? true : undefined,
                         // Its page says why it can't be used, and shows what somebody has saved. Its default would look as if it was on.
                         ...(d.unavailable ? { unavailable: true, description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
                             ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
@@ -3153,7 +3244,7 @@
             // replacing the old version, so a failed load uses the same cleanup as an exception.
             const commit = ok === "1" && !(pending === "1" && next?.length === 0);
             if (next && commit) {
-                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name); else removeUser(name);
+                for (const name of olds) if (next.some(([p]) => p.name === name)) forget(name, true); else removeUser(name);
                 for (const [p, hides] of next) {
                     const known = olds.has(p.name);
                     place(p, hides, !known && byName.has(p.name));
@@ -3214,6 +3305,8 @@
                 else if (!p.cinderDown) downNotice(p, "can't be read", "It needs an update. Switch it off to go on without it.");
                 return noteGuarded();
             }
+            // A backup restore or an external edit has no individual onChange event.
+            if (optionGenerations.has(name) && optionGenerations.get(name) !== N.settingsGen?.()) refreshPageOptions(name);
             if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
@@ -3390,7 +3483,7 @@
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // null: not known yet, ask again. Discord paints meanwhile, so a plugin only looks the answer up.
         // Returns the colour as a decimal 0xRRGGBB, "" to keep Phoenix's, or "?" for not known yet.
-        // channelId and colored (Phoenix has a role colour for the name) only for "author".
+        // channelId only for "author"; colored (Phoenix has a role colour for the name) also for "memberList".
         userColor(kind, guildId, userId, name, colored, channelId) {
             let unknown = false;
             for (const p of colorPlugins) {
@@ -3538,10 +3631,28 @@
         // Text after the name in a DM list row (ui/dm_row.cpp): decorators with props.type "dm".
         dmDecoration(channelId, userId) {
             const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };
-            const uid = userId || channel.recipients?.[0]?.id || channel.recipient_ids?.[0];
+            const uid = userId || dmUser(channel);
             if (!uid) return "";
             const user = globalThis.__cinder.userById?.(uid) ?? { id: uid };
             return decorate({ type: "dm", user, channel, isOwner: false });
+        },
+        // The name in those two rows: the first started plugin's listUserName(user, name, { guildId, channelId }) answer.
+        // "" keeps Discord's name, as in a group, which is not one user's.
+        rowName(guildId, channelId, userId, name) {
+            if (!plugins.some(p => can(p, "listUserName"))) return "";
+            const C = globalThis.__cinder, channel = channelId ? C.channelById?.(channelId) : undefined;
+            if (channelId && channel?.type !== 1) return "";
+            const id = userId || dmUser(channel);
+            if (!id) return "";
+            const user = C.userById?.(id) ?? { id }, where = guildId ? { guildId } : { channelId };
+            for (const p of plugins) {
+                if (!can(p, "listUserName")) continue;
+                try {
+                    const r = runAs(p.name, p.listUserName, p, user, name, where);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} listUserName`, e); }
+            }
+            return "";
         },
         // Text shown after the time in a message's header: every decoration (addMessageDecoration and
         // plugins' renderMessageDecoration), joined. "" = none. Called while Phoenix draws the header.
@@ -3592,6 +3703,11 @@
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1", raw.channel_id);
+        },
+
+        // The colour of a name in a member list row (ui/member_row.cpp): plugins' userColor("memberList", ..).
+        rowColor(guildId, userId, name, colored) {
+            return plugins.some(p => can(p, "userColor")) ? this.userColor("memberList", guildId, userId, name, colored === "1") : "";
         },
 
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.
@@ -3672,7 +3788,7 @@
             return "";
         },
 
-        messageDecoration(messageJson) {
+        messageDecoration(messageJson, hoverReady) {
             if (!decorationsFactories.size && !plugins.some(p => can(p, "renderMessageDecoration"))) return "";
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
@@ -3689,7 +3805,14 @@
             // (Discord's Tooltip adds its text to __cinder.tipSink while it is set: @webpack/common.)
             const tips = globalThis.__cinder.tipSink = [];
             try {
-                for (const [key, fn] of decorationsFactories) add(key, fn, ownerOf(fn));
+                for (const [key, fn] of decorationsFactories) {
+                    const o = ownerOf(fn);
+                    if (key === "platform-indicator" && o === "PlatformIndicators" && hostPlatform() === "windows") {
+                        // Keep the timestamp fallback until the host has handled a mouse move.
+                        tips.iconStart = hoverReady === "1" ? tips.length : -1;
+                        try { add(key, fn, o); } finally { tips.iconStart = undefined; }
+                    } else add(key, fn, o);
+                }
                 for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);
             } finally { globalThis.__cinder.tipSink = null; }
             const text = parts.join("  ·  ");

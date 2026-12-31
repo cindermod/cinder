@@ -24,7 +24,7 @@ import { accountCertain, accountGeneration, privateChannelsComplete } from "cind
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
-import { deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, knownName, notify } from "./utils";
+import { currentRun, deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, knownName, notify } from "./utils";
 
 // Cinder: the removals you make yourself, each by id for a minute. Vencord keeps only the last id,
 // so a second removal before the first one's event came reported the first as done to you, and the
@@ -63,6 +63,7 @@ export const removeGroup = (id: string) => mark(manuallyRemovedGroups, id);
 export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
     if (!accountCertain() || wasMine(manuallyRemovedFriends, id)) return;
     const generation = accountGeneration();
+    const started = currentRun();
 
     const who = noticeAccountNow();
     const me = UserStore.getCurrentUser()?.id;
@@ -71,7 +72,7 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
     const user = await UserUtils.getUser(id)
         .catch(() => null);
     // Cinder: another account can have signed in meanwhile, and it isn't about that one.
-    if (!accountCertain() || generation !== accountGeneration() || UserStore.getCurrentUser()?.id !== me) return;
+    if (started !== currentRun() || !accountCertain() || generation !== accountGeneration() || UserStore.getCurrentUser()?.id !== me) return;
     const name = user ? getUniqueUsername(user) : known;
 
     switch (type) {

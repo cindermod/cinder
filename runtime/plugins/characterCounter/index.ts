@@ -7,8 +7,8 @@
 /*
  * Cinder port of Equicord's CharacterCounter (Devs.thororen, Devs.creations).
  *
- * What it does on Phoenix: "123/2000" in the chat input while the draft is not empty; native
- * because it runs on every keystroke.
+ * Shows count/limit from the empty draft onward. Phoenix lays the counter out in a separate
+ * row, so adding it only after the first character would shift every visible message.
  * The drawing happens in Phoenix's native UI, so the work is in this plugin's native.cpp (Cinder's
  * counterpart of a Vencord plugin's patches); it runs while the plugin is enabled.
  */

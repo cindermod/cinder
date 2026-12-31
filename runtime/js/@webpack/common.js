@@ -142,7 +142,12 @@ export const useRef = C.useRef, useCallback = C.useCallback, useReducer = C.useR
 export function TextInput({ value, defaultValue, onChange, placeholder, name, id, inputRevision, type, style }) {
     return C.h("input", { type: type ?? "text", value, defaultValue, placeholder, name, id, inputRevision, style, onChange: e => onChange?.(e.currentTarget.value, name) });
 }
-export function TextArea(props) { return TextInput({ ...props, type: "text" }); }
+/** @param {Parameters<typeof TextInput>[0] & { rows?: number }} props */
+export function TextArea({ rows, ...props }) {
+    return C.h("textarea", { ...TextInput(props).props, type: undefined, rows });
+}
+// Cinder's own: whether a TextArea has several lines here. Else it has one, which keeps no line breaks.
+export const textAreaKeepsLines = () => N.largeText?.() === true;
 export const moment = undefined;
 // No live re-render on Phoenix: the getter runs each time Cinder asks the plugin for its output.
 export const useStateFromStores = (stores, getState) => getState();
@@ -421,10 +426,26 @@ function OptionList({ options, isSelected, pick, max }) {
 }
 export function Select({ options = [], isSelected, select, serialize, placeholder, closeOnSelect = true, isDisabled, maxVisibleItems = 8 }) {
     const [open, setOpen] = C.useState(false);
-    const current = options.find(o => isSelected?.(o.value));
+    const [page, setPage] = C.useState(0);
+    // A plain Select has no search field. Offer every option without building a long list in one frame.
+    const size = Number.isFinite(maxVisibleItems) ? Math.max(1, Math.floor(maxVisibleItems)) : 8;
+    const selected = options.findIndex(o => isSelected?.(o.value));
+    const last = Math.max(0, Math.ceil(options.length / size) - 1);
+    const current = Math.min(page, last);
+    const toggle = next => {
+        if (next) setPage(Math.max(0, Math.floor(selected / size)));
+        setOpen(next);
+    };
     return C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4, width: "100%" } },
-        SelectBox({ label: current?.label, placeholder, open, setOpen, disabled: isDisabled }),
-        open ? OptionList({ options, max: maxVisibleItems, isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); } }) : null);
+        SelectBox({ label: options[selected]?.label, placeholder, open: open && !isDisabled, setOpen: toggle, disabled: isDisabled }),
+        open && !isDisabled && last > 0 ? C.h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 } },
+            VcButton({ variant: "secondary", size: "small", disabled: current === 0, onClick: () => setPage(current - 1), children: "Previous" }),
+            C.h("span", {}, (current + 1) + " of " + (last + 1)),
+            VcButton({ variant: "secondary", size: "small", disabled: current === last, onClick: () => setPage(current + 1), children: "Next" })) : null,
+        open && !isDisabled ? OptionList({
+            options: options.slice(current * size, (current + 1) * size), max: size,
+            isSelected: o => !!isSelected?.(o.value), pick: o => { select?.(o.value); if (closeOnSelect) setOpen(false); }
+        }) : null);
 }
 export function SearchableSelect({ options = [], value, onChange, placeholder, closeOnSelect = true, maxVisibleItems = 5, multi, isDisabled }) {
     const [open, setOpen] = C.useState(false);

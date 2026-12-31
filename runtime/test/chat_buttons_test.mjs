@@ -73,6 +73,41 @@ check("right click enables translation and explains it", [auto(), dialogs().some
 C.uiClick(button().click, 2);
 await settle();
 check("right click again disables translation", auto(), false);
+// The keys held come with a press from the native side: 1 ctrl, 2 shift, 4 alt, 8 the Windows key.
+C.uiClick(String(button().click), "0", "2");
+await settle();
+check("Shift-click enables translation", auto(), true);
+C.uiClick(String(button().click), "0", "3");
+await settle();
+check("Shift-click with Ctrl held as well disables it", auto(), false);
+C.uiClick(String(button().click), "0", "5");
+await settle();
+check("a click with only other keys toggles nothing", auto(), false);
+
+// Vencord's tooltip above the button for two seconds after a message was translated.
+const tip = () => JSON.stringify(slots.get("chatbar-buttons")).includes("Auto Translate Enabled");
+const translated = async () => {
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ sourceLanguage: "en", translation: "salut" }) });
+    const message = { content: "hello" };
+    await plugin.onBeforeMessageSend("100", message);
+    now += 300; C.tick(); await Promise.resolve();
+    return message.content;
+};
+check("not translated, no tooltip", [await translated(), tip()], ["hello", false]);
+plugin.settings.store.autoTranslate = true;
+await settle();
+ok("Auto Translate alone shows no tooltip", !tip());
+check("translated: the tooltip shows", [await translated(), tip()], ["salut", true]);
+ok("the button is still there under it", !!button());
+now += 1000; C.tick(); await Promise.resolve();
+check("another message a second later starts the two seconds again", [await translated(), tip()], ["salut", true]);
+now += 1300; C.tick(); await settle();
+ok("2.8 seconds after it at most: gone", !tip() && !!button());
+plugin.settings.store.showAutoTranslateTooltip = false;
+check("the tooltip turned off", [await translated(), tip()], ["salut", false]);
+plugin.settings.store.showAutoTranslateTooltip = true;
+plugin.settings.store.autoTranslate = false;
+now += 2500; await settle();
 
 // A user plugin button immediately follows Preview Message when there is a draft.
 const hits = [];

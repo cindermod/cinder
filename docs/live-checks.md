@@ -93,6 +93,8 @@ Windows, 2.0.101989 or 2.0.102170. In the test server, with messages from both t
 6. A name with a gradient role keeps its gradient. Nothing crashes while scrolling a long channel fast.
 7. With ShowMeYourName on as well: its name, in the plugin's colour.
 8. Plugin off: Discord's colours again.
+9. The member list: the same colour as above that person's messages, also for somebody offline; "Replace role
+   colors in the member list" off: Discord's colours, within a few seconds.
 The log has `header: author name of <id> coloured`.
 
 ## RevealAllSpoilers
