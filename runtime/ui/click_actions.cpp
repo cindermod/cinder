@@ -309,14 +309,18 @@ int hovered_guarded(const void* hitbox, void* window) {
 // mask it was drawn under, a window's scrolled part): from the mask's left, its width, to the mask's right.
 std::mutex g_room_mu;
 struct { uint64_t id; float room[3]; } g_room = {};   // under g_room_mu
+bool read_room(const uint8_t* ev, const uint8_t* hitbox, float pos[2], float b[8]) {
+    SEH_TRY {
+        memcpy(pos, ev + kEvPosition, 2 * sizeof(float));
+        memcpy(b, hitbox + 8, 8 * sizeof(float));
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 void note_room(uint64_t id, const uint8_t* ev, const uint8_t* hitbox) {
     float pos[2], b[8];
-    SEH_TRY {
-        memcpy(pos, ev + kEvPosition, sizeof pos);
-        memcpy(b, hitbox + 8, sizeof b);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
+    if (!read_room(ev, hitbox, pos, b)) return;
     const float* mask = b + 4;
     // Only if they are what they should be: the mouse is in both.
     for (const float* r : {(const float*)b, mask})
