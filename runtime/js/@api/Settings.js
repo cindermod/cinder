@@ -91,6 +91,10 @@ export function migratePluginSettings(name, ...oldNames) {
 // Vencord: migratePluginSetting(pluginName, oldSetting, newSetting). For a renamed setting: when
 // the plugin has a value under the old key and none under the new one, move it over.
 export function migratePluginSetting(pluginName, oldSetting, newSetting) {
+    // An import can arrive later, even when there was nothing to move at startup.
+    const all = C.renamedPluginSettings ??= new Map();
+    if (!all.has(pluginName)) all.set(pluginName, new Map());
+    all.get(pluginName).set(oldSetting, newSetting);
     const old = N.settingGet(pluginName, oldSetting);
     if (old === undefined || N.settingGet(pluginName, newSetting) !== undefined) return;
     N.settingSet(pluginName, newSetting, old);

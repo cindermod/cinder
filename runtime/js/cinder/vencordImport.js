@@ -68,15 +68,21 @@ export function planImport(text) {
         // A plugin renamed since that export, unless the export has the new name too.
         let name = theirName;
         const renamed = C.renamedPlugins?.get(theirName);
-        if (renamed && !isObject(own(theirs, renamed))) name = renamed;
+        if (renamed) {
+            if (own(theirs, renamed) !== undefined) continue;
+            name = renamed;
+        }
         const p = have.get(name);
         const enabled = own(values, "enabled");
         if (!p) { (enabled === true ? plan.unknownOn : plan.unknownOff).push(theirName); continue; }
         plan.matched++;
 
         const def = p.settings?.def ?? {};
-        for (const [key, raw] of Object.entries(values)) {
-            if (key === "enabled" || raw === null) continue;
+        const renamedKeys = C.renamedPluginSettings?.get(name);
+        for (const [theirKey, raw] of Object.entries(values)) {
+            if (theirKey === "enabled" || raw === null) continue;
+            const key = renamedKeys?.get(theirKey) ?? theirKey;
+            if (key !== theirKey && own(values, key) !== undefined) continue;
             const choices = name === "ShikiCodeblocks" && own(shikiChoices, key);
             const value = choices && typeof raw === "string" ? own(choices, raw) ?? raw : raw;
             const option = own(def, key);
