@@ -28,7 +28,7 @@ export const addChannelToolbarButton = (id, render, priority = 0) => {
 export const removeChannelToolbarButton = id => { if (ChannelToolbarButtonMap.delete(id)) sync(); };
 
 // Cinder: whether these buttons can be drawn here. Where not, a plugin has its button elsewhere.
-export const channelToolbarWorks = () => C.host?.has("slot.channelToolbar") === true;
+export const channelToolbarWorks = () => C.host?.works("slot.channelToolbar") === true;
 
 export function ChannelToolbarButton({ icon, tooltip, selected, onClick, onContextMenu }) {
     return C.h(Tooltip, { text: tooltip, position: "bottom" }, tp => ({

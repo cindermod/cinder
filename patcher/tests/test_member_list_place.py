@@ -53,19 +53,25 @@ def find(**kw):
         return str(e)
 
 
+def refused(**kw):
+    said = find(**kw)
+    assert isinstance(said, str), said
+    return said
+
+
 def test_found():
     assert find() == (HEADING + 0x80, CHILD)
 
 
 def test_anything_else_is_refused():
     none = "member_list_child_call: 0 calls that add a child"
-    assert find(calls=((0x40, OPTIONAL),)).startswith(none)
-    assert find(calls=((0x200, CHILD),)).startswith(none)      # another box's
-    assert find(child="rcx").startswith(none)
-    assert find(branch=True).startswith(none)
-    assert find(calls=((0x40, CHILD), (0x80, CHILD))).startswith("member_list_child_call: 2 calls")
-    assert find(headings=(HEADING, HEADING + 8)).startswith("member_list_child_call: 2 uses")
-    assert find(headings=()).startswith("member_list_child_call: 0 functions")
+    assert refused(calls=((0x40, OPTIONAL),)).startswith(none)
+    assert refused(calls=((0x200, CHILD),)).startswith(none)      # another box's
+    assert refused(child="rcx").startswith(none)
+    assert refused(branch=True).startswith(none)
+    assert refused(calls=((0x40, CHILD), (0x80, CHILD))).startswith("member_list_child_call: 2 calls")
+    assert refused(headings=(HEADING, HEADING + 8)).startswith("member_list_child_call: 2 uses")
+    assert refused(headings=()).startswith("member_list_child_call: 0 functions")
 
 
 def test_listed():

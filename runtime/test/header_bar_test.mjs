@@ -9,11 +9,9 @@ const C = bootCinder({
     settingSet: (p, k, v) => prefs.set(p + "." + k, v),
     uiSet: (name, json) => { slots.set(name, json); }, modalOpen: () => true, navigate: path => { navigated.push(path); return true; },
     rest: (id) => { queueMicrotask(() => globalThis.__cinderRestDone(id, 200, "[]", "")); return true; },
-    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", states: { "slot.channelToolbar": there } }),
 }, { allowErrors: /^Broken channel button: / });   // (the button that throws)
 const [api, { default: jump }] = await bundle(["@api/HeaderBar", "plugins/jumpToTop/index.tsx"], { imports: BOOT_IMPORTS });
-const has = C.host.has;
-C.host.has = f => f === "slot.channelToolbar" ? there === "yes" : has(f);
 C.sync();
 ok("JumpToTop started", jump.started);
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
@@ -71,7 +69,7 @@ for (const id of ["Low", "High", "Broken"]) api.removeChannelToolbarButton(id);
 await show("100");
 check("removed", labels("channel-toolbar"), ["Jump To Top"]);
 
-there = "no";
+there = "no"; C.hostChanged();
 C.uiSchedule(true); await settle();
 check("where the place is missing the arrow is in the chat bar", [api.channelToolbarWorks(), labels("chatbar-buttons")], [false, ["Jump To Top"]]);
 

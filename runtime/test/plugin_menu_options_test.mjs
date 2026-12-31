@@ -10,13 +10,12 @@ const C = bootCinder({
     now: () => 1000,
     optionState: (name, state) => states.set(name, JSON.parse(state)),
     uiSet: (slot, json) => { if (json) slots.set(slot, json); else slots.delete(slot); },
+    // (MemberCount has its menu item where nothing can go above the member list.)
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", states: { "slot.memberList": "no" } }),
     settingsGen: () => generation,
     settingGet: (name, key) => values.get(name + "." + key),
     settingSet: (name, key, value) => { values.set(name + "." + key, value); generation++; },
 });
-// (MemberCount has its menu item where nothing can go above the member list.)
-const has = C.host.has;
-C.host.has = f => f !== "slot.memberList" && has(f);
 const [{ default: Counts }, { default: Emoji }, { planImport }, , , { default: Replies }, { renderAll }] = await bundle([
     "plugins/memberCount/index.tsx", "plugins/copyEmojiMarkdown/index.tsx",
     "cinder/vencordImport", "plugins/typingIndicator/index.tsx", "plugins/showTimeoutDuration/index.tsx",

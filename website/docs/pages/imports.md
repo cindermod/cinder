@@ -392,6 +392,7 @@ What this system can do. Most plugins don't need it, because a missing function 
 
 - `hostPlatform`: `windows`, `macos`, `linux`, `ios` or `android`.
 - `hostHas(feature)`: tells you whether something works here, for example `hostHas("clipboard")`. The names are listed under [requires](/docs-fields#requires).
+- `hostWorks(feature)`: the same, and it also looks at what works in the version of Discord that is running. Use it when your plugin can show something in one of two places.
 - `hostState(feature)`: the same in more detail: `yes`, `starting`, `no` or `missing`.
 - `hostInfo`: everything Cinder knows about this system.
 

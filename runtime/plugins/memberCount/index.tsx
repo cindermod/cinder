@@ -22,11 +22,11 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberCountStore, Menu, PermissionsBits, PermissionStore, RestAPI, Tooltip, VoiceStateStore } from "@webpack/common";
-import { hostHas } from "cinder/host";
+import { hostWorks } from "cinder/host";
 import { accountCertain, currentLogin, shownChannelId } from "cinder/stores";
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
 
-const aboveList = () => hostHas("slot.memberList") === true;
+const aboveList = () => hostWorks("slot.memberList");
 
 export const settings = definePluginSettings({
     memberList: {

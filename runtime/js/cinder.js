@@ -450,7 +450,7 @@
         return lines;
     }
     const host = {
-        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, works: f => there(hostSays(f)), full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes, offWanted, absentWanted, savedProtectors,
     };

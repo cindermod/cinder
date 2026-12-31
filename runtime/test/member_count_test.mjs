@@ -9,10 +9,9 @@ const C = bootCinder({
     settingGet: (p, k) => k === "welcomeSeen" ? "true" : prefs.get(p + "." + k),
     settingSet: (p, k, v) => prefs.set(p + "." + k, v),
     uiSet: (name, json) => { if (json) slots.set(name, json); else slots.delete(name); },
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64", states: { "slot.memberList": place ? "yes" : "no" } }),
     fetch: (...a) => { asked.push(a); return true; }, rest: (...a) => { asked.push(a); return true; },
 });
-const has = C.host.has;
-C.host.has = f => f === "slot.memberList" ? place : has(f);
 const [{ default: plugin }] = await bundle(["plugins/memberCount/index.tsx"], { imports: BOOT_IMPORTS });
 C.sync();
 
@@ -54,7 +53,7 @@ await settle();
 off.add("MemberCount"); C.sync(); await settle();
 check("so does turning the plugin off", slots.get("memberlist-above") ?? null, null);
 
-place = false; off.clear(); C.sync(); await settle();
+place = false; C.hostChanged(); off.clear(); C.sync(); await settle();
 check("where there is no such place, the menu's setting is there instead", keys(), ["showInMenu", "voiceActivity"]);
 check("the counts are in the menu there", [slots.get("memberlist-above") ?? null, menu()], [null, ["12 online · 1,234 members"]]);
 done();

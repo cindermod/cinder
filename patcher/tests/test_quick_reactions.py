@@ -53,7 +53,8 @@ class Image:
         out = []
         for k, line in enumerate(self.code[beg & ~0xffff]):
             at = beg + k
-            out.append(I(at, *line.replace("rip + VT", f"rip - {at + 1 - VT:#x}").partition(" ")[::2], 1))
+            name, _, args = line.replace("rip + VT", f"rip - {at + 1 - VT:#x}").partition(" ")
+            out.append(I(at, name, args, 1))
         return out[:end - beg]
 
 
