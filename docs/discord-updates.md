@@ -412,6 +412,7 @@ some finders go by have other names or are gone. Not everything is found yet.
   a small function for each part. Records: what the functions that make them write.
 - **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
   8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **Opened spoilers.** The lookup has two more callers, which compare two whole sets of opened spoilers. They don't count.
 - **Time of a message.** `header_time_build` takes 21 arguments: the date for the tooltip is argument 18 (17 before), the
   visible time still argument 10. The older hook passes on 20, so this form is `header_time_build_21`.
 - **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
