@@ -14,7 +14,7 @@ import { graphemes } from "cinder/graphemes";
 import { accountGeneration } from "cinder/stores";
 
 import { settings } from ".";
-import { SpotifyStore } from "./SpotifyStore";
+import { SpotifyStore, type Track } from "./SpotifyStore";
 
 const WHITE = "#f2f3f5";
 const MUTED = "#b5bac1";
@@ -176,13 +176,19 @@ function Info() {
 
 export function Player() {
     const { track, device, isPlaying } = SpotifyStore;
-    const [hovered, setHovered] = useState(false);
     // Each player and each login gets its own five minutes of inactivity.
     const paused = useRef<{ login: number; since: number; } | null>(null);
     const login = accountGeneration();
     if (isPlaying) paused.current = null;
     else if (paused.current?.login !== login) paused.current = { login, since: Date.now() };
     if (!track || !device?.is_active || (paused.current && Date.now() - paused.current.since >= 5 * 60 * 1000)) return null;
+
+    return <PlayerCard track={track} />;
+}
+
+// When the card disappears there is no mouse-leave event. Drop its hover state with it.
+function PlayerCard({ track }: { track: Track; }) {
+    const [hovered, setHovered] = useState(false);
 
     // Phoenix's account panel is a card floating at the bottom of the sidebar (out of the layout):
     // the player is a card of the same look just above it, over the end of the channel list.

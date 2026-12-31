@@ -31,7 +31,7 @@ const C = bootCinder({
     },
     fetch: (id, method, url, headers) => { fetches.push({ id, method, url, token: /tok-\w+/.exec(JSON.stringify(headers))?.[0] }); return true; },
 });
-const [{ SpotifyStore: S }, { default: Plugin }, { renderAll }] = await bundle(["plugins/spotifyControls/SpotifyStore.ts", "plugins/spotifyControls/index.tsx", "cinder/ui"]);
+const [{ SpotifyStore: S }, { default: Plugin, settings }, { renderAll }] = await bundle(["plugins/spotifyControls/SpotifyStore.ts", "plugins/spotifyControls/index.tsx", "cinder/ui"]);
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const after = async ms => { for (let t = 0; t < ms; t += 500) { now += Math.min(500, ms - t); C.tick(); await flush(); } };
@@ -172,6 +172,22 @@ S.isPlaying = true;
 check("playing brings the player back", draw(), true);
 S.isPlaying = false;
 check("another pause starts over", [draw(), draw(299999), draw(1)], [true, true, false]);
+// Hover the card, then let it disappear before the mouse can leave.
+settings.store.hoverControls = true;
+S.isPlaying = true;
+const buttons = () => { draw(); return labels(panel).includes("shuffle"); };
+const hover = event => { C.uiClick(panel.click, event); return buttons(); };
+check("hover only: enter and leave", [buttons(), hover(3), hover(4), hover(3)], [false, true, false, true]);
+S.device.is_active = false;
+check("inactive device hides the card", draw(), false);
+S.device.is_active = true;
+check("device returns without a hover", [buttons(), hover(3)], [false, true]);
+S.isPlaying = false;
+check("timeout hides the hovered card", [draw(), draw(300000)], [true, false]);
+S.isPlaying = true;
+check("playback resumes without a hover", [buttons(), hover(3), hover(4)], [false, true, false]);
+settings.store.hoverControls = false;
+check("hover disabled always shows controls", buttons(), true);
 Plugin.stop();
 S.poll = poll;
 
