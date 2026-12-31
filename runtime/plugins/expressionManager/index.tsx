@@ -46,6 +46,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { EmojiStore, GuildStore, Menu, Modal, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useRef, useState } from "@webpack/common";
 import { accountGeneration } from "cinder/stores";
+import { clickRevision } from "cinder/ui";
 
 const logger = new Logger("ExpressionManager");
 
@@ -394,16 +395,17 @@ export function getGuildMaxStickerSlots(guild: any): number {
     return PremiumTierStickerLimitMap[tier] ?? PremiumTierStickerLimitMap[0];
 }
 
+function canCloneTo(guild: any) {
+    const meId = UserStore.getCurrentUser()?.id;
+    if (!guild || !meId) return false;
+    const canCreate = (guild.ownerId ?? guild.owner_id) === meId ||
+        (PermissionStore.getGuildPermissions({ id: guild.id }) & PermissionsBits.CREATE_GUILD_EXPRESSIONS) === PermissionsBits.CREATE_GUILD_EXPRESSIONS;
+    return canCreate && (!guild.stickers || guild.stickers.length < getGuildMaxStickerSlots(guild));
+}
+
 // Vencord's getGuildCandidates: servers you own or may create expressions in, with a free slot.
 export function getGuildCandidates() {
-    const meId = UserStore.getCurrentUser()?.id;
-    return (Object.values(GuildStore.getGuilds()) as any[]).filter(g => {
-        const canCreate = (g.ownerId ?? g.owner_id) === meId ||
-            (PermissionStore.getGuildPermissions({ id: g.id }) & PermissionsBits.CREATE_GUILD_EXPRESSIONS) === PermissionsBits.CREATE_GUILD_EXPRESSIONS;
-        if (!canCreate) return false;
-        const stickers = g.stickers;
-        return !stickers || stickers.length < getGuildMaxStickerSlots(g);
-    }).sort((a, b) => a.name.localeCompare(b.name));
+    return (Object.values(GuildStore.getGuilds()) as any[]).filter(canCloneTo).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const validateName = (v: string) => (v.length >= 2 && v.length <= 30) || "Name must be between 2 and 30 characters and only contain alphanumeric characters";
@@ -435,9 +437,10 @@ function CloneModal({ sticker, who }: { sticker: any; who: Asker; }) {
                 {guilds.map(g => (
                     <div
                         key={g.id}
+                        data-click-revision={clickRevision(g)}
                         style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 10, padding: 6, borderRadius: 8, ...(isCloning ? { opacity: 0.5 } : {}) }}
                         onClick={() => {
-                            if (cloning.current) return;
+                            if (cloning.current || !canCloneTo(GuildStore.getGuild(g.id))) return;
                             cloning.current = true;
                             setIsCloning(true);
                             doClone(g.id, sticker, who).finally(() => { cloning.current = false; setIsCloning(false); });

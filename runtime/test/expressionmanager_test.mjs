@@ -114,6 +114,19 @@ await open(menu({ sticker_items: [png] }).find(i => i.label === "Clone Sticker")
 check("dialog: the sticker is fetched (not in any server)", rests.map(r => `${r.method} ${r.url}`), ["GET /stickers/42"]);
 check("dialog: title and servers", [text(tree()).includes("Clone wave"), ["Admin (administrator)", "Big (tier 3, more stickers)", "Full (owner, 5/5)", "Unknown (stickers not sent)"].map(n => !!rowOf(n))], [true, [true, true, true, true]]);
 check("dialog: name filled in", nodes(tree()).find(x => x.t === "input")?.v, "wave");
+// A slot fills before a click arrives. Neither the old row nor the row that moves into it can receive the clone.
+const adminRow = rowOf("Admin (administrator)").click, bigRow = rowOf("Big (tier 3, more stickers)").click;
+tick();
+check("a redraw keeps the clone target", rowOf("Big (tier 3, more stickers)").click, bigRow);
+C.flux("GUILD_STICKERS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_STICKERS_UPDATE", d: { guild_id: "admin", stickers: stickers(5) } }));
+C.uiClick(adminRow, 0);
+await settle(); tick();
+check("a server that just filled up is skipped before redraw", posted(), []);
+check("the clone list shrank", !!rowOf("Admin (administrator)"), false);
+const priorClones = posted().length;
+C.uiClick(bigRow, 0);
+await settle(); tick();
+check("a late clone click cannot change servers", posted().length, priorClones);
 typeName("x");
 check("dialog: a name under 2 characters is refused", text(tree()).includes("Name must be between 2 and 30 characters"), true);
 C.uiClick(rowOf("Big (tier 3, more stickers)").click, 0); await settle(); tick();
