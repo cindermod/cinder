@@ -17,6 +17,9 @@
 // emoji_query's callers truncate its Vec with; filter.h). 2.0.101321's callers never truncate, so
 // that drop is not found there and the plugin stays off on that build.
 //
+// Linux (2.0.101989 to 2.0.102204) has the same search with the same arguments, and the same drop
+// (scanner/src/finders/emoji.rs checks both).
+//
 // "currentServer" keeps the custom emoji of the server of the channel the search runs in: its 3rd
 // argument is that channel's id (Phoenix looks it up in its channel map and works out the
 // channel's emoji / reaction permissions from it). index.ts sends each server's emoji and

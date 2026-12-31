@@ -324,9 +324,9 @@ GROUPS = [
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
         ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
-        ("emoji_query", "w", ""),                      # favoriteEmojiFirst
-        ("emoji_search", "w", ""),                     # noServerEmojis
-        ("emoji_rows_drop", "w", ""),
+        ("emoji_query", "wl", ""),                     # favoriteEmojiFirst
+        ("emoji_search", "wl", ""),                    # noServerEmojis
+        ("emoji_rows_drop", "wl", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
@@ -434,6 +434,9 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "emoji_query",
+    "emoji_search",
+    "emoji_rows_drop",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
