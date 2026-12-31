@@ -2,6 +2,7 @@
 // Fed by core gateway dispatches (READY, GUILD_*, CHANNEL_*, MESSAGE_*, ...) whether or not any
 // plugin is enabled; @webpack/common re-exports them under Vencord's names.
 // Timers here are the stores', not a plugin's (cinder/timers).
+import { IconUtils } from "cinder/iconUtils";
 import { setTimeout, setInterval, clearInterval } from "cinder/timers";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
@@ -66,11 +67,13 @@ function putUser(u) {
 // were a third of a user's memory, and tied each object into a cycle that only the garbage collector frees.
 const userMethods = {
     isBot() { return !!this.bot; },
-    hasAvatarForGuild() { return false; },
-    getAvatarURL(_guild, size = 128) {
-        return this.avatar
-            ? `https://cdn.discordapp.com/avatars/${this.id}/${this.avatar}.${this.avatar.startsWith("a_") ? "gif" : "webp"}?size=${size}`
-            : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(this.id) >> 22n) % 6n)}.png`;
+    hasAvatarForGuild(guildId) { return !!members.get(guildId)?.get(this.id)?.avatar; },
+    getAvatarURL(guildId, size = 128, canAnimate = true) {
+        const avatar = members.get(guildId)?.get(this.id)?.avatar;
+        if (avatar) return IconUtils.getGuildMemberAvatarURLSimple({ guildId, userId: this.id, avatar, size, canAnimate });
+        // Keep GIF for animated account pictures. Plugins such as petpet request the PNG by changing the suffix.
+        const gif = canAnimate && IconUtils.isAnimatedIconHash(this.avatar);
+        return IconUtils.getUserAvatarURL(this, canAnimate, size, !gif);
     },
 };
 const channelMethods = {
