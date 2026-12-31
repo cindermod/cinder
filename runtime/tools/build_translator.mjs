@@ -8,15 +8,8 @@ import { build } from "esbuild";
 import { join } from "node:path";
 
 const entry = `
-import { transform } from "sucrase";
-const options = { jsxRuntime: "classic", jsxPragma: "__cinder.h", jsxFragmentPragma: "__cinder.Fragment", production: true, disableESTransforms: true };
-const transforms = { ".ts": ["typescript"], ".tsx": ["typescript", "jsx"], ".jsx": ["jsx"] };
-globalThis.translate = (code, ending) => {
-    try { return "=" + transform(code, { ...options, transforms: transforms[ending] }).code; } catch (e) {
-        if (e.name === "RangeError" || e.name === "InternalError") return "0:it is nested too deeply";
-        return (e.loc?.line ?? 0) + ":" + String(e.message).replace(/ \\(\\d+:\\d+\\)$/, "");
-    }
-};`;
+import { translate } from "./plugin-report/translate.mjs";
+globalThis.translate = translate;`;
 const left = {
     "ts-interface-checker": "const no = () => ({}); export { no as union, no as array, no as iface, no as opt, no as lit, no as func, no as param, no as name, no as enumtype }; export const createCheckers = () => ({ Options: { strictCheck() {} } });",
     "lines-and-columns": "export default class {}",

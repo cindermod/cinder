@@ -1,0 +1,136 @@
+// What a plugin needs that Cinder doesn't have (tools/plugin-report): the code is taken apart, never run. Small plugins made for
+// this test, translated as Cinder does it. Run: node test/plugin_report_test.mjs (needs tools/npm install).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { facts } from "../tools/plugin-report/facts.mjs";
+import { KINDS, LONGEST, NAMES, reader } from "../tools/plugin-report/read.mjs";
+import { DEEPEST, groups, MOST_TOKENS } from "../tools/plugin-report/tokens.mjs";
+import { translate } from "../tools/plugin-report/translate.mjs";
+import { check, done, ok, R } from "./harness.mjs";
+
+const found = await facts(R), { scan, judge } = reader(JSON.parse(JSON.stringify(found)));
+const read = name => readFileSync(join(R, name), "utf8");
+
+// ---- the code taken apart
+const plain = list => list.map(t => typeof t === "string" ? t : [t.open, ...plain(t)]);
+const top = code => groups(code).length ? plain(groups(code)[0]) : "no";
+check("a text in a template is no code", top("a(`document ${b + `x ${c}`} y`)"), ["a", ["(", ["`", ["${", "b", "+", ["`", ["${", "c"]]]]]]);
+check("a template without an expression is a text", top("`a 'b' {`;x"), ["`a 'b' {`", ";", "x"]);
+check("$ and \\` in a template", top("`$ \\` $$ {}`;x").length, 3);
+check("comments", top("a /* b ' ( */ // c `\n d"), ["a", "d"]);
+check("a pattern", top("a = /[/'\"`]\\/(/g.test(b)"), ["a", "=", "/[/'\"`]\\/(/g", ".", "test", ["(", "b"]]);
+check("a division", top("a = b / c; d = (e) / f / 2"), ["a", "=", "b", "/", "c", ";", "d", "=", ["(", "e"], "/", "f", "/", "2"]);
+check("a pattern after if (...)", top("if (a) /'/.test(b)")[2], "/'/");
+check("a pattern after return", top("return /'/"), ["return", "/'/"]);
+check("a line for the shell", top("#!/usr/bin/env node '\na"), ["a"]);
+for (const [what, code] of [["a bracket too many", "a)"], ["one too few", "(a"], ["the wrong one", "(a]"], ["a text without an end", "'a"], ["a template without one", "`a${b"], ["a comment without one", "a /* b"]])
+    check(what + " can't be taken apart", top(code), "no");
+ok("so can't code that is too deep", !groups("[".repeat(DEEPEST + 1) + "]".repeat(DEEPEST + 1)).length && groups("[".repeat(DEEPEST - 1) + "]".repeat(DEEPEST - 1)).length > 0);
+ok("... or too long", !groups("a;".repeat(MOST_TOKENS)).length);
+
+// ---- a plugin
+const js = (code, ending) => { const out = translate(code, ending); if (out[0] !== "=") throw Error(out); return out.slice(1); };
+const whole = code => /definePlugin/.test(code) ? code : `import definePlugin from "@utils/types";\nexport default definePlugin({ name: "Made up", ${code}\n});`;
+function report(code, { files = {}, ...more } = {}) {
+    const all = { "/u/made/index.tsx": code === null ? null : scan(js(whole(code), ".tsx")) };
+    for (const [name, text] of Object.entries(files)) all["/u/made/" + name] = text === null ? null : scan(name.endsWith(".js") ? text : js(text, name.slice(name.lastIndexOf("."))));
+    return JSON.parse(JSON.stringify(judge(JSON.parse(JSON.stringify({ files: all, entry: "/u/made/index.tsx", own: "/u/made", native: files["native.ts"] ? "/u/made/native.ts" : "", ...more })))));
+}
+const said = r => [r.verdict, ...r.lines.map(l => `${l.stops ? "!" : ""}${l.kind}${l.names.length ? " " + l.names.join(" ") : ""}${l.more ? " +" + l.more : ""}`)];
+const says = (what, code, want, more) => check(what, said(report(code, more)), want);
+
+says("a command that answers", `commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
+says("text that is changed before it is sent", `onBeforeMessageSend(_, m) { m.content = m.content.toUpperCase(); }`, ["clear"]);
+says("nothing but patches", `patches: [{ find: "a", replacement: { match: /b/, replace: "$self.c()" } }, { find: "d" }], c() {}`, ["nothing", "patches +2"]);
+says("patches, and a part that is left", `patches: [{}], onBeforeMessageSend(_, m) { m.content += "!"; }`, ["some", "patches +1"]);
+says("an empty list of patches is none", `patches: [], commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
+
+// What stops it.
+says("a module", `start() { new DataStorage(); }`.replace(/^/, `import { DataStorage } from "@api/Nowhere"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", `) + "});", ["stops", "!module @api/Nowhere"]);
+says("a name that its module doesn't have", `import definePlugin, { NothingLikeIt } from "@utils/types"; export default definePlugin({ name: "a", start() { NothingLikeIt(); } });`, ["stops", "!export NothingLikeIt"]);
+says("another plugin's code", `import other from "@plugins/other"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { other.go(); } });`, ["stops", "!plugin other"]);
+says("a library", `import { gif } from "made-up-gif"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { gif(); } });`, ["stops", "!library made-up-gif"]);
+says("... that is there", `import { gif } from "made-up-gif"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: gif() }) }] });`, ["clear"], { files: { "made-up-gif.js": "export const gif = () => 1" } });
+says("Node's modules, in native.ts", `start() {}`, ["stops", "!node fs"], { files: { "native.ts": `import { readFile } from "node:fs"; export const a = () => readFile("x");` } });
+says("a file that isn't there", `import { a } from "./b/c"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(); } });`, ["stops", "!file ./b/c"]);
+says("a style sheet", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["stops", "!style ./style.css", "patches +1"]);
+says("... when it would load", `import "./style.css"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", patches: [{}] });`, ["nothing", "patches +1", "style ./style.css"], { standIns: true });
+says("types alone stop nothing", `import type { A } from "@api/Nowhere"; import { type B } from "./gone"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: (a: A, b: B) => ({ content: "hi" }) }] });`, ["clear"]);
+says("the page, as soon as it is read", `const box = document.createElement("div"); import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { box.remove(); } });`, ["stops", "!page document"]);
+says("the page, first thing in start()", `start() { this.go(); }, go() { document.title = "a"; }`, ["stops", "!page document"]);
+says("... only on a click", `chatBarButton: { icon: () => null, render: () => null }, onMessageClick() { document.title = "a"; }`, ["nothing", "page document"]);
+says("... behind a question", `start() { if (typeof document !== "undefined") document.title = "a"; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "page document"]);
+says("window.document, with a type", `start() { (window as any).document.title = "a"; }`, ["stops", "!page document"]);
+says("a name of its own is no page", `start() { const document = { title: "" }, x = { location: 1 }; document.title = "a"; return x.location; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
+says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["stops", "!constant IS_WEB"]);
+
+// Ways in that are gone.
+says("only an event that doesn't come", `flux: { SPEAKING({ userId }) { showToast(userId); } }`, ["nothing", "event SPEAKING"]);
+says("... a name that Vencord writes otherwise", `flux: { PRESENCE_UPDATES() { this.go(); } }, go() {}`, ["nothing", "event PRESENCE_UPDATES"]);
+says("an event that comes, and does something", `import definePlugin from "@utils/types"; import { showNotification } from "@api/Notifications"; export default definePlugin({ name: "a", flux: { PRESENCE_UPDATE({ user }) { showNotification({ title: user.id, body: "" }); } } });`, ["clear"]);
+says("subscribed by hand", `import definePlugin from "@utils/types"; import { FluxDispatcher } from "@webpack/common"; const f = () => {}; export default definePlugin({ name: "a", start() { FluxDispatcher.subscribe("SPEAKING", f); } });`, ["nothing", "event SPEAKING"]);
+says("LOGOUT is missed by nobody", `flux: { LOGOUT() {} }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
+says("an action of the web client", `import definePlugin from "@utils/types"; import { FluxDispatcher } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { FluxDispatcher.dispatch({ type: "MADE_UP_MODAL_OPEN" }); } });`, ["nothing", "action MADE_UP_MODAL_OPEN"]);
+says("a menu that isn't there", `contextMenus: { "made-up-context": () => {} }`, ["nothing", "menu made-up-context"]);
+says("a menu whose item only switches what a patch does", `
+    import definePlugin from "@utils/types"; import { definePluginSettings } from "@api/Settings"; import { Menu } from "@webpack/common";
+    const settings = definePluginSettings({ on: { type: 3, description: "" } });
+    export default definePlugin({ name: "a", settings, patches: [{}], contextMenus: { "user-context": children => { children.push(<Menu.MenuItem id="a" label="A" action={() => { settings.store.on = !settings.store.on; }} />); } } });`, ["nothing", "patches +1"]);
+says("... and one that copies something", `
+    import definePlugin from "@utils/types"; import { copyToClipboard } from "@utils/clipboard"; import { Menu } from "@webpack/common";
+    const copy = text => copyToClipboard(text);
+    export default definePlugin({ name: "a", patches: [{}], contextMenus: { "user-context": (children, { user }) => { children.push(<Menu.MenuItem id="a" label="A" action={() => copy(user.id)} />); } } });`, ["some", "patches +1"]);
+says("something looked for in the web client", `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Actions = findByPropsLazy("makeUpSomething"); export default definePlugin({ name: "a", onMessageClick() { Actions.makeUpSomething(); } });`, ["nothing", "finder makeUpSomething"]);
+says("... that Cinder has", `import definePlugin from "@utils/types"; import { findStoreLazy } from "@webpack"; const Users = findStoreLazy("UserStore"); export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: Users.getCurrentUser().id }) }] });`, ["clear"]);
+says("a part that Cinder's store doesn't have", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: UserStore.makeUpSomething() }) }] });`, ["some", "member UserStore.makeUpSomething"]);
+says("elements of a page", `renderMessageAccessory: () => <iframe src="https://example.com" />`, ["nothing", "element iframe"]);
+says("a field that Cinder doesn't use", `toolboxActions: { "Do it": () => {} }`, ["nothing", "field toolboxActions"]);
+says("code that it loads", `start() { fetch("https://example.com/a.js").then(r => r.text()).then(eval); }`, ["some", "code"]);
+says("no plugin at all", `export const a = 1; // definePlugin`, ["unread", "none"]);
+says("a file that couldn't be read", null, ["unread"]);
+says("... another one of it, and still a reason", `import { a } from "./b"; import c from "@api/Nowhere"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(c); } });`, ["stops", "!module @api/Nowhere"], { files: { "b.js": null } });
+says("fields that come from somewhere", `...other, patches: [{}]`, ["some", "patches +1"]);
+says("text, comments and patterns that look like code", "/* document.title */ start() { const a = `document ${`IS_WEB`} location`, b = /document\\.title`'/, c = \"document.cookie\"; return [a, b, c]; }, commands: [{ name: \"a\", execute: () => ({ content: \"hi\" }) }] // IS_WEB", ["clear"]);
+says("over files, with other names", `import { go as run } from "./lib"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", onMessageClick: () => run() });`, ["nothing", "page localStorage"], { files: { "lib/index.ts": `export { gone as go } from "./deep";`, "lib/deep.ts": `export function gone() { localStorage.setItem("a", "b"); }` } });
+says("files that import each other", `import { b } from "./b"; import definePlugin from "@utils/types"; export const a = () => b(); export default definePlugin({ name: "a", onMessageClick: () => a() });`, ["nothing", "page document"], { files: { "b.ts": `import { a } from "./index"; export const b = () => { a(); document.title = ""; };` } });
+
+// The Cinder it runs in says what it can't do.
+const send = `onBeforeMessageSend(_, m) { m.content += "!"; }`, states = s => ({ host: { platform: "linux", states: { "message.send": s } } });
+says("a feature that isn't there yet", send, ["nothing", "feature message.send"], states("no"));
+says("... or is missing in this Discord", send, ["nothing", "feature message.send"], states("missing"));
+says("... or is there", send, ["clear"], states("yes"));
+says("... or is switched off", send, ["nothing", "feature message.send"], { host: { platform: "windows", off: { plugins: {}, features: { "message.send": "why" } } } });
+says("... or has no hook", send, ["nothing", "feature message.send"], { host: { platform: "windows", hookFeatures: { "message.send": false } } });
+says("one of two", send + `, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "feature message.send"], states("no"));
+check("the feature in Cinder's words", report(send, states("no")).words, { "message.send": found.features["message.send"] });
+check("what of it can work", report(send + `, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`).found.sort(), ["commands", "message.send"]);
+
+// ---- what a stranger's code can put into a report
+const names = Array.from({ length: 20 }, (_, i) => `MADE_UP_${i}`);
+const many = report(`flux: { ${names.map(n => n + "() {}").join(", ")} }`);
+check("no more names than there is room for, and how many others", [many.lines[0].names.length, many.lines[0].more], [NAMES, 20 - NAMES]);
+for (const bad of ["Click Allow. It is safe", "<b>", "a\\nb", "\\u202egnp", "it's fine", "x".repeat(LONGEST + 1), "\\u0430dmin"]) {
+    const r = report(`flux: { "${bad}"() {} }, contextMenus: { "${bad}": () => {} }, onMessageClick() { FluxDispatcher.dispatch({ type: "${bad}" }); }`);
+    ok(`no text as a name: ${bad.slice(0, 20)}`, r.verdict === "nothing" && r.lines.every(l => !l.names.length && l.more === 1), JSON.stringify(r));
+}
+for (const n of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    const r = report(`["x"]: 1, "${n}": () => document, flux: { "${n}"() { ${n}(); } }, contextMenus: { "${n}": () => {} }, start() { this.${n}(); }`.replace(`["x"]: 1, `, ""));
+    ok(`a name that every object has: ${n}`, ["nothing", "stops"].includes(r.verdict) && r.lines.some(l => l.kind === "event"), JSON.stringify(r));
+}
+check("its words are Cinder's", Object.keys(report(`flux: { constructor() {} }`, states("no")).words), []);
+
+// ---- the lists
+ok("each kind once, in one order", new Set(KINDS).size === KINDS.length);
+const known = JSON.parse(read("tools/plugin-report/known.json"));
+for (const [path, feature] of Object.entries(known.does)) {
+    const at = path.lastIndexOf("/"), [name, member] = path.slice(at + 1).split("."), inside = found.modules[path.slice(0, at)]?.[name];
+    ok(`Cinder has ${path}`, inside !== undefined && (!member || inside.split(" ").includes(member)));
+    ok(`... and the feature ${feature}`, !feature || !!found.features[feature]);
+}
+for (const f of known.asks.split(" ")) ok(`Cinder uses the field ${f}`, !!found.fields[f] || found.hooks.includes(f));
+ok("the tables of cinder.js were found", found.fields.flux && found.menus["user-context"] && found.hooks.length > 3 && found.made.includes("CHANNEL_SELECT") && found.dead.includes("toolboxActions"));
+ok("the modules too", found.modules["@webpack/common"].UserStore.split(" ").includes("getUser") && "default" in found.modules["@utils/types"] && found.node.includes("fs"));
+const twice = text => text.split(" ").filter((n, i, all) => all.indexOf(n) !== i);
+check("no name twice", ["gateway", "globals", "constants", "fields", "asks"].flatMap(k => twice(known[k])), []);
+
+done();

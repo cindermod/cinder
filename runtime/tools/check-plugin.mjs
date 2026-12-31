@@ -7,7 +7,10 @@ import { NATIVE_NAMES } from "./core_facts.mjs";
 import { compile } from "./check-plugin/compile.mjs";
 import { diagnose, missingNotes } from "./check-plugin/diagnostics.mjs";
 import { profiles } from "./check-plugin/profiles.mjs";
+import { lines, reports } from "./check-plugin/report.mjs";
 
+// Linux lacks some features by its patcher's own list. The phones have no folder for people's plugins.
+const desktops = profiles.filter(p => ["windows", "linux", "macos"].includes(p.id));
 const usage = "Usage: node runtime/tools/check-plugin.mjs [--json] PATH";
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8");
 const child = read("./check-plugin/child.cjs");
@@ -59,7 +62,7 @@ function simulate(bundle, profile) {
     }
 }
 
-function report(json, code, diagnostics, rows = []) {
+function report(json, code, diagnostics, rows = [], needs = null) {
     const seen = new Set();
     diagnostics = diagnostics.filter(d => {
         const key = d.code + "\n" + d.message;
@@ -68,13 +71,14 @@ function report(json, code, diagnostics, rows = []) {
         return true;
     });
     if (json) {
-        console.log(JSON.stringify({ ok: code === 0, diagnostics, profiles: rows }));
+        console.log(JSON.stringify({ ok: code === 0, diagnostics, profiles: rows, needs }));
     } else {
         if (rows.length) {
             console.log("Simulated host".padEnd(21) + "Result".padEnd(19) + "Reason");
             for (const r of rows) console.log(r.label.padEnd(21) + labels[r.status].padEnd(19) + r.reason);
         }
         for (const d of diagnostics) console.log(`[${d.code}] ${d.message}`);
+        if (needs) console.log(["", "What it needs that Cinder doesn't have (read, not run)", ...lines(needs, desktops)].join("\n"));
     }
     process.exitCode = code;
 }
@@ -104,6 +108,7 @@ async function main() {
     } catch {
         return report(json, 2, [{ code: "input", message: "Choose a readable plugin file of at most 256 KiB." }]);
     }
+    const needs = await reports(path, desktops);
     let bundle, diagnostics;
     try {
         bundle = await compile(source, loader);
@@ -115,7 +120,7 @@ async function main() {
         const hint = text.startsWith("Unsupported import") ? text
             : missing ? text + ". Use an export listed in docs/writing-plugins.md."
             : "Fix the plugin syntax" + (error?.location ? " at line " + error.location.line : "") + ". " + text;
-        return report(json, 1, [{ code: missing ? "import" : "compile", message: hint.trim() }]);
+        return report(json, 1, [{ code: missing ? "import" : "compile", message: hint.trim() }], [], needs);
     }
     const rows = profiles.map(({ id, label, info, skip }) => {
         if (skip) return { id, label, status: "skipped", reason: skip, details: [] };
@@ -126,7 +131,7 @@ async function main() {
     const good = rows.some(r => r.status === "starts" || r.status === "limited");
     // Static hints cannot see a native settings reader or a working alternative to a patch.
     const failed = !good || rows.some(r => r.status === "error");
-    report(json, failed ? 1 : 0, diagnostics, rows);
+    report(json, failed ? 1 : 0, diagnostics, rows, needs);
 }
 
 await main();
