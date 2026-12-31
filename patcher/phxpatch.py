@@ -3714,7 +3714,8 @@ def sym_ui_field_state_new_multi(img):
         except PatchError:
             return None
 
-    new, builder = _one({(t, calls(t)[0]) for t in calls(single) if flag(t) == 0}, "field_state_new_multi: FieldState::new")
+    new = _one({t for t in calls(single) if flag(t) == 0}, "field_state_new_multi: FieldState::new")
+    builder = calls(new)[0]
     wrappers = {img.func_of(c)[0] for c in _call_sites(img, builder)}
     multi = _one({w for w in wrappers if flag(w) == 1}, "field_state_new_multi: the constructor that passes 1")
     copies = {f for f in {img.func_of(c)[0] for c in _call_sites(img, multi)} if _same_but_one_call(img, single, f, new, multi)}
@@ -9700,7 +9701,7 @@ def _win_a11y(img):
     got = img.__dict__.get("_a11y")
     if got is not None:
         return got
-    d, writers = _text_bytes(img), None
+    d, per = _text_bytes(img), []
     for prop in _A11Y_NAMES:                                       # mov dl, property; call set
         here = set()
         for m in re.finditer(re.escape(bytes([0xb2, prop, 0xe8])), d):
@@ -9708,7 +9709,8 @@ def _win_a11y(img):
                 here.add(img.func_of(img.text_rva + m.start())[0])
             except PatchError:
                 pass
-        writers = here if writers is None else writers & here
+        per.append(here)
+    writers = set.intersection(*per)
 
     def names(f):
         ins, out, targets = img.disasm(*img.func_of(f)), {}, set()

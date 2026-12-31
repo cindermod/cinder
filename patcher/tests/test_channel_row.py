@@ -34,13 +34,15 @@ def find(row):
     names = {"channel_list_item": ITEM, "ui_entity_map_get": GET}
     fakes = {"_symbol_any": lambda img, n: names[n], "_callers": lambda img, t: {f for f in funcs if f"call {t:#x}" in funcs[f]}}
     old = {n: getattr(P, n) for n in fakes}
-    vars(P).update(fakes)
+    for n, fake in fakes.items():
+        setattr(P, n, fake)
     try:
         return P._channel_row(Image(funcs))
     except P.PatchError as e:
         return str(e)
     finally:
-        vars(P).update(old)
+        for n, real in old.items():
+            setattr(P, n, real)
 
 
 def test_both_shapes():

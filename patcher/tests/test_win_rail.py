@@ -17,7 +17,7 @@ def code():
     return {
         RENDER: ["push rbp", "lea rdi, [r15 + 0x370]", "lea rax, [rbp + 0x370]", "ret"],
         OTHER: ["push rbp", "ret"],
-        DENSITY: ["push rbp", f"lea rcx, [rbp + 0x90]", f"call {DROP:#x}", "lea rcx, [rsi + 0x358]", f"call {THUNK:#x}", "ret"],
+        DENSITY: ["push rbp", "lea rcx, [rbp + 0x90]", f"call {DROP:#x}", "lea rcx, [rsi + 0x358]", f"call {THUNK:#x}", "ret"],
         THUNK: ["add rcx, 0x18", f"jmp {JUMP:#x}"],
         JUMP: [f"jmp {REMEASURE:#x}"],
         REMEASURE: ["push rbp", "sub rsp, 0x38", "mov rbx, qword ptr [rcx]", "cmp qword ptr [rbx + 0x10], 0", "jne 0x70080", "ret"],

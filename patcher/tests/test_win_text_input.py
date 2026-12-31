@@ -106,7 +106,7 @@ def refused(fn, *args):
         fn(*args)
     except P.PatchError as e:
         return str(e)
-    return None
+    return ""
 
 
 # ---------------------------------------------------------------- TextInput's size and layout
@@ -361,11 +361,11 @@ def test_the_box_of_several_lines():
 
 def test_a_box_of_another_layout_is_refused():
     both = b"\xc7\x86\x98\x01\x00\x00\x00\x00\x00\x00"               # mov dword [rsi + 0x198], 0: no Option<u8> pairs
-    for how, said in (({"size": 0x1b8}, "0x1b8 bytes"), ({"entity": 0x150}, "found 0"), ({"placeholder": 0x118}, "found 0"),
-                      ({"rows": (both,)}, "found 0"), ({"rows": ()}, "found 0")):
-        img, patch = text_area(**how)
+    for (img, patch), said in ((text_area(size=0x1b8), "0x1b8 bytes"), (text_area(entity=0x150), "found 0"),
+                               (text_area(placeholder=0x118), "found 0"), (text_area(rows=(both,)), "found 0"),
+                               (text_area(rows=()), "found 0")):
         with patch:
-            assert said in (refused(P._win_text_area, img) or ""), how
+            assert said in refused(P._win_text_area, img), said
 
 
 def test_the_placeholder_of_the_box_of_several_lines():

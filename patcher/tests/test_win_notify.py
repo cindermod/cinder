@@ -22,6 +22,8 @@ def code():
 
 
 class Image:
+    text_rva = 0
+
     def __init__(self, funcs):
         self.funcs = funcs
 
@@ -39,13 +41,15 @@ def find(finder, funcs, callers=2000):
     fakes = {"_symbol_any": lambda img, n: names[n], "_call_sites": lambda img, f: range(callers),
              "_callers": lambda img, t: {f for f in funcs if f"call {t:#x}" in funcs[f]}}
     old = {n: getattr(P, n) for n in fakes}
-    vars(P).update(fakes)
+    for n, fake in fakes.items():
+        setattr(P, n, fake)
     try:
         return finder(Image(funcs))
     except P.PatchError as e:
         return str(e)
     finally:
-        vars(P).update(old)
+        for n, real in old.items():
+            setattr(P, n, real)
 
 
 def changed(f, old, new):

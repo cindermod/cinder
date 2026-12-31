@@ -54,7 +54,7 @@ def _refused(*a):
         _find(*a)
     except P.PatchError as e:
         return str(e)
-    return None
+    return ""
 
 
 def test_found():
