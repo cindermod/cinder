@@ -268,6 +268,9 @@ int main() {
             fs::create_symlink("gone.zip", in / "far.zip", ec);
             auto unseen = look().unseen;
             std::sort(unseen.begin(), unseen.end());
+            const auto cards = look();
+            check("... only the one to itself has a card of its own, and the others when they are known", cards.shut.size() == 1 && cards.shut[0].name == "MyTool" && cards.shut[0].why.find("leads to itself") != std::string::npos &&
+                  cards.away.size() == 2 && std::any_of(cards.away.begin(), cards.away.end(), [](const auto& b) { return b.name == "far.zip" && b.folder == "far/"; }));
             check("... and it is known which ones say nothing now", unseen == std::vector<std::string>{".#one.tsx", "Moved", "MyTool", "far", "far.zip"});
             for (const char* n : {".#one.tsx", "Moved", "MyTool", "far.zip"}) fs::remove(in / n, ec);
         }
@@ -281,6 +284,8 @@ int main() {
             fs::permissions(in / "Shut", fs::perms::none, ec);
             auto f = look();
             std::sort(f.unseen.begin(), f.unseen.end());
+            std::sort(f.shut.begin(), f.shut.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+            check("... with a card", f.shut.size() == 2 && f.shut[0].why.find("what this link leads to") != std::string::npos && f.shut[1].folder == "Shut/" && f.shut[1].why.find("look into this folder. Check its permissions") != std::string::npos);
             check("a folder that nobody may look into, and a link to a place in it: the others are there all the same", f.listed && f.files == both && f.unseen == std::vector<std::string>{"Into", "Shut"});
             fs::permissions(in / "Shut", fs::perms::owner_all, ec);
         }
