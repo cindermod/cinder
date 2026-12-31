@@ -334,6 +334,11 @@ int main() {
         auto add = [&](const char* name, const std::string& bytes) { return user_add::add(me, name, bytes, save); };
         check("no file window: said why", user_add::not_opened("", "there is no file dialog, install xdg-desktop-portal, zenity or kdialog").text ==
               "There is no file dialog, install xdg-desktop-portal, zenity or kdialog." && !user_add::not_opened("", "x").ok);
+#ifdef _WIN32
+        check("something can't be moved: Windows' own words", std::string(user_remove::stuck("Close it.")) == "Close it.");
+#else
+        check("something can't be moved: no program is to blame", std::string(user_remove::stuck("Close it.")).find("Check the permissions") == 0);
+#endif
         check("a file that can't be opened", user_add::not_opened("a.tsx", "could not open the file").text == "The file couldn't be opened.");
 #ifndef _WIN32
         // (root may write everywhere, so there the save works)

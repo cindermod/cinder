@@ -86,12 +86,7 @@ inline Added add(const fs::path& cinder, const std::string& name, const std::str
     // Written beside the folder first, so a full disk changes nothing in it.
     const fs::path away = cinder / "userplugins-removed";
     fs::create_directories(away, ec);
-    const std::string failed = std::string("The plugin couldn't be saved. ") +
-#ifdef _WIN32
-        "Check if your disk is full.";
-#else
-        "Check if your disk is full. " + user_remove::kStuck;
-#endif
+    const std::string more = user_remove::stuck(""), failed = "The plugin couldn't be saved. Check if your disk is full." + (more.empty() ? "" : " " + more);
     if (ec || fs::symlink_status(away, ec).type() != fs::file_type::directory) return no(failed);
     // Reserve a fresh directory. An earlier attempt or a removed plugin can
     // own any existing name, including the former <name>.adding path.
@@ -121,7 +116,7 @@ inline Added add(const fs::path& cinder, const std::string& name, const std::str
             return no("The installed plugin changed. Check for an update again.");
     }
     if (there.type() == fs::file_type::regular && !user_remove::move_away(cinder, name, &old)) {
-        return no(std::string("The version from before couldn't be moved away. ") + user_remove::kStuck);
+        return no(std::string("The version from before couldn't be moved away. ") + user_remove::stuck("Close the programs that have it open, then try again."));
     }
     fs::rename(next, plugins / file, ec);
     if (!ec) return {true, !old.empty(), "", key};

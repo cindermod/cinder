@@ -2594,9 +2594,9 @@ void cinder_user_plugin_remove(const std::string& name, const std::string& expec
                 g_user_plugins.refreshed = true;
                 user_plugins_work();
                 if (!saved) return tell_user("Folder left in place. Cinder couldn't clear C++ approval. Check free space and permissions before retrying.");
-                return tell_user(std::string("Folder left in place. Any C++ approval was cleared. ") + user_remove::kStuck);
+                return tell_user(std::string("Folder left in place. Any C++ approval was cleared. ") + user_remove::stuck("Close programs using the folder and try again."));
             }
-            return tell_user(std::string("The files couldn't be moved. ") + user_remove::kStuck);
+            return tell_user(std::string("The files couldn't be moved. ") + user_remove::stuck("Close programs using them and try again."));
         }
         folder_changed();
         tell_user("Moved to userplugins-removed. Your settings stay.", 1);
