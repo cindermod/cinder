@@ -406,7 +406,7 @@ lists, and Cinder's hooks add the card's height:
 - `user_panels_space(f32 panel) -> f32` (0x1406da43 on 2.0.101989): the room below the channel list and the DM list.
 - `rail_height(view, window, app) -> f32` (0x11e153eb): how high the server list is, so less for a card. Two pages have no
   panel, the application to join a server and a server's onboarding. The function first asks
-  `user_panels_hidden(view, app) -> bool` (0x11e31c62 on 2.0.102204) and leaves the panel's room out there, and Cinder's
+  `user_panels_hidden(view, app) -> bool` (0x11e2b5e2) and leaves the panel's room out there, and Cinder's
   hook asks the same.
 
 The height comes from the element's style, so only a card with a fixed height gets its room. Discord multiplies the first
