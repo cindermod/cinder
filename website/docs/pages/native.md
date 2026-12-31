@@ -76,7 +76,7 @@ A few of Cinder's own plugins use more than that. If your code calls a function 
 
 ### Errors in your editor {since: 1.1.0}
 
-With Development mode on, open the plugins folder from Cinder's settings to get its headers in `plugin-types/native`. With Native code on and a working compiler, Cinder also sets up your editor when you add C++ to a plugin.
+Turning on Development mode puts Cinder's headers in `plugin-types/native`. With Native code on and a working compiler, Cinder also sets up your editor when you add C++ to a plugin.
 
 You can open `userplugins` or just your plugin's folder. Cinder supplies include paths for VS Code and clangd, and gives VS Code the compiler path when it can find it. Your edits to the editor settings stay in place.
 

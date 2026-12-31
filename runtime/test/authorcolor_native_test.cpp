@@ -43,6 +43,7 @@ bool cinder_smolstr_make(void*, const char*, size_t) { return false; }
 void cinder_smolstr_drop(void*) {}
 uint32_t cinder_deco_gen() { return g_gen; }
 void* modal_app() { return nullptr; }
+void native_page_request_redraw() {}
 uint32_t themes_token(void*, const char*, uint32_t) { return g_background; }
 bool cinder_js_message_decoration(uint64_t, std::string&) { return false; }
 bool cinder_js_message_author_name(uint64_t, const std::string&, std::string& out) { out = g_rename; return true; }

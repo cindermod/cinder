@@ -611,6 +611,21 @@ int main() {
         check("... switched off after errors: the page says how Cinder's own comes back", o.l.page_note("Ours").find("Yours is 1.1.0") != std::string::npos && o.l.page_note("Ours").find("take the file out of the plugins folder") != std::string::npos);
         check("... gone: Cinder's is back", o.change({}) && o.logged() == "unload Ours" && o.l.is_own("Ours"));
 
+        // The first question uses the file name, even for an archive with a single enclosing folder.
+        {
+            Loader l;
+            Loader::Item item;
+            item.files.key = "example/index.tsx";
+            item.files.hash = "same";
+            item.files.item = "example.zip";
+            item.files.zip = true;
+            item.question.ask();
+            l.items.push_back(item);
+            const auto first = l.questions().at(0);
+            check("first zip question names the archive", first["file"] == "example.zip" && first["name"] == "example.zip");
+            l.items[0].files.item = std::string(80, 'a') + ".ZIP";
+            check("the zip suffix survives shortening", l.questions()[0]["file"] == std::string(55, 'a') + "\u2026.ZIP");
+        }
         // A folder and its zip have the same key and checksum. Only the item
         // changes. A confirmation for the previous item must stop working.
         {
@@ -643,7 +658,22 @@ int main() {
             check("undo closes the visible question", scan(true) && z.l.questions().empty() && z.changed > asked &&
                   z.l.item_of("Pair") == "pair.zip" && !z.l.link_of("Pair").empty());
             z.files["/u/pair/index.ts"] = "3";
-            check("new folder edit waits before the same edit arrives in a zip", scan(false) && z.asks(key) && scan(true) && z.asks(key));
+            check("a new folder edit waits", scan(false) && z.asks(key) && z.l.questions()[0]["file"] == "pair");
+            Questions page;
+            auto protects = [](const std::string&) { return std::string(); };
+            page.set(z.l.questions(), protects);
+            const auto folder = page.drawn(1000).at(0);
+            check("same edit in a zip shows the zip name", scan(true) && z.asks(key) && z.l.questions()[0]["file"] == "pair.zip" &&
+                  page.set(z.l.questions(), protects));
+            const auto zip = page.drawn(3000).at(0);
+            Shown answer;
+            using Click = Questions::Click;
+            check("an old click doesn't approve the other source", zip.id != folder.id && zip.hash == folder.hash &&
+                  page.answer(folder.id, true, 3100, answer) == Click::None && page.answer(zip.id, true, 3100, answer) == Click::Soon);
+            check("returning to the folder doesn't revive its old question", scan(false) && page.set(z.l.questions(), protects) &&
+                  page.drawn(5000).at(0).id != folder.id);
+            check("back to the zip, the same answer still needs time to read", scan(true) && page.set(z.l.questions(), protects) &&
+                  page.answer(page.drawn(7000).at(0).id, true, 7000 + kReadMs, answer) == Click::Ok);
             check("the approved edit keeps the new target", z.say(key, true) && z.l.step().ok &&
                   z.l.item_of("Pair") == "pair.zip" && !z.l.link_of("Pair").empty());
         }
@@ -819,7 +849,7 @@ int main() {
         t.files["/u/a.js"] = "y";
         t.start();
         const json q = t.l.questions();
-        check("a question's names can't push the rest of it away", q.size() == 1 && q[0]["name"] == "A B, " + std::string(60, 'x') + "..., C, D, E and 2 more");
+        check("a question's names can't push the rest of it away", q.size() == 1 && q[0]["multiple"] == true && q[0]["name"] == "A B, " + std::string(60, 'x') + "..., C, D, E and 2 more");
     }
     check("Keep it off", m.say("a.js", false) && !m.now["A"]);
     m.end(); m.start();
@@ -1202,13 +1232,25 @@ int main() {
         q.drawn(2000);
         check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
         check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
-        check("question: the notice, once", q.news() == "2 plugins in your plugins folder wait for your answer. Decide under Plugins in Cinder's settings. Until then they stay off." && q.news().empty());
+        check("question: the notice, once", q.news() == "2 items in your plugins folder need review. Decide under Plugins in Cinder's settings. The new code stays off until you allow it." && q.news().empty());
         q.set(json::array({bar}), protects);
         q.drawn(9000);
         check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
         bar["sha256"] = "23";
         q.set(json::array({bar}), protects);
-        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. Until then it stays off.");
+        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
+        json pair = bar;
+        pair["name"] = "One, Two", pair["multiple"] = true;
+        const Shown both = shown_question(pair, protects);
+        check("question: one approval covers the plugins in the file", both.title == "One, Two have changed" &&
+              both.intro.size() == 1 && both.intro[0].find("these plugins (bar)") != std::string::npos && shown.size() == 2 && both.important == shown[1].important);
+        check("question: refusal also stops earlier code", both.intro.size() == 1 && shown.size() == 2 && shown[1].intro.size() == 1 &&
+              both.intro[0].find("also stops any previous version still running") != std::string::npos &&
+              shown[1].intro[0].find("also stops any previous version still running") != std::string::npos);
+        pair["multiple"] = false, pair["count"] = 2;
+        check("question: a comma or a repeat request does not mean several plugins", shown_question(pair, protects).title == "One, Two has changed");
+        pair["multiple"] = true, pair["problem"] = "soon";
+        check("question: a crash disables the whole file", shown_question(pair, protects).title.rfind("bar (One, Two) is switched off", 0) == 0);
         q.set(json::array({soon}), protects);
         check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }

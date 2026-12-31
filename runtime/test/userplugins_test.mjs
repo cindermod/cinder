@@ -132,6 +132,12 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
         ok(`${what}: the line stands above the description`, text.indexOf("p.unchecked") > 0 && text.indexOf("p.unchecked") < text.indexOf("p.description"));
     ok("the old window as well", /if \(p\.unchecked\) says \+=[^]*widen\(says \+ p\.description\)/.test(src("ui/settings_ui.cpp")));
     ok("a text that goes to Discord stays there: Discord keeps the pointer, not a copy", ![...page.matchAll(/add_(?:label|text)\(\w+, ([^;]*)/g)].some(m => /\bc_str\(\)/.test(m[1]) && !/^(?:pooled|intern)\(/.test(m[1])));
+    const details = part("void plugin_body(", "\n}\n"), choices = details.slice(details.indexOf("p.removal &&"));
+    ok("only the dialog passes its scroll handle", part("void plugin_modal(", "\n}\n").includes("plugin_body(body, p, i, s.h)") &&
+        part("void plugin_settings(", "\n}\n").includes("plugin_body(c, p, i)"));
+    ok("reveal both choices together, with Keep It first", /"Keep It"[^]*"Move Files"[^]*add_div\(box, choices\)[^]*scroll_to_end\(/.test(choices));
+    ok("one scroll per removal question", /g_remove_reveal && scroll_to_end\(scroll\)\) g_remove_reveal = false;/.test(choices) &&
+        /g_remove_ask = p->removal;[^}]*g_remove_reveal = true;/.test(page));
     ok("a long description is cut", /d\.description = keep\(plugin_notes::short_text\(/.test(registers));
 }
 const body = start => { const from = core.indexOf(start); return from < 0 ? "" : core.slice(from, core.indexOf("\n}\n", from)); };

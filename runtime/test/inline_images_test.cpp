@@ -4,8 +4,10 @@
 //   test\inline_images_test.cmd   (from runtime/)
 #include <windows.h>
 #include <process.h>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
@@ -90,7 +92,11 @@ static bool end_one(End end, size_t which = 0) {
 // ---- the rest of the runtime
 void vp_log(const char*, ...) {}
 static uint8_t g_exe[64];
-static void* paint_svg(void*, const float*, void*, const uint8_t*, size_t, const float*, const float*, void*) { return nullptr; }
+static std::vector<std::array<float, 4>> boxes;
+static void* paint_svg(void*, const float* b, void*, const uint8_t*, size_t, const float*, const float*, void*) {
+    boxes.push_back({b[0], b[1], b[2], b[3]});
+    return nullptr;
+}
 static int g_painted = 0;
 static void* paint_image(void*, const float*, const float*, const float*, void* arc, size_t, uint8_t) {
     g_painted++;
@@ -108,7 +114,71 @@ uint8_t* cinder_symbol_opt(const char* name) {
 int64_t cinder_field_opt(const char* name, int64_t absent) { auto f = g_fields.find(name); return f == g_fields.end() ? absent : f->second; }
 int64_t cinder_field(const char* name, int64_t baseline) { return cinder_field_opt(name, cinder_is_baseline() ? baseline : kNoField); }
 void* modal_app() { return g_exe; }
-void cinder_tooltip_region(const float[4], const std::string&, const void*, void*) {}
+static std::vector<std::string> labels;
+void cinder_tooltip_region(const float b[4], const std::string& tip, const void*, void*) {
+    CHECK(boxes.size() == labels.size() + 1);
+    if (!boxes.empty()) for (int j = 0; j < 4; ++j) CHECK(boxes.back()[j] == b[j]);
+    labels.push_back(tip);
+}
+
+static void name_icons() {
+    const std::string phone = inline_icon_marker_tip("icons/Phone.svg", "", 0, 14, "Mobile");
+    const std::string screen = inline_icon_marker_tip("icons/Screen.svg", "", 0, 17, "Desktop");
+    const std::string web = inline_icon_marker_tip("icons/Web.svg", "", 0, 17, "Web");
+    const std::string marks[] = {phone, screen, web};
+    const char* tips[] = {"Mobile", "Desktop", "Web"};
+    for (float font : {15.f, 18.f}) for (bool wide : {false, true}) for (int count : {1, 2, 3}) {
+        const float span = font * (wide ? 2.f : 1.2f);
+        std::string text = "Name  ";
+        InlineGlyph g[3]{};
+        for (int j = 0; j < count; ++j) {
+            g[j] = {text.size(), 10 + j * span, 30, 10 + (j + 1) * span};
+            text += marks[j];
+        }
+        boxes.clear();
+        labels.clear();
+        float first[5]{};
+        CHECK(inline_icons_paint_glyphs((const uint8_t*)text.data(), text.size(), g, count, font, g_exe, g_exe, first) == count);
+        CHECK(boxes.size() == count && labels.size() == count);
+        if (boxes.size() != count || labels.size() != count) continue;
+        for (int j = 0; j < 4; ++j) CHECK(first[j] == boxes[0][j]);
+        float x = 10;
+        for (int j = 0; j < count; ++j) {
+            CHECK(labels[j] == tips[j]);
+            const float size = j == 0 ? 14.f : 17.f;
+            const float step = wide ? size + 2 : span;
+            CHECK(boxes[j][2] == size && boxes[j][3] == size);
+            CHECK(std::abs(boxes[j][0] - (x + (step - size) / 2)) < .01f);
+            x += step;
+        }
+    }
+    // A real space or a different line starts at the new marker, even in a wide font.
+    for (bool same_line : {true, false}) {
+        boxes.clear();
+        labels.clear();
+        const std::string s = phone + (same_line ? " " : "") + screen;
+        InlineGlyph g[] = {{0, 10, 30, 46}, {s.size() - screen.size(), 46, same_line ? 30.f : 50.f, 82}};
+        CHECK(inline_icons_paint_glyphs((const uint8_t*)s.data(), s.size(), g, 2, 18, g_exe, g_exe, nullptr) == 2);
+        CHECK(boxes.size() == 2 && boxes[0][0] == 11 && boxes[1][0] == 47);
+    }
+    // The thin space can be a separate glyph. A final icon with no end
+    // uses the spare room on its left, without shrinking or overlapping.
+    boxes.clear();
+    labels.clear();
+    const std::string pair = phone + screen;
+    InlineGlyph missing[] = {{0, 10, 30, 25}, {phone.size() - 3, 25, 30, 40}, {phone.size(), 40, 30, 0}};
+    CHECK(inline_icons_paint_glyphs((const uint8_t*)pair.data(), pair.size(), missing, 3, 15, g_exe, g_exe, nullptr) == 2);
+    CHECK(boxes.size() == 2 && boxes[0][0] == 11 && boxes[1][0] == 27 && boxes[1][2] == 17);
+    // Without a tooltip the marker stays centred in the original slot.
+    boxes.clear();
+    labels.clear();
+    const std::string plain = inline_icon_marker("icons/Phone.svg", "", 0, 14);
+    InlineGlyph one{0, 10, 30, 40};
+    CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &one, 1, 15, g_exe, g_exe, nullptr) == 1);
+    CHECK(boxes.size() == 1 && boxes[0][0] == 18 && labels.empty());
+    boxes.clear();
+}
+
 static bool g_open = false;
 bool modal_refresh_soon() { return g_open; }
 void native_page_request_redraw() {}
@@ -167,6 +237,7 @@ int main() {
     g_build = kCinderBaseline;
     g_fields = with_shift;
     CHECK(inline_icons_init(g_exe));
+    name_icons();
     all_free("the start");
 
     // Every way to end, the first six at each step: 0 to 6 ended before the window closes, the rest after.

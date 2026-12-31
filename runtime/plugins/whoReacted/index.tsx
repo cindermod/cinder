@@ -32,6 +32,7 @@ import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, Menu, MessageStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, RestAPI, useEffect, UserStore, useState } from "@webpack/common";
 import { onAccountsChange } from "cinder/accounts";
 import { accountCertain, accountGeneration, asUser, onLoginLost } from "cinder/stores";
+import { clickRevision } from "cinder/ui";
 
 interface ReactionEmoji { id?: string | null; name?: string | null; animated?: boolean; }
 
@@ -222,9 +223,11 @@ function groupsOf(message: any): Group[] {
             if (entry?.state === "loaded") {
                 const shown = reactingUsers(entry).length;
                 if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
-            } else if (reactorLimit !== 0 && count > reactorLimit) {
-                // A raw count includes blocked and ignored users. Keep the menu
-                // available until the filtered list can settle the limit.
+            }
+            if (reactorLimit !== 0 && count > reactorLimit) {
+                // Vencord tests the first 100 people. Without filtering, keep the full
+                // count even after loading so a limit of 100 still hides a group of 101.
+                // With filtering, the visible list decides once it arrives.
                 mayHideUsers ??= isPluginEnabled("NoBlockedMessages") && (plugins.NoBlockedMessages as any).hasIgnoredUsers();
                 if (!mayHideUsers) continue;
             }
@@ -245,17 +248,6 @@ function closestFirst(users: any[]) {
 function Emoji({ emoji }: { emoji: ReactionEmoji; }) {
     if (!emoji.id) return <div style={{ fontSize: 20 }}>{emoji.name ?? "?"}</div>;
     return <img src={`https://cdn.discordapp.com/emojis/${emoji.id}.webp?size=48`} alt={`:${emoji.name ?? "emoji"}:`} width={24} height={24} />;
-}
-
-// A reaction can disappear while a native click is still in flight. Keep an
-// opaque number with its target, without keeping the user or group alive.
-const clickRevisions = new WeakMap<object, number>();
-let nextRevision = 0;
-function clickRevision(target: object) {
-    const current = clickRevisions.get(target);
-    if (current !== undefined) return current;
-    clickRevisions.set(target, ++nextRevision);
-    return nextRevision;
 }
 
 function Person({ user, guildId, select }: { user: any; guildId?: string; select: (user: any) => void; }) {
@@ -343,6 +335,27 @@ function finishWindow(id: string) {
     reactions.delete(id);
     reactions.set(id, groups);
     trimClosed();
+}
+
+// Keep the cached groups in step with the single and batched counts in cinder/stores.
+// An add after a removal also counts while the first page is still on its way.
+function addReactions(messageId: string, additions: any[]) {
+    const groups = reactions.get(messageId);
+    if (!groups || !Array.isArray(additions)) return;
+    let grew = false;
+    for (const add of additions) {
+        if (!add?.emoji || !Array.isArray(add.users)) continue;
+        const entry = groups.get(reactionKey(messageId, add.emoji, add.burst ? 1 : 0));
+        if (!entry) continue;
+        for (const user of add.users) {
+            const id = typeof user === "string" ? user : user?.id;
+            if (!id || entry.users.has(id)) continue;
+            entry.removedWhileLoading?.delete(id);
+            entry.users.set(id, UserStore.getUser(id) ?? { id });
+            if (entry.users.size > LIMIT && entry.users.size % LIMIT === 1) grew = true;
+        }
+    }
+    if (grew && !windows.has(messageId)) trimClosed();
 }
 
 function checkAccess() {
@@ -458,12 +471,10 @@ export default definePlugin({
     flux: {
         // Discord's reaction store keeps loaded lists current; so does this cache.
         MESSAGE_REACTION_ADD({ messageId, userId, emoji, burst }: any) {
-            const entry = reactions.get(messageId)?.get(reactionKey(messageId, emoji ?? {}, burst ? 1 : 0));
-            entry?.removedWhileLoading?.delete(userId);
-            if (entry && userId && !entry.users.has(userId)) {
-                entry.users.set(userId, UserStore.getUser(userId) ?? { id: userId });
-                if (entry.users.size > LIMIT && entry.users.size % LIMIT === 1 && !windows.has(messageId)) trimClosed();
-            }
+            addReactions(messageId, [{ emoji, burst, users: [userId] }]);
+        },
+        MESSAGE_REACTION_ADD_MANY({ messageId, reactions }: any) {
+            addReactions(messageId, reactions);
         },
         MESSAGE_REACTION_REMOVE({ messageId, userId, emoji, burst }: any) {
             const entry = reactions.get(messageId)?.get(reactionKey(messageId, emoji ?? {}, burst ? 1 : 0));

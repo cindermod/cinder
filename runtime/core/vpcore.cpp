@@ -674,7 +674,9 @@ static void record_features() {
 #endif
     cinder_feature_try("image.paint", inline_pictures_on);
     feature_is({"slot.chatbar"}, ui_inject_site_on("chatbar"), {"ui_site_chatbar_gift"});
+    feature_is({"slot.channelToolbar"}, ui_inject_site_on("channel_toolbar"), {"ui_site_channel_toolbar"});
     feature_is({"slot.serverList"}, ui_inject_site_on("rail_item"), {"ui_site_rail_item"});
+    feature_is({"slot.memberList"}, ui_inject_site_on("member_list"), {"member_list_child_call"});
     feature_is({"slot.account"}, ui_inject_site_on("account_panel"), {"user_panels_child_call"});
     feature_is({"composer.text"}, ui_inject_can_write_draft(), {"ui_site_chatbar_gift", "entity_read_rich_text", "rich_text_set_text", "ui_update_entity", "entity_handle_clone", "entity_weak_drop"});
     feature_is({"loading.quotes"}, loading_quotes_active(), {"loading_tip_text"});
@@ -868,6 +870,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Member list rows: MemberRowProps has the same fields (+0x220..+0x2a5: name +0x240, user
     // +0x270, is_owner +0x29e) in all three builders on both builds; they take 5-6 arguments.
     { extern bool member_row_install(); cinder_feature_try("text.memberRow", member_row_install); }
+    { extern bool member_row_colors_on(); cinder_feature_try("color.memberRow", member_row_colors_on); }
     // Voice name colours: the voice user row still takes 9 arguments with the user id at
     // *(a5 + 0x48), and its name leaf is still (out, in, env) styling a 0x88-byte Div.
     { extern bool role_colors_install(); cinder_feature_try("color.voice", role_colors_install); }
@@ -921,6 +924,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Message clicks: handlers and the row's message id found per build (patcher, fields); where
     // Phoenix inlines gpui's listener push, Cinder pushes with Phoenix's allocator.
     { extern bool click_actions_install(); cinder_feature_try({"message.click", "slot.message"}, click_actions_install); }
+#ifdef _WIN32
+    { extern void msglog_keep_own_install(); msglog_keep_own_install(); }   // plugins/messageLogger/native.cpp
+    { extern bool message_popover_install(); cinder_feature_try("slot.messagePopover", message_popover_install); }
+#endif
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.
@@ -937,9 +944,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef __linux__
     { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
-    { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
 #endif
 #if defined(_WIN32) || defined(__linux__)
+    { extern void rail_heights_install(); rail_heights_install(); }   // room for plugins' parts in the server list
     // Plugin items in the user, channel, group DM and server menus: every function from the symbol
     // map, and off the baseline only on items whose layout Cinder proved (ui/nav_menus.cpp). Linux
     // is never the baseline, so there every item is read back before it is used.

@@ -30,7 +30,7 @@ const stored = new Map();
 const uiSlots = new Map();
 const sent = [];
 let now = 1000;
-let enabled = true;
+let enabled = true, largeText = false;
 const C = bootCinder({
     now: () => now, pluginEnabled: name => name !== "CustomCommands" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -41,6 +41,7 @@ const C = bootCinder({
     },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true,
+    largeText: () => largeText,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
 }, { allowErrors: /executing command "greet" \(a text\)$/ });   // a command run without its required option
@@ -75,6 +76,12 @@ r = await run('/greet user:"Ann B" mood:sad');
 check("tag: quoted values, default overridden", r.sent, ["Hello Ann B! I am feeling sad."]);
 r = await run("/greet user:Bob ephemeral:true");
 check("tag: ephemeral is only shown to you", [r.sent, r.local], [[], ["Hello Bob! I am feeling great."]]);
+for (const option of ["ephemeral:", "ephemeral", "ephemeral:treu", "ephemeral:true ephemeral:false", "ephemral:true"]) {
+    r = await run("/greet user:Bob " + option);
+    check("tag: no public send for " + option, [r.handled, r.sent, r.local.length, /ephemeral/.test(r.local[0] ?? "")], [true, [], 1, true]);
+}
+r = await run('/greet user:"one ephemeral: two" ephemeral:false');
+check("tag: option text inside quotes stays in the value", r.sent, ["Hello one ephemeral: two! I am feeling great."]);
 r = await run("/greet");
 check("tag: a required argument missing", [r.sent.length, /user is required/.test(r.local[0] ?? "")], [0, true]);
 
@@ -161,8 +168,18 @@ check("one option per name, only the first equals sign delimits a default",
 addTag({ name: "mixed", message: "{{Name}} {{name}} {{Url = a=b=c}} {{x=}}" });
 check("mixed case, repeated arguments and defaults", (await run("/mixed name:Sam")).sent, ["Sam Sam a=b=c "]);
 removeTag("mixed");
+addTag({ name: "wide", message: "x".repeat(71) + "🙂!" });
+check("tag list ends before a split emoji", (await run("/tags list")).local, ["`wide`: " + "x".repeat(71) + "..."]);
+check("the tag still sends the full text", (await run("/wide")).sent, ["x".repeat(71) + "🙂!"]);
+removeTag("wide");
 
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
 // A queued click from before the redraw must not act on the next tag or open a new dialog.
+pause();
 addTag({ name: "first", message: "one" });
 addTag({ name: "second", message: "two" });
 tick();
@@ -178,6 +195,7 @@ removeTag("second");
 addTag({ name: "third", message: "three" });
 addTag({ name: "fourth", message: "four" });
 tick();
+pause();
 const previousEdit = tagButton("Edit");
 C.uiClick(tagButton("Delete"), 0); tick();
 C.uiClick(previousEdit, 0); tick();
@@ -202,6 +220,29 @@ click(modal, "Save");
 check("a conflict at save preserves the tag and command", [tags().mine?.message, tags().late, C.commands.get("late")?.plugin], ["keep me", undefined, "Other"]);
 if (slotOf("modal:")) click(slotOf("modal:"), "Cancel");
 removeTag("mine"); removeTag("late"); unregisterCommand("late");
+
+// ---- a response of several lines ------------------------------------------------------------------
+const EXAMPLE = "Hello {{user}}! I am feeling {{mood = great}}.";
+addTag({ name: "lines", message: "one\\ntwo" });
+tick();
+editOf("lines");
+modal = slotOf("modal:");
+check("one line only: a new line is shown as \\n", [input(modal, EXAMPLE).v, input(modal, EXAMPLE).rows, input(modal, "greet").rows], ["one\\ntwo", 3, undefined]);
+click(modal, "Cancel");
+largeText = true;
+editOf("lines");
+modal = slotOf("modal:");
+check("several lines: a new line is one", input(modal, EXAMPLE).v, "one\ntwo");
+type(modal, EXAMPLE, "one\ntwo\nthree");
+click(modal, "Save");
+r = await run("/lines");
+check("... and is sent as one", [tags().lines.message, r.sent], ["one\ntwo\nthree", ["one\ntwo\nthree"]]);
+largeText = false;
+editOf("lines");
+modal = slotOf("modal:");
+check("a build with one line keeps them too", input(modal, EXAMPLE).v, "one\\ntwo\\nthree");
+click(modal, "Cancel");
+removeTag("lines");
 
 Plugin.stop();
 addTag({ name: "asleep", message: "saved" });
