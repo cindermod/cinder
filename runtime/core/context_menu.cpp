@@ -31,10 +31,16 @@
 // a pointer to one: (out, &ctx, &entry). The hooks then pass entries instead of pairs: Phoenix's own
 // as they are, ours (and the donors') as {kind, flag, 0...}. Items are 0x220 bytes; the kinds moved
 // (0 is add-reaction there), so kKindTable is disproved by the first ids learned and stays off.
+// 2.0.102221 on Linux, canary 2.0.102307 on Windows: the builder takes the context itself again,
+// (out, ctx, &entry), and items are 0x270 bytes with every part moved and a second icon, which stock items
+// show with the first; the fields menu_item_* say where the parts are (core/menu_layout.h). In such a map
+// message_menu_collect has another name, message_menu_collect_direct: an older Cinder would read every
+// message id from the wrong place, so it finds no function and leaves its entries out.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
 // stock items' own icons (core/menu_item_style.h); anything that does not match turns that part off.
 #include "core/context_menu.h"
 #include "core/menu_item_style.h"
+#include "core/menu_layout.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
@@ -77,6 +83,7 @@ constexpr size_t kData = 0x10, kVtable = 0x18;
 // item fields are learned from the first built items (discover) and the context offsets come from
 // the patcher (cinder_field). 0 = not known yet.
 size_t kLabel = 0, kId = 0, kIcon = 0, kVariant = 0;
+size_t kIcon2 = 0;   // the icon 2.0.102221 added, always known with the others; 0 = none on this build
 size_t kCtxMessage = 0;
 // Both fixed by the patcher's finders for message_menu_next and message_menu_collect.
 constexpr size_t kIterPtr = 0x8, kIterEnd = 0x18, kIterCtx = 0x20;
@@ -131,7 +138,8 @@ bool g_kind_seen[kKinds];
 std::atomic<bool> g_layout_ok{false};   // set once kLabel and kId are known
 int g_icons = 0;     // 0 unchecked, 1 ok, -1 off
 int g_danger = 0;    // same
-bool g_style_fixed = false;   // the baseline's checked offsets (kVariant trusted before learning)
+bool g_style_fixed = false;   // the baseline's checked offsets, or the map's (kVariant trusted before learning)
+bool g_layout_fields = false; // the map gave every offset (menu_item_*)
 
 // Phoenix's disabled flag: by the item size nav_menus.cpp learned (checked on 2.0.101321 and
 // 2.0.101652, where it is also the variant offset - 0xb; a variant that disagrees turns it off).
@@ -140,6 +148,7 @@ std::atomic<size_t> g_disabled_by_size{0};
 size_t disabled_offset() {
     constexpr size_t kFromVariant = 0xb;
     size_t by_size = g_disabled_by_size.load();
+    if (g_layout_fields) return by_size;   // the finder read both, each from its own code
     size_t by_variant = kVariant && (g_danger == 1 || g_style_fixed) ? kVariant - kFromVariant : 0;
     if (by_size && by_variant && by_size != by_variant) {
         static std::atomic<bool> told{false};
@@ -424,7 +433,7 @@ void learn_style(const uint8_t* out, const char* id) {
     }
 }
 
-// The baseline's fixed offsets, checked on the first reply and red item.
+// The baseline's fixed offsets and the map's, checked on the first reply and red item.
 void check_style(const uint8_t* out, const char* id) {
     const bool red = menu_danger_id(id);
     if (!red && strcmp(id, "reply")) return;
@@ -558,6 +567,7 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     if (kIcon && (g_icons == 1 || layout_known)) {
         int icon = item.icon.empty() ? -1 : phoenix_icon(item.icon);
         *(uint16_t*)(out + kIcon) = icon >= 0 ? (uint16_t)icon : kMenuIconNone;
+        if (kIcon2) *(uint16_t*)(out + kIcon2) = *(uint16_t*)(out + kIcon);
     }
     if (kVariant && (g_danger == 1 || layout_known)) out[kVariant] = item.danger ? 2 : 0;
     // Always written where known: a donor item may have been disabled itself.
@@ -795,12 +805,16 @@ void context_menu_convert_item(uint8_t* out, const MenuItem& item) {
 
 bool context_menu_layout_known() { return kLabel && kId; }
 
-void context_menu_note_item_size(size_t size) {
-    // 2.0.101989 (0x220): the template's tail moved 8 bytes on, the flag's `mov word [item+0x1e3], 0`
-    // with it (+0x20 in the item: 0x203).
-    size_t off = size == 0x210 ? 0x1f2 : size == 0x218 ? 0x1fb : size == 0x220 ? 0x203 : 0;
-    g_disabled_by_size = off;
-    if (!off) vp_log("menu: item size %#zx unknown, disabled items keep the normal style", size);
+void context_menu_note_item_layout(const MenuItemLayout& l) {
+    g_disabled_by_size = l.disabled;
+    // (A layout learned already that differs stays: context_menu_adopt_layout then turns nav_menus.cpp's items off.)
+    if (!l.from_fields || (g_layout_ok && (kLabel != l.label || kId != l.id))) return;
+    kLabel = l.label; kId = l.id; kIcon = l.icon; kIcon2 = l.icon_2; kVariant = l.danger;
+    g_layout_fields = g_style_fixed = true;
+    g_icons = g_danger = 1;   // until a stock item says otherwise (check_style)
+    g_layout_ok = true;
+    vp_log("menu: item layout from the map: label +%#zx, id +%#zx, icon +%#zx and +%#zx, danger +%#zx, disabled +%#zx",
+           kLabel, kId, kIcon, kIcon2, kVariant, l.disabled);
 }
 
 // ui/nav_menus.cpp proved where a fresh item of its own keeps its label and id (on a build where it
@@ -901,17 +915,20 @@ bool context_menu_install() {
     }
     if (!cinder_symbol_opt("message_menu_item") && cinder_symbol_opt("message_menu_entry_item")) {
         // 2.0.101989: 16-byte entries, passed by reference; only message_menu_collect walks them.
-        if (!cinder_symbol_opt("message_menu_collect")) {
+        const bool direct = cinder_symbol_opt("message_menu_collect_direct") != nullptr;
+        if (!direct && !cinder_symbol_opt("message_menu_collect")) {
             vp_log("menu: message_menu_entry_item without message_menu_collect, plugin menu items off");
             return false;
         }
         g_entry = 16;
-        g_ctx_indirect = true;
+        g_ctx_indirect = !direct;
         HookUnit unit;   // both or neither
         bool ok = cinder_hook("message_menu_entry_item", (void*)&build_hook_ref, (void**)&g_build_ref_orig) &&
-                  cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig);
+                  (direct ? cinder_hook("message_menu_collect_direct", (void*)&collect_hook, (void**)&g_collect_orig)
+                          : cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig));
         vp_log(ok ? "menu: message menu entries are 16 bytes, passed by reference: hooks on"
                   : "menu: message context menu hooks missing, plugin menu items off");
+        if (ok && !g_ctx_indirect) vp_log("menu: the builder takes the context itself");
         return ok;
     }
     const bool collect = !cinder_symbol_opt("message_menu_next") && cinder_symbol_opt("message_menu_collect");
