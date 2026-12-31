@@ -1,7 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 
 /** A place in Discord's window where a plugin can draw. Which ones there are depends on the system. */
-export type SlotName = "accountpanel-above" | "settings-footer" | (string & {});
+export type SlotName = "accountpanel-above" | "memberlist-above" | "settings-footer" | (string & {});
 /** Draws something in that place. Take it away again in `stop()`. */
 export function addSlotRenderer(slot: SlotName, render: () => ReactNode): void;
 export function removeSlotRenderer(slot: SlotName, render: () => ReactNode): void;

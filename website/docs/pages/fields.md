@@ -261,6 +261,14 @@ The IDs of the menu items you remove, for example `["edit", "reply"]`. That way,
 
 A button next to the message box. It has an `icon` and a `render` function. See [@api/ChatButtons](/docs-interface#api-chatbuttons).
 
+### `headerBarButton` {on: Windows only}
+
+A button at the top of a channel, to the left of Discord's own. It has an `icon`, a `render` function and a `priority`. See [@api/HeaderBar](/docs-interface#api-headerbar).
+
+### `messagePopoverButton` {on: Windows only}
+
+A button in the bar over a message under the mouse. It has an `icon` and a `render` function. See [@api/MessagePopover](/docs-interface#api-messagepopover).
+
 ### `renderMemberListDecorator(props)`
 
 Text or an icon after a name in the member list and in private chats. See [@api/MemberListDecorators](/docs-interface#api-memberlistdecorators).
