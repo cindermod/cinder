@@ -127,7 +127,7 @@ const settings = definePluginSettings({
     },
     tryDiscordHighlighter: {
         type: OptionType.SELECT,
-        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colours",
+        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colors",
         options: [
             { label: "Never", value: HighlighterSetting.Never },
             { label: "Prefer Shiki instead of Discord's highlighter", value: HighlighterSetting.Secondary, default: true },

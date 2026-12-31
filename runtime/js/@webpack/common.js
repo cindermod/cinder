@@ -307,7 +307,7 @@ export const Forms = {
     FormTitle: ({ children, tag, style }) => VcText({ tag: tag ?? "h5", size: "xs", weight: "bold", style: { color: "var(--header-secondary, #b5bac1)", textTransform: "uppercase", marginBottom: 8, ...style }, children }),
     FormText: ({ children, style }) => VcText({ size: "sm", style: { color: "var(--text-muted)", ...style }, children }),
     FormSection: ({ children, title, style }) => C.h("div", { style: { display: "flex", flexDirection: "column", gap: 8, ...style } }, title ? Forms.FormTitle({ children: title }) : null, children),
-    FormDivider: ({ style }) => C.h("div", { style: { height: 1, width: "100%", background: "var(--background-modifier-accent, #3f4147)", margin: "8px 0", ...style } }),
+    FormDivider: ({ style }) => C.h("div", { style: { height: 1, width: "100%", flexShrink: 0, background: "var(--background-modifier-accent, #3f4147)", margin: "8px 0", ...style } }),
     FormSwitch: ({ children, note, value, onChange, disabled, hideBorder }) => VcFormSwitch({ title: children, description: note, value, onChange, disabled, hideBorder }),
 };
 export const FormTitle = Forms.FormTitle, FormText = Forms.FormText, FormSection = Forms.FormSection, FormDivider = Forms.FormDivider;
@@ -322,12 +322,14 @@ const ACTION_VARIANTS = { "critical-primary": "dangerPrimary", "critical-seconda
 export function Modal({ title, subtitle, actions = [], actionBarInput, notice, input, onClose, size = ModalSize.MEDIUM, children, ...rest }) {
     return ModalRoot({
         ...rest, onClose, size, children: [
+            // The subtitle has a line of its own: a long one beside the X pushed it out of the window.
             ModalHeader({
+                style: { flexDirection: "column", alignItems: "stretch", gap: 0 },
                 children: [
-                    C.h("div", { style: { display: "flex", flexDirection: "column", width: "100%" } },
-                        VcText({ size: "lg", weight: "bold", children: title }),
-                        subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null),
-                    C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4 }, onClick: () => onClose?.() }, "✕"),
+                    C.h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 } },
+                        C.h("div", { style: { width: "100%" } }, VcText({ size: "lg", weight: "bold", children: title })),
+                        C.h("div", { style: { color: "var(--interactive-normal, #b5bac1)", padding: 4, flexShrink: 0 }, onClick: () => onClose?.() }, "✕")),
+                    subtitle ? VcText({ size: "sm", style: { color: "var(--text-muted)" }, children: subtitle }) : null,
                 ],
             }),
             input ? C.h("div", { style: { padding: "0 16px 8px 16px" } }, input) : null,
@@ -404,7 +406,10 @@ export function SearchableSelect({ options = [], value, onChange, placeholder, c
     const values = multi ? [].concat(value ?? []) : [value];
     const current = multi ? options.filter(o => values.includes(o.value)).map(o => o.label).join(", ") || undefined : options.find(o => o.value === value)?.label;
     const q = query.trim().toLowerCase();
-    const shown = q ? options.filter(o => String(o.label).toLowerCase().includes(q)) : options;
+    // A chosen one that the short list would leave out comes first, so it is seen and marked.
+    const place = options.findIndex(o => values.includes(o.value));
+    const all = place >= maxVisibleItems ? [options[place], ...options.filter((_, i) => i !== place)] : options;
+    const shown = q ? options.filter(o => String(o.label).toLowerCase().includes(q)) : all;
     const pick = o => {
         if (multi) onChange?.(values.includes(o.value) ? values.filter(v => v !== o.value) : [...values, o.value]);
         else onChange?.(o.value);

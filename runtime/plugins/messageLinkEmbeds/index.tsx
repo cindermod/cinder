@@ -318,6 +318,33 @@ export function fileLines(message: any): string[] {
         .map((a: any) => `\u{1F4CE} ${a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
 }
 
+// What else Discord draws in a message: link previews and bots' embeds, a forwarded message, stickers and a poll. Without
+// them a message that has nothing else gives an empty card.
+const EMBED_TEXT = 500;
+export function extras(message: any): { title?: string, text?: string, pics: ReturnType<typeof images>; }[] {
+    const out: ReturnType<typeof extras> = [];
+    for (const { message: m } of message.message_snapshots ?? []) {
+        if (!m) continue;
+        out.push({ title: "Forwarded", text: [m.content, ...fileLines(m)].filter(Boolean).join("\n"), pics: images(m) }, ...extras(m));
+    }
+    for (const e of message.embeds ?? []) {
+        if (e.type === "image" || (e.type === "gifv" && !tenorRegex.test(e.url ?? ""))) continue;   // (images() has it)
+        // Discord covers the preview of a link in ||hidden text||, words and all.
+        if (hiddenLink(message, e.url)) { out.push({ text: "[spoiler]", pics: [] }); continue; }
+        const pic = e.image ?? e.thumbnail, about: string = e.description ?? "";
+        const fields = (e.fields ?? []).map((f: any) => `${f.name}: ${f.value}`).join("\n");
+        const text = [e.type === "gifv" ? "" : about, fields].filter(Boolean).join("\n");
+        out.push({
+            title: e.type === "gifv" ? undefined : e.title || e.author?.name || e.provider?.name,
+            text: text.length > EMBED_TEXT ? `${text.slice(0, EMBED_TEXT)}\u2026` : text,
+            pics: pic?.url ? [{ url: pic.proxy_url ?? pic.url, width: pic.width, height: pic.height, spoiler: false }] : [],
+        });
+    }
+    for (const s of message.sticker_items ?? []) out.push({ text: `Sticker: ${s.name}`, pics: [] });
+    if (message.poll) out.push({ title: "Poll", text: message.poll.question?.text, pics: [] });
+    return out.filter(x => x.title || x.text || x.pics.length);
+}
+
 // The automod embed's look: smaller, the place and author on one line each, a bar on the left.
 function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
@@ -356,6 +383,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
     const author = UserStore.getUser(message.author?.id) ?? message.author;
     const pics = images(message);
     const files = fileLines(message);
+    const more = extras(message);
     // No text: the placeholder only when nothing below shows what the message has (the files are listed).
     const text = message.content
         ? Parser.parse(message.content, false, { guildId: channel.guild_id })
@@ -378,6 +406,14 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
             {text && <div>{text}</div>}
             {pics.map(p => <Picture {...p} />)}
             {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
+            {more.map(x => (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                    {x.title && <span style={{ fontWeight: 600 }}>{x.title}</span>}
+                    {x.text && <div>{Parser.parse(x.text, false, { guildId: channel.guild_id })}</div>}
+                    {x.pics.map(p => <Picture {...p} />)}
+                </div>
+            ))}
+            {!text && !pics.length && !files.length && !more.length && <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Open the message to see what it has.</span>}
         </div>
     );
 }

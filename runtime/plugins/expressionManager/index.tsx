@@ -45,6 +45,7 @@ import { hasModalOpen, ModalContent, ModalHeader, ModalRoot, ModalSize, openModa
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { EmojiStore, GuildStore, Menu, Modal, PermissionsBits, PermissionStore, RestAPI, SelectedGuildStore, showToast, TextInput, Toasts, UserStore, useRef, useState } from "@webpack/common";
+import { accountGeneration } from "cinder/stores";
 
 const logger = new Logger("ExpressionManager");
 
@@ -97,12 +98,22 @@ async function imageDataUrl(id: string, animated: boolean) {
     return `data:image/${ext};base64,${btoa(bin)}`;
 }
 
+// Which login something was asked for in, and since when the plugin is on. A download, a dialog or a question can outlast
+// both: then nothing is written, as it would be done by another account, and nothing is said about what was.
+let run = 0;
+const asker = () => ({ run, gen: accountGeneration() });
+type Asker = ReturnType<typeof asker>;
+const same = (who: Asker) => who.run === run && who.gen === accountGeneration();
+
 async function cloneEmoji(id: string, name: string, animated: boolean, guild) {
+    const who = asker();
     try {
         const image = await imageDataUrl(id, animated);
+        if (!same(who)) return;
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name: emojiName(name), image, roles: [] } });
-        showToast(`Cloned :${res.body?.name ?? emojiName(name)}: to ${guild.name}`, Toasts.Type.SUCCESS);
+        if (same(who)) showToast(`Cloned :${res.body?.name ?? emojiName(name)}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
+        if (!same(who)) return;
         logger.error("Failed to clone emoji", e);
         showToast(`Could not clone the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
@@ -114,7 +125,8 @@ const urlOf = (kind: Kind, expression, guild) => `/guilds/${guild.id}/${kind ===
 // Asked again right before anything is written: while a question or dialog was open, the plugin or its
 // setting may have been switched off, the account changed, your rights gone, or the thing itself.
 let running = false;
-function mayWrite(kind: Kind, expression, guild) {
+function mayWrite(kind: Kind, expression, guild, who: Asker) {
+    if (!same(who)) return false;
     const now = GuildStore.getGuild(guild.id);
     const list = (kind === "Emoji" ? now?.emojis : now?.stickers) ?? [];
     const it = list.find(e => e.id === expression.id);
@@ -122,15 +134,16 @@ function mayWrite(kind: Kind, expression, guild) {
 }
 
 // ---- delete -----------------------------------------------------------------------------------------
-async function deleteExpression(kind: Kind, expression, guild) {
-    if (!mayWrite(kind, expression, guild)) {
+async function deleteExpression(kind: Kind, expression, guild, who: Asker) {
+    if (!mayWrite(kind, expression, guild, who)) {
         showToast(`Nothing was deleted: you can't delete this ${kind.toLowerCase()} now`, Toasts.Type.FAILURE);
         return;
     }
     try {
         await RestAPI.del({ url: urlOf(kind, expression, guild) });
-        showToast(`${kind} deleted successfully.`, Toasts.Type.SUCCESS);
+        if (same(who)) showToast(`${kind} deleted successfully.`, Toasts.Type.SUCCESS);
     } catch (e: any) {
+        if (!same(who)) return;
         logger.error(`Failed to delete ${kind}`, e);
         showToast(`Failed to delete ${kind}`, Toasts.Type.FAILURE);
     }
@@ -142,6 +155,7 @@ let asked: { id: string; } | null = null;
 
 function askDelete(kind: Kind, expression, guild) {
     const key = `vc-em-delete-${expression.id}`;
+    const who = asker();
     let answered = false;   // the first click counts: the next can come before the window is drawn again
     openModal(props => (
         <ConfirmModal
@@ -153,7 +167,7 @@ function askDelete(kind: Kind, expression, guild) {
             onConfirm={() => {
                 if (answered) return;
                 answered = true;
-                return deleteExpression(kind, expression, guild);
+                return deleteExpression(kind, expression, guild, who);
             }}
         />
     ), { modalKey: key });
@@ -172,7 +186,7 @@ function askDelete(kind: Kind, expression, guild) {
             const counts = asked === question;
             if (counts) asked = null;
             dismiss();
-            if (counts) return deleteExpression(kind, expression, guild);
+            if (counts) return deleteExpression(kind, expression, guild, who);
         },
         // No notice bar: the question comes as a system notification, and a click on one is no yes.
         onNotificationClick() {
@@ -195,7 +209,7 @@ const FIELDS: Record<Kind, Field[]> = {
     ]
 };
 
-function EditModal({ kind, expression, guild, ...modalProps }: any) {
+function EditModal({ kind, expression, guild, who, ...modalProps }: any) {
     const fields = FIELDS[kind as Kind];
     const before = Object.fromEntries(fields.map(f => [f.key, String(expression[f.key] ?? "")]));
     const [values, setValues] = useState<Record<string, string>>(before);
@@ -211,13 +225,13 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
     async function save() {
         if (busy.current || wrong) return;
         if (!changed.length) return modalProps.onClose();
-        if (!mayWrite(kind, expression, guild)) return setError(`Nothing was saved: you can't edit this ${kind.toLowerCase()} now`);
+        if (!mayWrite(kind, expression, guild, who)) return setError(`Nothing was saved: you can't edit this ${kind.toLowerCase()} now`);
         busy.current = true;
         setSaving(true);
         setError(undefined);
         try {
             await RestAPI.patch({ url: urlOf(kind, expression, guild), body: Object.fromEntries(changed.map(f => [f.key, values[f.key].trim()])) });
-            showToast(`${kind} saved.`, Toasts.Type.SUCCESS);
+            if (same(who)) showToast(`${kind} saved.`, Toasts.Type.SUCCESS);
             modalProps.onClose();
         } catch (e: any) {
             logger.error(`Failed to edit ${kind}`, e);
@@ -252,7 +266,8 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
 
 function openEdit(kind: Kind, expression, guild) {
     const key = `vc-em-edit-${expression.id}`;
-    openModal(props => <EditModal {...props} kind={kind} expression={expression} guild={guild} />, { modalKey: key });
+    const who = asker();
+    openModal(props => <EditModal {...props} kind={kind} expression={expression} guild={guild} who={who} />, { modalKey: key });
     if (!hasModalOpen(key)) showToast("Cinder can't open a window here yet", Toasts.Type.FAILURE);
 }
 
@@ -344,16 +359,22 @@ async function fetchStickerBlob(sticker: any) {
     throw new Error(`Failed to fetch sticker within size limit of ${MAX_STICKER_BYTES / 1024}KiB`);
 }
 
-export async function doClone(guildId: string, sticker: any) {
+export async function doClone(guildId: string, sticker: any, who = asker()) {
+    if (!same(who)) {
+        showToast("Nothing was cloned: open Clone Sticker again", Toasts.Type.FAILURE);
+        return;
+    }
     try {
         const data = new FormData();
         data.append("name", sticker.name);
         data.append("file", await fetchStickerBlob(sticker));
         data.append("tags", sticker.tags ?? "\u{1F47B}"); // cannot be empty
         data.append("description", sticker.description ?? "");
+        if (!same(who)) return;
         await RestAPI.post({ url: `/guilds/${guildId}/stickers`, body: data });
-        showToast(`Successfully cloned ${sticker.name} to ${GuildStore.getGuild(guildId)?.name ?? "your server"}!`, Toasts.Type.SUCCESS);
+        if (same(who)) showToast(`Successfully cloned ${sticker.name} to ${GuildStore.getGuild(guildId)?.name ?? "your server"}!`, Toasts.Type.SUCCESS);
     } catch (e: any) {
+        if (!same(who)) return;
         let message = "Something went wrong (check console!)";
         try {
             message = JSON.parse(e.text).message;
@@ -389,7 +410,7 @@ const validateName = (v: string) => (v.length >= 2 && v.length <= 30) || "Name m
 
 // Vencord's CloneModal: the name field keeps the last valid name (CheckedTextInput), and the
 // servers are drawn again after each clone (the slot counts come from the stores).
-function CloneModal({ sticker }: { sticker: any; }) {
+function CloneModal({ sticker, who }: { sticker: any; who: Asker; }) {
     const [isCloning, setIsCloning] = useState(false);
     const cloning = useRef(false);
     const [name, setName] = useState(sticker.name);
@@ -419,7 +440,7 @@ function CloneModal({ sticker }: { sticker: any; }) {
                             if (cloning.current) return;
                             cloning.current = true;
                             setIsCloning(true);
-                            doClone(g.id, sticker).finally(() => { cloning.current = false; setIsCloning(false); });
+                            doClone(g.id, sticker, who).finally(() => { cloning.current = false; setIsCloning(false); });
                         }}
                     >
                         {g.icon
@@ -436,6 +457,7 @@ function CloneModal({ sticker }: { sticker: any; }) {
 }
 
 export function openCloneStickerModal(stickerData: any) {
+    const who = asker();
     return openModalLazy(async () => {
         const sticker = await fetchSticker(stickerData.id)
             .catch(() => stickerData)
@@ -448,7 +470,7 @@ export function openCloneStickerModal(stickerData: any) {
                     <span style={{ fontWeight: 600, fontSize: 16 }}>{`Clone ${sticker.name}`}</span>
                 </ModalHeader>
                 <ModalContent>
-                    <CloneModal sticker={sticker} />
+                    <CloneModal sticker={sticker} who={who} />
                 </ModalContent>
             </ModalRoot>
         );
@@ -459,6 +481,7 @@ const MAX_EMOJI_BYTES = 256 * 1024;
 const isImage = (a: any) => typeof a?.content_type === "string" && a.content_type.startsWith("image/");
 
 async function uploadAsEmoji(attachment: any, guild) {
+    const who = asker();
     if (attachment.size > MAX_EMOJI_BYTES) {
         showToast(`Could not upload: ${attachment.filename} is over Discord's 256 KiB emoji limit`, Toasts.Type.FAILURE);
         return;
@@ -472,9 +495,11 @@ async function uploadAsEmoji(attachment: any, guild) {
             bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as any);
         const image = `data:${attachment.content_type.split(";")[0]};base64,${btoa(bin)}`;
         const name = emojiName(String(attachment.filename ?? "emoji").replace(/\.\w+$/, ""));
+        if (!same(who)) return;
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name, image, roles: [] } });
-        showToast(`Uploaded :${res.body?.name ?? name}: to ${guild.name}`, Toasts.Type.SUCCESS);
+        if (same(who)) showToast(`Uploaded :${res.body?.name ?? name}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
+        if (!same(who)) return;
         logger.error("Failed to upload emoji", e);
         showToast(`Could not upload the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
@@ -567,8 +592,8 @@ export default definePlugin({
     security: [],
     settings,
 
-    start() { running = true; },
-    stop() { running = false; asked = null; },
+    start() { run++; running = true; },
+    stop() { run++; running = false; asked = null; },
 
     contextMenus: {
         "message": patchMessageContextMenu,

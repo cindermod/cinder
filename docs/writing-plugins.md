@@ -273,6 +273,8 @@ Cinder looks once it has been quiet for half a second. Approval takes effect imm
 Cinder saves your answers in `user-plugins.json` next to `settings.json`. If that file is missing or damaged, Cinder asks
 about every file again.
 
+**`await` at the top of a file.** A plugin file is a module. You can use `await` before `definePlugin` when the result is available immediately, for example `await DataStore.get("key")`. If the file is still waiting for a timer or request and has defined no plugins when loading ends, Cinder explains why the load failed. A failed reload keeps the previous version. Define the plugin first and do longer work in `start()`. Cinder keeps plugins defined before a pending `await`.
+
 ### How Cinder handles user plugins
 
 - A user plugin needs your approval to run. It cannot turn itself on with `enabledByDefault`, `required` or `hidden`.
@@ -599,8 +601,9 @@ Timers made in these places belong to no plugin and are not cleared, so clear th
   node test sees the same owners as Discord; `runtime/test/plugintimers_test.mjs` checks them.
 
 Cinder's own modules (`js/cinder/*`, `js/@api/*`, `js/@utils/*`) are kept out of this. Their timers
-come from `cinder/timers` and belong to no plugin. A store's debounce or a DataStore save that a
-plugin's call happened to start is therefore not cleared when that plugin stops. Code under
+come from `cinder/timers` and belong to no plugin. Stopping a plugin leaves a shared store's debounce
+alone. When the store is writable, DataStore hands each completed change to the background file writer before its promise resolves.
+Synchronous calls can share a snapshot. Use `setMany` and `delMany` for batches. Code under
 `runtime/js/` imports `setTimeout` and the others from `cinder/timers`, and keeps each plugin
 callback it stores with `__cinder.claim(fn)`, calling it with `__cinder.callOwned(fn, ...)`. Plugins
 use the global timers.

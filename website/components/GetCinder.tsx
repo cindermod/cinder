@@ -201,7 +201,7 @@ export default function GetCinder() {
           )}
         </div>
         <p className="get-more">
-          <a className="textlink" href="/install">
+          <a className="textlink" data-install-guide href="/install">
             Full install guide
           </a>
           <a className="textlink" href="/builds">

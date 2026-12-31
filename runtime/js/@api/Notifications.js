@@ -15,7 +15,10 @@ const C = globalThis.__cinder;
 const N = globalThis.__native;
 
 let nextId = 1;
-const clicks = new Map();   // id -> { fn, owner }: onClick, run under the plugin that showed it
+const clicks = new Map();   // onClick runs under the plugin that showed it
+C.removed.add(name => {
+    for (const [id, c] of clicks) if (C.registeredBy(c.source, name)) clicks.delete(id);
+});
 C.notificationClick = id => {
     const c = clicks.get(id);
     clicks.delete(id);
@@ -63,7 +66,7 @@ export function showNotification(data = {}) {
     }
     const id = onClick ? String(nextId++) : "";   // (none: the system needn't wait for a click)
     if (onClick) {
-        clicks.set(id, { fn: onClick, owner: C.currentOwner() });
+        clicks.set(id, { fn: onClick, owner: C.currentOwner(), source: C.registrationSource() });
         if (clicks.size > 64) clicks.delete(clicks.keys().next().value);
     }
     N.notify(String(title ?? "Cinder"), String(body ?? ""), id);
