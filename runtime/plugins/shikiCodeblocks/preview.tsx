@@ -24,10 +24,10 @@ export interface Look { colors: (string | null)[]; background: number | null; }
 
 const css = (rgba: number) => "#" + rgba.toString(16).padStart(8, "0");
 
-export function Preview({ look, instead }: { look: Look | null; instead: string; }) {
+export function Preview({ look, instead, notice }: { look: Look | null; instead: string; notice?: string; }) {
     if (!look) return <Paragraph>{instead}</Paragraph>;
     const { colors, background } = look;
-    return (
+    const example = (
         <div style={{ display: "flex", flexDirection: "column", width: "100%", padding: 8, borderRadius: 4, background: background == null ? "var(--background-code, #1e1f22)" : css(background) }}>
             {EXAMPLE.map((line, i) => (
                 <div key={i}>
@@ -38,4 +38,5 @@ export function Preview({ look, instead }: { look: Look | null; instead: string;
             ))}
         </div>
     );
+    return notice ? <><Paragraph>{notice}</Paragraph>{example}</> : example;
 }
