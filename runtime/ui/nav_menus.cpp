@@ -54,6 +54,7 @@ bool modal_run_ui_or(std::function<void(const void* ws, void* app, void* window)
 bool modal_ready();   // ui/modal.cpp
 void open_link_later(const std::string& url);   // core/js.cpp
 bool nav_open_user_profile(uint64_t user, uint64_t guild, uint64_t channel);   // below
+bool nav_user_profile_ready();   // below
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
@@ -144,7 +145,7 @@ std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins'
 struct Cache { std::string key; ULONGLONG at = 0; std::vector<Item> items; };
 thread_local Cache t_cache;
 
-bool profile_request_fits();   // below
+bool profile_opens();   // below
 
 const std::vector<Item>& items_for(const Ctx& c) {
     std::string key = std::string(c.nav) + ":" + std::to_string(c.a) + ":" + std::to_string(c.b);
@@ -162,7 +163,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         item.danger = m.danger;
         item.disabled = m.disabled;
         item.phoenix = std::move(m.phoenix);
-        if (!item.phoenix.empty() && !item.disabled && !profile_request_fits()) item.disabled = true;
+        if (!item.phoenix.empty() && !item.disabled && !profile_opens()) item.disabled = true;
         t_cache.items.push_back(std::move(item));
     }
     std::vector<std::pair<std::string, NavMenuPatch>> native;
@@ -259,10 +260,18 @@ bool profile_request_fits() {
                n, (int)sizeof(ProfileRequest));
     return fits == 1;
 }
+// Whether a menu item's profile can be opened. On Linux it goes through the UI thread's queue, not the click.
+bool profile_opens() {
+#if defined(__linux__)
+    return nav_user_profile_ready();
+#else
+    return profile_request_fits();
+#endif
+}
 // Whether a phoenixAction can do something here; its item is greyed out otherwise. On Windows a profile needs a
 // server and a channel in it: what Phoenix wants to have in a request without them isn't known for certain there.
 bool phoenix_action_ready(const nlohmann::json& j) {
-    return menu_phoenix_action_wellformed(j) && profile_request_fits();
+    return menu_phoenix_action_wellformed(j) && profile_opens();
 }
 
 void run_phoenix_action(const std::string& plugin, const std::string& key, const std::string& json) {
