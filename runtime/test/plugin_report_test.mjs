@@ -60,6 +60,12 @@ says("the page, as soon as it is read", `const box = document.createElement("div
 says("the page, first thing in start()", `start() { this.go(); }, go() { document.title = "a"; }`, ["stops", "!page document"]);
 says("... only on a click", `chatBarButton: { icon: () => null, render: () => null }, onMessageClick() { document.title = "a"; }`, ["nothing", "page document"]);
 says("... behind a question", `start() { if (typeof document !== "undefined") document.title = "a"; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "page document"]);
+for (const [what, body] of [["one line after if", "if (x) document.title = 'a';"], ["one line after else", "if (x) a(); else document.title = 'a';"], ["one line after else if", "if (x) { a(); } else if (y) document.title = 'a';"],
+    ["a return in a block before it", "if (x) { return; } document.title = 'a';"], ["a return after else", "if (x) { a(); } else { return; } document.title = 'a';"], ["a return in a line before it", "if (x) return; document.title = 'a';"],
+    ["a return without semicolons", "if (x) return\nb()\ndocument.title = 'a'"], ["the second line without semicolons", "b()\nif (x) document.title = 'a'\nb()"],
+    ["a loop", "for (const a of b) document.title = 'a';"], ["catch without a name", "try { a(); } catch { document.title = 'a'; }"]])
+    says(`... maybe: ${what}`, `start() { ${body} }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "page document"]);
+for (const body of ["if (x) { a(); } document.title = 'a';", "if (x) a(); document.title = 'a';", "if (document.hidden) return;", "if (x) a()\ndocument.title = 'a'", "p.catch(a)\ndocument.title = 'a'", "x && a()\nif (document.hidden) a()", "const b = a\ndocument.title = b"]) says(`... surely: ${body}`, `start() { ${body} }`, ["stops", "!page document"]);
 says("window.document, with a type", `start() { (window as any).document.title = "a"; }`, ["stops", "!page document"]);
 says("a name of its own is no page", `start() { const document = { title: "" }, x = { location: 1 }; document.title = "a"; return x.location; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
 says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["stops", "!constant IS_WEB"]);

@@ -51,6 +51,9 @@ const KEYWORDS = new Set(("break case catch class const continue debugger defaul
     "of return static super switch this throw true try typeof undefined var void while with yield await async get set as from arguments").split(" "));
 const CONTROL = new Set(["if", "for", "while", "switch", "with", "catch"]);
 const DECLARES = new Set(["import", "export", "const", "let", "var", "function", "class", "async"]);
+// Words that go on with what stands before them. Any other one after a whole expression begins a new statement.
+const GOES_ON = new Set(["in", "instanceof", "of", "as", "from", "else", "catch", "finally", "extends"]);
+const controls = (list, i) => CONTROL.has(list[i]) && !dot(list[i - 1]);   // (and not promise.catch(...))
 const isGroup = t => typeof t === "object";
 const dot = t => t === "." || t === "?.";
 const words = text => new Set(text.split(" "));
@@ -213,17 +216,27 @@ export function reader(given) {
                 for (; i < l.length; i++) {
                     const t = l[i], prev = l[i - 1], next = l[i + 1];
                     if (isGroup(t)) {
-                        let inside = now;
+                        let inside = now, block = false;   // block: a part that may not run at all
                         if (t.open === "{") {
-                            const control = prev?.open === "(" && CONTROL.has(l[i - 2]);
+                            const control = prev?.open === "(" && controls(l, i - 2);
                             const body = prev === "=>" || prev?.open === "(" && !control;
                             const klass = word(prev) && (prev === "class" || l[i - 2] === "class" || l.lastIndexOf("class", i) >= 0 && l.lastIndexOf("extends", i) > l.lastIndexOf("class", i) && !l.slice(l.lastIndexOf("class", i), i).some(x => x?.open === "{"));
                             if (body && own) own = false;
-                            else if (body || klass || control || prev === "else" || prev === "try") inside = false;
+                            else {
+                                block = control || prev === "else" || prev === "try" || prev === "catch";
+                                if (body || klass || block) inside = false;
+                            }
                             const answer = prev === "return" || l.open === "(" && l[i - 1] === undefined;
                             if (answer && t.some((x, k) => (x === "content" || x === "embeds") && (k === 0 || t[k - 1] === ","))) put("send", now);
                         }
                         walk(t, 0, inside);
+                        if (block) {   // (no semicolon has to come after it)
+                            if (t.includes("return") || t.includes("throw")) gone = true;
+                            now = sure && !gone;
+                        } else if (t.open === "(" && controls(l, i - 1) && next?.open !== "{") {   // if (a) b();
+                            if (next === "return" || next === "throw") gone = true;
+                            now = false;
+                        }
                         continue;
                     }
                     if (t === ";" || t === ",") { now = sure && !gone; continue; }
@@ -239,12 +252,9 @@ export function reader(given) {
                             continue;
                         }
                     }
-                    if (t === "if") {
-                        const then = l[i + 2];
-                        if (then === "return" || then === "throw" || then?.open === "{" && (then.includes("return") || then.includes("throw"))) gone = true;
-                        continue;
-                    }
+                    if (t === "else" && next?.open !== "{" && next !== "if") { now = false; continue; }
                     if (!word(t) || dot(prev)) continue;
+                    if (!GOES_ON.has(t) && (isGroup(prev) ? !controls(l, i - 2) : prev !== undefined && !KEYWORDS.has(prev) && (quoted(prev) || /^[\w$]/.test(prev)))) now = sure && !gone;   // (without a semicolon)
                     if (t === "typeof") { if (word(next)) { guarded.add(next); if (!dot(l[i + 2])) i++; } continue; }
                     if (t === "this" && dot(next) && word(l[i + 2])) { put("this." + l[i + 2] + (now && l[i + 3]?.open === "(" ? "()" : ""), now); continue; }
                     if (KEYWORDS.has(t)) continue;
