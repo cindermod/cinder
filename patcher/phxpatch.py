@@ -4089,6 +4089,32 @@ def _hands_out_any(img, f):
         return False
 
 
+def sym_ui_site_channel_toolbar(img):
+    """The buttons at the right of the channel header (0x89fb5f5 on 2.0.102170): the function with the row's id,
+    "tb-toolbar", and a Location in nav/toolbar.rs. The Locations are read from that function: the file has so many that
+    finding all its functions first, as for the other sites, takes minutes."""
+    path = (_DESKTOP_SRC + "discord-desktop-workspace/src\\nav\\toolbar.rs").encode()
+    out = set()
+    for f in _string_funcs(img, "tb-toolbar"):
+        for x in img.disasm(*img.func_of(f)):
+            if x.mnemonic == "lea" and (m := re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]$", x.op_str)):
+                loc = _rdata_qwords(img, x.address + x.size + int(m[1] + m[2], 16), 2)   # {file ptr, file len, line, column}
+                if loc and loc[1] == len(path) and (at := img.rva_to_off(loc[0] - img.base)) and img.data[at:at + len(path)] == path:
+                    out.add(f)
+                    break
+    if len(out) != 1:
+        raise PatchError(f"ui_site_channel_toolbar: {len(out)} functions with its location and 'tb-toolbar'")
+    return out.pop()
+
+
+def _rdata_qwords(img, rva, n):
+    """n qwords at rva, or None if that is not in .rdata."""
+    sec = img.secs[".rdata"]
+    if not sec.VirtualAddress <= rva <= sec.VirtualAddress + sec.SizeOfRawData - 8 * n:
+        return None
+    return struct.unpack_from(f"<{n}Q", img.data, img.rva_to_off(rva))
+
+
 def sym_ui_site_settings_footer(img):
     """The settings footer on Windows. Where the function with its id is no longer the footer itself
     (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
@@ -6040,10 +6066,10 @@ def _quick_reactions(img):
 
 def _rdata_fn(img, rva):
     """The function start the qword at rva in .rdata points to, or None."""
-    sec = img.secs[".rdata"]
-    if not sec.VirtualAddress <= rva <= sec.VirtualAddress + sec.SizeOfRawData - 8:
+    at = _rdata_qwords(img, rva, 1)
+    if not at:
         return None
-    fn = struct.unpack_from("<Q", img.data, img.rva_to_off(rva))[0] - img.base
+    fn = at[0] - img.base
     try:
         return fn if img.func_of(fn)[0] == fn else None
     except PatchError:
@@ -9757,6 +9783,7 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
+SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
 
 def _rail(img):
@@ -12817,7 +12844,7 @@ def _takes_at_most(name, n):
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
-    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
+    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }

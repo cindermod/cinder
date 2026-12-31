@@ -38,7 +38,7 @@ A plugin can have these, but they don't do anything: `patches`, `tags`, `searchT
 
 A plugin that imports one of these doesn't load:
 
-- **From @api:** `HeaderBar`, `NicknameIcons`, `Styles`, `Themes`, `UserSettings` and `@api` itself.
+- **From @api:** `NicknameIcons`, `Styles`, `Themes`, `UserSettings` and `@api` itself.
 - **From @components:** `BaseText`, `CheckedTextInput`, `DonateButton`, `ExpandableHeader`, `Icons` and `@components` itself.
 - **From @utils:** `ChangeList`, `Queue`, `css`, `dependencies`, `guards`, `intlHash`, `lazy`, `lazyReact`, `localStorage`, `margins`, `mergeDefaults`, `native`, `onlyOnce`, `patches`, `settingsSync`, `text`, `updater` and `@utils` itself.
 - **From @webpack:** `patcher` and `types`.

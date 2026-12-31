@@ -152,6 +152,7 @@ DESCRIPTIONS = {
     "ui_site_account_panel": "the account panel (bottom left)",
     "user_panels_child_call": "the account panel's cards",
     "ui_site_typing": "the typing indicator",
+    "ui_site_channel_toolbar": "the channel header's buttons",
     "ui_site_chatbar_gift": "the chat bar's gift button",
     "ui_site_chatbar_gif": "the chat bar's GIF button",
     "ui_site_chatbar_sticker": "the chat bar's sticker button",

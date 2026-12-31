@@ -47,7 +47,7 @@ std::map<std::string, std::shared_ptr<const nlohmann::json>, std::less<>> g_slot
 // item, per chat bar button, ...), so which of these are set is kept in a mask read without the
 // lock, and an unset one costs a few string compares.
 const char* const kHookSlots[] = {"serverlist-above", "accountpanel-above", "account-panel:context", "typing-above",
-                                  "typing-below", "settings-footer", "chatbar-buttons"};
+                                  "typing-below", "settings-footer", "chatbar-buttons", "channel-toolbar"};
 std::atomic<uint32_t> g_hook_slots{0};
 int hook_slot_bit(std::string_view name) {
     for (int i = 0; i < (int)(sizeof kHookSlots / sizeof kHookSlots[0]); i++)
@@ -95,14 +95,14 @@ bool wrap_guarded(void* any, const nlohmann::json* node, bool after, bool horizo
 }
 
 // sret result -> [before slot] result [after slot]
-void decorate(void* sret, const char* before, const char* after) {
+void decorate(void* sret, const char* before, const char* after, bool horizontal = false) {
     if (g_failed || !sret || !native_page_ready()) return;
     for (int i = 0; i < 2; i++) {
         const char* name = i == 0 ? before : after;
         if (!name) continue;
         auto node = slot(name);
         if (!node || !node->is_object()) continue;
-        if (!wrap_guarded(sret, node.get(), i == 1)) {
+        if (!wrap_guarded(sret, node.get(), i == 1, horizontal)) {
             g_failed = true;
             vp_log("ui: building slot %s faulted, plugin elements off", name);
             return;
@@ -126,6 +126,7 @@ struct Site {
     // element's top left, the element itself left in the flow (only where `only` says). One site,
     // always on screen in the main window.
     bool tip_host = false;
+    bool horizontal = false;   // the slots stand left and right of the element
 };
 constexpr uint64_t kElementIdBase = 0x7fff0000;
 using SiteFn = void* (*)(void*, void*, void*, void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -159,6 +160,9 @@ const Site kSites[] = {
     // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,
     // where Vencord's info rows are.
     {"settings_footer", nullptr, "settings-footer", nullptr},
+    // The buttons at the right of the channel header (nav/toolbar.rs "tb-toolbar": threads, notifications, pins, members):
+    // plugins' buttons go before them, where Vencord's plugins put theirs.
+    {"channel_toolbar", "channel-toolbar", nullptr, nullptr, nullptr, 0.f, false, true},
 };
 constexpr int kSiteCount = sizeof kSites / sizeof kSites[0];
 int g_footer_site = -1;          // kSites index of settings_footer
@@ -193,7 +197,7 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
         else if (!here) tooltip_host_skipped();
     }
     if (I == g_footer_site && g_footer_inline) return r;   // drawn inside the footer instead
-    if (here) decorate(sret, kSites[I].before, kSites[I].after);
+    if (here) decorate(sret, kSites[I].before, kSites[I].after, kSites[I].horizontal);
     return r;
 }
 

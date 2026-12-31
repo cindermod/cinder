@@ -161,6 +161,45 @@ Removes it.
 - `ChatBarButtonMap` {inner}: the list of all buttons.
 - `_injectButtons` {stub}: Vencord’s web patches call it.
 
+## `@api/HeaderBar` {on: Windows only}
+
+Buttons at the top of a channel, to the left of Discord's own. The `headerBarButton` field does the same.
+
+```tsx
+const ClockIcon = () => <PhoenixIcon name="Clock" size={20} />;
+
+headerBarButton: {
+    icon: ClockIcon,
+    render: ({ channel }) => (
+        <ChannelToolbarButton tooltip="Which channel is this?" icon={ClockIcon} onClick={() => showToast(channel.name)} />
+    )
+}
+```
+
+`render` gets the open channel. Return `null` for a channel that gets no button. A button with a higher `priority` stands further left.
+
+### `ChannelToolbarButton`
+
+The button itself. `tooltip` is the text under it, and `icon` is its icon.
+
+`selected` draws it as switched on. `onClick` runs on a left-click and `onContextMenu` on a right-click.
+
+### `addChannelToolbarButton(id, render, priority)`
+
+Adds a button while the plugin runs.
+
+### `removeChannelToolbarButton(id)`
+
+Removes it.
+
+### `channelToolbarWorks()`
+
+Tells you whether Cinder can draw these buttons here. If not, use a button next to the message box or a menu.
+
+### More of `@api/HeaderBar`
+
+- `ChannelToolbarButtonMap` {inner}: the list of all buttons.
+
 ## `@api/MessagePopover` {on: Windows only}
 
 Buttons in the bar that comes up over a message under the mouse, after the quick reactions. The `messagePopoverButton` field does the same.

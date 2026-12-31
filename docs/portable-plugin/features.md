@@ -63,6 +63,7 @@ design. Verify behavior on each client and Discord build you support.
 | `composer.refuse` | keeping messages from being sent | Assumed | Check host |
 | `composer.stickerToDraft` | stickers in the message box | Assumed | Excluded |
 | `slot.chatbar` | buttons next to the message box | Assumed | Check host |
+| `slot.channelToolbar` | buttons at the top of a channel | Assumed | Check host |
 | `slot.message` | additions below messages | Functions | Check host |
 | `slot.messagePopover` | buttons in the bar over a message | Functions | Check host |
 | `slot.serverList` | additions to the server list | Assumed | Check host |

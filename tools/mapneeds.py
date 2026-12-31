@@ -190,6 +190,7 @@ NICE = {
     "rest_encode_body": "plugins that change what Discord sends",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
+    "ui_site_channel_toolbar": "plugins' buttons in the channel header",
     "settings_sidebar": "nothing on the Mac: only a test build asks for it",
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
