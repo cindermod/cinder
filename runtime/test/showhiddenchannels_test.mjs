@@ -17,7 +17,7 @@ let enabled = true;
 let redraws = 0;
 const closed = [];
 const C = bootCinder({
-    requestRedraw: () => { redraws++; },
+    channelNamesChanged: () => { redraws++; },
     now: () => now, pluginEnabled: name => name !== "ShowHiddenChannels" || enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     dataLoad: () => "{}", dataSave: () => { },

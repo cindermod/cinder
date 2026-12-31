@@ -130,4 +130,52 @@ check("current profile uses the saved order", labels(), ["@everyone", "Creek", "
 await answer(await lookup("5"), 404);
 ok("current missing member gives feedback", notices.length === 1 && notices[0].includes("not a member"));
 check("all requests handled", requests, []);
+
+// ---- what a permission allows ---------------------------------------------------------------------
+const nodesOf = t => [t, ...(t?.c ?? []).flatMap(nodesOf)];
+const explains = () => shown().includes("Read messages sent earlier.");
+const info = title => nodesOf(modal()).find(n => n.click && n.al === "What " + title + " allows");
+click("8");
+await settle();
+check("explanations start hidden", [explains(), !!info("View Channels"), !!info("Read Message History")], [false, true, true]);
+C.uiClick(info("Read Message History").click, 0); await settle();
+ok("one click shows it", explains());
+C.uiClick(info("View Channels").click, 0); await settle();
+check("another one takes its place", [explains(), shown().includes("See channels, except private ones.")], [false, true]);
+C.uiClick(info("View Channels").click, 0); await settle();
+ok("a second click hides it", !shown().includes("See channels, except private ones."));
+
+// A channel can interleave members and roles. Members with the same display name
+// must remain distinguishable, and sorting must keep each row's own permissions.
+flux("READY", {
+    user: { id: "4", username: "me" },
+    users: [
+        { id: "61", username: "north", global_name: "Twin", discriminator: "0" },
+        { id: "62", username: "south", global_name: "Twin", discriminator: "1234" },
+    ],
+    guilds: [{
+        id: "10", name: "Riverside", owner_id: "2",
+        roles: [role("10", 0, "@everyone"), { ...role("20", 3, "Trail"), unicode_emoji: "🌲" },
+            role("30", 4, "Pilot"), role("40", 2, "Creek")],
+        channels: [{ id: "90", type: 0, name: "notices", permission_overwrites: [
+            { id: "20", type: 0, allow: "1024" }, { id: "40", type: 0, deny: "1024" },
+            { id: "61", type: 1, allow: "1024" }, { id: "62", type: 1, deny: "1024" },
+            { id: "30", type: 0, deny: "1024" },
+        ] }],
+    }],
+});
+click("90", "channel-context");
+await settle();
+const rows = () => nodesOf(modal()).filter(n => n.ptr && /Pilot|Trail|Creek|Twin|north|south/.test(text(n)));
+check("members between roles do not break their order", labels(), ["Pilot", "Trail", "Creek"]);
+check("members use unique usernames in channel order", rows().slice(3).map(text), ["north", "south#1234"]);
+ok("a role with an emoji in place of its icon", rows().some(r => text(r).includes("🌲Trail")));
+const marks = [];
+for (const row of rows()) {
+    C.uiClick(row.click, 0);
+    await settle();
+    marks.push(shown().includes("✓View Channels") ? "+" : shown().includes("✕View Channels") ? "-" : "?");
+}
+check("each selected row keeps its own override", marks, ["-", "+", "-", "+", "-"]);
+check("no extra profile calls", requests, []);
 done();

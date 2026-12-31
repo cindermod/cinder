@@ -329,16 +329,17 @@ Cinder maps `"electron"` to `js/cinder/electron.js`. Importing a Node module sto
 module does (`node_module()` in `core/user_plugins.h`). A `native.ts` in `runtime/plugins` works the same way
 (`tools/plugin_syntax.mjs`).
 
-**Development mode** (a switch in Cinder's settings, `Cinder.developmentMode`, off by default) is for the people who write
-them. "Open Plugins Folder" then writes the types of everything a plugin can import into `plugin-types`, beside `userplugins`,
-a `tsconfig.json` into `userplugins` and one into each plugin's folder that has none. An editor completes and checks with them,
-and underlines an import that Cinder doesn't have.
+Turn on **Development mode** in Cinder's settings to set up your editor. It is off by default. Cinder writes
+the types of everything a plugin can import to `plugin-types`, beside `userplugins`. It creates
+`userplugins/tsconfig.json` for single-file plugins and a project config in each plugin folder that needs one.
+Your editor can then complete imports and flag names Cinder doesn't provide.
 
 **New Plugin** leaves existing projects alone. On Windows it supplies
 missing TypeScript definitions, writes the new folder's `tsconfig.json` and creates `MyPlugin/index.tsx` last. The first
 Linux release writes the starter file first.
 
-If your editor needs types, use **Open Plugins Folder** in Development mode.
+**Open Plugins Folder** opens the folder. To restore missing project files, turn Development mode off and on again.
+Turning it off also stops live reload. You need to allow live reload again for each plugin.
 
 If a plugin fails to start, its page shows the lines around the error. Cinder puts a checksum at the start of
 `tsconfig.json` and only rewrites it if the file is unchanged.
@@ -876,7 +877,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
   paths, `file:`, other protocol handlers) is refused and the original link opens.
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
-  was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
+  was pressed in Phoenix within the last `ms`. This cannot tell you what opened a link.
+  To disable a shortcut, register it in `keybinds` (see NoF1).
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
   double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
   while RevealAllSpoilers is on: check `detail`). `event` has `detail`
@@ -930,9 +932,13 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   (`ChatBarButton` takes its `tooltip`). An icon in text is read as its tooltip.
 - `messageAuthorName(message, name)`: the author name shown in a message's header. Return a
   string to show instead of `name` (Phoenix's name: nick, display name or username), or nothing
-  to keep it. The first started plugin that answers wins. Only the header changes (the member
-  list, mentions and replies keep Phoenix's name), plain text in the name's own style. Asked
+  to keep it. The first started plugin that answers wins. Only the header changes (for the
+  member list and private chats there is `listUserName`), plain text in the name's own style. Asked
   while Phoenix draws and cached for 3 seconds per message, as decorations are.
+- `listUserName(user, name, { guildId, channelId })` (Cinder only, Windows only for now): the name in a
+  server's member list (`guildId`) and in the list of private chats (`channelId`; not for groups). Return a
+  string to show instead of `name`, or nothing to keep it. The first started plugin that answers wins. Plain
+  text in the name's own style; decorators stay after it. Cached for 3 seconds, as they are.
 - `channelListName(channel, name)` (Cinder only): the name a server's channel list shows for a
   channel. `channel` is Cinder's channel object (server channels only), `name` Phoenix's name.
   Return a string to show instead, elements (`[name, " ", <svg>...</svg>]`: their text, `<svg>` drawn
@@ -978,6 +984,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
   3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
+  `"memberList"` (a name in a server's member list, with `guildId`, `userId`, `name` and `colored`, the same
+  way; Windows only for now),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`

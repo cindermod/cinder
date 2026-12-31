@@ -126,6 +126,20 @@ check("replies, embeds, stickers, images, attachments, emoji and channel mention
         attachments: [{ filename: "cat.png", content_type: "image/png" }, { filename: "notes.txt", content_type: "text/plain" }],
     }), G),
     [{ title: "bob (cedar club, #general) (reply)", content: "see <b><color=#8a2be2>#general</color></b> :cool: [embed]  [sticker]  [image: cat.png]  [attachment: notes.txt] " }]);
+check("mask before formatting hidden names", (await post(msg(GEN, user(BOB, "bob"),
+    "see ||first `||` \n answer <@" + ME + "> <@&" + ROLE + ">|| end", {
+        mentions: [user(ME, "alice")], mention_roles: [ROLE],
+    }), G))[0]?.content, "see [spoiler] end");
+check("only a spoiler", (await post(msg(DM, user(BOB, "bob"), "||answer||")))[0]?.content, "[spoiler]");
+check("literal markers in code stay", (await post(msg(DM, user(BOB, "bob"), "`||code||` ||answer||")))[0]?.content,
+    "`||code||` [spoiler]");
+check("spoiler attachments keep their names out of the preview", (await post(msg(GEN, user(BOB, "bob"), "files", {
+    attachments: [
+        { filename: "SPOILER_answer.png", content_type: "image/png" },
+        { filename: "outcome.txt", content_type: "text/plain", flags: 8 },
+        { filename: "notes.txt", content_type: "text/plain", flags: 4 },
+    ],
+}), G))[0]?.content, "files [image: spoiler attachment]  [attachment: spoiler attachment]  [attachment: notes.txt] ");
 check("only an embed: \"sent message embed(s)\"", (await post(msg(GEN, user(BOB, "bob"), "", { embeds: [{}] }), G))[0]?.content, "sent message embed(s)");
 
 sent = [];
@@ -151,6 +165,7 @@ sent = [];
 flux("MESSAGE_CREATE", { ...msg(GEN, user(BOB, "bob"), "over udp"), guild_id: G });
 await settle();
 check("Prefer UDP: the notification object goes to the UDP helper", [sent[0]?.via, sent[0]?.data?.title, sent[0]?.data?.content], ["udp", "bob (cedar club, #general)", "over udp"]);
+check("UDP also keeps spoilers hidden", (await post(msg(GEN, user(BOB, "bob"), "see ||answer|| end"), G))[0]?.data?.content, "see [spoiler] end");
 Plugin.settings.store.preferUDP = false;
 
 connects = [];

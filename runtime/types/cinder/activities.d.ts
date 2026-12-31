@@ -9,6 +9,8 @@ export function assetResolver(cache: { get(key: string): string | undefined; set
     /** The picture's id if it was looked up before. */
     known(applicationId: string, name: string): string | undefined;
 };
+/** Whether IgnoreActivities or GameActivityToggle hides this activity. Checks the current settings. */
+export function hiddenByPlugins(activity: unknown, status: unknown): boolean;
 /** Reads one of Discord's settings. `null` when it can't be read, `undefined` when it isn't in there. */
 export function showCurrentGameOf(base64: string | null | undefined): boolean | null | undefined;
 /** Follows "Share my activity" of Discord's settings. Its handlers belong into your plugin's fields of the same names. */

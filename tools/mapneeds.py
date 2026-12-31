@@ -161,6 +161,7 @@ NICE = {
     "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
     "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "ui_field_state_new_multi ui_text_area_new ui_text_area_placeholder ui_child_text_area": "text settings of several lines are edited in one line",
     "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
@@ -182,7 +183,7 @@ NICE = {
     "#request_frame_force": "pages redraw a little late on Linux",
     "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
     "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
-    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
+    "#a11y_label #a11y_role": "the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
