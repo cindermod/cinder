@@ -2021,7 +2021,8 @@
         if (marker) {
             // inline_icon_marker_tip adds a selector after the tag only when it has a tooltip
             // slot. Keep missing labels under the time, as well as any from earlier plugins.
-            if (individual && sink.iconStart >= 0 && tip && /\u200c[\u{e0100}-\u{e01ef}]\u2009\u2002?$/u.test(marker)) {
+            // (U+E0100 to U+E01EF as surrogates: in an expression with the u flag, Node 26 misses such a range before a $.)
+            if (individual && sink.iconStart >= 0 && tip && /\u200c\udb40[\udd00-\uddef]\u2009\u2002?$/.test(marker)) {
                 const at = sink.indexOf(tip, sink.iconStart);
                 if (at >= 0) sink.splice(at, 1);
             }
