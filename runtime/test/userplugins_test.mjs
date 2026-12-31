@@ -742,8 +742,8 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     calls.length = 0;
     s.C.askLink("My\u202ePlugin", "MyPlugin"); await s.long();
     check("an update asks the core for its address", calls.slice(0, 1), [["fetch", "", "My\u202ePlugin"]]);
-    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, files: [] })); await s.long();
-    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && !text(l.tree()).includes("Review in Plugins"));
+    s.C.linkDone(JSON.stringify({ problem: "", name: "a.js", same: true, commit: "Installed: commit 7fd1a60.\nOn GitHub now, with the same files: commit 0c0ffee.", files: [] })); await s.long();
+    ok("... which is the same", text(l.tree()).includes("MyPlugin is up to date.") && ["Installed: commit 7fd1a60.", "On GitHub now, with the same files: commit 0c0ffee."].every(c => nodes(l.tree()).some(x => x.s === c)) && !text(l.tree()).includes("Review in Plugins"));
     click(l, "Close"); await s.long();
     check("... and then nothing changes", calls.some(c => c[0] === "take"), false);
 }
@@ -762,7 +762,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     const button = label => nodes(l.tree()).find(x => x.click && text(x).trim() === label)?.click;
     const find = async v => { s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v); await s.long(); };
     const said = async x => { s.C.linkDone(JSON.stringify(x)); await s.long(); };
-    const files = { problem: "", name: "Pet7.zip", same: false, from: "github.com/alice/pets, folder pet7", made: true, outside: [], files: [{ path: "index.tsx", shown: "index.tsx", lines: 3 }, { path: "paw.ts", shown: "paw.ts", lines: 1 }] };
+    const files = { problem: "", name: "Pet7.zip", same: false, from: "github.com/alice/pets, folder pet7", commit: "Commit 7fd1a60.", made: true, outside: [], files: [{ path: "index.tsx", shown: "index.tsx", lines: 3 }, { path: "paw.ts", shown: "paw.ts", lines: 1 }] };
     const list = Array.from({ length: 1200 }, (_, i) => ({ name: "Pet" + i, at: i < 2 ? "folder" + i : "", ours: i === 1 }));
     s.C.askLink("", ""); await s.long();
     ok("the window names a page on GitHub", words().includes("its page on GitHub, or a .tsx, .ts, .jsx, .js or .zip file."));
@@ -795,7 +795,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     ok("one that can't be added: the list again, and why", words().includes("You already have Pet7.zip") && rows()[0] === "Pet7");
     click(l, "Pet7"); await s.long();
     await said(files);
-    ok("all that is saved, and from where", ["Add Pet7.zip?", "From github.com/alice/pets, folder pet7.", "These 2 files are all that is saved.", "index.tsx (3 display rows)", "paw.ts (1 display row)"].every(t => words().includes(t)), words());
+    ok("all that is saved, and from where", ["Add Pet7.zip?", "From github.com/alice/pets, folder pet7.", "Commit 7fd1a60.", "These 2 files are all that is saved.", "index.tsx (3 display rows)", "paw.ts (1 display row)"].every(t => words().includes(t)), words());
     ok("... nothing about files outside", !words().includes("outside"));
     click(l, "Back to the list"); await s.long();
     check("back: the search is still there", [rows()[0], calls.some(c => c[0] === "take")], ["Pet7", false]);

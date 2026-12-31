@@ -58,7 +58,8 @@ If there are several plugins, you pick one from a list. **Add Plugin** shows the
 Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, and `native.ts`, as one zip with the plugin's name. The window and the question in **Plugins** list all of them.
 
 - A file outside the plugin's own folder isn't added. The window tells you if the plugin asks for one.
-- **Check for an Update** looks in the same folder of the same repository. An address with a tag or a commit in it stays at that version.
+- The window, the question and the plugin's page show the commit that the files are from. If GitHub doesn't say which one it is, they say so.
+- **Check for an Update** looks in the same folder of the same repository, and shows the installed and the new commit. An address with a tag or a commit in it stays at that version.
 - It can't get anything from a private repository. Download the plugin yourself, then use **Add Plugin**.
 - If you move the plugin to another folder of your repository, the people who have it need to add it again.
 

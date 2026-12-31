@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "core/user_add.h"
+#include "core/user_address.h"
 
 namespace user_pick {
 
@@ -79,6 +80,8 @@ public:
         }
     }
     const std::string& problem() const { return zip_.problem(); }
+    // The commit that GitHub made this zip of, or "".
+    std::string commit() const { return user_address::commit(zip_.comment()); }
 
     // The plugins below a folder ("pets", "" for all), as Vencord finds them: a folder with an index file, else a single file.
     // When the folder itself is one, it is the only one.

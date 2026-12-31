@@ -2092,15 +2092,20 @@ void list_plugins(bool start) {
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
         const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
+        std::string from = link.empty() ? "" : plugin_notes::short_text(user_address::from(link), 200, 0);
+        if (user_address::on_github(link)) {
+            const std::string commit = user_address::commit(g_user_plugins.commit_of(name));
+            from += commit.empty() ? ", commit not known" : ", commit " + commit;
+        }
         const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + from + "\n" + cpp.text + "\n" + cpp.button;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
-        if (!link.empty()) d.link = keep(plugin_notes::short_text(user_address::from(link), 200, 0));
+        if (!from.empty()) d.link = keep(from);
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
             d.removal = std::make_shared<const std::string>(removal);
@@ -2675,6 +2680,7 @@ json link_said(user_link::Got& got, bool update) {
         if (!user_add::read_current(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), user_link::kMost, got.previous) || got.previous.empty())
             got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
     } else if (got.problem.empty()) got.problem = user_add::taken(g_user_dir, name);
+    user_link::tie(got);
     json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", update && got.problem.empty() && got.previous == got.bytes}, {"files", json::array()},
                  {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}};
     for (const auto& [path, source] : got.files)
@@ -2691,10 +2697,13 @@ json list_said(const user_link::Several& found) {   // (on the JS thread: it kno
 std::string for_js(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
 void link_done(uint64_t turn, user_link::Got got, json said) {
     vp_log("js: a plugin from a link: %s", got.problem.empty() ? "downloaded" : "can't be used");   // (never what is wrong: it can have the address in it)
-    post([got = std::move(got), turn, said = for_js(said)] {
+    post([got = std::move(got), turn, said = std::move(said)] {
         if (turn != g_link_turn) return;
         g_link = got;
-        call_cinder("linkDone", {said});
+        g_link.was = user_address::commit(g_user_plugins.commit_at(got.was_key, got.was_hash));
+        json with = said;
+        with["commit"] = user_link::commits(g_link);
+        call_cinder("linkDone", {for_js(with)});
     });
 }
 void link_fetch(user_address::Address a, size_t tried, uint64_t turn, std::string installed) {
@@ -2767,7 +2776,7 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         if (g_download.id) return JS_FALSE;
         if (++g_review_id == 0) ++g_review_id;
         PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name), plugin_notes::short_text(g_link.from, 200, 0),
-                      user_link::listed(g_link), !g_link.previous.empty()};
+                      user_link::listed(g_link), user_link::commits(g_link), !g_link.previous.empty()};
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }
@@ -2791,7 +2800,7 @@ void cinder_download_answer(uint32_t id, bool save) {
         if (!save || got.bytes.empty() || !got.problem.empty()) return;
         const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, write_dev_file,
                                           got.previous.empty() ? nullptr : &got.previous);
-        if (added.ok && !added.key.empty()) got.url.empty() ? g_user_plugins.clear_link(added.key) : g_user_plugins.set_link(got.key(), got.url);
+        if (added.ok && !added.key.empty()) got.url.empty() ? g_user_plugins.clear_link(added.key) : g_user_plugins.set_link(got.key(), got.url, got.hash, got.commit);
         g_user_plugins.refreshed = true;
         tell_added(added, got.name);
     });

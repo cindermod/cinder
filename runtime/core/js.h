@@ -39,7 +39,8 @@ void cinder_add_plugin();
 struct PluginDownload {
     uint32_t id = 0;
     std::string file, from;
-    std::string files;   // what is in it, when it is a zip
+    std::string files;    // what is in it, when it is a zip
+    std::string commit;   // which commit of a repository it is, or that it isn't known
     bool update = false;
 };
 PluginDownload cinder_download_review();

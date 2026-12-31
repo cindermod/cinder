@@ -31,13 +31,15 @@ public:
     std::vector<std::string> written() const;
     bool has(const std::string& path) const;
     bool twice(const std::string& path) const;
+    // What stands behind the list of files: in a repository's zip from GitHub, the commit it was made of.
+    const std::string& comment() const { return comment_; }
     void allow(size_t max_bytes) { left_ = max_bytes; }   // from now on, over every read()
 
 private:
     struct Entry { uint32_t crc, packed, size, at; uint16_t method, flags; };
     std::string open(Kind kind);
     std::string unpack(const std::string& name, const Entry& e, std::string& out);
-    std::string bytes_, problem_, index_, root_;
+    std::string bytes_, problem_, index_, root_, comment_;
     size_t left_;
     std::map<std::string, Entry> files_;   // the code in it, by its path in lower case
     std::map<std::string, std::string> written_;   // Several: that path -> as it is written there

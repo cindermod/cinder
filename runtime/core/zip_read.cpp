@@ -168,7 +168,7 @@ std::string Zip::open(Kind kind) {
         index_ = "theme.json";
         return "";
     }
-    if (kind == Kind::Several) return "";
+    if (kind == Kind::Several) { comment_ = bytes_.substr(end + 22); return ""; }
 
     // The plugin is at the top, or in the one folder around everything (or in one more: a download that was packed again).
     for (int deep = 0; deep < 4; deep++) {

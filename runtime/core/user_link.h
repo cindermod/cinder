@@ -31,6 +31,11 @@ struct Got {
     std::string from{};       // where it comes from, in few words
     bool made = false;        // of files that were picked out of others: files is all that is in it
     std::vector<std::string> outside{};   // files it asks for that aren't in its folder
+    bool github = false;      // from there: then the commit is shown, or that it isn't known
+    std::string commit{};     // ... that the files are of
+    std::string was{};        // only for an update: the commit of the installed files, when it is known
+    std::string hash{};       // tie(): of the files, which a commit is remembered for
+    std::string was_key{}, was_hash{};   // ... and of the installed ones, by which `was` is found
     // Where the plugin is in the folder (userplugins::Plugin::key).
     std::string key() const { return index.empty() ? name : name.substr(0, name.size() - 4) + "/" + index; }
 };
@@ -44,6 +49,33 @@ inline std::string listed(const Got& g) {
         out += (n++ ? ", " : "") + plugin_notes::short_text(path, 80, 0);
     }
     return out + ".";
+}
+// ... and which commit they are of, in a line, or two for an update. "" for a file from elsewhere. The commit's whole name: a
+// short one can be made to fit other files.
+inline std::string commits(const Got& g) {
+    if (!g.github) return "";
+    auto one = [](const std::string& c) { return c.empty() ? "commit not known" : "commit " + c; };
+    if (g.previous.empty()) return g.commit.empty() ? "GitHub didn't say which commit this is." : "Commit " + g.commit + ".";
+    return "Installed: " + one(g.was) + (g.previous == g.bytes ? ".\nOn GitHub now, with the same files: " : ".\nNew: ") + one(g.commit) + ".";
+}
+// What the plugins folder will find in this file: userplugins::Plugin::hash. It ties a commit to the files that are of it.
+inline userplugins::Plugin as_installed(const Got& g, const std::string& bytes) {
+    const std::string key = g.key(), own = "/u/" + key.substr(0, key.find('/') + 1);
+    std::unique_ptr<userplugins::Zip> zip;
+    if (!g.index.empty()) zip = std::make_unique<userplugins::Zip>(bytes, userplugins::kMaxBytes);
+    return userplugins::collect("/u", zip ? own.substr(3) + zip->index() : key, [&](const std::string& path, std::string& src) {
+        if (zip) return path.compare(0, own.size(), own) == 0 && zip->read(path.substr(own.size()), src);
+        if (path != "/u/" + key) return false;
+        src = bytes;
+        return true;
+    });
+}
+inline void tie(Got& g) {
+    if (!g.github || !g.problem.empty()) return;
+    g.hash = as_installed(g, g.bytes).hash;
+    if (g.previous.empty()) return;
+    const userplugins::Plugin was = as_installed(g, g.previous);
+    g.was_key = was.key, g.was_hash = was.hash;
 }
 // Owned by the JS thread. A preview is inert until the matching native
 // confirmation. Keep only the original bytes and the previous snapshot.
@@ -85,6 +117,7 @@ inline std::string refused(const FetchResult& r, bool repository) {
 inline Got take(const std::string& url, const std::string& name, const FetchResult& r) {
     Got g{url, name, "", "", {}, ""};
     g.from = user_address::from(url);
+    g.github = user_address::on_github(url);
     auto no = [&](std::string why) { g.problem = std::move(why); g.files.clear(); return g; };
     if (std::string why = refused(r, false); !why.empty()) return no(std::move(why));
     std::string start = r.body.substr(0, 200);
@@ -120,6 +153,7 @@ struct Several {
         if (!address.url.empty()) g.url = address.remember(tried, all[i].at(), !all[i].folder);
         g.name = std::move(p.name), g.bytes = std::move(p.bytes), g.index = std::move(p.index), g.files = std::move(p.files), g.outside = std::move(p.outside);
         g.from = from, g.made = true;
+        if (address.github()) g.github = true, g.commit = files->commit();
         if (const std::string at = all[i].at(); !at.empty()) g.from += (all[i].folder ? ", folder " : ", file ") + at;
         return g;
     }

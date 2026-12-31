@@ -1,6 +1,7 @@
 // core/user_address.h, core/user_pick.h and core/user_link.h: a plugin from the address of a repository, a folder or a file
 // on GitHub, or out of a zip with several. sh test/user_pick_test.sh (from runtime).
 #include "core/user_link.h"
+#include "core/user_zips.h"
 #include "zip_fixture.h"
 #include <chrono>
 #include <cstdio>
@@ -39,10 +40,11 @@ static FetchResult ok(std::string body, int status = 200) {
     r.status = status, r.body = std::move(body);
     return r;
 }
-// As GitHub answers: everything in a folder with the commit in its name.
+// As GitHub answers: everything in a folder with the commit in its name, and the commit behind the list of files.
 static std::string repository(std::vector<File> files, const std::string& commit = "7fd1a60") {
-    for (File& f : files) f.name = "pets-" + commit + "/" + f.name;
-    files.insert(files.begin(), {"pets-" + commit + "/", ""});
+    const std::string top = "pets-" + commit.substr(0, 7) + "/";
+    for (File& f : files) f.name = top + f.name;
+    files.insert(files.begin(), {top, ""});
     return zip(files, commit);
 }
 static Answer asked(const std::string& address, const std::string& body, const std::string& installed = "") {
@@ -220,6 +222,52 @@ static void packs() {
     check("a repository that was cut off", !asked("github.com/alice/pets", repository(cat).substr(0, 900)).got.problem.empty());
 }
 
+// The hash that the plugins folder gets for this file, as the start reads it.
+static std::string installed(const std::string& name, const std::string& bytes) {
+    userplugins::Disk d;
+    d.folder = "/u";
+    d.read = [&](const std::string& path, std::string& out) { return path == "/u/" + name && (out = bytes, true); };
+    userplugins::Zips zips;
+    if (userplugins::zip_file(name)) zips.add(d, name, true, bytes), zips.into(d);
+    else d.keys.push_back(name);
+    return d.keys.empty() ? "" : userplugins::collect(d.folder, d.keys[0], d.read).hash;
+}
+
+static void commits_of() {
+    const std::string first(40, 'a'), second = "0123456789abcdef0123456789abcdef01234567", sha256(64, 'c');
+    const std::vector<File> cat{{"cat/index.tsx", plugin("Cat", "import \"./Paw\"; import \"purr\";")}, {"cat/Paw.ts", "1"}, {"cat/purr.js", ""}, {"cat/native.ts", ""}, {"dog.ts", plugin("Dog")}};
+    const Answer a = asked("github.com/alice/pets", repository(cat, first));
+    Got g = a.several.make(0), dog = a.several.make(1);
+    same("the commit is in the zip that GitHub made", g.commit + " " + commits(g), first + " Commit " + first + ".");
+    same("... of a single file too", dog.commit, first);
+    check("... and it isn't in what is saved, which stays the same with every commit", g.bytes.find(first) == std::string::npos && asked(g.url, repository(cat, second), "Cat.zip").got.bytes == g.bytes);
+    same("a newer kind of commit", asked("github.com/alice/pets/tree/HEAD/cat", repository(cat, sha256)).got.commit, sha256);
+    for (const std::string& odd : {std::string(), std::string("7fd1a60"), std::string(40, 'A'), std::string(41, 'a'), first + "\n" + first, "Commit " + std::string(33, 'a')})
+        same("one that GitHub doesn't name (" + odd.substr(0, 9) + "): said", commits(asked("github.com/alice/pets/tree/HEAD/cat", repository(cat, odd)).got), "GitHub didn't say which commit this is.");
+    same("a file of GitHub's without its repository", commits(asked("https://github.com/alice/pets/releases/download/v1/cat.ts", "x").got), "GitHub didn't say which commit this is.");
+    same("a file from elsewhere has none, whatever its zip says", commits(asked("https://example.com/pets.zip", repository(cat, first)).several.make(0)) + commits(picked("pets.zip", repository(cat, first)).make(0)) + commits(asked("https://example.com/cat.ts", "x").got), "");
+
+    // it is remembered for the files that the folder has then
+    tie(g), tie(dog);
+    check("... as the loader reads them", g.hash.size() == 64 && g.hash == installed("Cat.zip", g.bytes) && dog.hash == installed("Dog.ts", dog.bytes) && g.hash != dog.hash, g.hash + " " + installed("Cat.zip", g.bytes));
+    std::vector<File> next = cat;
+    next[1].data = "2";
+    Got later = asked(g.url, repository(next, second), "Cat.zip").got;
+    later.previous = g.bytes;
+    tie(later);
+    check("an update knows which files it takes the place of", later.was_key == g.key() && later.was_hash == g.hash && later.hash == installed("Cat.zip", later.bytes) && later.hash != g.hash);
+    later.was = first;
+    same("... and names both", commits(later), "Installed: commit " + first + ".\nNew: commit " + second + ".");
+    later.was = later.commit = "";
+    same("... or that it can't", commits(later), "Installed: commit not known.\nNew: commit not known.");
+    later.bytes = later.previous, later.was = first, later.commit = second;
+    same("the plugin didn't change", commits(later), "Installed: commit " + first + ".\nOn GitHub now, with the same files: commit " + second + ".");
+    Got none = dog;
+    none.problem = "no", none.hash = "";
+    tie(none);
+    check("nothing is tied to what can't be used", none.hash.empty());
+}
+
 static void answers() {
     const auto a = user_address::read("github.com/alice/pets/tree/feat/big/cat");
     auto gives = [&](int status, size_t tried, const char* error = "") { FetchResult r = ok("", status); r.error = error; return answer(a, tried, r, ""); };
@@ -275,6 +323,7 @@ int main() {
     addresses();
     finds();
     packs();
+    commits_of();
     answers();
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;

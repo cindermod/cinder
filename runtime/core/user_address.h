@@ -106,12 +106,23 @@ struct Address {
     }
 };
 
+inline bool on_github(const std::string& url) {
+    const std::string host = lower(host_of(url));
+    return host == "github.com" || host == "raw.githubusercontent.com";
+}
 // Where it comes from, in few words: "github.com/alice/pets", or the server.
 inline std::string from(const std::string& url) {
     const std::string host = host_of(url);
     if (lower(host) != "github.com") return host;
     const size_t a = url.find('/', 8), b = a == std::string::npos ? a : url.find('/', a + 1);
     return b == std::string::npos ? host : url.substr(8, url.find_first_of("/?#", b + 1) - 8);
+}
+
+// A commit's whole name (SHA-1 or SHA-256), or "" for anything else.
+inline std::string commit(const std::string& s) {
+    if (s.size() != 40 && s.size() != 64) return "";
+    for (char c : s) if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) return "";
+    return s;
 }
 
 // remembered: the address of an installed plugin, which only means a repository when remember() made it.
