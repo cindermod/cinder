@@ -7,6 +7,7 @@ const C = bootCinder({
     pluginEnabled: p => p === "ServerInfo", now: () => 1000, changesHeld: () => held,
     settingGet: (_, k) => k === "welcomeSeen" ? "true" : undefined,
     uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opens.push(key); return true; },
+    imageMarker: (src, w, h) => JSON.stringify([src, w, h]),
     modalClose: key => C.modalClosed(key),
     rest: (id, method, url) => { requests.push([method, url]); return false; },
 });
@@ -98,4 +99,36 @@ await settle();
 ok("everyone only", shown().includes("Roles0"));
 ok("missing owner is unavailable", shown().includes("Couldn't load"));
 check("no unnecessary owner lookups", requests, []);
+
+// The same pictures should open at full size without changing whose photo is shown.
+const images = () => nodes(JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1]))
+    .filter(n => n.st?.fixed === 1 && text(n).startsWith('["https:'));
+const image = node => JSON.parse(text(node));
+flux("READY", {
+    user: { id: "1", username: "me" },
+    users: [{ id: "21", username: "owner", avatar: "profile", discriminator: "0" }, { id: "22", username: "legacy", discriminator: "1234" }],
+    guilds: [{ ...guild("10", "Center", [role("10")]), banner: "bg", owner_id: "21" }, { ...guild("11", "South", [role("11")]), owner_id: "22" }],
+    merged_members: [[{ user_id: "21", roles: [], avatar: "a_server" }], []],
+});
+use(item("10"));
+await settle();
+await settle();
+const [banner, owner] = images();
+const avatar = "https://cdn.discordapp.com/guilds/10/users/21/avatars/a_server.webp?size=";
+check("server avatar in the overview", image(owner), [avatar + "128&animated=true", 20, 20]);
+C.uiClick(owner.click, 0);
+await settle();
+check("server avatar opens at full size", image(images()[0]), [avatar + "512&animated=true", 512, 512]);
+C.modalClosed(opens.pop());
+await settle();
+C.uiClick(banner.click, 0);
+await settle();
+check("expanded banner keeps its aspect ratio", image(images()[0]).slice(1), [800, 450]);
+C.modalClosed(opens.pop());
+await settle();
+use(item("11"));
+await settle();
+await settle();
+check("legacy owner default avatar", image(images()[0])[0], "https://cdn.discordapp.com/embed/avatars/4.png");
+check("photos use existing data", requests, []);
 done();

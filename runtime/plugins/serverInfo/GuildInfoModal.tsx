@@ -15,7 +15,7 @@ import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { useAwaiter } from "@utils/react";
-import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState } from "@webpack/common";
 
 import { UserRow } from "./UserRow";
 
@@ -61,7 +61,7 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                     {iconUrl
                         ? <img
                             src={iconUrl}
-                            alt=""
+                            alt="Server icon"
                             style={{ width: 48, height: 48, borderRadius: "50%" }}
                             onClick={() => openImageModal({
                                 url: iconUrl.replace(/size=\d+/, "size=512"),
@@ -105,8 +105,9 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
                 // Vencord: 334px high, 240:135 (the banner's own 16:9, so nothing is cropped).
                 <img
                     src={bannerUrl}
+                    alt="Server banner"
                     style={{ width: 594, height: 334 }}
-                    onClick={() => openImageModal({ url: bannerUrl, width: 1024 })}
+                    onClick={() => openImageModal({ url: bannerUrl, width: 1024, height: 576 })}
                 />
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -119,20 +120,19 @@ function GuildInfoModal({ guild, modalProps }: { guild: any; modalProps: any; })
     );
 }
 
-// owner may be a plain REST user (UserUtils.getUser), so the avatar URL is built here.
-function avatarUrl(user: any, size: number) {
-    return user.avatar
-        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${String(user.avatar).startsWith("a_") ? "gif" : "png"}?size=${size}`
-        : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
-}
-
-function Owner({ owner }: { owner: any; }) {
+// The owner can come from UserUtils without a matching UserStore entry.
+function Owner({ owner, guildId }: { owner: any; guildId: string; }) {
+    const avatar = GuildMemberStore.getMember(guildId, owner.id)?.avatar;
+    const avatarUrl = (size: number) => avatar
+        ? IconUtils.getGuildMemberAvatarURLSimple({ guildId, userId: owner.id, avatar, size, canAnimate: true })
+        : IconUtils.getUserAvatarURL(owner, true, size);
     return (
         <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 3 }}>
             <img
-                src={avatarUrl(owner, 128)}
+                src={avatarUrl(128)}
+                alt="Server owner avatar"
                 style={{ width: 20, height: 20, borderRadius: "50%" }}
-                onClick={() => openImageModal({ url: avatarUrl(owner, 512), height: 512, width: 512 })}
+                onClick={() => openImageModal({ url: avatarUrl(512), height: 512, width: 512 })}
             />
             <span style={{ background: "var(--mention-background, rgba(88, 101, 242, 0.3))", color: "var(--mention-foreground, #c9cdfb)", borderRadius: 3, padding: "0 2px" }}>
                 @{owner.globalName ?? owner.global_name ?? owner.username}
@@ -158,7 +158,7 @@ function ServerInfoTab({ guild }: { guild: any; }) {
 
     const roles = GuildRoleStore.getSortedRoles(guild.id);
     const Fields = {
-        "Server Owner": owner && (owner.username || owner.globalName || owner.global_name) ? <Owner owner={owner} /> : loading ? "Loading..." : "Couldn't load",
+        "Server Owner": owner && (owner.username || owner.globalName || owner.global_name) ? <Owner owner={owner} guildId={guild.id} /> : loading ? "Loading..." : "Couldn't load",
         "Created At": renderTimestamp(SnowflakeUtils.extractTimestamp(guild.id)),
         "Joined At": joinedAt ? renderTimestamp(new Date(joinedAt).getTime()) : "-", // Not available in lurked guild
         "Vanity Link": vanity ? <span style={{ color: "var(--text-link)" }}>{`discord.gg/${vanity}`}</span> : "-",
