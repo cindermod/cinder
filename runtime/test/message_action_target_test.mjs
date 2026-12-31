@@ -35,7 +35,13 @@ click(first);
 check("an old click cannot act on a different message", [copies, opened], [[], []]);
 click(second);
 check("the current message still works", [copies, opened], [["message 2"], ["https://example.com/two"]]);
+const forwarded = JSON.parse(C.messageMenus(JSON.stringify({
+    id: "5", channel_id: "9", author: { id: "8" }, content: "", attachments: [],
+    message_snapshots: [{ message: { flags: 1 << 13, attachments: [{ url: "https://example.com/forwarded" }] } }],
+}))).find(item => item.plugin === "VoiceDownload")?.add[0]?.id;
 copies.length = opened.length = 0;
+C.menuAction("VoiceDownload", forwarded);
+check("a forwarded voice message", opened.splice(0), ["https://example.com/forwarded"]);
 
 const changed = menu("2", "new");
 click(second);

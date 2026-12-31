@@ -9,14 +9,14 @@ globalThis.Date = class extends RealDate {
     constructor(...a) { a.length ? super(...a) : super(clock); }
     static now() { return clock; }
 };
-const sent = [], inserted = [];
+const sent = [], inserted = [], settingSlots = new Map();
 let uncertain = false, closing;
 const C = bootCinder({
     settingGet: (plugin, key) => plugin === "Cinder" && key === "welcomeSeen" ? "true" : undefined,
     pluginEnabled: () => true,
     changesHeld: () => uncertain,
     now: () => clock,
-    uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); },
+    uiSet: (slot, json) => { if (slot.startsWith("modal:")) sent.push(json); else settingSlots.set(slot, json); },
     modalOpen: () => true,
     appendDraftText: (text, destination) => { check("timestamp destination", destination, "200"); inserted.push(text); return true; },
     modalClose: key => { if (closing) closing.push(key); else C.modalClosed(key); return true; },
@@ -99,6 +99,27 @@ type("2028-02-29T00:34:00+02:00");
 await click("Insert");
 check("a quick format change and a leap day with an offset are both kept", inserted.at(-1),
     "<t:" + Date.UTC(2028, 1, 28, 22, 34) / 1000 + ":R> ");
+// The day buttons use the calendar. Do both directions over each change to
+// summer time and back. Only this test process uses the selected time zone.
+const oldZone = process.env.TZ;
+process.env.TZ = "Europe/Stockholm";
+for (const [from, direction, expected] of [
+    ["2027-03-27 14:15:12", "+", "2027-03-28T12:15:12Z"],
+    ["2027-03-28 14:15:12", "-", "2027-03-27T13:15:12Z"],
+    ["2027-10-30 14:15:12", "+", "2027-10-31T13:15:12Z"],
+    ["2027-10-31 14:15:12", "-", "2027-10-30T12:15:12Z"],
+    ["2028-03-01 14:15:12", "-", "2028-02-29T13:15:12Z"],
+]) {
+    button.props.onClick({});
+    type(from);
+    await click(direction); // the first pair of buttons moves by one day
+    const raw = "<t:" + Date.parse(expected) / 1000 + ":f>";
+    ok(from + " " + direction + " day preview", sent.at(-1).includes(raw));
+    await click("Insert");
+    check(from + " " + direction + " day inserted", inserted.at(-1), raw + " ");
+}
+if (oldZone === undefined) delete process.env.TZ;
+else process.env.TZ = oldZone;
 const prior = inserted.length;
 button.props.onClick({});
 closing = [];
@@ -124,4 +145,12 @@ C.flux("READY", JSON.stringify({ d: { ...initial, user: { id: "2", username: "ot
 C.paneChannel("200");
 button.props.onClick({});
 check("an old button cannot reopen under another login", sent.at(-1), "");
+
+// ---- the examples in the settings -----------------------------------------------------------------
+const words = n => n?.t === "text" ? [n.s] : (n?.c ?? []).flatMap(words);
+C.settingsExpanded("SendTimestamps", true);
+await pass(400);
+const examples = words(JSON.parse(settingSlots.get("setting:SendTimestamps:examples") || "null"));
+check("the settings show Vencord's six examples", examples.filter(s => s.includes(" → ")).map(s => s.replaceAll("\u202f", " ")),
+    ["`12:00` → 12:00 PM", "`3:51` → 3:51 AM", "`17:59` → 5:59 PM", "`24:00` → 12:00 AM", "`12:00 AM` → 12:00 AM", "`0:13PM` → 12:13 PM"]);
 done();

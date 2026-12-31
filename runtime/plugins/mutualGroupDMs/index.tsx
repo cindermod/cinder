@@ -9,14 +9,14 @@
  *
  * Phoenix has no profile tabs to add to, so the mutual group DMs with a message's author are
  * listed in the message menu instead: "2 Mutual Groups: <group> (3 Members)" per group, or "No
- * Mutual Groups" (not for bots or yourself, as in Vencord). Opening a group from there needs
- * Phoenix's navigation, which Cinder cannot drive yet, so the entries only show the groups.
+ * Mutual Groups" (not for bots or yourself, as in Vencord). A click opens the group. The user menu
+ * lists them too, when there are any.
  */
 
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
-import { ChannelStore, Menu, RelationshipStore, UserStore } from "@webpack/common";
+import { ChannelStore, Menu, NavigationRouter, RelationshipStore, UserStore } from "@webpack/common";
 
 const logger = new Logger("MutualGroupDMs");
 
@@ -51,6 +51,35 @@ function getMutualGDMCountText(count: number) {
     return `${count === 0 ? "No" : count} Mutual Group${count !== 1 ? "s" : ""}`;
 }
 
+function openGroup(id: string) {
+    // The group may be gone, or you may have left it, since the menu opened.
+    if (ChannelStore.getChannel(id)?.isGroupDM?.()) NavigationRouter.transitionTo(`/channels/@me/${id}`);
+}
+
+function addGroups(children: any[], user: any, showNone: boolean) {
+    if (!user.id || isBotOrSelf(user)) return;
+    const mutualGDms = safeMutualGroupDms(user.id);
+    const text = getMutualGDMCountText(mutualGDms.length);
+    if (!mutualGDms.length) {
+        if (showNone) children.push(<Menu.MenuItem id="vc-mutual-gdms" label={text} icon="Group" />);
+        return;
+    }
+    children.push(
+        <Menu.MenuItem id="vc-mutual-gdms" label={text}>
+            {mutualGDms.map((c: any) => (
+                <Menu.MenuItem
+                    id={`vc-mutual-gdms-${c.id}`}
+                    label={`${getGroupDMName(c)} (${(c.recipients?.length ?? 0) + 1} Members)`}
+                    icon="Group"
+                    freshMessageAction
+                    freshNavAction
+                    action={() => openGroup(c.id)}
+                />
+            ))}
+        </Menu.MenuItem>
+    );
+}
+
 export default definePlugin({
     name: "MutualGroupDMs",
     description: "See which group DMs you share with the author in the message menu.",
@@ -63,26 +92,10 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            const user = message?.author;
-            if (!user?.id || isBotOrSelf(user)) return;
-
-            const mutualGDms = safeMutualGroupDms(user.id);
-            const text = getMutualGDMCountText(mutualGDms.length);
-            children.push(
-                mutualGDms.length === 0
-                    ? <Menu.MenuItem id="vc-mutual-gdms" label={text} icon="Group" />
-                    : (
-                        <Menu.MenuItem id="vc-mutual-gdms" label={text}>
-                            {mutualGDms.map((c: any, i: number) => (
-                                <Menu.MenuItem
-                                    id={`vc-mutual-gdms-${i}`}
-                                    label={`${getGroupDMName(c)} (${(c.recipients?.length ?? 0) + 1} Members)`}
-                                    icon="Group"
-                                />
-                            ))}
-                        </Menu.MenuItem>
-                    )
-            );
+            if (message?.author) addGroups(children, message.author, true);
+        },
+        "user-context"(children, { user }) {
+            if (user) addGroups(children, UserStore.getUser(user.id) ?? user, false);
         },
     },
 });

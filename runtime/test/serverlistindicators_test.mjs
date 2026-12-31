@@ -20,6 +20,8 @@ const drawn = async m => {
     return JSON.stringify(texts(JSON.parse(slots.get("serverlist-above"))));
 };
 check("servers and friends: a line for each", /"col":\["0 online","0 servers"\]/.test(await drawn(3)), true);
+const boxes = t => t.c ? [t, ...t.c.flatMap(boxes)] : [t];
+check("room above and below them", boxes(JSON.parse(slots.get("serverlist-above"))).flatMap(b => b.st?.m ? [b.st.m] : []), [[8, 0, 4, 0]]);
 check("the friends only", /\["0 online"\]/.test(await drawn(2)), true);
 check("the servers only", /\["0 servers"\]/.test(await drawn(1)), true);
 

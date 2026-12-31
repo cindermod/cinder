@@ -50,38 +50,49 @@ function shouldBlur(channelId?: string) {
     return !ignoredChannels.includes(channel.id) && !(channel.parent_id && ignoredChannels.includes(channel.parent_id));
 }
 
-// attachment id -> its flags as Discord sent them; message id -> channel id, for the
-// messages that had one changed (to put them back when the plugin stops or a channel is ignored).
-const originals = new Map<string, { flags?: number; }>();
-const marked = new Map<string, string>();
+// A forwarded copy can share attachment IDs with the original. Remember the flags
+// we changed separately for each message, only as long as we need to undo them.
+type OriginalFlags = Map<string, number | undefined>;
+const marked = new Map<string, { channelId: string; originals: OriginalFlags; }>();
 
 // A file sent as a spoiler: Discord's SPOILER_ name, or the flag.
 const isSpoiler = (a: any) => typeof a?.filename === "string" && a.filename.startsWith("SPOILER_") || ((a?.flags ?? 0) & IS_SPOILER) !== 0;
 const attachmentLists = (msg: any): any[][] => [msg?.attachments, ...(msg?.message_snapshots ?? []).map((s: any) => s?.message?.attachments)].filter(Array.isArray);
 
 // `msg`'s attachments as spoilers (changed in place), when its channel is blurred. True if it changed.
-export function mark(msg: any, channelId = msg?.channel_id) {
+export function mark(msg: any, channelId = msg?.channel_id, source: "discord" | "store" = "discord") {
     if (!msg?.id) return false;
     noteChannel(channelId);
     if (!shouldBlur(channelId)) return false;
+    let originals = marked.get(msg.id)?.originals;
     let changed = false;
     for (const list of attachmentLists(msg)) for (const a of list) {
-        if (!a?.id || isSpoiler(a)) continue;
-        originals.set(a.id, { flags: a.flags });
+        if (!a?.id) continue;
+        if (isSpoiler(a)) {
+            // An edit or a new response can add a spoiler. The store, on the
+            // other hand, can still have the flag we added ourselves.
+            if (source === "discord") originals?.delete(a.id);
+            continue;
+        }
+        if (!originals) {
+            originals = new Map();
+            marked.set(msg.id, { channelId, originals });
+        }
+        originals.set(a.id, a.flags);
         a.flags = (a.flags ?? 0) | IS_SPOILER;
         changed = true;
     }
-    if (changed) marked.set(msg.id, channelId);
+    if (originals?.size === 0) marked.delete(msg.id);
     return changed;
 }
 
 // `msg`'s attachments as Discord sent them (changed in place). True if it changed.
-function unmark(msg: any) {
+function unmark(msg: any, originals: OriginalFlags) {
     let changed = false;
     for (const list of attachmentLists(msg)) for (const a of list) {
-        const o = a?.id && originals.get(a.id);
-        if (!o) continue;
-        if (o.flags === undefined) delete a.flags; else a.flags = o.flags;
+        if (!a?.id || !originals.has(a.id)) continue;
+        const flags = originals.get(a.id);
+        if (flags === undefined) delete a.flags; else a.flags = flags;
         changed = true;
     }
     return changed;
@@ -135,19 +146,19 @@ function seedFromStores() {
 function resync() {
     if (started) seedFromStores();
     hook();
-    for (const [id, channelId] of [...marked]) {
+    for (const [id, { channelId, originals }] of [...marked]) {
         if (started && shouldBlur(channelId)) continue;
         marked.delete(id);
         const raw = MessageStore.getRawMessage(channelId, id);
-        if (raw && unmark(raw)) updateMessage(channelId, id, changedFields(raw));
+        if (raw && unmark(raw, originals)) updateMessage(channelId, id, changedFields(raw));
     }
-    if (!started) { originals.clear(); return; }
+    if (!started) return;
     for (const channelId of [...nsfwChannels, ...threads]) {
         if (!shouldBlur(channelId)) continue;
         for (const m of MessageStore.getMessages(channelId)?.toArray?.() ?? []) {
             if (marked.has(m.id)) continue;
             const raw = MessageStore.getRawMessage(channelId, m.id);
-            if (raw && mark(raw, channelId)) updateMessage(channelId, m.id, changedFields(raw));
+            if (raw && mark(raw, channelId, "store")) updateMessage(channelId, m.id, changedFields(raw));
         }
     }
 }

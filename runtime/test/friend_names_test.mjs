@@ -1,9 +1,9 @@
 // Exercise the nickname precedence shared by message headers and unnamed groups.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-const prefs = {};
+const prefs = {}, navigated = [];
 const C = bootCinder({
-    pluginEnabled: () => true, now: () => 1000,
+    pluginEnabled: () => true, now: () => 1000, navigate: path => { navigated.push(path); return true; },
     settingGet: (plugin, key) => plugin === "ShowMeYourName" ? JSON.stringify(prefs[key]) : key === "welcomeSeen" ? "true" : undefined,
 });
 const [{ default: names }, { default: groups }] = await bundle([
@@ -68,12 +68,24 @@ check("ordinary DMs are not counted as groups", labels("2"), [
 ]);
 check("one shared group", labels("3"), ["1 Mutual Group: Friend, Pine Tree (3 Members)"]);
 check("no shared groups", labels("6"), ["No Mutual Groups"]);
+const rows = id => JSON.parse(C.messageMenus(JSON.stringify({ id: "32", channel_id: "100", author: { id } }))).find(menu => menu.plugin === "MutualGroupDMs").add;
+const userRows = id => JSON.parse(C.navMenu("user-context", id, "10")).filter(row => row.plugin === "MutualGroupDMs");
+const picnic = list => list.find(row => row.label.includes("Picnic")).id;
+C.menuAction("MutualGroupDMs", picnic(rows("2")));
+check("a click opens the group", navigated.splice(0), ["/channels/@me/22"]);
+check("the user menu lists the same groups", userRows("2").map(row => row.label).sort(), labels("2"));
+C.menuAction("MutualGroupDMs", `user-context|${picnic(userRows("2"))}`);
+check("... and opens them", navigated.splice(0), ["/channels/@me/22"]);
+check("... with no row when there are none, or for me", [userRows("6"), userRows("1")], [[], []]);
 check("hide my own row", labels("1"), []);
 check("hide rows for bots", labels("2", { bot: true }), []);
 flux("RELATIONSHIP_REMOVE", { user_id: "2" });
 check("a removed nickname falls back to the display name", labels("3"), ["1 Mutual Group: Maple, Pine Tree (3 Members)"]);
 check("the same display name is not repeated", header("100", "Maple"), "Maple");
+const gone = rows("3")[0].id;
 flux("CHANNEL_DELETE", { id: "23", type: 3 });
+C.menuAction("MutualGroupDMs", gone);
+check("a group deleted while the menu was open is not opened", navigated, []);
 check("a deleted channel leaves the list", labels("2"), ["1 Mutual Group: Picnic (3 Members)"]);
 flux("CHANNEL_UPDATE", { id: "22", type: 3, recipient_ids: ["4"] });
 check("membership updates change the count", labels("2"), ["No Mutual Groups"]);

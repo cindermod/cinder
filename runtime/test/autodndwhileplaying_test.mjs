@@ -29,7 +29,7 @@ const C = bootCinder({
         return true;
     },
 }, { allowErrors: /Failed to ask Discord before a status change/ });   // (the test without a network)
-const { default: Plugin, statusOf, timesOf, withStatus } = await bundle("plugins/autoDndWhilePlaying/index.ts");
+const { default: Plugin, statusOf, timesOf, withStatus } = await bundle("plugins/autoDndWhilePlaying/index.tsx");
 C.sync();
 
 const b64 = bytes => Buffer.from(bytes).toString("base64");
@@ -505,6 +505,53 @@ bar = true;
         check(`the settings ${name}: nothing is written`, patched(await after(3000)), []);
         remote = "online"; whole = null;
     }
+}
+
+// ---- game rules (Vencord's)
+{
+    remote = "online"; whole = null;
+    const S = Plugin.settings.store;
+    const A = { type: 0, name: "Alpha", application_id: "100" }, B = { type: 0, name: "Beta", application_id: "200" }, NO_ID = { type: 0, name: "Gamma" };
+    const start = async rules => { S.gameRules = {}; await fresh("1", "online", "dnd"); S.gameRules = rules; };
+    const plays = async (...games) => { await presence(lastSet, games); const w = patched(await after(3000)); if (w.length) setting(lastSet = w.at(-1)); return w; };
+    let lastSet = "online";
+    const begin = async rules => { lastSet = "online"; await start(rules); };
+    const set = (name, key) => ({ [key]: { name, rule: "set" } }), block = (name, key) => ({ [key]: { name, rule: "block" } });
+
+    await begin(block("Alpha", "100"));
+    check("a blocked game: nothing", await plays(A), []);
+    check("... another one beside it: still nothing", await plays(A, B), []);
+    check("... only the other one: dnd", await plays(B), ["dnd"]);
+    check("... the blocked one starts beside it: online again", await plays(B, A), ["online"]);
+
+    await begin(set("Alpha", "100"));
+    check("one game set to change it: another one doesn't", await plays(B), []);
+    check("... it does, also beside another", await plays(B, A), ["dnd"]);
+    check("... and it is put back when it ends", await plays(B), ["online"]);
+
+    await begin(block("Gamma", "exe:Gamma"));
+    check("a rule from Vencord with another key: by the name", await plays(NO_ID), []);
+
+    await begin({});
+    check("no rules: dnd", await plays(B), ["dnd"]);
+    S.gameRules = block("Beta", "200");
+    check("blocked while it runs: online again", patched(await after(3000)), ["online"]);
+    setting("online");
+    S.gameRules = {};
+    check("back on Default while it runs: dnd", patched(await after(3000)), ["dnd"]);
+    setting("dnd");
+    S.statusToSet = "idle";
+    check("another status chosen while it runs: that one", patched(await after(3000)), ["idle"]);
+    setting("idle"); lastSet = "idle";
+    check("... and online after it", await plays(), ["online"]);
+    enabled = false; C.syncOne("AutoDNDWhilePlaying");
+    S.gameRules = block("Beta", "200"); S.statusToSet = "dnd";
+    check("changed while the plugin is off: nothing", patched(await after(3000)), []);
+    enabled = true; C.syncOne("AutoDNDWhilePlaying");
+    S.gameRules = "broken";
+    lastSet = "online"; setting("online"); await presence("online", []);
+    check("rules that aren't any: as without", await plays(B), ["dnd"]);
+    check("the games that were seen are kept, each once", S.gamesSeen.map(g => `${g.key} ${g.name}`).sort(), ["100 Alpha", "200 Beta", `${GAME.application_id} osu!`, "Gamma Gamma"]);
 }
 
 done();
