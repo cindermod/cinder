@@ -4528,8 +4528,7 @@ def _picker(img):
       state                     Option of the picker's state, dword 2 = closed
       index                     the highlighted row, state + 0xa8
       kind                      state + 0xb0: the character that opened it, '/' for a command's name
-    They are entries 6 and 5 of the static table chat/autocomplete.rs gives the workspace, through
-    thunks. `state` is read in pane_send, the one function that calls both autocomplete_enter and
+    They are neighbours in the static table chat/autocomplete.rs gives the workspace, through thunks. `state` is read in pane_send, the one function that calls both autocomplete_enter and
     submit_classify; every offset has to be the same in enter, move and pane_send. Cinder writes `index`
     past the rows so that enter takes its own "no row" way: that way is checked here."""
     cache = img.__dict__.setdefault("_picker_cache", {})
@@ -4545,27 +4544,28 @@ def _picker(img):
     if not any(op == "cmp" and re.match(rf"byte ptr \[\w+ \+ {chosen:#x}\], 0$", o) for op, o in ops):
         raise PatchError(f"picker: pane_send does not ask for a highlighted row at {chosen:#x}")
     hits = set()
-    needle = struct.pack("<II", state, 2)       # mov qword ptr [pane + state], 2: closes the picker
+    needle = struct.pack("<IB", state, 2)       # cmp dword ptr [pane + state], 2: closed?
     for m in re.finditer(re.escape(needle), _text_bytes(img)):
         try:
             b, e = img.func_of(img.text_rva + m.start())
         except PatchError:
             continue
-        if e - b <= 0x400 and _picker_enter(img, b, e, state):
+        if e - b <= 0x400 and (_picker_enter(img, b, e, state) or _picker_enter_by_calls(img, b, e, state)):
             hits.add(b)
     enter = _one(hits, "picker_enter")
-    tables = [slot - 6 * 8 for slot in _pointers_to(img, {enter} | _jumps_to(img, enter)) if img.refs(slot - 6 * 8)]
-    table = _one(tables, "picker: the table with picker_enter as entry 6")
+    # The table starts 6 entries before enter, on 2.0.102307 4. Its neighbours are the same.
+    slots = [slot for slot in _pointers_to(img, {enter} | _jumps_to(img, enter)) if any(img.refs(slot - n * 8) for n in (6, 4))]
+    slot = _one(slots, "picker: the table with picker_enter as entry 6 or 4")
 
     def entry(i):
-        o = img.rva_to_off(table + 8 * i)
+        o = img.rva_to_off(slot + 8 * i)
         return _through_jump(img, struct.unpack("<Q", bytes(img.data[o:o + 8]))[0] - img.base)
-    # Entry 8 is for a picker opened by "@" alone: `kind` holds a character.
-    mention = entry(8)
+    # Two after it: for a picker opened by "@" alone. `kind` holds a character.
+    mention = entry(2)
     if not any(x.mnemonic == "cmp" and x.op_str == f"dword ptr [rcx + {kind:#x}], 0x40"
                for x in img.disasm(*img.func_of(mention))[:40]):
         raise PatchError(f"picker_kind: {mention:#x} does not compare {kind:#x} with '@'")
-    move = entry(5)
+    move = entry(-1)
     b, e = img.func_of(move)
     ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
     cmps = [o for op, o in ops if op == "cmp"]
@@ -4609,6 +4609,52 @@ def _picker_enter(img, beg, end, state):
         return False
     closes = [j for j in range(c, len(ops)) if ops[j][0] == "mov" and re.match(rf"qword ptr \[\w+ \+ {state:#x}\], 2$", ops[j][1])]
     return len(closes) == 1 and sum(op == "call" for op, _ in ops[closes[0]:]) >= 2
+
+
+def _picker_enter_by_calls(img, beg, end, state):
+    """The same function on 2.0.102307, where the row comes from calls that get the state's address S:
+         if closed: return commit(pane, window, cx)
+         row = clone(highlighted(S))
+         ...
+         if *S != closed && !usable(S): old = *S; *S = closed; ..; pane_send(pane, window, cx)
+    Both have to answer 0 for an index past the rows."""
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(beg, end)]
+    first = next((o for op, o in ops if op == "cmp"), "")
+    lea = next((k for k, (op, o) in enumerate(ops) if op == "lea" and re.match(rf"r\w+, \[\w+ \+ {state:#x}\]$", o)), None)
+    if first != f"dword ptr [rcx + {state:#x}], 2" or lea is None:
+        return False
+    s = ops[lea][1].partition(",")[0]
+
+    def asks(k):
+        """The function that `mov rcx, S; call` at k calls."""
+        return k + 1 < len(ops) and ops[k] == ("mov", f"rcx, {s}") and ops[k + 1][0] == "call" \
+            and ops[k + 1][1].startswith("0x") and int(ops[k + 1][1], 16)
+    row = asks(lea + 1)
+    k = next((k for k, o in enumerate(ops) if k > lea and o == ("cmp", f"qword ptr [{s}], 2")), None)
+    if not row or k is None or ops[k + 1:k + 2] != [("je", ops[k + 1][1])]:
+        return False
+    usable = asks(k + 2)
+    if not usable or ops[k + 4] != ("test", "rax, rax") or ops[k + 5][0] != "je" \
+            or not _no_row_past_the_end(img, row) or not _no_row_past_the_end(img, usable):
+        return False
+    closes = [j for j in range(k, len(ops)) if ops[j] == ("mov", f"qword ptr [{s}], 2")]
+    return len(closes) == 1 and sum(op == "call" for op, _ in ops[closes[0]:]) >= 2
+
+
+def _no_row_past_the_end(img, fn):
+    """Whether this leaf, given the picker's state, answers 0 when the index (+0xa8) is not below the row
+    count (+0x48), before it reads the rows (+0x40)."""
+    ins = img.disasm(fn, fn + 0x60)
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    end = next((k for k, (_, o) in enumerate(ops) if o.endswith("qword ptr [rcx + 0x40]")), None)
+    m = re.match(r"(\w+), qword ptr \[rcx \+ 0xa8\]$", ops[0][1]) if ops and ops[0][0] == "mov" else None
+    if not m or end is None:
+        return False
+    k = next((k for k in range(1, end) if ops[k] == ("cmp", f"{m[1]}, qword ptr [rcx + 0x48]")), None)
+    if k is None or ops[k + 1][0] != "jae" or any(o.partition(",")[0] == m[1] for _, o in ops[1:k] if "," in o):
+        return False
+    to = [o for x, o in zip(ins, ops) if x.address >= int(ops[k + 1][1], 16)][:2]
+    return to == [("xor", "eax, eax"), ("ret", "")] or (to[:1] == [("ret", "")] and ("xor", "eax, eax") in ops[1:k])
 
 
 def _picker_usable(img, fn):
@@ -8599,10 +8645,10 @@ def sym_jump_rejection_for_message(img):
     pane (a reply or message link); on a rejection they open the dialog (0xa109e06, whose builder
     references UNBLOCK_TO_JUMP_TITLE) instead of navigating. 0xcd73120 on 2.0.101989. Found as the
     one function with that shape (_jump_rejection_shape) called by a function with a panic Location
-    in discord-desktop-chat's nav/pins.rs."""
-    path = _DESKTOP + "discord-desktop-chat/src\\nav\\pins.rs"
+    in discord-desktop-chat's nav/pins.rs (nav/pins/pin_view.rs on 2.0.102307)."""
     hits, seen = set(), {}
-    for f in _location_funcs_any(img, path):
+    pins = _DESKTOP + "discord-desktop-chat/src\\nav\\pins"
+    for f in _location_funcs_any(img, pins + ".rs") | _location_funcs_any(img, pins + "\\pin_view.rs"):
         b, e = img.func_of(f)
         for i in img.disasm(b, e):
             if i.mnemonic != "call" or not i.op_str.startswith("0x"):
