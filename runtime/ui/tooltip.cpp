@@ -97,6 +97,11 @@ constexpr size_t kRegions = 1024;
 // kSettleMs: how long a full redraw is given before what it did not draw counts as gone. kChangeMs: the same after plugins'
 // icons changed, when plugins are asked again first.
 constexpr ULONGLONG kMinGapMs = 50, kWatchMs = 200, kSettleMs = 400, kDwellMs = 250, kWarmMs = 600, kLeaveMs = 100, kChangeMs = 1000, kMenuMs = 60000;
+#ifdef _WIN32
+constexpr bool kFallback = true;    // message headers ask tooltip_hover_ready
+#else
+constexpr bool kFallback = false;
+#endif
 constexpr int kMaxMismatch = 3;
 constexpr size_t kEvPosition = 0x00, kHitboxBounds = 0x08;
 // The bubble, as the JS Tooltip's: the theme's colours of a Discord tooltip (#dbdee1 on #111214 where the
@@ -504,8 +509,8 @@ void on_move(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window
                    pos[0], pos[1], hb[0], hb[1], hb[2], hb[3], hovered, g_regions.size());
         const bool ready = g_host_known.load(std::memory_order_relaxed);
         r = target_changed(pos, hb, hovered, window);
-        // Refresh the timestamp fallback on the first valid move, even outside an icon.
-        if (!ready && g_host_known.load(std::memory_order_relaxed)) r = Redraw::NOW;
+        // Refresh the timestamp fallback on the first valid move, even outside an icon (Linux has none: ui/tooltip.h).
+        if (!ready && g_host_known.load(std::memory_order_relaxed) && kFallback) r = Redraw::NOW;
     }
     if (r != Redraw::NONE) refresh(app, r == Redraw::NOW ? 0 : kLeaveMs);   // outside the lock
 }
@@ -655,9 +660,11 @@ bool init() {
 
 }  // namespace
 
+#ifdef _WIN32
 bool tooltip_hover_ready() {
     return g_host_known.load(std::memory_order_relaxed) && !g_off.load(std::memory_order_relaxed);
 }
+#endif
 
 void cinder_tooltip_region(const float bounds[4], const std::string& tip, const void* window, void* app) {
     if (tip.empty() || g_off.load(std::memory_order_relaxed)) return;
