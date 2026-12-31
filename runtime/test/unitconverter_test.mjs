@@ -136,6 +136,19 @@ for (let i = 100; i < 200; i++) {
 }
 check("only the latest 100 conversions remain", under(), "");
 ok("the latest is still available", text(P.renderMessageAccessory({ message: { id: "199" } })).startsWith("3.11mi"));
+check("a hidden measure alone has no menu", menu("||5 km||"), []);
+check("no joining units across hidden words", menu("5 ||skip|| km"), []);
+const mixed = "5 km ||answer 2 kg||";
+menu(mixed); C.menuAction("UnitConverter", actionId);
+check("only visible units in the result", under(), "3.11mi [spoiler] - Dismiss");
+update({ content: mixed });
+check("an unchanged spoiler leaves the result alone", under(), "3.11mi [spoiler] - Dismiss");
+update({ content: "5 km ||answer 3 kg||" });
+check("an edit inside a spoiler clears the result", under(), "");
+menu(mixed); update({ content: "5 km ||new words||" }); C.menuAction("UnitConverter", actionId);
+check("the menu is stale after a hidden edit too", under(), "");
+menu("||one `||`\n2 kg|| and `||2 kg||` 5 km"); C.menuAction("UnitConverter", actionId);
+check("a multiline spoiler and literal code", under(), "[spoiler] and `||2 kg||` 3.11mi - Dismiss");
 show();
 P.stop();
 check("off: gone", under(), "");
