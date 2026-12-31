@@ -7,6 +7,8 @@
 // The names follow Vencord's src/utils/types.ts, what stands behind them is what Cinder does (js/cinder.js definePlugin).
 import type { ProfileBadge } from "@api/Badges";
 import type { ChatBarButtonData } from "@api/ChatButtons";
+import type { HeaderBarButtonData } from "@api/HeaderBar";
+import type { MessagePopoverButtonData } from "@api/MessagePopover";
 import type { VencordCommand } from "@api/Commands";
 import type { ContextMenuPatches } from "@api/ContextMenu";
 import type { MemberListDecoratorFactory } from "@api/MemberListDecorators";
@@ -58,7 +60,7 @@ export type HostFeature = "core" | "settings.backup" | "wait" | "settings.open" 
     | "gateway.rewrite" | "gateway.send" | "gateway.inject" | "rest" | "http.request" | "http.response" | "http.block" | "http.url"
     | "message.send" | "message.cancel" | "clipboard" | "links" | "navigate" | "links.hook" | "toast" | "notice" | "notify" | "menu.message"
     | "menu.user" | "menu.channel" | "menu.guild" | "menu.role" | "menu.expression" | "menu.element" | "modal" | "commands" | "composer.text"
-    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.message" | "slot.serverList" | "slot.account" | "slot.settingsFooter"
+    | "composer.refuse" | "composer.stickerToDraft" | "slot.chatbar" | "slot.channelToolbar" | "slot.message" | "slot.messagePopover" | "slot.serverList" | "slot.memberList" | "slot.account" | "slot.settingsFooter"
     | "message.click" | "channel.click" | "text.messageHeader" | "text.authorName" | "text.replyName" | "text.memberRow" | "text.dmRow"
     | "text.channelRow" | "text.typing" | "color.user" | "color.voice" | "message.authorColor" | "color.memberRow" | "redraw" | "spoilers.reveal" | "image.inline"
     | "image.paint" | "image.decode" | "files.pick" | "speech" | "theme" | "assets" | "loading.quotes" | "keys" | "voice.elapsed" | "choices"
@@ -209,6 +211,16 @@ export interface PluginDef {
      * @example chatBarButton: { icon: MyIcon, render: () => <ChatBarButton tooltip="Press me" onClick={press}><MyIcon /></ChatBarButton> }
      */
     chatBarButton?: ChatBarButtonData;
+    /**
+     * A button at the top of a channel, before Discord's own.
+     * @example headerBarButton: { icon: MyIcon, render: () => <ChannelToolbarButton tooltip="Press me" icon={MyIcon} onClick={press} /> }
+     */
+    headerBarButton?: HeaderBarButtonData;
+    /**
+     * A button in the bar that comes up over a message under the mouse.
+     * @example messagePopoverButton: { icon: MyIcon, render: message => ({ label: "Press me", icon: MyIcon, onClick: () => press(message) }) }
+     */
+    messagePopoverButton?: MessagePopoverButtonData;
     /** Draws something below every message. Give back `null` to draw nothing. */
     renderMessageAccessory?: MessageAccessoryFactory;
     /** Draws something small after the time of a message. */
@@ -310,8 +322,6 @@ export interface PluginDef {
     reporterTestable?: ReporterTestable;
     /** @deprecated Not in Cinder: there is no toolbox. */
     toolboxActions?: Record<string, () => void> | (() => ReactNode);
-    /** @deprecated Not in Cinder. Use `contextMenus` with "message" instead. */
-    messagePopoverButton?: { icon: IconComponent; render(message: Message): any };
     /** @deprecated Not in Cinder. Use `addProfileBadge` from `@api/Badges` in `start` instead. */
     userProfileBadge?: ProfileBadge;
     /** @deprecated Not in Cinder. Use a setting with `type: OptionType.COMPONENT` instead. */
