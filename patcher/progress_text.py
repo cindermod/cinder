@@ -337,6 +337,7 @@ DESCRIPTIONS = {
     "emoji_search": "the emoji autocomplete search",
     "emoji_rows_drop": "the emoji autocomplete row cleanup",
     "reply_quote": "the reply preview",
+    "reply_quote_b": "the reply preview, second copy",
     "composer_plus_clicked": "the upload (+) button",
     "composer_render": "the chat box",
     "dm_sort_key": "the DM list sort order",

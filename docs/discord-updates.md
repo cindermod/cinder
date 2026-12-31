@@ -418,6 +418,8 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **Names in voice channels.** `voice_name_leaf` and `role_text_color` change the element in its place: `(div, env)` and
   `(div, rgba)`, with the element back in rax. Before they were `(out, in, env)` and `(out, in, rgba)`. The older hook would
   take the env for the element, so these are `voice_name_leaf_in_place` and `role_text_color_in_place`. The row is the same.
+- **Reply previews.** `reply_quote` is there twice: the crate that draws the timeline has a copy of its own. Both write the
+  same, and the second is `reply_quote_b`.
 - **Server list items and the send button.** Both take the same arguments as before, but name fewer source files: the items only
   `rail/items.rs` (found with "rail-home" and the bounds check it begins with), the send button none (found by what it hands back).
 - **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is

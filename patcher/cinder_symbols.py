@@ -334,6 +334,7 @@ GROUPS = [
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms

@@ -5263,6 +5263,42 @@ def _funcs_naming(img, text):
     return out
 
 
+def _reply_quotes(img):
+    """What builds a message's reply preview (plugins/replyTimestamp/native.cpp): out(props), the one kind of function with all
+    four texts for a message that isn't shown. [address], one, or two since canary 2.0.102307: the crate that draws the
+    timeline has a copy of its own, and prepared rows, pins and the rest use the other. Two only count when they write the
+    same fields in the same order: the places in out are read from the first."""
+    if "_reply_quotes" not in img.__dict__:
+        texts = ("Original message was deleted", "Blocked message", "Ignored message", "Message could not be loaded")
+        hits = sorted(set.intersection(*(_funcs_naming(img, t) for t in texts)))
+        if not hits or len(hits) > 2:
+            raise PatchError(f"reply_quote: expected one or two functions with the texts of a reply preview, found {len(hits)}")
+        if len(hits) == 2:
+            wrote = [_writes_of_reply_quote(img, f) for f in hits]
+            if len(wrote[0]) < 15 or wrote[0] != wrote[1]:
+                raise PatchError(f"reply_quote: {hits[0]:#x} and {hits[1]:#x} do not write the same")
+        img._reply_quotes = hits
+    return img._reply_quotes
+
+
+def _writes_of_reply_quote(img, f):
+    """What it stores through registers that calls keep: [(how, the place without its register)], in order."""
+    at = r"(\w+ ptr) \[(?:rbx|rsi|rdi|r1[2-5])( \+ 0x[0-9a-f]+)?\], "
+    return [(x.mnemonic, m[1], m[2]) for x in img.disasm(*img.func_of(f)) if x.mnemonic.startswith("mov") and (m := re.match(at, x.op_str))]
+
+
+def sym_reply_quote(img):
+    return _reply_quotes(img)[0]
+
+
+def sym_reply_quote_b(img):
+    """The second copy of reply_quote. An older Cinder hooks the first alone, which is right for the previews it builds."""
+    hits = _reply_quotes(img)
+    if len(hits) == 1:
+        raise Absent("reply_quote_b: one function builds every reply preview")
+    return hits[1]
+
+
 def _helps(img, g, f, here):
     """Whether f calls g, and only functions in `here` do."""
     try:
@@ -10037,6 +10073,7 @@ NATIVE_FALLBACKS = {
     "header_time_build": sym_header_time_build,
     "header_author_name": sym_header_author_name,
     "dm_row_render": sym_dm_row_render,
+    "reply_quote": sym_reply_quote,
     "smolstr_new": _dominant_copy("smolstr_new"),
     "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
@@ -10441,6 +10478,7 @@ def sym_rail_render_direct(img):
 
 
 SYMBOLS.append(("dm_row_render_view", sym_dm_row_render_view, "discord.exe"))
+SYMBOLS.append(("reply_quote_b", sym_reply_quote_b, "discord.exe"))
 SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
 SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
@@ -13513,7 +13551,7 @@ def _takes_at_most(name, n):
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
-    "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
+    "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12, "reply_quote": 12, "reply_quote_b": 12,
     "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
