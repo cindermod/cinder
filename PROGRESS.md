@@ -20,7 +20,7 @@ Last updated: 2026-12-28
 
 ## Summary
 
-✅ 86 · 🧩 9 · ⚠️ 52 · 🚧 0 · ⌛ 4 · ❌ 16 · 🏠 6 · 🚫 30 · ➖ 0
+✅ 86 · 🧩 9 · ⚠️ 53 · 🚧 0 · ⌛ 4 · ❌ 15 · 🏠 6 · 🚫 30 · ➖ 0
 
 203 plugins: 189 from [Vencord at 39263b0](https://github.com/Vendicated/Vencord/tree/39263b01c71bc93d0c31dab5df4d28dfc99f29aa/src/plugins), including its `_api` and `_core` entries, nine additions from other sources and five older entries that Vencord removed or merged.
 
@@ -130,7 +130,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | MessageLogger | ⚠️ | Temporarily logs deleted and edited messages. | Deletes (bulk deletes too), edit history and deleted attachments kept, red text or red overlay, grey pictures (Linux); no collapsing |
 | MessagePopoverAPI | 🧩 | API to add buttons to message popovers. | `messagePopoverButton` and `@api/MessagePopover`, on Windows; elsewhere plugins use the message menu |
 | MessageUpdaterAPI | 🧩 | API for updating and re-rendering messages. | `FluxDispatcher.dispatch` of a MESSAGE_UPDATE |
-| MoreQuickReactions | ❌ | Increases the number of reactions available in the Quick React hover menu | Triage 2026-12-19: on 2.0.101989 the hover bar draws whatever reactions its props hold; the list comes from a selector (hover_bar::quick::HoverQuickReactions) reached only through the selector machinery's vtables, and no count limit was found near it |
+| MoreQuickReactions | ⚠️ | Increases the number of reactions available in the Quick React hover menu | The setting works as in Vencord (0 to 42) on Windows; not on Linux. A changed setting shows when Discord makes the list again. Not checked live yet: needs the next signed map |
 | MusicRichPresence | ⚠️ | Rich Presence for Last.FM/Listenbrainz | Song added to your presence; a new one shows at the next presence update, as with CustomRPC. Last.fm only with your own API key. Not checked live yet |
 | MutedServersActivityBadge | ❌ | Keeps the servers activity badge visible even when server is muted. | Triage: server list render condition |
 | MutualGroupDMs | ✅ | See which group DMs you share with the author in the message menu. | Ported |

@@ -5969,6 +5969,87 @@ def sym_hover_bar_quick(img):
 DERIVED_FIELDS["hover_bar_quick_id"] = lambda img: _hover_bar_quick(img)["id"]
 
 
+def _quick_reactions(img):
+    """{"list", "take", "ret"}: MoreQuickReactions. list(out, app state, ..) -> out makes the reactions you use most and ends
+    with `.take(3)`: `mov qword ptr [iter + 0x20], 3; ..; call take`, where take(out, &iter) collects it. Two places call
+    list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
+    (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
+    whose vtable {drop, size, align, call} leads to the selector.
+
+    list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
+    cache = img.__dict__.setdefault("_quick_reactions", {})
+    if "map" in cache:
+        return cache["map"]
+
+    def body(f):
+        try:
+            return img.disasm(*img.func_of(f))
+        except PatchError:   # one without a frame of its own
+            return []
+
+    def targets(f):
+        return [(x, int(x.op_str, 16)) for x in body(f) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+    def limited(f):
+        """The function `.take(3)` of f goes to, or None."""
+        ins = body(f)
+        out = set()
+        for k, x in enumerate(ins):
+            if x.mnemonic == "mov" and re.match(r"qword ptr \[rdx \+ 0x20\], 3$", x.op_str):
+                for y in ins[k + 1:k + 5]:
+                    if y.mnemonic == "call":
+                        if y.op_str.startswith("0x"):
+                            out.add(int(y.op_str, 16))
+                        break
+                    if y.op_str.startswith(("rdx,", "edx,")):
+                        break
+        return out.pop() if len(out) == 1 else None
+
+    named = {img.func_of(r)[0] for s in img.strings("discord_desktop_chat_timeline_view::hover_bar::quick::HoverQuickReactions")
+             for r in img.refs(s)}
+    shims = set()
+    for f in named:
+        for _, g in targets(f):
+            ins = body(g)
+            if len(ins) > 60:   # the one handing the closure over is short
+                continue
+            for x in ins:
+                if x.mnemonic == "lea" and (m := re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]$", x.op_str)):
+                    vt = x.address + x.size + int(m[1] + m[2], 16)
+                    fn = _rdata_fn(img, vt + 0x18)
+                    if fn is not None:
+                        shims.add(fn)
+    hits = {}
+    for shim in shims:
+        for _, select in targets(shim):
+            for x, fn in targets(select):
+                take = limited(fn)
+                if take is not None:
+                    hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
+    if len(hits) != 1 or len(ret := next(iter(hits.values()))) != 1:
+        raise PatchError(f"quick_reactions: expected 1 list of 3 behind the hover bar's selector, found {[hex(f) for f, _ in hits]}")
+    fn, take = next(iter(hits))
+    if _callers(img, take) != {fn}:
+        raise PatchError("quick_reactions: the step that takes 3 has other callers")
+    b, e = img.func_of(take)
+    if not any(x.mnemonic == "mov" and x.op_str.endswith("qword ptr [rdx + 0x20]") for x in img.disasm(b, min(e, b + 0x40))):
+        raise PatchError("quick_reactions: the step that takes 3 does not read the count at +0x20")
+    cache["map"] = {"list": fn, "take": take, "ret": ret[0]}
+    return cache["map"]
+
+
+def _rdata_fn(img, rva):
+    """The function start the qword at rva in .rdata points to, or None."""
+    sec = img.secs[".rdata"]
+    if not sec.VirtualAddress <= rva <= sec.VirtualAddress + sec.SizeOfRawData - 8:
+        return None
+    fn = struct.unpack_from("<Q", img.data, img.rva_to_off(rva))[0] - img.base
+    try:
+        return fn if img.func_of(fn)[0] == fn else None
+    except PatchError:
+        return None
+
+
 _GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
 
 
@@ -10014,6 +10095,8 @@ SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))
+for _name in ("list", "take", "ret"):
+    SYMBOLS.append(("quick_reactions_" + _name, lambda img, _name=_name: _quick_reactions(img)[_name], "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
@@ -12732,7 +12815,7 @@ def _takes_at_most(name, n):
 
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
-    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4,
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
     "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through

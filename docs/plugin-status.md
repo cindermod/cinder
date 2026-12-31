@@ -4,7 +4,7 @@ Every plugin in [PROGRESS.md](../PROGRESS.md) whose note is longer than 300 char
 name. Status: **done** (a Cinder plugin), **partial** (parts are missing), **stock** (Discord does it itself now), **todo X** (tier X of `vencord-triage.md`,
 with what it needs). Rows that still say "not checked live" have their steps in `live-checks.md`.
 
-Counts: done 23, partial 42, stock 1, todo 1.
+Counts: done 24, partial 42, stock 1, todo 1.
 
 | Plugin | Status | Notes |
 |---|---|---|
