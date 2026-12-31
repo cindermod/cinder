@@ -52,7 +52,7 @@ const items = () => JSON.parse(C.navMenu(opened.at(-1)));
 draft = "";
 C.openContextMenu(undefined, () => FormatMenu());
 let it = items();
-check("menu: one item per active format", it.map(i => i.label), ["Superscript   ^^text^^", "Smallcaps   %%text%%", "Full Width   ##text##", "Upsidedown   &&text&&", "Varied Caps   ==text=="]);
+check("menu: one item per active format", it.map(i => i.label), ["Superscript   ^^text^^", "Smallcaps   %%text%%", "Fullwidth   ##text##", "Upside Down   &&text&&", "Varied Caps   ==text=="]);
 check("menu: all off while the message box is empty", it.every(i => i.disabled), true);
 
 draft = "good morning";
@@ -94,5 +94,14 @@ stored.set("BetterFormatting.variedFormat", false);
 C.settingsChanged?.();
 C.openContextMenu(undefined, () => FormatMenu());
 check("no active formats: one disabled note", items().map(i => [i.label, i.disabled]), [["No formats are active", true]]);
+
+// ---- mentions, and formats that are off inside others
+const on = { ...M.default.settings.store, superscriptFormat: true, smallcapsFormat: true, fullwidthFormat: true, upsidedownFormat: true, variedFormat: true };
+const wide = s => [...s].map(c => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join("");
+check("full width after a mention", format("@everyone ##hi##", on), `@everyone ${wide("hi")}`);
+check("with digits in it", format("@bob ##1234##", on), `@bob ${wide("1234")}`);
+check("a name with its number stays as typed", format("@a^^b^^c#1234 ##hi##", on), `@a^^b^^c#1234 ${wide("hi")}`);
+check("a format that is off isn't applied inside another", format("##++ae++##", on), wide("++ae++"));
+check("one that is on is", format("##++ae++##", { ...on, leetFormat: true }), wide("43"));
 
 done();

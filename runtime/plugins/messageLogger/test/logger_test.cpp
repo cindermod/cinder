@@ -461,6 +461,18 @@ int main() {
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
     check(s.cached == 43 && s.deletes_logged == 28 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
           s.frames_rewritten == 32 && s.outgoing_stripped == 5, "stats");
+    // One id per line, as the settings' boxes take them, with any line ending; only whole ids count.
+    for (const char* ids : {R"("99\n46")", R"("46\n99")", R"("99\r\n46\r\n")", R"("99\r46")", R"("99,\n 46 ,\n7")"}) {
+        settings((std::string(R"("ignoreUsers":)") + ids).c_str());
+        create("143", "46", "x");
+        edit("143", "46", "y");
+        check(entry("900", "143").is_null(), ids);
+    }
+    settings(R"("ignoreUsers":"99\n460")");
+    create("144", "46", "x");
+    edit("144", "46", "y");
+    check(!entry("900", "144").is_null(), "ignoreUsers: part of an id is not that id");
+    settings(R"("ignoreUsers":"99, 46","ignoreChannels":"777")");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};

@@ -88,6 +88,7 @@ function readStyle(type, p, s) {
     if (ov === "auto" || ov === "scroll") { st.scroll = 1; st.sid = scrollId(); }
     else if (ov === "hidden" || ov === "clip") st.clip = 1;
     if (s.textAlign === "center") st.center = 1;
+    if (String(s.flexShrink) === "0") st.fixed = 1;   // keeps its size where there is too little room
     if (JUSTIFY[s.justifyContent] !== undefined) st.justify = JUSTIFY[s.justifyContent];
     if (ALIGN[s.alignItems] !== undefined) st.align = ALIGN[s.alignItems];
     const r = px(s.borderRadius);
@@ -179,9 +180,9 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // hoverBackground (Cinder's own prop, for @components/Button): the background of a clickable element
 // while it is hovered, as CSS's :hover would give it. Where the native side can (N.hoverEnd), it gets
 // the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
-function handlers(p, clicks) {
+function handlers(p, clicks, target) {
     if (!p.onClick && !p.onContextMenu && !p.onMouseEnter && !p.onMouseLeave) return null;
-    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
+    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner(), current: target?.current };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
@@ -190,7 +191,8 @@ function handlers(p, clicks) {
     // A reordering list can put a different action in the same position.
     // Opt in to fresh IDs for that layout. renderSlot retires the old IDs.
     const revision = p["data-click-revision"];
-    const click = clickIdFor(inputPrefix + "#" + clickSeq++ + (Number.isSafeInteger(revision) ? ":" + revision : ""));
+    const scope = target ? "@" + target.revision : "";
+    const click = clickIdFor(inputPrefix + "#" + clickSeq++ + scope + (Number.isSafeInteger(revision) ? ":" + revision : ""));
     clickFns.set(click, fns);
     clicks.push(click);
     const own = { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
@@ -217,7 +219,8 @@ const PLAIN = Symbol("plain");
 // buttons, the accessories under a message): its components are called and its handlers run under
 // that owner. A slot renderer's own tree is marked so by renderSlot.
 const OWNED = Symbol("owned");
-export const owned = (tree, owner) => ({ [OWNED]: true, owner: owner ?? null, tree });
+// A shared slot can give its buttons a target with a stable revision and a check for late clicks.
+export const owned = (tree, owner, target) => ({ [OWNED]: true, owner: owner ?? null, tree, target });
 const plainText = s => ({ t: "text", s, [PLAIN]: true });
 
 // Adjacent plain runs as one: JSX splits "a {x} b" into several strings, and each run is its own
@@ -232,14 +235,14 @@ function mergeText(kids) {
     return out;
 }
 
-function convert(node, out, clicks) {
+function convert(node, out, clicks, target) {
     if (node == null || node === false || node === true) return;
     if (typeof node === "string" || typeof node === "number") { out.push(plainText(String(node))); return; }
-    if (Array.isArray(node)) { for (const n of node) convert(n, out, clicks); return; }
+    if (Array.isArray(node)) { for (const n of node) convert(n, out, clicks, target); return; }
     if (typeof node !== "object") return;
-    if (node[OWNED]) { C.runAs(node.owner, convert, undefined, node.tree, out, clicks); return; }
+    if (node[OWNED]) { C.runAs(node.owner, convert, undefined, node.tree, out, clicks, node.target ?? target); return; }
     const p = node.props ?? {};
-    if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
+    if (typeof node.type === "function") { convert(node.type(p), out, clicks, target); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
         if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
         const s = C.iconOf?.(node);
@@ -247,8 +250,8 @@ function convert(node, out, clicks) {
         return;
     }
     const type = String(node.type ?? "");
-    if (type === "img") { convertImg(p, out, clicks); return; }
-    if (type === "cinder-look") { convertLook(p, out, clicks); return; }
+    if (type === "img") { convertImg(p, out, clicks, target); return; }
+    if (type === "cinder-look") { convertLook(p, out, clicks, target); return; }
     if ((type === "input" && TEXT_INPUTS.has(String(p.type ?? ""))) || type === "textarea") {
         // The native field stays the same while its listener changes. Include
         // the slot epoch in events, even when reusing a settings field.
@@ -272,10 +275,10 @@ function convert(node, out, clicks) {
     }
     const st = styleOf(type, p);
     let kids = [];
-    convert(p.children, kids, clicks);
+    convert(p.children, kids, clicks, target);
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
     if (st.fit) giveWay(kids);
-    const hd = handlers(p, clicks);
+    const hd = handlers(p, clicks, target);
     const click = hd?.click ?? 0;
     if (hd?.bg) st.bg = hd.bg;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
@@ -348,7 +351,7 @@ function iconNode(node) {
 // Cinder paints the picture; core/inline_icons.cpp). Without a size it is 32 x 32. The picture is always painted in its
 // full size, so its box keeps that size too ("fixed"): Phoenix would shrink a box that only holds tiny text when a list or a
 // window has too little room, and what comes after it would lie on the picture.
-function convertImg(p, out, clicks) {
+function convertImg(p, out, clicks, target) {
     const s = p.style ?? {};
     const num = v => typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
     const w = num(s.width) ?? num(p.width) ?? num(s.height) ?? num(p.height) ?? 32;
@@ -360,7 +363,7 @@ function convertImg(p, out, clicks) {
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
     const st = { ...styleOf("img", p), w, h, fixed: 1 };
     delete st.fullWidth;
-    const hd = handlers(p, clicks);
+    const hd = handlers(p, clicks, target);
     if (p.onClick) st.pointer = 1;
     out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, ...spoken("img", p, hd?.ptr), c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
         img: draws && /^(https:|data:image\/)/.test(src) ? src : undefined });
@@ -384,9 +387,9 @@ function lookId(look) {
     return `cl${number}-${times.toString(36)}`;
 }
 const NAME_LINES = { 14: 18, 16: 20, 18: 22, 20: 24, 24: 32 };   // Discord's own line heights for names
-function convertLook(p, out, clicks) {
+function convertLook(p, out, clicks, target) {
     const st = styleOf("div", p), c = [];
-    convert(p.children, c, clicks);
+    convert(p.children, c, clicks, target);
     if (C.host?.full()) { out.push({ t: "div", dir: "col", st, c }); return; }
     const look = p.look.k === "name" ? { ...p.look, size: st.size ?? 16, line: NAME_LINES[st.size ?? 16] ?? Math.ceil((st.size ?? 16) * 1.25), weight: st.weight } : p.look;
     out.push({ ...look, t: "look", id: lookId(look), dir: "col", st, c });
@@ -564,6 +567,7 @@ C.uiClick = (id, button) => {
         return;
     }
     try {
+        if ((+button === 0 || +button === 2) && h.current && !h.current()) return schedule(true);
         C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }
     schedule(true);

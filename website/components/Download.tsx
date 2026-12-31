@@ -35,7 +35,7 @@ export default function Download({ version, address, size, sha256, page }: Props
     original: <strong>This is the original installer.</strong>,
     different: (
       <>
-        <strong>This file is different.</strong> Delete it and download it again.
+        <strong>This file is different.</strong> Choose {name} or download a new copy.
       </>
     ),
     other: (

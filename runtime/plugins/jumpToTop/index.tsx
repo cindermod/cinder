@@ -64,7 +64,7 @@ const JumpButton: ChatBarButtonFactory = ({ isMainChat, channel }) => {
     if (!isMainChat || !channel || channel.isForumPost?.()) return null;
     const login = currentLogin();
     return (
-        <ChatBarButton tooltip="Jump to Top" onClick={() => { if (login === currentLogin()) void jumpToTop(channel.id); }}>
+        <ChatBarButton tooltip="Jump To Top" onClick={() => { if (login === currentLogin()) void jumpToTop(channel.id); }}>
             <UpArrowIcon />
         </ChatBarButton>
     );

@@ -25,8 +25,8 @@ import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } fro
 const FORMATS = [
     ["superscript", "Superscript", "^^", true],
     ["smallcaps", "Smallcaps", "%%", true],
-    ["fullwidth", "Full Width", "##", true],
-    ["upsidedown", "Upsidedown", "&&", true],
+    ["fullwidth", "Fullwidth", "##", true],
+    ["upsidedown", "Upside Down", "&&", true],
     ["varied", "Varied Caps", "==", true],
     ["leet", "Leet (1337)", "++", false],
     ["thicc", "Extra Thicc", "$$", false],
@@ -37,8 +37,8 @@ const FORMATS = [
 
 const options: Record<string, any> = {};
 for (const [id, name, wrapper, on] of FORMATS) {
-    options[id + "Format"] = { type: OptionType.BOOLEAN, description: `Active: ${name}`, default: on };
-    options[id + "Wrapper"] = { type: OptionType.STRING, description: `Wrapper: ${name}`, default: wrapper };
+    options[id + "Format"] = { type: OptionType.BOOLEAN, description: `Use the format ${name}`, default: on };
+    options[id + "Wrapper"] = { type: OptionType.STRING, description: `What to put around text for ${name}`, default: wrapper };
 }
 options.fullWidthMap = {
     type: OptionType.SELECT, description: "Fullwidth style",
@@ -73,6 +73,7 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
     if (end !== -1) end += wrapper.length - 1;
     if (s.chainFormats) {
         for (const w of wrapperIds) {
+            if (!s[w.replace("Wrapper", "Format")]) continue;
             const newText = doFormat(s, returnText, s[w], begin + wrapper.length);
             if (returnText !== newText) {
                 returnText = newText;
@@ -127,8 +128,8 @@ export function format(text: string, s: Record<string, any> = settings.store): s
             const next = text.indexOf("`", i + 1);
             if (next !== -1) i = next;
         } else if (text[i] === "@") {
-            const match = /@.*#[0-9]*/.exec(text.substring(i));
-            if (match && match.index === 0) i += match[0].length - 1;
+            const match = /^@[^@#\n]{2,32}#\d{4}(?!\d)/.exec(text.substring(i));   // a name with its number: @name#1234
+            if (match) i += match[0].length - 1;
         } else {
             for (const w of wrapperIds) {
                 if (!s[w.replace("Wrapper", "Format")]) continue;

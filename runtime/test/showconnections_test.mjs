@@ -3,11 +3,11 @@
 // copied when a platform has no link. After an account switch nothing of the first account is left. Run: node runtime/test/showconnections_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-let now = 1000, held = false;
+let now = 1000, held = false, enabled = true;
 const rest = [], notes = [];
 const stored = new Map(), opened = [], copied = [];
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, changesHeld: () => held,
+    now: () => now, pluginEnabled: () => enabled, changesHeld: () => held,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url) => { rest.push({ id, url }); return true; }, notify: (title, body) => { notes.push(body); }, appFocused: () => true,
     openUrl: url => { opened.push(url); return true; }, copy: text => { copied.push(text); return true; },
@@ -162,5 +162,21 @@ check("nor one asked for then and answered after it", shown(), LOAD);
 phoenixAsks();
 phoenixGets("two");
 check("once only one is connected it is", shown(), ["GitHub: two"]);
+
+// Turned off and on again while the plugin's own request is out.
+login("1");
+notes.length = 0;
+now += 60_000;
+own = await load();
+for (enabled of [false, true]) C.syncOne("ShowConnections");
+answer(own);
+await settle();
+check("asked for before the plugin was turned off: not kept, nothing said", [shown(), notes], [LOAD, []]);
+
+// Somebody without connections: the entry stays, greyed out.
+login("1");
+phoenixAsks();
+C.http(`res:${ROUTE}`, PROFILE, 200, JSON.stringify({ user: { id: "8" }, connected_accounts: [] }));
+check("no connections: said in the menu", entries().map(i => [i.label, i.disabled]), [["No Connected Accounts", true]]);
 
 done();

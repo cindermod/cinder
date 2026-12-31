@@ -53,6 +53,7 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 bool cinder_plugin_enabled(const char* name, bool fallback);   // core/plugins.cpp
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b);   // core/js.cpp
 void cinder_js_menu_action(const std::string& plugin, const std::string& id);
+bool cinder_js_menu_action_current(const std::string& plugin, const std::string& id);
 
 namespace {
 using u64 = uint64_t;
@@ -254,7 +255,8 @@ bool phoenix_action_ready(const nlohmann::json& j) {
     return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
 
-void run_phoenix_action(const std::string& plugin, const std::string& json) {
+void run_phoenix_action(const std::string& plugin, const std::string& key, const std::string& json) {
+    if (!cinder_js_menu_action_current(plugin, key)) return;
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
     std::string type = menu_json_str(j, "type");
     void* args[3] = {};
@@ -357,7 +359,7 @@ void append_a(void* vec, const Ctx& c) {
         std::string nav = c.nav, phoenix = it.phoenix;
         if (!it.disabled)
             m.action = [nav, plugin, id, native, phoenix](uint64_t) {
-                if (!phoenix.empty()) run_phoenix_action(plugin, phoenix);
+                if (!phoenix.empty()) run_phoenix_action(plugin, nav + "|" + id, phoenix);
                 else run_item(nav, plugin, id, native);
             };
         context_menu_convert_item(buf, m);
@@ -533,7 +535,7 @@ R20 __fastcall finish_a_hook(ARGS20) {
 size_t guild_disabled_offset() {
     return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
 }
-// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it: known for the 0x4b0-byte
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it, for the server menu's too: known for the 0x4b0-byte
 // record alone (2.0.101989, `mov word ptr [rdx + 0x496], icon`).
 size_t record_icon_offset() { return g_item_b == 0x4b0 ? 0x496 : 0; }
 std::mutex g_guild_mu;
@@ -584,9 +586,10 @@ void append_b(void* vec, const Ctx& c) {
         } else {
             rows.emplace_back(std::move(id), GuildAction{c.nav, it.plugin, it.id, it.native});
         }
-        if (size_t ki = emoji && !it.icon.empty() ? record_icon_offset() : 0) {
+        if (size_t ki = !it.icon.empty() ? record_icon_offset() : 0) {
             int icon = phoenix_icon(it.icon);
-            if (icon >= 0) *(uint16_t*)(buf + ki) = (uint16_t)icon;
+            // The same constructor makes the server menu's records and the picker's: "none" is what it leaves there.
+            if (icon >= 0 && *(uint16_t*)(buf + ki) == 0xffff) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
