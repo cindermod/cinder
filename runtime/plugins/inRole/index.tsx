@@ -16,6 +16,7 @@ import { EquicordDevs } from "@utils/constants";
 import { getCurrentGuild } from "@utils/discord";
 import { closeModal } from "@utils/modal";
 import definePlugin from "@utils/types";
+import type { GuildMember } from "@vencord/discord-types";
 import { GuildMemberStore, GuildRoleStore, Menu } from "@webpack/common";
 
 import { onAccountsChange } from "cinder/accounts";
@@ -45,9 +46,12 @@ function action(guild: string, id: string) {
         active = list;
         const current = () => active === list && accountCertain() && currentLogin() === login
             && getCurrentGuild()?.id === guild && !!GuildRoleStore.getRole(guild, id);
-        const members = GuildMemberStore.getMembers(guild).filter(m => m.roles?.includes(id));
-        list.key = showInRoleModal(members, role, current,
-            user => !!GuildMemberStore.getMember(guild, user)?.roles?.includes(id),
+        // Discord leaves the server's own role out of members' assigned roles.
+        const everyone = id === guild;
+        const belongs = (member?: GuildMember) => !!member && (everyone || !!member.roles?.includes(id));
+        const members = GuildMemberStore.getMembers(guild).filter(belongs);
+        list.key = showInRoleModal(members, role, everyone, current,
+            user => belongs(GuildMemberStore.getMember(guild, user)),
             () => { if (active === list) active = undefined; });
     };
 }
@@ -121,7 +125,7 @@ export default definePlugin({
             const roles = GuildRoleStore.getManyRoles(guild.id, [...ids]).slice(0, MAX_ENTRIES);
             const group = findGroupChildrenByChildId("copy-text", children) ?? children;
             roles.forEach((role: any, i: number) => group.push(
-                <Menu.MenuItem id={`vc-inrole-${i}`} freshMessageAction label={`View Members in ${role.name}`} icon="Group" action={action(guild.id, role.id)} />
+                <Menu.MenuItem id={`vc-inrole-${i}`} freshMessageAction label={`View Members in ${role.id === guild.id ? "Everyone" : role.name}`} icon="Group" action={action(guild.id, role.id)} />
             ));
         }
     }
