@@ -41,7 +41,10 @@ def test_the_resolvers_by_the_layout_getter():
         text[f + 9:f + 17] = bytes.fromhex("6683b8bc00000010")
 
     class Image:
-        text_rva, _text_bytes = 0, bytes(text)
+        text_rva = 0
+
+        def __init__(self):
+            self._text_bytes = bytes(text)
 
         def func_of(self, rva):
             return rva & ~0xff, (rva & ~0xff) + (0x200 if rva & ~0xff == LAYOUT2 else 0x100)
