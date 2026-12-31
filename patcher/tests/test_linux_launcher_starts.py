@@ -97,6 +97,40 @@ def test_sudo_does_not_start_discord():
             assert rc == 1 and out == "cinder: run this as yourself, without sudo. Nothing was changed.\n" and not said(h), out
 
 
+def test_discord_starts_after_gnome_has_moved_the_launcher():
+    """GNOME starts it in its shell's own service and moves it a moment later. Only what starts after that is moved with it."""
+    services = "0::/user.slice/user-1000.slice/user@1000.service/"            # private-check: ok (names of systemd's, no addresses)
+    shell = services + "session.slice/org.gnome.Shell@wayland.service\n"        # private-check: ok (as above)
+    login = services + "session.slice/gnome-session-manager@gnome.service\n"  # private-check: ok (as above)
+    scope = services + "app.slice/app-gnome-com.discord.libdiscord-42.scope\n"
+    v1 = "4:memory:/user.slice\n1:name=systemd:" + shell[3:] + "0::/user.slice\n"
+    with home() as h:
+        group, naps = os.path.join(h.home, "group"), os.path.join(h.home, "naps")
+        with open(h.launcher) as f:
+            text = f.read()
+        assert text.count("/proc/self/cgroup") == 1
+        write(h.launcher, text.replace("/proc/self/cgroup", f"'{group}'"), 0o755)
+        write(h.conf["phoenix"], f"#!/bin/sh\ncat '{group}' >'{h.home}/env' 2>/dev/null || echo none >'{h.home}/env'\n", 0o755)
+        write(os.path.join(h.root, "runtime", "stamp"), linux.stamp(h.conf["phoenix"], h.conf["runtime"]))
+        # (the third nap ends with the move)
+        write(os.path.join(h.home, "tools", "sleep"), f"#!/bin/sh\n[ $1 = 0.05 ] || exec /bin/sleep $1\necho nap >>'{naps}'\n"
+              f"[ ! -f '{h.home}/moves' ] || [ $(wc -l <'{naps}') -lt 3 ] || echo '{scope.strip()}' >'{group}'\n", 0o755)
+        # (never moved: another program of GNOME's started it, or there is no systemd to ask. Discord starts all the same)
+        for at, moves, waits in ((shell, True, 3), (login, True, 3), (v1, True, 3), (shell, False, 10), (scope, True, 0),
+                                 ("0::/user.slice/user-1000.slice/session-2.scope\n", True, 0), ("", True, 0), (None, True, 0)):
+            for path in (group, naps, os.path.join(h.home, "moves")):
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+            if at is not None:
+                write(group, at)
+            if moves:
+                write(os.path.join(h.home, "moves"), "")
+            rc, out = start(h)
+            errors = [line for line in out.splitlines() if "LD_PRELOAD" not in line]     # (the stand-in is no real library)
+            assert (rc, errors, said(h, "naps").count("nap")) == (0, [], waits), (at, rc, out, said(h, "naps"))
+            assert said(h) == (scope if moves and waits else "none\n" if at is None else at), (at, said(h))
+
+
 def test_the_launcher_keeps_a_python_that_stays():
     """Run from a venv, the installer writes down the system's Python. Without a good one there, its own."""
     from unittest import mock

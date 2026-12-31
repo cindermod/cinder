@@ -1769,6 +1769,17 @@ case "$lib" in *" "* | *:*)
       stock "$@"
    fi ;;
 esac
+# A GNOME session starts this script in the systemd service of its shell, or at a login in that of gnome-session, and moves it
+# into a scope of its own a moment later. A Discord started before that stays in the service, and when the system ends it for
+# lack of memory, systemd ends the service too, and with it the session. So wait for the move, half a second at most.
+in_gnomes() {{
+   while read -r group; do
+      case "$group" in */org.gnome.Shell@*.service | */gnome-session-manager@*.service) return 0 ;; esac
+   done 2>/dev/null </proc/self/cgroup
+   return 1
+}}
+n=0
+while [ $n -lt 10 ] && in_gnomes; do n=$((n + 1)); sleep 0.05; done
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
 # (docs/updater.md "Crash loop"); signals to this script reach it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
