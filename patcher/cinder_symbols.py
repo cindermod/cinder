@@ -222,6 +222,7 @@ GROUPS = [
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
+        ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
         ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
         ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew

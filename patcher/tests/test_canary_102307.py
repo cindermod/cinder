@@ -468,3 +468,32 @@ def test_the_user_menu_by_its_file_or_its_shape(monkeypatch, in_file):
 def test_a_user_menu_that_is_not_sure(monkeypatch, more):
     with pytest.raises(P.PatchError, match="user menu kinds"):
         user_menu(monkeypatch, **more)
+
+
+# ---- the time of a message: one more argument, and the date is argument 18
+
+T_OLD, T_NEW = 0x1000, 0x2000
+
+
+def takes_texts(*arguments, frame=("push rbp", "push rsi", "sub rsp, 0x100", "lea rbp, [rsp + 0x80]")):   # entry rsp is rbp + 0x90
+    return [*frame, *(line for n in arguments for line in (f"mov r8, qword ptr [rbp + {0x90 + 8 * n:#x}]", "movups xmm0, xmmword ptr [r8]",
+                                                           "movaps xmmword ptr [rbp + 0x10], xmm0", "mov r8, qword ptr [r8 + 0x10]")), "ret"]
+
+
+def time_build(monkeypatch, code, count=21):
+    img = Image(["ret"], code)
+    monkeypatch.setattr(P, "_time_text_funcs", lambda img: [T_OLD, T_NEW])
+    monkeypatch.setattr(P, "_stack_args", lambda img, f: count if f == T_NEW else 16)
+    return P.sym_header_time_build_21(img)
+
+
+def test_the_time_with_21_arguments(monkeypatch):
+    assert time_build(monkeypatch, takes_texts(10, 18)) == T_NEW
+    with pytest.raises(P.Absent):
+        time_build(monkeypatch, takes_texts(10, 17), 19)         # the older form
+
+
+@pytest.mark.parametrize("texts, missing", [((10, 17), "18"), ((11, 18), "10"), ((), "10, 18")])
+def test_a_time_whose_texts_moved_is_refused(monkeypatch, texts, missing):
+    with pytest.raises(P.PatchError, match=rf"argument \[{missing}\]"):
+        time_build(monkeypatch, takes_texts(*texts))

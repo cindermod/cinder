@@ -194,6 +194,7 @@ DESCRIPTIONS = {
     "ui_node_keyed_element": "the keyed layout element helper",
     # Inline decorations
     "header_time_build": "the message timestamp",
+    "header_time_build_21": "the message timestamp",
     "header_author_name": "the message author's name",
     "member_list_view": "the member list",
     "member_list_child_call": "the place above the member list",

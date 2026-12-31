@@ -2986,6 +2986,37 @@ def sym_header_time_build(img):
     return n[1][1]
 
 
+def sym_header_time_build_21(img):
+    """header_time_build where it takes 21 arguments and the date for the tooltip is argument 18 instead of 17 (canary
+    2.0.102307). A name of its own: the hook for the older one passes on 20."""
+    f = sym_header_time_build(img)
+    if (n := _stack_args(img, f)) != 21:
+        raise Absent(f"header_time_build_21: it takes {n} arguments: see header_time_build")
+    if missing := {10, 18} - _text_args(img, f):
+        raise PatchError(f"header_time_build_21: {f:#x} doesn't take a text as its argument {sorted(missing)}")
+    return f
+
+
+def _text_args(img, f):
+    """Which of the arguments on the stack are pointers to 24 bytes that the function copies: a String or a SmolStr."""
+    import re
+    ins, below, out = list(img.disasm(*img.func_of(f))), 0, set()
+    for x in ins[:20]:       # rbp is this far below the return address
+        if x.mnemonic == "push":
+            below += 8
+        elif x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+            below += int(x.op_str[5:], 16)
+        elif x.mnemonic == "lea" and (m := re.fullmatch(r"rbp, \[rsp \+ (0x[0-9a-f]+)\]", x.op_str)):
+            below -= int(m[1], 16)
+            break
+    for x, y, *more in zip(ins, ins[1:], ins[2:], ins[3:]):
+        m = re.fullmatch(r"(r\w+), qword ptr \[rbp \+ (0x[0-9a-f]+)\]", x.op_str) if x.mnemonic == "mov" else None
+        if m and y.mnemonic == "movups" and y.op_str.endswith(f", xmmword ptr [{m[1]}]") and \
+                any(z.mnemonic == "mov" and z.op_str.endswith(f", qword ptr [{m[1]} + 0x10]") for z in more):
+            out.add((int(m[2], 16) - below) // 8)
+    return out
+
+
 def sym_header_author_name(img):
     """The author name producer (message id, author name as Arc<str>, ...): of the functions both
     message-time-text builders call and nothing else calls, the one without string or source
@@ -10225,6 +10256,7 @@ def sym_rail_render_direct(img):
     return r["render"]
 
 
+SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
@@ -13293,7 +13325,7 @@ def _takes_at_most(name, n):
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
-    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
+    "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
