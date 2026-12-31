@@ -2085,8 +2085,12 @@ function Do-Install {
     $tookLnk = $took.Count -gt 0
     # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
     $where = @(Shortcut-Places @($took | ForEach-Object { $_.path }))
+    $menu = Join-Path $script:ProgramsDir "$($script:LnkName).lnk"
+    $conflict = -not $tookLnk -and (Is-There $menu) -and -not (Opens-Cinder $menu)
+    if ($conflict -and $script:InUse -like '*from the Start Menu.') { $script:InUse = 'Close Discord completely first.' }
+    $direct = "The Start Menu shortcut name is in use. Open $script:AppDir\Cinder.exe instead."
     if ($script:Detailed) {
-        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links)" }
+        $start = if ($conflict) { $direct } elseif ($tookLnk) { "Discord ($($where -join ', '), discord:// links)" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
@@ -2109,7 +2113,7 @@ function Do-Install {
     elseif ($script:InUse) { $lines += $script:InUse }
     elseif ($script:LCfg['paused']) { $lines += "Discord $($script:LCfg['paused']) does not work with Cinder yet. Until it does, Discord opens without Cinder." }
 
-    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
+    $lines += $(if ($conflict) { $direct } elseif ($tookLnk) { "Open Discord from $($where -join ' or ')$(if (@($took | Where-Object { -not (Prop $_ 'created') }).Count) { ', as always' })." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:SignIn) { $lines += 'Sign in once in Discord to finish setup.' }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
@@ -2352,7 +2356,7 @@ function Remove-OldEntries {
     try {
         if ($null -ne (Get-SignInEntry)) { Act "remove the sign-in entry ($($script:RunKey)\$($script:LnkName))" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $script:LnkName } }
         $l = Join-Path $script:ProgramsDir "$($script:LnkName) (access gate only).lnk"
-        if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+        if (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     } catch { Log "left behind: $_" }
 }
 
@@ -2549,7 +2553,7 @@ function Is-OurExe([string]$Target) { return @('', '.prev' | ForEach-Object { "$
 
 # Whether this shortcut is there and opens this Cinder: somebody else's can have the same name.
 function Opens-Cinder([string]$Lnk) {
-    return (Test-Path -LiteralPath $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
+    return (Test-Path -LiteralPath $Lnk -PathType Leaf) -and -not (Is-Link $Lnk) -and ($s = Read-Shortcut $Lnk) -and (Is-OurExe $s.target)
 }
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
@@ -2603,6 +2607,7 @@ function Set-OwnIcons([bool]$InMenu, [bool]$OnDesk) {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     foreach ($i in @($script:ProgramsDir, $InMenu), @($script:DesktopDir, $OnDesk)) {
         $l = Join-Path $i[0] "$($script:LnkName).lnk"
+        if ((Is-There $l) -and -not (Opens-Cinder $l)) { continue }
         if ($i[1]) { New-Shortcut $l $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null }
         elseif (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } $l }
     }
@@ -4020,6 +4025,7 @@ function Remove-HalfIcons {
         }
     }
 }
+# cinder-check-own-icons
 function Remove-Cinder {
     # A program's current folder can't be deleted. The question about a new Discord is started by Cinder.exe, whose folder is app
     if (-not $DryRun) { [Environment]::CurrentDirectory = [Environment]::SystemDirectory }
@@ -4032,7 +4038,7 @@ function Remove-Cinder {
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
-        if (Test-Path -LiteralPath $l -PathType Leaf) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
+        if (Opens-Cinder $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Remove-HalfIcons
     $script:StayedInApp = ''

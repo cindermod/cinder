@@ -207,10 +207,17 @@ const seen = who => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE
 const credits = [STRANGER, GONE, FRIEND, DELETED].join(",");
 C.tick(); await settle();   // finish overdue periodic work before timing the reply
 wanted.clear();
+const defaultFace = id => `${cdn}embed/avatars/${Number((BigInt(id) >> 22n) % 6n)}.png 56x56 r28`;
+says({ id: FRIEND, username: "alice", avatar_decoration_data: people[FRIEND].avatar_decoration_data });
+loaded.add(defaultFace(FRIEND));
 C.prepareCredits(credits);
 renderAll();
 await settle();
-check("only a name known so far", credit(), ["credit:2:name"]);
+check("a partial user never flashes a cached default avatar", credit(), ["credit:2:name"]);
+ok("the decoration starts while the avatar is unknown", wanted.has(`${cdn}avatar-decoration-presets/a_2222.png?size=160&passthrough=false 68x68 r0`));
+loaded.delete(defaultFace(FRIEND));
+renderAll();
+ok("no unnecessary default image request", !wanted.has(defaultFace(FRIEND)));
 now += 17; C.tick(); await settle();
 check("a reply starts the missing avatar before the next lookup",
     [wanted.has(`${cdn}avatars/${STRANGER}/a_1111.webp?size=128 56x56 r28`), asked.filter(q => q.startsWith("GET /users/")).length], [true, 1]);
@@ -267,6 +274,12 @@ C.prepareCredits("");
 check("no cards requested: release all slots", credit(), []);
 await settle();
 check("no requests for complete profiles or repeat visits", questions(), []);
+seen(PLAIN);
+loaded.add(defaultFace(PLAIN));
+C.prepareCredits(PLAIN);
+renderAll();
+check("an explicit null avatar still shows the default", credit(), ["credit:0:avatar", "credit:0:name"]);
+C.prepareCredits("");
 const another = "100000000000000010";
 people[another] = everything(another, "Hana");
 const certain = C.accountCertain;

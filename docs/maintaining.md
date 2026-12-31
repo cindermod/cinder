@@ -109,6 +109,12 @@ The highest level wins. A release list change is L0, a patch map is L1, a runtim
 patcher or bundle change is L3. Changes to the Windows installer download alone need an installer check.
 Unknown paths get the full set of checks. If a map changes, the report lists the exact Discord builds to try.
 
+Use `test_files` to find the focused tests for each changed level in isolated CI. The list is additive.
+The planner does not run tests, replace regular CI or certify a release.
+Pass `--map-indexes OLD NEW` to get a `map_checks` row for each affected build. Check the signature
+and record one live start for each new or changed map. For a withdrawn map check the index and
+fallback on its build. Resolve any unconfirmed entry against both indexes before signing off.
+
 The Windows recommendation assumes a complete comparison with the published commit. For changes confined
 to the site, release list, maps or installer download, keep the published client build and its signed files together.
 Compare both map indexes even when the report already names individual maps. Check runtime changes separately.

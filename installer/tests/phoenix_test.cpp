@@ -548,9 +548,11 @@ int wmain() {
             SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_READONLY);
         }
         auto locked = [](const std::wstring& l) { return std::wstring(GetFileAttributesW(l.c_str()) & FILE_ATTRIBUTE_READONLY ? L"read-only" : L"writable"); };
+        check("owned icons", std::to_wstring(own_icon(menu) + own_icon(desk)), L"2");
         check("both open Cinder", std::to_wstring(taken_shortcuts().size()), L"2");
         std::wstring left = give_back();
         check("read-only icons open Discord again", std::to_wstring(taken_shortcuts().size()) + L" open Cinder, " + locked(menu) + L", " + locked(desk) + left, L"0 open Cinder, writable, writable");
+        check("a shortcut to another app is never ours", std::to_wstring(own_icon(menu) + own_icon(desk, true)), L"0");
         // and with Discord gone they go: they would open nothing
         pc(nullptr, nullptr, nullptr);
         for (const std::wstring& l : {menu, desk}) {
@@ -586,6 +588,15 @@ int wmain() {
                   json[1] ? L"0 open Cinder, both there, Other.exe" : L"2 open Cinder, both there, , said so");
         }
         for (const std::wstring& l : {menu, desk}) { SetFileAttributesW(l.c_str(), FILE_ATTRIBUTE_NORMAL); DeleteFileW(l.c_str()); }
+        // A 1.0.1 uninstall script would remove an unrelated Start Menu icon by name.
+        const std::wstring other_icon = start_menu_lnk();
+        make_shortcut(other_icon, discord_own().target, discord_own().dir, L"Other");
+        put(L"Cinder\\install.ps1", "# .cinder-keep");
+        bool readable = false, checks_icons = false;
+        const bool knows_keep = script_keeps(cinder_home() + L"\\install.ps1", &readable, &checks_icons);
+        check("old script cannot remove an unrelated icon", knows_keep && readable ? unsafe_old_icon(checks_icons) : L"not read", other_icon);
+        check("the newer script checks its own icons", unsafe_old_icon(true), L"");
+        check("the fallback names the installed executable", std::to_wstring(menu_conflict().find(app_dir() + L"\\Cinder.exe") != std::wstring::npos), L"1");
         if (SUCCEEDED(com)) CoUninitialize();
     }
 
