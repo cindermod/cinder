@@ -103,7 +103,7 @@ def interaction_checks(paths):
 def user_plugin_checks(paths):
     shared = {
         "runtime/core/plugins.cpp", "runtime/core/plugins.h", "runtime/core/dev_files.h",
-        "runtime/core/user_plugins.h", "runtime/ui/native_page.cpp",
+        "runtime/core/user_plugins.h", "runtime/core/user_folder.h", "runtime/ui/native_page.cpp",
     }
     broad = bool(paths & shared)
     files = set()
