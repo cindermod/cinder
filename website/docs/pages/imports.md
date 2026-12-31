@@ -19,7 +19,9 @@ These are always there: `console`, `fetch`, `Headers`, `Response`, `URL`, `URLSe
 
 There is no `document`, no `localStorage` and no `navigator`. The only part of `Intl` is `Intl.Collator`, so format dates and numbers yourself.
 
-In one of your own plugins, the constants of Vencord's build are there too {since: 1.1.0}. `IS_STANDALONE` and `IS_UPDATER_DISABLED` are `true`. `IS_WEB`, `IS_DISCORD_DESKTOP`, `IS_VESKTOP`, `IS_EQUIBOP`, `IS_EXTENSION`, `IS_USERSCRIPT`, `IS_DEV`, `IS_REPORTER` and `IS_ANTI_CRASH_TEST` are `false`: `IS_DISCORD_DESKTOP` means the older desktop app with its `DiscordNative`, which isn't there. `VERSION` is Cinder's version.
+In one of your own plugins, the constants of Vencord's build are there too {since: 1.1.0}. `IS_STANDALONE` and `IS_UPDATER_DISABLED` are `true`, and `VERSION` is Cinder's version.
+
+`IS_WEB`, `IS_DISCORD_DESKTOP`, `IS_VESKTOP`, `IS_EQUIBOP`, `IS_EXTENSION`, `IS_USERSCRIPT`, `IS_DEV`, `IS_REPORTER` and `IS_ANTI_CRASH_TEST` are `false`. `IS_DISCORD_DESKTOP` means the older desktop app with its `DiscordNative`, which isn't there.
 
 ## `@utils/types`
 
