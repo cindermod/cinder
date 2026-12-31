@@ -79,9 +79,16 @@ uint32_t crc32(const std::string& s) {
     return ~c;
 }
 
-Zip::Zip(std::string bytes, size_t max_bytes) : bytes_(std::move(bytes)), left_(max_bytes) { problem_ = open(); }
+bool inflate(const std::string& packed, size_t size, std::string& out) {
+    out.resize(size + 1);   // (one more: a text that is longer is noticed)
+    const int got = stbi_zlib_decode_noheader_buffer(out.data(), (int)out.size(), packed.data(), (int)packed.size());
+    out.resize(size);
+    return got >= 0 && (size_t)got == size;
+}
 
-std::string Zip::open() {
+Zip::Zip(std::string bytes, size_t max_bytes, Kind kind) : bytes_(std::move(bytes)), left_(max_bytes) { problem_ = open(kind); }
+
+std::string Zip::open(Kind kind) {
     const std::string_view z = bytes_;
     if (z.size() > 0x7fffffff) return kTooBig;
     if (z.size() < 22) return kDamaged;
@@ -97,6 +104,8 @@ std::string Zip::open() {
     if (le(z, end + 4, 2) || le(z, end + 6, 2) || le(z, end + 8, 2) != count) return kDamaged;   // (in several parts)
     if (start > end || size > end - start) return kDamaged;
 
+    if (kind == Kind::Theme && count > 128) return "a theme can have at most 128 entries.";
+    size_t remaining = left_;
     std::set<std::string> seen;
     size_t at = start;
     const size_t stop = start + size;
@@ -115,9 +124,26 @@ std::string Zip::open() {
         if (name.back() == '/') continue;
         const std::string path = lower(std::string(name));
         if (!seen.insert(path).second) return "it has two files with the same name in it.";
-        if (is_code(path) && !of_macos(path)) files_.emplace(path, e);
+        if (kind == Kind::Theme) {
+            if (e.size > remaining) return kTooBig;
+            remaining -= e.size;
+            if (e.method != 0 && e.method != 8) return "unsupported compression in the theme.";
+            if (of_macos(path)) continue;
+            const bool image = path == "preview.png" || (path.starts_with("icons/") && path.ends_with(".png"));
+            const bool sound = path.starts_with("sounds/") && (path.ends_with(".wav") || path.ends_with(".mp3"));
+            if (path != "theme.json" && !image && !sound) return "unexpected file in the theme.";
+            const size_t limit = path == "theme.json" ? 256 * 1024 : 2 * 1024 * 1024;
+            if (e.size > limit) return kTooBig;
+            files_.emplace(path, e);
+        } else if (is_code(path) && !of_macos(path)) files_.emplace(path, e);
     }
     if (at != stop) return kDamaged;
+
+    if (kind == Kind::Theme) {
+        if (!files_.count("theme.json")) return "theme.json is missing at the top of the theme.";
+        index_ = "theme.json";
+        return "";
+    }
 
     // The plugin is at the top, or in the one folder around everything (or in one more: a download that was packed again).
     for (int deep = 0; deep < 4; deep++) {
@@ -137,6 +163,12 @@ std::string Zip::open() {
         root_ = *folders.begin();
     }
     return "there is no index.tsx at the top of it (or .ts, .jsx, .js).";
+}
+
+std::vector<std::string> Zip::names() const {
+    std::vector<std::string> out;
+    for (const auto& [path, e] : files_) if (path.compare(0, root_.size(), root_) == 0) out.push_back(path.substr(root_.size()));
+    return out;
 }
 
 bool Zip::read(const std::string& path, std::string& out) {

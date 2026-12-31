@@ -76,7 +76,7 @@ const settings = definePluginSettings({
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
+        description: "Automatically translate your messages before sending. Right-click the Translate button to turn this on or off.",
         default: false,
     },
     manageTranslateSettings: {
@@ -330,15 +330,37 @@ const TranslateChatBarIcon: ChatBarButtonFactory = ({ isMainChat }) => {
     );
 };
 
-// message id -> its translation, while shown (Vencord's TranslationAccessory state)
-const shown = new Map<string, TranslationValue>();
+// message id -> its translation, while shown (Vencord's TranslationAccessory state), and the text it is of: once the
+// message is edited it is not shown any more.
+const shown = new Map<string, TranslationValue & { of: string; }>();
+// message id -> the newest Translate click that waits for its answer. An older one, one from before Dismiss and one from
+// before the plugin was turned off show nothing any more.
+const waiting = new Map<string, object>();
 
-function showTranslation(id: string, t: TranslationValue) {
-    shown.set(id, t);
-    UiUpdate();
+function contentNow(message: any): string | undefined {
+    const current = MessageStore.getRawMessage(message.channel_id, message.id) ?? message;
+    // An ID-only row can't tell us whether the caption changed. An explicit empty string can.
+    return getMessageContent(current) || (current.content === undefined ? undefined : "");
+}
+
+async function translateMessage(message: any, content: string) {
+    const { id } = message;
+    const click = {};
+    waiting.set(id, click);
+    try {
+        const translation = await translate("received", content);
+        if (waiting.get(id) !== click) return;
+        const current = contentNow(message);
+        if (current !== undefined && current !== content) return;
+        shown.set(id, { ...translation, of: content });
+        UiUpdate();
+    } finally {
+        if (waiting.get(id) === click) waiting.delete(id);
+    }
 }
 
 function hideTranslation(id: string) {
+    waiting.delete(id);
     shown.delete(id);
     UiUpdate();
 }
@@ -348,6 +370,11 @@ const UiUpdate = () => (globalThis as any).__cinder.uiSchedule?.();
 function TranslationAccessory({ message }: { message: any; }) {
     const translation = shown.get(message.id);
     if (!translation) return null;
+    const content = contentNow(message);
+    if (content !== undefined && content !== translation.of) {
+        shown.delete(message.id);
+        return null;
+    }
     return (
         <div style={{ display: "flex", flexDirection: "column", color: "var(--text-muted)" }}>
             <span>{translation.text}</span>
@@ -376,16 +403,14 @@ export default definePlugin({
     contextMenus: {
         message(children, { message }) {
             if (!message?.id) return;
-            const content = getMessageContent(MessageStore.getRawMessage(message.channel_id, message.id) ?? message);
+            const content = contentNow(message);
             if (!content) return;
             const group = findGroupChildrenByChildId("copy-text", children);
             if (!group) return;
             group.splice(group.findIndex((c: any) => c?.props?.id === "copy-text") + 1, 0, (
                 <Menu.MenuItem id="vc-trans" label="Translate" icon="Language"
-                    action={async () => {
-                        const trans = await translate("received", content);
-                        showTranslation(message.id, trans);
-                    }} />
+                    freshMessageAction
+                    action={() => translateMessage(message, content)} />
             ));
         },
     },
@@ -410,6 +435,7 @@ export default definePlugin({
     },
 
     stop() {
+        waiting.clear();
         shown.clear();
     },
 });

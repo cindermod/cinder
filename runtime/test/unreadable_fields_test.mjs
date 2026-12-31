@@ -149,6 +149,7 @@ check("and is stopped the next time too", [running(), message()], [false, "{}"])
 on.delete("Guards"); C.syncOne("Guards");
 
 // The check of a message, given as a field, can't be read when the plugin starts.
+C.beginUser();
 await bundle([{ ts: `
     import definePlugin from "@utils/types";
     import "@api/MessageEvents";
@@ -156,6 +157,7 @@ await bundle([{ ts: `
     definePlugin(late("LatePlain"));
     export default definePlugin(Object.defineProperty(late("LateGuard"), "protects", { value: "message text" }));
 ` }], { imports: BOOT_IMPORTS });
+check("both late fixtures were loaded", JSON.parse(C.endUser()).map(p => p.name), ["LatePlain", "LateGuard"]);
 globalThis.late = false; C.describe(); globalThis.late = true;
 on.add("LatePlain"); C.syncOne("LatePlain");
 check("of one that protects nothing: messages go out", message(), "");

@@ -1,0 +1,84 @@
+// Exercise the actual menu rows and callbacks. The browser only records the
+// destination, so no search or image address leaves this test.
+import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const opened = [], values = new Map();
+let held = false;
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true,
+    changesHeld: () => held,
+    settingGet: (plugin, key) => values.get(plugin + "." + key),
+    settingSet: (plugin, key, value) => { values.set(plugin + "." + key, value); return true; },
+    openUrl: url => { opened.push(url); return true; },
+    toast: () => true,
+});
+const [{ default: textSearch }] = await bundle(["plugins/replaceGoogleSearch/index.tsx", "plugins/reverseImageSearch/index.tsx"], { imports: ["cinder/stores"] });
+C.sync();
+const login = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, guilds: [] } }));
+login("100");
+
+const text = "ReplaceGoogleSearch", image = "ReverseImageSearch";
+const message = { id: "1", content: "  the whole message & more + café  " };
+const query = encodeURIComponent(message.content.trim());
+const menu = (plugin, m) => JSON.parse(C.messageMenu(plugin, JSON.stringify({ channel_id: "9", author: { id: "8" }, ...m })) || "null")?.add ?? [];
+const click = (plugin, row) => {
+    C.menuAction(plugin, row.id);
+    return opened.splice(0);
+};
+const find = (rows, label) => rows.find(row => row.label === label);
+const google = "https://www.google.com/search?q=", custom = "https://example.test/search?q=";
+const settings = textSearch.settings.store;
+
+check("empty messages cannot be searched", menu(text, { ...message, content: "    " }), []);
+const previous = find(menu(text, { ...message, id: "2", content: "previous" }), "Search Text: Google");
+const rows = menu(text, message);
+check("a delayed click cannot search a different message", click(text, previous), []);
+check("searches the trimmed message once", click(text, find(rows, "Search Text: Google")), [google + query]);
+
+settings.customEngineName = "Google";
+settings.customEngineURL = custom;
+settings.replacementEngine = "Google";
+const builtIn = menu(text, message);
+check("only the chosen built-in appears", builtIn.map(row => row.label), ["Search with Google"]);
+check("a custom name cannot change the built-in address", click(text, builtIn[0]), [google + query]);
+settings.replacementEngine = "custom";
+const own = menu(text, message);
+check("shows which Google was chosen", own.map(row => row.label), ["Search with Google (custom)"]);
+check("custom selection keeps the configured address", click(text, own[0]), [custom + query]);
+settings.replacementEngine = "off";
+const both = menu(text, message);
+check("built-in in the full menu", click(text, find(both, "Search Text: Google")), [google + query]);
+check("custom in the full menu", click(text, find(both, "Search Text: Google (custom)")), [custom + query]);
+settings.replacementEngine = "custom";
+settings.customEngineURL = "  ";
+check("incomplete custom settings keep the menu", menu(text, message).map(row => row.label), rows.map(row => row.label));
+settings.customEngineName = "Example";
+settings.customEngineURL = custom;
+check("distinct custom name", menu(text, message).map(row => row.label), ["Search with Example"]);
+
+const first = "https://example.test/picture.png?x=1&y=2", second = "https://example.test/other.webp";
+const pictures = { ...message, attachments: [{ content_type: "image/png" }, { url: first }, { url: second }] };
+const lens = "https://lens.google.com/uploadbyurl?url=";
+const lensItem = m => find(menu(image, m), "Search Image: Google");
+check("no image in the message", menu(image, message), []);
+const heldPicture = lensItem(pictures);
+const replaced = lensItem({ ...pictures, attachments: [{ url: second }] });
+check("an edited attachment retires the old click", click(image, heldPicture), []);
+check("the updated attachment", click(image, replaced), [lens + encodeURIComponent(second)]);
+check("first available link, including the query", click(image, lensItem(pictures)), [lens + encodeURIComponent(first)]);
+const thumb = { ...message, embeds: [{ image: { url: "" }, thumbnail: { url: second } }] };
+check("thumbnail when the large image has no URL", click(image, lensItem(thumb)), [lens + encodeURIComponent(second)]);
+const all = menu(image, pictures);
+const destinations = click(image, find(all, "Search Image: All"));
+check("All sends one address to each listed provider", destinations.length, all.length - 1);
+ok("the same source for every provider", destinations.length > 1 && new Set(destinations).size === destinations.length && destinations.every(url => url.endsWith(encodeURIComponent(first))));
+
+const previousText = menu(text, message)[0], previousImage = lensItem(pictures);
+login("200");
+check("a different account cannot run either search", [click(text, previousText), click(image, previousImage)], [[], []]);
+held = true;
+const disabledText = menu(text, message)[0], disabledImage = lensItem(pictures);
+check("both actions unavailable during a login change", [disabledText.disabled, disabledImage.disabled], [true, true]);
+held = false;
+check("disabled actions stay inactive", [click(text, disabledText), click(image, disabledImage)], [[], []]);
+done();

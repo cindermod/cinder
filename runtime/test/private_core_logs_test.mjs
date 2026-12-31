@@ -17,6 +17,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a failure, and paths of Cinder's own files. Put nothing here that is the name of a person, a server, a channel, a file or
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
+    "core/plugin_api.cpp": [`line ? line : ""`],   // what the C++ of the user's own plugin logs: only in development mode, for its author
     "core/asset_overrides.cpp": ["why"],
     "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     // place(): a module and an offset, a number below 0x10000, or one of two words (test/crashlog_test.cpp)

@@ -39,8 +39,9 @@ Phoenix's command picker does not list these: type them in full and send.
 ## NoProfileThemes
 1. Find a Nitro user with a profile theme (colours behind the profile) and open their profile with
    the plugin off: the theme shows.
-2. Turn the plugin on and open it again: no theme colours, and it is not themed from the avatar's
-   colours either. Their server profile in a server where they set one: the same.
+2. Turn the plugin on. A profile Discord has cached may still show the old colours. Once Discord
+   fetches the profile again, check that neither the theme nor colours from the avatar appear.
+   Repeat with a freshly loaded server profile where the person has set a server theme.
 3. Your own profile, if you have a theme: unchanged.
 
 ## NewGuildSettings (show all channels)
@@ -70,6 +71,11 @@ name, status and the mute, deafen and settings buttons.
    there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
 5. With SpotifyControls on and a song playing: its player and the menu both work.
 6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+7. With the plugin back on, switch accounts. While Cinder cannot tell which account is active, neither the
+   account panel nor the profile menu should offer View Server Profile. Once the new account is confirmed,
+   try both menus in a server. Each should open that account's profile for the current server.
+8. If the menu stays open through a sign-out or switching the plugin off and on, its old item
+   should do nothing. Open the menu again to see the current profile.
 The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
 first drawn with the plugin on, and no `right-click layer failed`.
 
@@ -232,7 +238,9 @@ write down what each one did.
    Discord has fetched it). Its messages' header reads "2:41 PM  ·  they/them".
 2. Set different pronouns on the other account's server profile in one server. In that server the header
    shows the server ones; in other servers and DMs, the user ones.
-3. A user without pronouns: no separator, just the time.
+3. For a user without pronouns, check that only the time appears.
+4. Keep a server selected and check a header from a different server or DM, then reverse the selection.
+   Each header should keep the pronouns for its own conversation.
 
 ## ViewIcons
 Clicking avatars and banners is not ported; these are menu items.

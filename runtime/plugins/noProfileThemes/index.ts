@@ -36,7 +36,7 @@ const LOWER_PREMIUM_TIER = true;
 
 export default definePlugin({
     name: "NoProfileThemes",
-    description: "Completely removes Nitro profile themes from everyone but yourself",
+    description: "Hide other users' profile themes the next time Discord fetches their profiles. Your own theme stays visible.",
     tags: ["Appearance"],
     authors: [Devs.TheKodeToad],
     privacy: [],

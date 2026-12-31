@@ -732,7 +732,7 @@ export default definePlugin({
     contextMenus: {
         "channel-context"(children: any[], { channel }: any) {
             if (!channel?.id || !hidden.has(channel.id)) return;
-            children.push(<Menu.MenuItem id="vc-shc-info" label="Hidden Channel Info" icon="Lock" action={() => openLockScreen(channel.id)} />);
+            children.push(<Menu.MenuItem id="vc-shc-info" label="Hidden Channel Info" icon="Lock" freshNavAction action={() => openLockScreen(channel.id)} />);
         },
     },
 });
