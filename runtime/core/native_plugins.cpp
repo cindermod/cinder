@@ -70,6 +70,13 @@ const std::vector<Header>& packed() {
 }
 
 fs::path folder_of(const std::string& key) { return g_plugins / dev_files::from_utf8(key); }
+// The folder is there, but nobody may look into it now: that says nothing about its C++.
+bool shut(const fs::path& folder) {
+    std::error_code kind, ec;
+    if (fs::symlink_status(folder, kind).type() != fs::file_type::directory) return false;
+    fs::directory_iterator look(folder, ec);
+    return (bool)ec;
+}
 
 PrepareEditor g_editor = nullptr;
 bool g_editor_on = false;   // under g_mu
@@ -214,7 +221,8 @@ void start(const std::vector<Plugin>& all) {
     if (g_safe || !on() || user_native::kUnavailable) return;
     std::vector<std::pair<const Plugin*, Entry>> run;
     for (const Plugin& p : all)
-        if (Entry e = g_state->of(p.key); p.on && !e.file.empty() && !e.cut && user_native::sources_in(folder_of(p.key)).any()) run.push_back({&p, std::move(e)});
+        if (Entry e = g_state->of(p.key); p.on && !e.file.empty() && !e.cut)
+            if (const Sources s = user_native::sources_in(folder_of(p.key)); s.any() && !s.link) run.push_back({&p, std::move(e)});
     if (run.empty()) return;
     // Before the first of them: there after a crash, taken away when Discord closes as usual or when a minute is over.
     std::vector<std::string> keys;
@@ -278,7 +286,7 @@ void look(std::vector<Plugin> all) {
                 for (auto it = g_items.begin(); it != g_items.end();) {
                     if (it->second.building) {
                         auto f = found.find(it->first);
-                        if (f == found.end() || !f->second.any()) it->second.removed = true;
+                        if (f == found.end() || !f->second.any() || f->second.link) it->second.removed = true;
                         ++it;
                         continue;
                     }
@@ -286,8 +294,8 @@ void look(std::vector<Plugin> all) {
                     it = g_items.erase(it);
                     news = true;
                 }
-                for (const std::string& key : g_state->keys())   // its folder is gone, or its C++ is, and so is the yes
-                    if (const auto f = found.find(key); (f == found.end() || !f->second.any()) && !forget_locked(key)) news = true;
+                for (const std::string& key : g_state->keys())   // its folder is gone or a link now, or its C++ is gone, and so is the yes
+                    if (const auto f = found.find(key); (f == found.end() || !f->second.any() || f->second.link) && !shut(folder_of(key)) && !forget_locked(key)) news = true;
             }
             for (const std::string& key : again) build(key);
             if (any && on()) find_tools(false);
@@ -322,7 +330,8 @@ View view(const std::string& key) {
     if (i.building) return {"Its C++ code is being built. This can take a minute.", ""};
     const Entry e = g_state->of(key);
     const std::string runs = i.loaded.empty() ? "" : " Until then the version from before runs.";
-    if (!i.problem.empty()) return {"Its C++ code can't be built. " + i.problem, "", true};
+    if (!i.problem.empty())
+        return {"Its C++ code can't be built. " + i.problem + (i.loaded.empty() ? "" : e.file.empty() ? " What was built before runs until Discord is closed." : " The version from before runs."), "", true};
     if (!i.asking.empty()) {
         std::string s = "This plugin has C++ code. It can do anything on your PC, not only in Discord, and Cinder can't stop it.\n"
                         "Only build it if you wrote it or trust who did. Cinder asks again after every change. These are its files:";
