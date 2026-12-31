@@ -81,6 +81,43 @@ check("deleted", post({ content: "tea" }), null);
 await settle();
 check("the deletion reaches the writer without a timer", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, []);
 
+// A native action can still be queued when the editor redraws.
+const rowButtons = () => nodes(tree()).filter(x => x.click && textOf(x).trim() === "Delete").map(x => x.click);
+const rowFields = () => nodes(tree()).filter(x => x.t === "input" && x.ph === "example|regex").map(x => x.id);
+const keywords = () => getEntries().map(e => e.regex);
+const startRows = async () => {
+    await saveEntries(["one", "two", "three"].map(regex => ({ ...newEntry(), regex })));
+    renderAll();
+};
+await startRows();
+const [remove] = rowButtons();
+const actions = () => nodes(tree()).filter(x => x.click).map(x => x.click);
+const initial = actions();
+renderAll();
+check("a normal redraw keeps the same actions", actions(), initial);
+C.uiClick(remove, 0); renderAll();
+C.uiClick(remove, 0); renderAll();
+check("a second delete across redraws removes only one keyword", keywords(), ["two", "three"]);
+await startRows();
+const [firstField, secondField] = rowFields();
+const toggle = nodes(tree()).find(x => x.click && !textOf(x).trim()).click;
+const beforeTyping = actions();
+C.uiInput(secondField, "edited"); renderAll();
+check("typing keeps the same actions", actions(), beforeTyping);
+check("editing preserves the input", rowFields()[1], secondField);
+C.uiClick(rowButtons()[0], 0); renderAll();
+check("a surviving field follows its keyword", rowFields()[0], secondField);
+C.uiInput(firstField, "gone"); renderAll();
+C.uiClick(toggle, 0); renderAll();
+check("old fields and switches cannot change the next keyword", getEntries().map(e => [e.regex, e.ignoreCase]), [["edited", false], ["three", false]]);
+C.uiInput(secondField, "continued"); renderAll();
+check("the focused input still reaches the moved row", keywords(), ["continued", "three"]);
+await startRows();
+const [a, b] = rowButtons();
+C.uiClick(a, 0); C.uiClick(b, 0); renderAll();
+check("two different deletes remove both intended keywords", keywords(), ["three"]);
+await saveEntries([]); renderAll();
+
 // A read still in flight when the editor saves cannot undo that save.
 const pending = loadEntries();
 await saveEntries([{ ...newEntry(), regex: "after" }]);
