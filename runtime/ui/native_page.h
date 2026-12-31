@@ -46,6 +46,7 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
 int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Layers ("layer" in a node's style, gpui's deferred) are drawn over what clips their parent. On Linux
 // not in a window or in another layer: there they are drawn in their place (native_page.cpp, InLayer).
+// Not known, so not drawn: a message row in one of Discord's popouts (pins), which are layers as well.
 bool native_page_layers();
 // The width of one of Phoenix's windows in logical pixels, 0: unknown (always on Windows).
 float native_page_window_width(const void* window);

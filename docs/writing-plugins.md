@@ -622,7 +622,8 @@ in px, `overflow`/`overflowY` (`"auto"`/`"scroll"` scroll vertically, with the
 offset kept across renders; `"hidden"` clips), `textAlign: "center"`, `textTransform: "uppercase"`, `borderRadius`, `gap`, `zIndex`
 (any positive value: the element is painted after the rest of the window, so it can overlap
 Phoenix's own elements, e.g. with a negative margin; it keeps its place in the layout. On Linux, in a plugin's window or inside
-another element with `zIndex`, it only covers what comes before it). Colours must
+another element with `zIndex`, it only covers what comes before it, and under a message it isn't drawn where Discord shows
+that message in a popout, such as the pinned messages). Colours must
 be literal (`#rgb`, `#rrggbb(aa)`, `rgb()`/`rgba()`) or one of Discord's colour variables, see
 "Colours" below.
 `<img src width height>` draws a picture of that size (`width`/`height` as props or style, px; 32 x
