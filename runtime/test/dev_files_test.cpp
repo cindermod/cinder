@@ -10,6 +10,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <random>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using namespace dev_files;
 void vp_log(const char*, ...) {}
@@ -254,8 +257,34 @@ int main() {
             check("a link that leads nowhere: the others are there all the same", look().listed && look().files == both);
             fs::create_directory_symlink(in / "Two", in / "Linked", ec);
             check("a link to a plugin is one", look().listed && look().files.size() == 3 && look().files[0] == "/u/Linked/index.ts");
+            fs::remove(in / "Linked", ec);
+            // (what "ln -s MyTool <plugins folder>" makes in the folder that MyTool is in)
+            fs::create_symlink("MyTool", in / "MyTool", ec);
+            fs::create_directory(in / "Round", ec);
+            fs::create_symlink("index.tsx", in / "Round" / "index.tsx", ec);
+            save(in / "Round" / "index.js", "r");
+            check("a link to itself: the same, also for an index file", look().listed && look().files == std::vector<std::string>{"/u/Round/index.js", "/u/Two/index.ts", "/u/one.tsx"});
+            fs::remove_all(in / "Round", ec);
+            fs::create_symlink("gone.zip", in / "far.zip", ec);
+            auto unseen = look().unseen;
+            std::sort(unseen.begin(), unseen.end());
+            check("... and it is known which ones say nothing now", unseen == std::vector<std::string>{".#one.tsx", "Moved", "MyTool", "far", "far.zip"});
+            for (const char* n : {".#one.tsx", "Moved", "MyTool", "far.zip"}) fs::remove(in / n, ec);
         }
         ec.clear();
+#ifndef _WIN32
+        // (root may look into every folder)
+        if (geteuid() != 0) {
+            fs::create_directory(in / "Shut", ec);
+            save(in / "Shut" / "index.ts", "3");
+            fs::create_directory_symlink(in / "Shut" / "deep", in / "Into", ec);
+            fs::permissions(in / "Shut", fs::perms::none, ec);
+            auto f = look();
+            std::sort(f.unseen.begin(), f.unseen.end());
+            check("a folder that nobody may look into, and a link to a place in it: the others are there all the same", f.listed && f.files == both && f.unseen == std::vector<std::string>{"Into", "Shut"});
+            fs::permissions(in / "Shut", fs::perms::owner_all, ec);
+        }
+#endif
     }
 
     // "Add Plugin": into the folder, and nothing that was there is lost.

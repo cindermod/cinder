@@ -12,6 +12,7 @@ namespace userplugins {
 
 struct Folder {
     bool listed = true;                // false: not all of it could be looked at, so nothing in it is taken for gone
+    std::vector<std::string> unseen;   // names that say nothing now (Disk::unseen): the others go on without them
     int left_out = 0;                  // plugins with a name that can't be used
     std::vector<std::string> files;    // "<folder>/name.tsx", "<folder>/name/index.tsx"
     std::vector<std::string> zips;     // "name.zip"
@@ -28,20 +29,29 @@ inline Folder look_into(const std::filesystem::path& dir, const std::string& nam
     for (; !ec && it != end; it.increment(ec)) try {
         std::error_code ec2;
         const fs::path& p = it->path();
-        const auto kind = it->status(ec2).type();
-        // A link that leads nowhere is no plugin, and the others go on without it: one to a folder that was moved, or the
-        // ".#name.tsx" that Emacs makes beside a file while somebody types in it.
-        if (kind == fs::file_type::not_found) continue;
-        if (ec2) { out.listed = false; continue; }
         const auto u = p.filename().u8string();
         const std::string name(u.begin(), u.end());
+        auto unseen = [&] {
+            out.unseen.push_back(name);
+            if (zip_file(name)) out.unseen.push_back(name.substr(0, name.size() - 4));   // (what its plugin's key starts with)
+        };
+        const auto kind = it->status(ec2).type();
+        // A link that leads nowhere, or to itself, or to where nobody may look: a folder that was moved, a disk that isn't
+        // there now, or the ".#name.tsx" that Emacs makes beside a file while somebody types in it.
+        if (kind == fs::file_type::not_found || ec2) {
+            std::error_code ec3;
+            if (it->is_symlink(ec3)) unseen();
+            else if (ec2) out.listed = false;   // (else it went away just now)
+            continue;
+        }
         const bool folder_of_one = kind == fs::file_type::directory;
         std::string index;
         if (folder_of_one) {
             for (const char* e : kEndings) {
                 const bool found = fs::exists(p / (std::string("index") + e), ec2);
+                if (ec2 == std::errc::too_many_symbolic_link_levels) continue;   // (a link to itself is as good as none)
                 // An inaccessible entry may take precedence over a later one.
-                if (ec2) { out.listed = false; break; }
+                if (ec2) { unseen(); break; }
                 if (found) { index = std::string("/index") + e; break; }
             }
             if (index.empty()) continue;
