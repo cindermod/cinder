@@ -4089,6 +4089,32 @@ def _hands_out_any(img, f):
         return False
 
 
+def sym_ui_site_channel_toolbar(img):
+    """The buttons at the right of the channel header (0x89fb5f5 on 2.0.102170): the function with the row's id,
+    "tb-toolbar", and a Location in nav/toolbar.rs. The Locations are read from that function: the file has so many that
+    finding all its functions first, as for the other sites, takes minutes."""
+    path = (_DESKTOP_SRC + "discord-desktop-workspace/src\\nav\\toolbar.rs").encode()
+    out = set()
+    for f in _string_funcs(img, "tb-toolbar"):
+        for x in img.disasm(*img.func_of(f)):
+            if x.mnemonic == "lea" and (m := re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]$", x.op_str)):
+                loc = _rdata_qwords(img, x.address + x.size + int(m[1] + m[2], 16), 2)   # {file ptr, file len, line, column}
+                if loc and loc[1] == len(path) and (at := img.rva_to_off(loc[0] - img.base)) and img.data[at:at + len(path)] == path:
+                    out.add(f)
+                    break
+    if len(out) != 1:
+        raise PatchError(f"ui_site_channel_toolbar: {len(out)} functions with its location and 'tb-toolbar'")
+    return out.pop()
+
+
+def _rdata_qwords(img, rva, n):
+    """n qwords at rva, or None if that is not in .rdata."""
+    sec = img.secs[".rdata"]
+    if not sec.VirtualAddress <= rva <= sec.VirtualAddress + sec.SizeOfRawData - 8 * n:
+        return None
+    return struct.unpack_from(f"<{n}Q", img.data, img.rva_to_off(rva))
+
+
 def sym_ui_site_settings_footer(img):
     """The settings footer on Windows. Where the function with its id is no longer the footer itself
     (canary 2.0.102219: a builder with eight arguments, which hands back a node), the footer is the
@@ -5914,6 +5940,140 @@ def sym_hover_bar_render(img):
     if len(hits) != 1:
         raise PatchError(f"hover_bar_render: expected 1 \"msg-bar-\" render with the delete-only test, found {[hex(h) for h in hits]}")
     return hits[0]
+
+
+_QUICK_KEY = b"\x04bar-\xc0\x07", "-quick-", b"\xc0"   # format_args!("bar-{}-quick-{}", message id, emoji)
+
+
+def _hover_bar_quick(img):
+    """{"fn", "id"}: hover_bar_quick(bar node, &env) -> bar node, the step of the message hover bar that adds the quick
+    reactions (ui/message_popover.cpp), and where env points to the message's id. The bar is built by steps handing the
+    node on, so what a hook adds after this one stands where Vencord has its message popover buttons. Called once, from
+    hover_bar_render, also when there are no quick reactions; the id is the first argument of the buttons' keys."""
+    bar = sym_hover_bar_render(img)
+    b, e = img.func_of(bar)
+    calls = {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+    hits = {}
+    before, text, after = _QUICK_KEY
+    keys = [s - len(before) for s in img.strings(text) if s >= len(before)]
+    for s in keys:
+        at = img.rva_to_off(s)
+        if bytes(img.data[at:at + len(before) + len(text) + len(after)]) != before + text.encode() + after:
+            continue
+        for r in img.refs(s):
+            try:
+                f, end = img.func_of(r)
+            except PatchError:
+                continue
+            if f not in calls:
+                continue
+            ins = [(x.mnemonic, x.op_str) for x in img.disasm(f, end)]
+            # what env (rdx) gives, by register, until rdx is written
+            env = {}
+            for n, o in ins[:60]:
+                if n == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx(?: \+ (0x[0-9a-f]+|\d))?\]$", o)):
+                    env[m[1]] = int(m[2] or "0", 0)
+                elif n == "call" or o.startswith(("rdx,", "edx,")):
+                    break
+            # the arguments: [args] = the id's address, [args + 8] = its formatter; then format(out, key, args)
+            for k, (n, o) in enumerate(ins):
+                if n != "lea" or not (m := re.match(r"r8, \[(rbp [+-] 0x[0-9a-f]+)\]$", o)) or not any(c == "call" for c, _ in ins[k + 1:k + 3]):
+                    continue
+                store = next((s for c, s in reversed(ins[max(0, k - 14):k]) if c == "mov" and s.startswith(f"qword ptr [{m[1]}], ")), "")
+                reg = store.rpartition(", ")[2]
+                if reg in env:
+                    hits.setdefault(f, set()).add(env[reg])
+    if len(hits) != 1 or len(ids := next(iter(hits.values()))) != 1:
+        raise PatchError(f"hover_bar_quick: expected 1 step with the quick reactions' keys, found { {hex(f): sorted(v) for f, v in hits.items()} }")
+    return {"fn": next(iter(hits)), "id": next(iter(ids))}
+
+
+def sym_hover_bar_quick(img):
+    return _hover_bar_quick(img)["fn"]
+
+
+DERIVED_FIELDS["hover_bar_quick_id"] = lambda img: _hover_bar_quick(img)["id"]
+
+
+def _quick_reactions(img):
+    """{"list", "take", "ret"}: MoreQuickReactions. list(out, app state, ..) -> out makes the reactions you use most and ends
+    with `.take(3)`: `mov qword ptr [iter + 0x20], 3; ..; call take`, where take(out, &iter) collects it. Two places call
+    list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
+    (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
+    whose vtable {drop, size, align, call} leads to the selector.
+
+    list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
+    cache = img.__dict__.setdefault("_quick_reactions", {})
+    if "map" in cache:
+        return cache["map"]
+
+    def body(f):
+        try:
+            return img.disasm(*img.func_of(f))
+        except PatchError:   # one without a frame of its own
+            return []
+
+    def targets(f):
+        return [(x, int(x.op_str, 16)) for x in body(f) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+    def limited(f):
+        """The function `.take(3)` of f goes to, or None."""
+        ins = body(f)
+        out = set()
+        for k, x in enumerate(ins):
+            if x.mnemonic == "mov" and re.match(r"qword ptr \[rdx \+ 0x20\], 3$", x.op_str):
+                for y in ins[k + 1:k + 5]:
+                    if y.mnemonic == "call":
+                        if y.op_str.startswith("0x"):
+                            out.add(int(y.op_str, 16))
+                        break
+                    if y.op_str.startswith(("rdx,", "edx,")):
+                        break
+        return out.pop() if len(out) == 1 else None
+
+    named = {img.func_of(r)[0] for s in img.strings("discord_desktop_chat_timeline_view::hover_bar::quick::HoverQuickReactions")
+             for r in img.refs(s)}
+    shims = set()
+    for f in named:
+        for _, g in targets(f):
+            ins = body(g)
+            if len(ins) > 60:   # the one handing the closure over is short
+                continue
+            for x in ins:
+                if x.mnemonic == "lea" and (m := re.search(r"\[rip ([+-]) (0x[0-9a-f]+)\]$", x.op_str)):
+                    vt = x.address + x.size + int(m[1] + m[2], 16)
+                    fn = _rdata_fn(img, vt + 0x18)
+                    if fn is not None:
+                        shims.add(fn)
+    hits = {}
+    for shim in shims:
+        for _, select in targets(shim):
+            for x, fn in targets(select):
+                take = limited(fn)
+                if take is not None:
+                    hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
+    if len(hits) != 1 or len(ret := next(iter(hits.values()))) != 1:
+        raise PatchError(f"quick_reactions: expected 1 list of 3 behind the hover bar's selector, found {[hex(f) for f, _ in hits]}")
+    fn, take = next(iter(hits))
+    if _callers(img, take) != {fn}:
+        raise PatchError("quick_reactions: the step that takes 3 has other callers")
+    b, e = img.func_of(take)
+    if not any(x.mnemonic == "mov" and x.op_str.endswith("qword ptr [rdx + 0x20]") for x in img.disasm(b, min(e, b + 0x40))):
+        raise PatchError("quick_reactions: the step that takes 3 does not read the count at +0x20")
+    cache["map"] = {"list": fn, "take": take, "ret": ret[0]}
+    return cache["map"]
+
+
+def _rdata_fn(img, rva):
+    """The function start the qword at rva in .rdata points to, or None."""
+    at = _rdata_qwords(img, rva, 1)
+    if not at:
+        return None
+    fn = at[0] - img.base
+    try:
+        return fn if img.func_of(fn)[0] == fn else None
+    except PatchError:
+        return None
 
 
 _GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
@@ -8384,6 +8544,56 @@ def sym_user_panels_child_call(img):
     return calls[0].address
 
 
+def _member_list_child(img):
+    """(call, child): the panel of a channel's members (0xde1008e on 2.0.102170) is a column "member-list-aside" that gets
+    an optional "member-list-heading" and then the list. The list goes in through child(out, &panel, &list) (the call
+    0xde13786): the one call, between the heading's id and the end of the building chain, whose function first makes an
+    element of its third argument. It is redirected so the slot "memberlist-above" goes in before (ui/ui_inject.cpp)."""
+    fs = funcs_referencing(img, "member-list-heading") & funcs_referencing(img, "member-list-aside")
+    if len(fs) != 1:
+        raise PatchError(f"member_list_child_call: {len(fs)} functions name both member-list-heading and member-list-aside")
+    b, e = fs.pop()
+    at = [r for s in img.strings("member-list-heading") for r in img.refs(s) if b <= r < e]
+    if len(at) != 1:
+        raise PatchError(f"member_list_child_call: {len(at)} uses of member-list-heading")
+    found = []
+    for x in img.disasm(b, e):
+        if not at[0] < x.address < at[0] + 0x180 or x.mnemonic != "call" or not x.op_str.startswith("0x"):
+            continue
+        child = int(x.op_str, 16)
+        if x.size == 5 and _adds_a_child(img, child):
+            found.append((x.address, child))
+    if len(found) != 1:
+        raise PatchError(f"member_list_child_call: {len(found)} calls that add a child after the heading, want one")
+    return found[0]
+
+
+def _adds_a_child(img, fn):
+    """Whether fn is child(out, &parent, &child): `mov rdx, r8` is what its first call gets, and no branch comes before."""
+    try:
+        body = list(img.disasm(*img.func_of(fn)))[:20]
+    except Exception:
+        return False   # (a leaf has no unwind info)
+    third = False
+    for x in body:
+        if x.mnemonic == "call":
+            return third
+        if x.mnemonic.startswith("j"):
+            return False
+        ops = x.op_str.split(", ")
+        if x.mnemonic == "mov" and ops[0] in ("rdx", "edx"):
+            third = ops[1] == "r8"
+    return False
+
+
+def sym_member_list_child_call(img):
+    return _member_list_child(img)[0]
+
+
+def sym_member_list_child(img):
+    return _member_list_child(img)[1]
+
+
 _GPR = {}
 for _r, _subs in {"rax": "eax ax al ah", "rbx": "ebx bx bl bh", "rcx": "ecx cx cl ch", "rdx": "edx dx dl dh",
                   "rsi": "esi si sil", "rdi": "edi di dil", "rbp": "ebp bp bpl", "rsp": "esp sp spl"}.items():
@@ -9623,6 +9833,7 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
+SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
 
 def _rail(img):
@@ -9960,6 +10171,9 @@ SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
+SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))
+for _name in ("list", "take", "ret"):
+    SYMBOLS.append(("quick_reactions_" + _name, lambda img, _name=_name: _quick_reactions(img)[_name], "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
@@ -9983,6 +10197,9 @@ SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 # The account panel's card column on 2.0.101989 (accountpanel-above, ui/ui_inject.cpp): a call site
 SYMBOLS.append(("user_panels_child_call", sym_user_panels_child_call, "discord.exe"))
+# Above the member list (memberlist-above, ui/ui_inject.cpp): a call site, and the function it calls.
+SYMBOLS.append(("member_list_child_call", sym_member_list_child_call, "discord.exe"))
+SYMBOLS.append(("member_list_child", sym_member_list_child, "discord.exe"))
 # BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
@@ -12678,9 +12895,9 @@ def _takes_at_most(name, n):
 
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
-    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8,
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
-    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
+    "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},
 }
