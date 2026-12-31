@@ -2027,6 +2027,7 @@
     // shown as its aria-label, unless it is aria-hidden.
     function iconOf(node) {
         const p = node.props ?? {};
+        if (wordsOnly) return spokenOf(p);
         // At most 200 characters, cut between code points (a cut surrogate pair would show as U+FFFD).
         const sink = globalThis.__cinder.tipSink;
         const individual = sink?.iconStart !== undefined;
@@ -2051,11 +2052,15 @@
             }
             return marker;
         }
+        return spokenOf(p);
+    }
+    function spokenOf(p) {
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
     let spoken = "";   // the label that iconOf last gave instead of an icon
+    let wordsOnly = false;   // for a menu's rows, whose text has no place for an icon
 
     // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
     function joinText(nodes) {
@@ -2109,7 +2114,7 @@
             return whole ? String(v) : String(Math.round(v * 100) / 100);
         };
         const step = (max - min) / 10, lo = clamp(value - step), hi = clamp(value + step);
-        const label = prefix + (p.label ?? p.id), id = String(p.id).slice(0, 20);
+        const label = prefix + labelOf(p), id = String(p.id).slice(0, 20);
         const change = v => () => { try { s.onChange?.(v); } catch (e) { report(`${p.id} onChange`, e); } };
         return [
             { id: String(p.id), label: `${label}: ${fmt(value)}`, disabled: true },
@@ -2144,10 +2149,16 @@
         if (c.type === "MenuSeparator" || !p.id) return;
         const off = disabled || !!p.disabled;
         if (p.children) {
-            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
+            collect(p.children, stock, out, `${prefix}${labelOf(p)}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
             if (!p.action) return;
         }
-        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
+        out.push({ ...p, label: prefix + labelOf(p), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
+    }
+    // A menu item's text. Its label can be an element, such as a coloured <span>.
+    function labelOf(p) {
+        if (p.label === null || typeof p.label !== "object") return String(p.label ?? p.id);
+        wordsOnly = true;
+        try { return drawStill(() => trimText(textOf(p.label))) || String(p.id); } finally { wordsOnly = false; }
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
     // Only for rowOf().

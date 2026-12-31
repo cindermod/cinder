@@ -17,6 +17,7 @@ const channels = new Map();      // id -> Channel
 const guildChannels = new Map(), privateChannels = new Map();
 const members = new Map();       // guildId -> Map(userId -> Member)
 const relationships = new Map(); // userId -> type (1 friend, 2 blocked, 3 incoming, 4 outgoing, 5 implicit)
+const relatedSince = new Map();  // userId -> since when, as Discord says it
 const ignored = new Set();       // userIds with user_ignored
 const nicknames = new Map();     // userId -> friend nickname
 const presences = new Map();     // userId -> { status, activities, clientStatus }
@@ -632,12 +633,14 @@ function setRelationship(d) {
     const id = relationshipId(d);
     if (!id) return;
     if (d.type != null) relationships.set(id, d.type);
+    if (d.since !== undefined) d.since ? relatedSince.set(id, d.since) : relatedSince.delete(id);
     if (d.user_ignored !== undefined) d.user_ignored ? ignored.add(id) : ignored.delete(id);
     if (d.nickname !== undefined) d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
 }
 
 function forgetRelationship(id) {
     relationships.delete(id);
+    relatedSince.delete(id);
     ignored.delete(id);
     nicknames.delete(id);
 }
@@ -1599,6 +1602,7 @@ export const RelationshipStore = {
     isBlocked: uid => relationships.get(uid) === 2,
     isIgnored: uid => ignored.has(uid),
     getNickname: uid => nicknames.get(uid),
+    getSince: uid => relatedSince.get(uid),
     isBlockedOrIgnored: uid => relationships.get(uid) === 2 || ignored.has(uid),
     getFriendIDs: () => [...relationships].filter(([, t]) => t === 1).map(([id]) => id),
     getBlockedIDs: () => [...relationships].filter(([, t]) => t === 2).map(([id]) => id),

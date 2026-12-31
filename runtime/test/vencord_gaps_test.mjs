@@ -33,6 +33,13 @@ const { UserGuildSettingsStore: muted } = common;
 check("a muted category", ["21", "22", "23", "24", "404"].map(c => muted.isCategoryMuted("10", c)), [true, true, false, false, false]);
 check("the server, the category or the channel", [["10", "21"], ["10", "22"], ["10", "23"], ["10", "24"], ["11", "30"], [null, "50"]].map(a => muted.isGuildOrCategoryOrChannelMuted(...a)), [true, true, true, false, true, false]);
 
+// ---- since when somebody is a friend
+const { RelationshipStore: people } = common, since = "2025-01-02T03:04:05.000Z";
+flux("RELATIONSHIP_ADD", { id: alice.id, type: 1, since, user: alice });
+check("since when", [people.getSince(alice.id), people.getSince("404")], [since, undefined]);
+flux("RELATIONSHIP_REMOVE", { id: alice.id, type: 1 });
+check("nobody's friend any more", people.getSince(alice.id), undefined);
+
 // ---- VencordNative
 const N = globalThis.VencordNative;
 const outcome = p => p.then(v => v, e => "failed: " + e.message);
@@ -84,6 +91,21 @@ items("10"); items("11"); items();
 const PEOPLE = ["user-profile", "mention"], PRIVATE = [...PEOPLE, "call", "close-dm"];
 check("in a server the channel on screen, elsewhere the private chat", menus.splice(0), [["21", "10", PEOPLE], [undefined, "11", PEOPLE], ["50", undefined, PRIVATE]]);
 check("MessageLogger clears a private chat there, not a server's channel", [items(), items("10")].map(list => list.map(i => i.label)), [["Clear Message Log"], []]);
+
+// ---- a menu item's label that is an element
+C.beginUser();
+C.definePlugin({ name: "LabelsOfTheUser", authors: [], contextMenus: { "guild-context"(children) {
+    const { MenuItem } = common.Menu, el = common.React.createElement, Word = () => el("b", null, "loud");
+    children.push(
+        el(MenuItem, { id: "a", label: el("span", { style: { color: "red" } }, "A ", el(Word), " word") }),
+        el(MenuItem, { id: "b", label: el("span", null) }),
+        el(MenuItem, { id: "c", label: el("span", null, el("svg", { "aria-label": "Lamp" }), "lit") }),
+        el(MenuItem, { id: "d", label: el("i", null, "More") }, el(MenuItem, { id: "e", label: ["of ", el("i", null, "this")] })),
+        el(MenuItem, { id: "f", label: "plain" }), el(MenuItem, { id: "g" }));
+} } });
+C.endUser();
+C.sync();
+check("a label that is an element is read", JSON.parse(C.navMenu("guild-context", "10")).filter(i => i.plugin === "LabelsOfTheUser").map(i => i.label), ["A loud word", "b", "Lamp lit", "More: of this", "plain", "g"]);
 
 // ---- what they look for in Discord's code
 const invites = findByPropsLazy("createFriendInvite"), body = [{ code: "fixture" }];

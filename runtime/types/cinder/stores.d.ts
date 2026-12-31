@@ -172,6 +172,8 @@ export const RelationshipStore: FluxStore & {
     isBlockedOrIgnored(userId: string): boolean;
     /** The name that you gave a friend. */
     getNickname(userId: string): string | undefined;
+    /** Since when you are friends, or since when the request is there: a time as text, for `new Date(...)`. */
+    getSince(userId: string): string | undefined;
     getFriendIDs(): string[];
     getBlockedIDs(): string[];
     getIgnoredIDs(): string[];
