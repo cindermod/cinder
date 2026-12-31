@@ -52,7 +52,7 @@ inline Folder look_into(const std::filesystem::path& dir, const std::string& nam
         // there now, or the ".#name.tsx" that Emacs makes beside a file while somebody types in it.
         if (kind == fs::file_type::not_found || ec2) {
             std::error_code ec3;
-            const bool gone = kind == fs::file_type::not_found, round = ec2 == std::errc::too_many_symbolic_link_levels;
+            const bool gone = kind == fs::file_type::not_found, round = leads_to_itself(ec2);
             if (it->is_symlink(ec3))
                 unseen(gone ? &out.away : &out.shut, round ? "This link leads to itself. Make it again with the full path of the folder or file." :
                        gone ? "This link leads to something that isn't there. If that is on another disk, connect it and restart Discord." :
