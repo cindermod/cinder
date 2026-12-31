@@ -7,7 +7,7 @@ This page is for people who make plugins. If you only use them, read [Vencord pl
 ## Will it work?
 
 - **It has a field called patches:** it won't work as it is, because it changes Discord's web code. Check whether there's a [field](/docs-fields) for the same thing.
-- **It uses CSS or document:** it will only work without them, because there's no web page.
+- **It uses CSS or document:** it will only work without them, because there's no web page. A `.css` file that a plugin imports is left out, and the rest of the plugin still loads.
 - **It works with messages, events, commands, menus or settings:** very likely.
 
 First, check whether someone has already done it. The [list of plugins](/library) has everything Cinder comes with.
@@ -32,15 +32,15 @@ First, check whether someone has already done it. The [list of plugins](/library
 
 ## Fields that do nothing here
 
-A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions`, `messagePopoverButton` and `settingsAboutComponent`.
+A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions` and `settingsAboutComponent`. `messagePopoverButton` only works on Windows.
 
 ## Modules that don't exist here
 
 A plugin that imports one of these doesn't load:
 
-- **From @api:** `NicknameIcons`, `Styles`, `Themes`, `UserSettings` and `@api` itself.
-- **From @components:** `BaseText`, `CheckedTextInput`, `DonateButton`, `ExpandableHeader`, `Icons` and `@components` itself.
-- **From @utils:** `ChangeList`, `Queue`, `css`, `dependencies`, `guards`, `intlHash`, `lazy`, `lazyReact`, `localStorage`, `margins`, `mergeDefaults`, `native`, `onlyOnce`, `patches`, `settingsSync`, `text`, `updater` and `@utils` itself.
+- **From @api:** `NicknameIcons`, `Themes`, `UserSettings` and `@api` itself.
+- **From @components:** `BaseText`, `CheckedTextInput`, `DonateButton`, `ExpandableHeader` and `@components` itself.
+- **From @utils:** `ChangeList`, `Queue`, `dependencies`, `guards`, `intlHash`, `lazy`, `lazyReact`, `localStorage`, `margins`, `mergeDefaults`, `native`, `onlyOnce`, `patches`, `settingsSync`, `text`, `updater` and `@utils` itself.
 - **From @webpack:** `patcher` and `types`.
 - **From @vencord:** `@vencord/types`.
 

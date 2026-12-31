@@ -139,6 +139,8 @@ int main() {
             d.erase(std::string("/u/") + i);
         }
         check("... nor is anything outside of it one", library("/u/w", "x/../../gif", [](const std::string&) { return true; }).empty() && library("/u/w", "../gif", [](const std::string&) { return true; }).empty());
+        check("style sheets", style_sheet("./styles.css") && style_sheet("../a/b.css?managed") && style_sheet("x.css"));
+        check("no style sheets", !style_sheet("./style.css.ts") && !style_sheet("./css") && !style_sheet(".css") && !style_sheet("./a.scss") && !style_sheet("./a?b.css") && !style_sheet(""));
         d["/u/w/index.tsx"] = "import './utils'";
         const std::string before = collect("/u", "w/index.tsx", from_d).hash;
         d["/u/w/utils.ts"] += " ";
