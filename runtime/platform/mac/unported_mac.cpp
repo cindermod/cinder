@@ -35,6 +35,7 @@ void ui_inject_set_channel_listener(void (*)(uint64_t)) {}
 bool ui_open_deep_link(const std::string&) { return false; }
 // ui/modal.cpp
 bool modal_ready() { return false; }
+bool modal_any_open() { return false; }
 void modal_capture(void*, void*) {}
 bool modal_request_open(const std::string&) { return false; }
 bool modal_request_close(const std::string&) { return false; }
