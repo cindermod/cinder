@@ -17,7 +17,7 @@ const { build } = createRequire(path.join(R, "tools", "package.json"))("esbuild"
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-clienttheme-"));
 const entry = path.join(tmp, "entry.js");
-fs.writeFileSync(entry, `export { default as Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings } from ${JSON.stringify(path.join(R, "plugins/clientTheme/index.tsx"))};\n`);
+fs.writeFileSync(entry, `export { default as Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings } from ${JSON.stringify(path.join(R, "plugins/clientTheme/index.tsx"))};\nexport { renderAll } from "cinder/ui";\n`);
 const alias = { cinder: path.join(R, "js/cinder") };
 for (const d of fs.readdirSync(path.join(R, "js"))) if (d.startsWith("@")) alias[d] = path.join(R, "js", d);
 const bundle = path.join(tmp, "bundle.mjs");
@@ -30,9 +30,10 @@ await build({
 const names = ["background-base-low", "background-base-lower", "background-base-lowest", "brand-500", "overlay", "text-default", "text-strong", "black"];
 const dark = [0x36373eff, 0x323339ff, 0x2c2d32ff, 0x5865f2ff, 0x00000000, 0xdbdee1ff, 0xffffffff, 0x000000ff];
 const light = [0xf2f3f5ff, 0xffffffff, 0xe3e5e8ff, 0x5865f2ff, 0x00000000, 0x313338ff, 0x060607ff, 0x000000ff];
-const stored = new Map(), sets = [];
+const stored = new Map(), sets = [], slots = new Map();
 let tokensReady = true, lightReady = true, now = 1000;
 globalThis.__native = new Proxy({
+    uiSet: (name, value) => slots.set(name, value),
     now: () => now, pluginEnabled: () => true, log: () => { },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     themeTokens: () => tokensReady ? JSON.stringify({ names, dark, ...(lightReady ? { light, current: "dark" } : {}) }) : "",
@@ -40,7 +41,7 @@ globalThis.__native = new Proxy({
 }, { get: (t, k) => k in t ? t[k] : () => undefined });
 new Function(fs.readFileSync(path.join(R, "js/cinder.js"), "utf8"))();
 const C = globalThis.__cinder;
-const { Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings } = await import(pathToFileURL(bundle).href);
+const { Plugin, tint, hexToHSL, hslToRGB, contrastWarning, settings, renderAll } = await import(pathToFileURL(bundle).href);
 C.sync();
 
 let n = 0, bad = 0;
@@ -112,6 +113,56 @@ now += 2100; C.tick?.();
 await new Promise(r => setImmediate(r));
 check("and no more retries after that", sets.length, after);
 Plugin.stop();
+
+// Picker and Reset are separate settings slots. Reset also replaces a half-typed value
+// when the stored color already equals the default.
+{
+    const input = () => {
+        const tree = C.withHooks("theme-picker", () => C.h(settings.def.picker.component, {}));
+        const find = node => {
+            if (Array.isArray(node)) return node.map(find).find(Boolean);
+            if (node?.type === "input") return node.props;
+            return node?.props && find(node.props.children);
+        };
+        return find(tree);
+    };
+    const reset = () => C.h(settings.def.resetColor.component, {}).props.onClick();
+    const type = (field, value) => field.onChange({ currentTarget: { value } });
+    type(input(), "aabbcc");
+    const previous = input();
+    check("typed color is kept", [previous.value, settings.store.color], ["aabbcc", "aabbcc"]);
+    reset();
+    type(previous, "112233");
+    check("reset discards late edits to the old field", [input().value, settings.store.color, input().inputRevision !== previous.inputRevision],
+        ["313338", "313338", true]);
+    type(input(), "abc");
+    check("partial draft stays editable", [input().value, settings.store.color], ["abc", "313338"]);
+    reset();
+    check("reset clears a partial draft too", input().value, "313338");
+    C.dropHookScope("theme-picker");
+}
+
+// Check the layout Phoenix receives. Inline labels in a row run into one another.
+{
+    const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+    const panel = () => {
+        renderAll();
+        return nodes(JSON.parse(slots.get("setting:ClientTheme:picker")));
+    };
+    const warning = tree => tree.find(t => t.c?.some(k => k.s === "Your theme won't look good!"));
+    C.settingsExpanded("ClientTheme", true);
+    check("default dark preset has no warning", !!warning(panel()), false);
+    settings.store.color = "b6908f";
+    const note = warning(panel());
+    check("warning keeps the heading and explanation on separate lines", note?.dir, "col");
+    check("both lines remain visible", note?.c.map(k => k.s),
+        ["Your theme won't look good!", "> Selected color won't contrast well with text"]);
+    C.h(settings.def.resetColor.component, {}).props.onClick();
+    const reset = panel();
+    check("reset removes the warning and restores the displayed value",
+        [!!warning(reset), reset.find(t => t.field === "setting:ClientTheme:picker:theme-color")?.v], [false, "313338"]);
+    C.settingsExpanded("ClientTheme", false);
+}
 
 process.stdout.write(`\n${n - bad}/${n} passed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

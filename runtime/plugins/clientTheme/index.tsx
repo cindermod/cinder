@@ -140,27 +140,49 @@ function pick(hex: string) {
     settings.store.color = c;
 }
 
+// Reset and the picker occupy separate settings slots. Replace the native field too,
+// including when a partial draft did not change the stored color.
+let inputRevision = 0;
+function replaceColor(hex: string) {
+    inputRevision++;
+    pick(hex);
+}
+
+// A thin line round a colour: without it one like the window's own isn't seen.
+const edge = { background: "var(--border-normal, #4e5058)", borderRadius: 5, padding: 1 };
+
 function ThemeSettings() {
-    const [text, setText] = useState(settings.store.color);
     const color = settings.store.color;
+    const revision = inputRevision;
+    const [draft, setDraft] = useState({ revision, text: color });
+    const text = draft.revision === revision ? draft.text : color;
+    function edit(value: string) {
+        if (revision !== inputRevision) return;
+        setDraft({ revision, text: value });
+        pick(value);
+    }
     const poorContrast = contrastWarning(color, currentTheme());
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: 16 }}>Theme Color</span>
             <span style={{ color: "var(--text-muted)" }}>Add a color to your Discord client theme</span>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <div style={{ width: 32, height: 32, borderRadius: 4, background: `#${color}` }} />
+                <div style={edge}>
+                    <div style={{ width: 32, height: 32, borderRadius: 4, background: `#${color}` }} />
+                </div>
                 <div style={{ width: 120 }}>
-                    <TextInput value={text} placeholder="313338" onChange={(v: string) => { setText(v); pick(v); }} />
+                    <TextInput id="theme-color" inputRevision={revision} value={text} placeholder="313338" onChange={edit} />
                 </div>
             </div>
             <div style={{ display: "flex", flexDirection: "row", gap: 4 }}>
                 {colorPresets.map(p => (
-                    <div key={p} style={{ width: 20, height: 20, borderRadius: 4, background: p }} onClick={() => { setText(p.slice(1).toLowerCase()); pick(p); }} />
+                    <div key={p} style={edge} onClick={() => replaceColor(p)}>
+                        <div style={{ width: 20, height: 20, borderRadius: 4, background: p }} />
+                    </div>
                 ))}
             </div>
             {poorContrast && (
-                <div style={{ padding: 8, borderRadius: 4, background: "#da373c33" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 8, borderRadius: 4, background: "#da373c33" }}>
                     <span style={{ fontWeight: 600 }}>Your theme won't look good!</span>
                     <span>{"> Selected color won't contrast well with text"}</span>
                 </div>
@@ -183,7 +205,7 @@ export const settings = definePluginSettings({
     },
     resetColor: {
         type: OptionType.COMPONENT,
-        component: () => <Button onClick={() => pick(DEFAULT)}>Reset Theme Color</Button>
+        component: () => <Button onClick={() => replaceColor(DEFAULT)}>Reset Theme Color</Button>
     },
 });
 

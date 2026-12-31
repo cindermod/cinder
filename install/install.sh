@@ -2646,9 +2646,9 @@ part_note() {
    else echo "The next run$pn_dir goes on from $(human "$pn_has"): that part waits in $(tilde "$gp_part")."; fi
 }
 
-# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py put in, and
-# that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a folder too many is
-# better than no way back. The next look writes the state anew.
+# way_back DIR (Linux): the app moved aside for DIR is the way back from a new Discord that patcher/linux_discord.py or this script
+# (swap_note) put in, and that one is still tried, or its swap isn't finished. Also yes when its state is there and can't be read: a
+# folder too many is better than no way back. The next look writes the state anew.
 way_back() {
    cinders_phoenix "$1" && [ -n "${prev_owned:-}" ] && same_folder "$1" "$prev_owned" && there "${state_dir:-}/discord.json" || return 1
    wb_rc=0
@@ -2657,6 +2657,51 @@ with open(sys.argv[1], encoding="utf-8-sig") as f:
     state = json.load(f)
 sys.exit(3 if isinstance(state, dict) and state.get("state") not in ("trial", "swapping") else 0)' "$state_dir/discord.json" 2>/dev/null || wb_rc=$?
    [ "$wb_rc" != 3 ]
+}
+
+# spare_phoenix DIR (Linux): can the app in DIR go back in, should the picked one crash? Not one that has ended, or a folder
+# without its program.
+spare_phoenix() {
+   sp_bin=$(linux_phoenix_binary "$1") || return 1
+   ! sp_end=$(discord_end "$sp_bin") || [ "$sp_end" -gt "$(now_secs)" ]
+}
+
+# swap_note DIR NEW (Linux): discord.json says that the app in NEW is about to go in, and the one in DIR is what goes back in when
+# it crashes. That is how patcher/linux_discord.py notes its own swaps (READY, SWAPPING), so its start() finishes this one too when it
+# is cut short, and then has the new one on trial. 1: it could not be written.
+swap_note() {
+   [ -d "$state_dir" ] || return 1
+   sn_new=$(discord_end "$(linux_phoenix_binary "$2")") || sn_new=0
+   sn_old=$(discord_end "$(linux_phoenix_binary "$1")") || sn_old=0
+   python3 -I -c 'import fcntl, json, os, sys, tempfile, time
+folder, version, before, end, old_end = sys.argv[1:]
+path = os.path.join(folder, "discord.json")
+with open(os.path.join(folder, "discord.lock"), "a") as lock:
+    for _ in range(25):   # (a download in the background can hold it for minutes. It writes nothing once the app is another one)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(0.2)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    state = state if isinstance(state, dict) else {}
+    if state.get("state") == "swapping" and isinstance(state.get("ready"), dict):   # (Discord was not started since the last install)
+        state["trial"] = {**state["ready"], "crashes": 0}
+    state.update(schema=1, state="swapping", ready={"version": version, "from": before, "end": int(end), "old_end": int(old_end)})
+    fd, new = tempfile.mkstemp(prefix="discord.json.", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, path)
+    except BaseException:
+        os.remove(new)
+        raise' "$state_dir" "$pick_version" "$(sed -n 1p "$1/.cinder-phoenix")" "$sn_new" "$sn_old"
 }
 
 # Linux, a real run: an unpack folder a stopped run left next to the Phoenix folder, and the package of an older installer. A part
@@ -3113,26 +3158,39 @@ install_phoenix() {
          echo "$quit_first" | tee "$work/step.why"
          remove_tree "$un"; fail_step; return 1
       fi
+      # Which app stays until the new one has run ($ip_back): the one that worked before a Discord that is still tried (also when that
+      # same build is put in again by hand: this run can be cut short), else the one there, when it is another build.
+      # $ip_to: where the one there goes.
+      ip_back='' ip_to=$old
+      if way_back "$target" && cinders_phoenix "$old" && spare_phoenix "$old"; then
+         ip_back=$old ip_n=1
+         ip_to=$(dirname "$target")/.$(basename "$target").cinder-failed ip_first=$ip_to
+         while there "$ip_to"; do ip_n=$((ip_n + 1)); ip_to=$ip_first-$ip_n; done
+      elif cinders_phoenix "$target" && same_folder "$target" "$prev_owned" && [ "$(sed -n 1p "$target/.cinder-phoenix")" != "$pick_version" ] &&
+         spare_phoenix "$target" && ! discord_crashes; then ip_back=$target; fi
       # (one that could not be deleted would take the folder inside it at the rename below)
-      if ! clear_old "$old"; then
+      if [ "$ip_to" = "$old" ] && ! clear_old "$old"; then
          echo "could not delete $old, which is in the way of the swap"
          remove_tree "$un"; fail_step; return 1
       fi
+      [ -z "$ip_back" ] || swap_note "$ip_back" "$un" || { ip_back=; echo "could not write down that the new Discord is tried first"; }
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
-      if [ -e "$target" ] && ! mv "$target" "$old"; then
+      if [ -e "$target" ] && ! mv "$target" "$ip_to"; then
          echo "could not move $target aside to put the new app in its place"
          remove_tree "$un"; fail_step; return 1
       fi
       if [ -e "$target" ] || ! mv "$un" "$target"; then
          echo "could not move the new app to $target"
-         [ -e "$old" ] && [ ! -e "$target" ] && mv "$old" "$target"
+         [ -e "$ip_to" ] && [ ! -e "$target" ] && mv "$ip_to" "$target"
          remove_tree "$un"; fail_step; return 1
       fi
       # (now, and not only in save_record: this run can stop at any later step, and from now on Discord is there)
       own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
-      clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
+      for ip in "$ip_to" "$old"; do
+         [ "$ip" = "$old" ] && [ -n "$ip_back" ] || clear_old "$ip" || echo "the old app is still in $ip: it could not be deleted"
+      done
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }

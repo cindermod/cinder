@@ -6,6 +6,8 @@
 // (needs tools/npm install). After an account switch each account keeps its own list.
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+let enabled = true;
+let failSave = false, duringNotice = null;
 let held = false;   // two accounts are connected, or one has just left
 let clock = 1000, data = null, sessions = [];
 const stored = new Map(), notes = [], requests = [];
@@ -18,10 +20,10 @@ const settle = () => new Promise(r => nodeTimeout(r, 10));
 async function start() {
     const C = bootCinder({
         changesHeld: () => held,
-        now: () => clock, pluginEnabled: () => true, appFocused: () => true,
+        now: () => clock, pluginEnabled: () => enabled, appFocused: () => true,
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-        dataLoad: () => data, dataSave: v => { data = v; },
-        notify: (title, body) => { notes.push(`${title}: ${body}`); },
+        dataLoad: () => data, dataSave: v => { if (failSave) throw new Error("save failed"); data = v; },
+        notify: (title, body) => { notes.push(`${title}: ${body}`); duringNotice?.(); },
         rest: (id, method, url) => {
             if (url.startsWith("/auth/sessions")) requests.push(`${method} ${url}`);
             const answer = (list = sessions) => globalThis.__cinderRestDone(id, 200, JSON.stringify({ user_sessions: list }), "");
@@ -256,5 +258,104 @@ held = false;
 sessions = B;
 await wait(C, 30_000);
 check("sure again: checked", [requests.length, notes], [1, []]);
+
+// ---- the background check follows its settings at once, and nothing goes on after a stop
+let S;
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+({ C, BetterSessions: S } = await start());
+await wait(C, 30_000);
+requests.length = 0;
+S.settings.store.backgroundCheck = false;
+await wait(C, 20 * 60_000);
+check("switched off while running: no more checks", requests, []);
+S.settings.store.checkInterval = 5;
+S.settings.store.backgroundCheck = true;
+await wait(C, 5 * 60_000);
+check("switched on, with another interval: checked after it", requests.length, 1);
+S.settings.store.backgroundCheck = false;
+S.settings.store.checkInterval = 20;
+sessions = [...A, session("a4", "Linux", "Late", "Bern, Switzerland")];
+({ C } = await start());
+notes.length = 0;
+waiting = [];
+await wait(C, 30_000);
+enabled = false; C.sync();
+for (const answer of waiting) answer();
+await settle();
+check("a check answered after the plugin was turned off: nothing said", [waiting.length > 0, notes], [true, []]);
+enabled = true; waiting = null;
+
+
+// The Devices page and the background check can finish in either order.
+const added = session("a3", "Linux", "Browser", "Here"), later = session("a4", "Other", "Client", "There");
+const ids = () => savedOf("1").map(([id]) => id);
+const page = async list => { phoenixAsks(); await phoenixGets(list); };
+stored.set("BetterSessions.backgroundCheck", "true");
+await restart();
+waiting = [];
+await wait(C, 20 * 60_000);
+await page([...A, added]);
+waiting.shift()(A); await settle();
+check("a late poll cannot drop a new device", ids(), ["a1", "a2", "a3"]);
+await page([...A, added]);
+check("the Devices list never repeats that alert", notes.length, 1);
+
+await wait(C, 20 * 60_000); await wait(C, 20 * 60_000);
+waiting.pop()([added]); await settle();
+waiting.shift()([...A, later]); await settle();
+check("an older poll still announces an unknown device once", [ids(), notes.length], [["a3", "a4"], 2]);
+await page([added]); await page([...A, added, later]);
+check("a removed device stays known for this login", notes.length, 2);
+
+phoenixAsks(); phoenixAsks();
+await phoenixGets([added]); await phoenixGets([later]);
+check("overlapping Devices lists cannot prune", ids().sort(), ["a1", "a2", "a3", "a4"]);
+await phoenixGets([added]);
+check("an unpaired answer cannot prune either", ids().sort(), ["a1", "a2", "a3", "a4"]);
+await page([added]);
+check("the next unambiguous list can prune", ids(), ["a3"]);
+stored.set("BetterSessions.backgroundCheck", "false");
+
+// Even the fast path through the cached list yields before it can notify.
+await restart();
+const inFlight = phoenixGets([...A, added]);
+await login("2", "b1"); await inFlight;
+check("a switch during a cached read leaves the old list alone", [notes, ids()], [[], ["a1", "a2"]]);
+await restart();
+const uncertain = phoenixGets([...A, added]);
+held = true; await uncertain; held = false;
+check("two accounts during a cached read suppress the alert", [notes, ids()], [[], ["a1", "a2"]]);
+await page([...A, added]);
+check("reported once ownership is certain", notes.length, 1);
+
+// The first complete success alone establishes a quiet baseline.
+await restart();
+await login("3", "c1");
+for (const [status, list] of [[206, [added]], [200, [{}]]]) {
+    phoenixAsks();
+    C.http(`res:${ROUTE}`, PATH, status, JSON.stringify({ user_sessions: list }));
+    await settle();
+    check("incomplete list is no baseline", [savedOf("3"), notes], [null, []]);
+}
+await page([added, later]);
+check("first complete list is silent", [savedOf("3"), notes], [[["a3", ""], ["a4", ""]], []]);
+
+await restart();
+failSave = true;
+await page([...A, added]);
+failSave = false;
+check("a failed save does not lose the alert", [notes.length, ids()], [1, ["a1", "a2"]]);
+await page([...A, added]);
+check("a retry saves without repeating it", [notes.length, ids()], [1, ["a1", "a2", "a3"]]);
+
+await restart();
+duringNotice = () => { enabled = false; C.sync(); };
+await page([...A, added, later]);
+duringNotice = null;
+check("stop during an alert leaves the list unsaved", [notes.length, ids()], [1, ["a1", "a2"]]);
+enabled = true; C.sync();
+await page([...A, added, later]);
+check("restart may repeat an interrupted alert but loses neither", [notes.length, ids()], [3, ["a1", "a2", "a3", "a4"]]);
 
 done();

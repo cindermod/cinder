@@ -13,7 +13,8 @@
 // - your own messages always stay: Phoenix would wait for one that never comes back;
 // - an edit that brings a blocked word in is dropped, so the message stays as it was;
 // - changed words count a second after the last key, for what is loaded after that;
-// - a word ends where no letter or digit of any language follows, so "öl" and "c++" work too.
+// - whole words include non-English letters and combining marks, so "öl" and "c++" work too.
+//   Literal matches use the same Unicode form on both sides. Regular expressions see the original text.
 
 import { definePluginSettings } from "@api/Settings";
 import { Card } from "@components/Card";
@@ -33,7 +34,7 @@ function splitPatterns(input: string): string[] {
 }
 
 type Pattern = { pattern: string; regex?: RegExp; error?: string; };
-let made: { key: string; words: unknown; patterns: Pattern[]; } | null = null;
+let made: { key: string; words: unknown; literal: boolean; patterns: Pattern[]; } | null = null;
 
 // What is typed counts a second after the last key, or once the settings close: "c" on the way to
 // "cinder" would block every message with a "c" in it.
@@ -51,8 +52,11 @@ function applyTyped() {
     (globalThis as any).__cinder.uiSchedule?.();
 }
 
-// (\b knows a-z, 0-9 and _ only)
-const wholeWord = (word: string) => `(?<![\\p{L}\\p{N}_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_])`;
+// Variation selectors and the enclosing keycap are marks too. A plain heart or digit
+// should still match its emoji presentation.
+const wordPart = /(?![\uFE0E\uFE0F\u20E3])[\p{L}\p{M}\p{N}_]/u.source;
+const literal = (text: string) => /[^\p{ASCII}]/u.test(text) ? text.normalize("NFC") : text;
+const wholeWord = (word: string) => `(?<!${wordPart})${literal(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!${wordPart})`;
 
 // The settings' patterns, made again only when a setting changed. now: other words count at once.
 function patterns(now = false): Pattern[] {
@@ -68,6 +72,7 @@ function patterns(now = false): Pattern[] {
         made = {
             key,
             words: blockedWords,
+            literal: !useRegex,
             patterns: splitPatterns(blockedWords ?? "").map(pattern => {
                 const source = useRegex ? pattern : wholeWord(pattern);
                 try { return { pattern, regex: new RegExp(source, (caseSensitive ? "" : "i") + (useRegex ? "" : "u")) }; } catch (e: any) { return { pattern, error: String(e?.message ?? e) }; }
@@ -94,18 +99,19 @@ function tryOut({ pattern, regex, error }: Pattern, input: string) {
 }
 
 function RegexHelper() {
-    const [testInput, setTestInput] = useState("");
+    const [rawInput, setTestInput] = useState("");
     settings.use(["blockedWords", "caseSensitive", "useRegex"]);
     useEffect(() => applyTyped, []);
     const list = patterns();
+    const testInput = made?.literal ? literal(rawInput) : rawInput;
 
     return (
         <Flex flexDirection="column" gap={8}>
-            <TextInput id="blockkeywords-test" placeholder="Input to test..." value={testInput} onChange={setTestInput} />
+            <TextInput id="blockkeywords-test" placeholder="Input to test..." value={rawInput} onChange={setTestInput} />
             {list.length === 0
                 ? <Paragraph>No patterns configured</Paragraph>
                 : list.map(p => (
-                    <Card key={p.pattern}>
+                    <Card key={p.pattern} style={{ padding: "8px 12px" }}>
                         <Paragraph>{`${p.pattern}: ${tryOut(p, testInput)}`}</Paragraph>
                     </Card>
                 ))}
@@ -141,7 +147,11 @@ const settings = definePluginSettings({
 export function containsBlockedKeywords(message: any) {
     const list = patterns();
     if (!list.length || !message) return false;
-    const test = (text: unknown) => typeof text === "string" && list.some(p => p.regex?.test(text));
+    const test = (text: unknown) => {
+        if (typeof text !== "string") return false;
+        const sample = made?.literal ? literal(text) : text;
+        return list.some(p => p.regex?.test(sample));
+    };
     return test(message.content) || !!message.embeds?.some((e: any) => test(e?.description) || test(e?.title));
 }
 

@@ -26,7 +26,7 @@ const IS_SPOILER = 1 << 3;   // MessageAttachmentFlags
 const settings = definePluginSettings({
     blurAmount: {
         type: OptionType.NUMBER,
-        description: "Blur Amount (in pixels; on Cinder Phoenix's spoiler blur is used, 0 turns it off)",
+        description: "Blur Amount (0 turns it off. Any other number gives the blur that Phoenix uses for spoilers)",
         default: 10,
         min: 0,
         onChange: () => resync(),
@@ -50,38 +50,49 @@ function shouldBlur(channelId?: string) {
     return !ignoredChannels.includes(channel.id) && !(channel.parent_id && ignoredChannels.includes(channel.parent_id));
 }
 
-// attachment id -> its flags as Discord sent them; message id -> channel id, for the
-// messages that had one changed (to put them back when the plugin stops or a channel is ignored).
-const originals = new Map<string, { flags?: number; }>();
-const marked = new Map<string, string>();
+// A forwarded copy can share attachment IDs with the original. Remember the flags
+// we changed separately for each message, only as long as we need to undo them.
+type OriginalFlags = Map<string, number | undefined>;
+const marked = new Map<string, { channelId: string; originals: OriginalFlags; }>();
 
 // A file sent as a spoiler: Discord's SPOILER_ name, or the flag.
 const isSpoiler = (a: any) => typeof a?.filename === "string" && a.filename.startsWith("SPOILER_") || ((a?.flags ?? 0) & IS_SPOILER) !== 0;
 const attachmentLists = (msg: any): any[][] => [msg?.attachments, ...(msg?.message_snapshots ?? []).map((s: any) => s?.message?.attachments)].filter(Array.isArray);
 
 // `msg`'s attachments as spoilers (changed in place), when its channel is blurred. True if it changed.
-export function mark(msg: any, channelId = msg?.channel_id) {
+export function mark(msg: any, channelId = msg?.channel_id, source: "discord" | "store" = "discord") {
     if (!msg?.id) return false;
     noteChannel(channelId);
     if (!shouldBlur(channelId)) return false;
+    let originals = marked.get(msg.id)?.originals;
     let changed = false;
     for (const list of attachmentLists(msg)) for (const a of list) {
-        if (!a?.id || isSpoiler(a)) continue;
-        originals.set(a.id, { flags: a.flags });
+        if (!a?.id) continue;
+        if (isSpoiler(a)) {
+            // An edit or a new response can add a spoiler. The store, on the
+            // other hand, can still have the flag we added ourselves.
+            if (source === "discord") originals?.delete(a.id);
+            continue;
+        }
+        if (!originals) {
+            originals = new Map();
+            marked.set(msg.id, { channelId, originals });
+        }
+        originals.set(a.id, a.flags);
         a.flags = (a.flags ?? 0) | IS_SPOILER;
         changed = true;
     }
-    if (changed) marked.set(msg.id, channelId);
+    if (originals?.size === 0) marked.delete(msg.id);
     return changed;
 }
 
 // `msg`'s attachments as Discord sent them (changed in place). True if it changed.
-function unmark(msg: any) {
+function unmark(msg: any, originals: OriginalFlags) {
     let changed = false;
     for (const list of attachmentLists(msg)) for (const a of list) {
-        const o = a?.id && originals.get(a.id);
-        if (!o) continue;
-        if (o.flags === undefined) delete a.flags; else a.flags = o.flags;
+        if (!a?.id || !originals.has(a.id)) continue;
+        const flags = originals.get(a.id);
+        if (flags === undefined) delete a.flags; else a.flags = flags;
         changed = true;
     }
     return changed;
@@ -93,6 +104,8 @@ const changedFields = (msg: any) => ({ attachments: msg.attachments, ...(msg.mes
 // looked at while one of them is blurred: every handler on MESSAGE_CREATE costs a parse of each
 // message, so without NSFW channels the plugin costs nothing.
 const nsfwChannels = new Set<string>();
+// Threads whose messages came by: the stores have no list of a channel's threads, and theirs follow a change too.
+const threads = new Set<string>();
 let started = false;
 let unhook: (() => void)[] = [];
 function hook() {
@@ -105,9 +118,11 @@ function hook() {
 
 // Only a channel that says whether it is NSFW changes the set: an update without the field (seen
 // live, a CHANNEL_UPDATE nobody made) says nothing about it.
+// True if it changed.
 function seeChannel(c: any) {
-    if (!c?.id || typeof c.nsfw !== "boolean") return;
+    if (!c?.id || typeof c.nsfw !== "boolean" || c.nsfw === nsfwChannels.has(c.id)) return false;
     if (c.nsfw) nsfwChannels.add(c.id); else nsfwChannels.delete(c.id);
+    return true;
 }
 
 // A message's channel as the stores have it (a thread: its channel): kept if NSFW, so the set
@@ -115,6 +130,7 @@ function seeChannel(c: any) {
 function noteChannel(channelId?: string) {
     if (!channelId) return;
     const ch = ChannelStore.getChannel(channelId);
+    if (ch?.isThread?.()) threads.add(ch.id);
     const c = ch?.isThread?.() && ch.parent_id ? ChannelStore.getChannel(ch.parent_id) : ch;
     if (c?.nsfw && !nsfwChannels.has(c.id)) { nsfwChannels.add(c.id); hook(); }
 }
@@ -130,20 +146,19 @@ function seedFromStores() {
 function resync() {
     if (started) seedFromStores();
     hook();
-    for (const [id, channelId] of [...marked]) {
+    for (const [id, { channelId, originals }] of [...marked]) {
         if (started && shouldBlur(channelId)) continue;
         marked.delete(id);
         const raw = MessageStore.getRawMessage(channelId, id);
-        if (raw && unmark(raw)) updateMessage(channelId, id, changedFields(raw));
+        if (raw && unmark(raw, originals)) updateMessage(channelId, id, changedFields(raw));
     }
-    if (!started) { originals.clear(); return; }
-    // (Messages already loaded in threads are left: the stores have no list of a channel's threads.)
-    for (const channelId of nsfwChannels) {
+    if (!started) return;
+    for (const channelId of [...nsfwChannels, ...threads]) {
         if (!shouldBlur(channelId)) continue;
         for (const m of MessageStore.getMessages(channelId)?.toArray?.() ?? []) {
             if (marked.has(m.id)) continue;
             const raw = MessageStore.getRawMessage(channelId, m.id);
-            if (raw && mark(raw, channelId)) updateMessage(channelId, m.id, changedFields(raw));
+            if (raw && mark(raw, channelId, "store")) updateMessage(channelId, m.id, changedFields(raw));
         }
     }
 }
@@ -162,7 +177,7 @@ const searchResponse = (body: any) => {
 
 export default definePlugin({
     name: "BlurNSFW",
-    description: "Blur attachments in NSFW channels until hovered",
+    description: "Use Discord's spoiler blur for attachments in age-restricted channels. Click to reveal them unless your spoiler settings already show them.",
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
     privacy: [],
@@ -184,7 +199,7 @@ export default definePlugin({
             hook();
         },
         CHANNEL_CREATE(e: any) { seeChannel(e.channel ?? e); hook(); },
-        CHANNEL_UPDATE(e: any) { seeChannel(e.channel ?? e); hook(); },
+        CHANNEL_UPDATE(e: any) { if (seeChannel(e.channel ?? e)) resync(); },   // loaded messages too
         CHANNEL_DELETE(e: any) { nsfwChannels.delete((e.channel ?? e)?.id); hook(); },
     },
 

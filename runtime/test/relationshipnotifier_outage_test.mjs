@@ -68,5 +68,30 @@ check("down at the last start, gone at this one: told", [await s.ready([up("10")
 
 s = await start();
 check("one that was never seen working has no name to save", [await s.ready([up("10"), down("12")]), await s.saved()], [[], ["Lantern"]]);
-check("another account: its own list", [await s.ready([down("10")], "2"), await s.saved("2"), await s.saved()], [[], ["Lantern"], ["Lantern"]]);
+check("another account cannot borrow an unavailable server name", [await s.ready([down("10")], "2"), await s.saved("2"), await s.saved()], [[], [], ["Lantern"]]);
+check("the other account now knows its own server", [await s.ready([up("10")], "2"), await s.saved("2")], [[], ["Lantern"]]);
+
+const first = { user: { id: "1", username: "me" }, session_id: "s1", relationships: [] };
+for (const [label, extra] of [
+    ["missing", { read_state: [], user_guild_settings: [] }], ["partial", { partial: true, guilds: [up("10")] }],
+    ["read state", { read_state: { partial: true }, guilds: [] }], ["server patch", { guilds: [{ id: "10", data_mode: "partial" }] }]
+]) {
+    await s.ready([up("10"), up("11")]);
+    await s.saved();
+    s = await start();
+    if (label === "partial") await s.ready([up("10")], "2");
+    check("incomplete servers keep the saved list " + label, [await s.send("READY", { ...first, ...extra }), await s.saved()], [[], BOTH]);
+    check("another event cannot overwrite it " + label, [await s.send("GUILD_CREATE", up("10")), await s.saved()], [[], BOTH]);
+    check("a complete list records the real loss " + label, [await s.ready([up("10")]), await s.saved()], [LEFT, ["Lantern"]]);
+    check("the loss is not repeated " + label, await s.ready([up("10")]), []);
+}
+await s.ready([up("10"), up("11")]);
+await s.saved();
+s = await start();
+check("a listed server without the member record is retained", [await s.send("READY", { ...first, guilds: [up("10"), { id: "11" }] }), await s.saved()], [[], BOTH]);
+s = await start();
+await s.send("READY", { ...first, partial: true, guilds: [up("11")] });
+check("live deletion on an incomplete list removes just that server", [await s.send("GUILD_DELETE", { id: "11" }), await s.saved()], [REMOVED, ["Lantern"]]);
+check("the next complete list does not repeat it", await s.ready([up("10")]), []);
+check("missing friends do not stop a complete server comparison", await s.send("READY", { ...first, guilds: [], relationships: undefined }), ["You are no longer in the server Lantern."]);
 done();

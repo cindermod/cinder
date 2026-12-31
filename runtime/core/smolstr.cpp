@@ -6,6 +6,7 @@
 #include <mutex>
 #include "MinHook.h"
 #include "core/smolstr.h"
+#include "core/smolstr_status.h"
 #include "core/symbols.h"
 
 #include "core/log.h"
@@ -24,7 +25,8 @@ constexpr int kMax = 16;
 SmolStrFilter g_filters[kMax];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
-bool g_tried = false, g_ok = false;
+bool g_tried = false;
+std::atomic<bool> g_ok{false};
 uint8_t* g_fn = nullptr;   // SmolStr::new itself (resolved once)
 
 uint8_t* resolve() {
@@ -62,6 +64,7 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
         MH_STATUS st = p ? MH_CreateHook(p, (void*)&smol_hook, (void**)&g_orig) : MH_ERROR_FUNCTION_NOT_FOUND;
         if (st == MH_OK) st = cinder_enable_hook(p, "smolstr_new");
         g_ok = st == MH_OK;
+        if (st == MH_OK) cinder_hooks_when_out(p, [] { g_ok = false; });
         vp_log("SmolStr::new hook: %s", MH_StatusToString(st));
     }
     if (!g_ok || g_count.load() >= kMax) return false;
@@ -69,6 +72,8 @@ bool cinder_smolstr_filter(SmolStrFilter filter) {
     g_count.fetch_add(1, std::memory_order_release);
     return true;
 }
+
+bool cinder_smolstr_filters_ready() { return g_ok.load(); }
 
 bool cinder_smolstr_can_make() { return resolve_make() != nullptr; }
 

@@ -27,6 +27,7 @@ check("default send", send("Hello!"), "¡ollǝH");
 check("link", send("abc https://example.invalid/path hi"), "ᴉɥ https://example.invalid/path ɔqɐ");
 check("inline and block code", send("a `b` ```c``` d"), "p ```c``` `b` ɐ");
 check("markup", send("a <@123> <:wave:456> <t:10:R> b"), "q <t:10:R> <:wave:456> <@123> ɐ");
+check("timestamps of every style, and from before 1970", send("a <t:10:s> <t:-10:S> <t:-10> b"), "q <t:-10> <t:-10:S> <t:10:s> ɐ");
 check("grapheme clusters", send("abc 👩🏽‍💻 🇸🇪 a\u0301"), "a\u0301 🇸🇪 👩🏽‍💻 ɔqɐ");
 check("CRLF", send("a\r\nb"), "q\r\nɐ");
 check("empty draft", send(""), "");
@@ -39,6 +40,21 @@ check("attachment preserved", rewrite({ content: "abc", attachments: [{ id: "1" 
 check("edits off by default", edit("abc"), "abc");
 Plugin.settings.store.flipEdits = true;
 check("edits enabled", edit("abc"), "ɔqɐ");
+for (const token of [
+    "<https://example.invalid/a>", "HTTPS://example.invalid/b", "hTTp://example.invalid/z",
+    "[Some text](https://example.invalid/a)", "[Nested](https://example.invalid/a_(b))",
+    "[Label](<https://example.invalid/b>)", '[Label](https://example.invalid/a "title")',
+    "``a ` b``", "</öffne tür:123>", "<t:10:s>", "<t:-20:S>", "<t:-5>",
+]) {
+    const original = "a " + token + " b", expected = "q " + token + " ɐ";
+    check("send keeps " + token, send(original), expected);
+    check("edit keeps " + token, edit(original), expected);
+}
+check("a masked link ends before the next word", send("a [X](https://example.invalid/a)b"), "q[X](https://example.invalid/a) ɐ");
+check("a time is not an emoji", send("12:30:45"), [..."12:30:45"].map(c => send(c)).reverse().join(""));
+check("an emoji made of digits is kept", send("a :100: b"), "q :100: ɐ");
+check("adjacent links stay distinct", edit("<https://example.invalid/a><https://example.invalid/b>"),
+    "<https://example.invalid/b><https://example.invalid/a>");
 Plugin.settings.store.flipMessages = false;
 check("master toggle", [send("abc"), edit("abc")], ["abc", "abc"]);
 Plugin.settings.store.flipMessages = true;

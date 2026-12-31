@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 // What is here is part of what a built library depends on: any change raises the number, and every library is built again.
-#define CINDER_NATIVE_API 1
+#define CINDER_NATIVE_API 2
 
 extern "C" {
 typedef void (*CinderPut)(void* to, const char* text, size_t size);   // takes a text; it is only valid during the call
@@ -26,6 +26,7 @@ struct CinderNativeApi {
     int (*hook_not_in)(void* target);
     int (*minhook)(int what, void* target, void* detour, void** orig);   // 0 create, 1 enable, 2 disable, 3 remove
     void* (*prehook)(void* cb, uintptr_t ctx, void** trampoline);
+    void* (*return_stub)(void* cb, void* ret, void** trampoline);
     int64_t (*field)(const char* name, int64_t other, int optional);
     const char* (*build)(int release);
     int (*is_baseline)();
@@ -41,6 +42,7 @@ struct CinderNativeApi {
     void* (*alloc)(size_t size, size_t align);        // memory that Phoenix frees
     void (*redraw)();
     int (*clock_hours)();
+    int (*reply_name)(uint64_t answered, uint64_t author, uint64_t reply, const char* name, size_t size, CinderPut put, void* to);   // 0: JS is busy
     void* (*system)(const char* name);                // Linux: the functions behind platform/linux/include/windows.h
 };
 

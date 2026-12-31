@@ -35,7 +35,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, Menu, MessageActions, MessageStore, PermissionsBits, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
+import { ChannelStore, Menu, MessageActions, MessageStore, PermissionStore, showToast, Toasts, UserStore } from "@webpack/common";
 
 enum GreetMode {
     Greet = "Greet",
@@ -125,6 +125,7 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
                     key={sticker.id}
                     id={"gsp-" + sticker.id}
                     label={sticker.description.split(" ")[0]}
+                    freshMessageAction
                     action={() => greet(channel, message, [sticker.id])}
                 />
             ))}
@@ -158,6 +159,7 @@ function GreetMenu({ channel, message }: { message: any, channel: any; }) {
                 <Menu.MenuItem
                     id="gsp-multi-send"
                     label="Send Greets"
+                    freshMessageAction
                     action={() => greet(channel, message, multiGreetChoices.slice(0, 3))}
                     disabled={multiGreetChoices.length === 0}
                 />
@@ -171,7 +173,7 @@ function canGreet(message: any, channel: any) {
     if (message?.type !== USER_JOIN || message.deleted) return false;
     // An unknown author may be you: Discord shows no Wave button on your own join.
     if (!message.author?.id || message.author.id === UserStore.getCurrentUser()?.id) return false;
-    if (channel?.guild_id && !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel)) return false;
+    if (channel?.guild_id && !PermissionStore.canSendMessages(channel)) return false;
     return true;
 }
 

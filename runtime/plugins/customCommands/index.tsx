@@ -10,10 +10,10 @@
  * - commands run when typed in full ("/greet user:@Clyde mood:sad", see @api/Commands); Phoenix's
  *   command picker does not list them
  * - the response is not sent as a reply: Phoenix keeps its reply state to itself
- * - the response field is one line: write \n for a new line (Vencord turns \n into one too)
+ * - on Linux and macOS the response field is one line: write \n for a new line (Vencord turns \n into one too)
  */
 
-import { findOption, registerCommand, sendBotMessage, unregisterCommand } from "@api/Commands";
+import { findOption, registerCommand, sendBotMessage, unregisterCommand, type VencordCommand } from "@api/Commands";
 import { definePluginSettings, migratePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
@@ -26,7 +26,9 @@ import { sendMessage } from "@utils/discord";
 import { ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
-import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, TextInput, useState } from "@webpack/common";
+import { FluxDispatcher, MessageActions, PendingReplyStore, TextArea, textAreaKeepsLines, TextInput, useState } from "@webpack/common";
+import { graphemePrefix } from "cinder/graphemes";
+import { clickRevision } from "cinder/ui";
 
 export interface Tag {
     name: string;
@@ -50,43 +52,70 @@ export function getTags() {
 }
 
 export function getTag(name: string) {
-    return settings.store.tagsList[name] as Tag | undefined;
+    const tags = settings.store.tagsList;
+    return Object.prototype.hasOwnProperty.call(tags, name) ? tags[name] as Tag : undefined;
+}
+
+// A saved tag may outlive its registration. An import or another plugin may have taken its name.
+let active = false;
+const registered = new Map<string, VencordCommand>();
+
+function currentCommand(name: string): VencordCommand | undefined {
+    return (globalThis as any).__cinder.commands.get(name)?.command;
+}
+
+function nameTaken(name: string) {
+    // At startup Cinder registers the plugin's own /tags after start() returns.
+    const current = currentCommand(name);
+    // Multiword commands take priority over a shorter prefix, including /tags delete.
+    return /^tags(?:\s|$)/.test(name) || (current !== undefined && current !== registered.get(name));
+}
+
+function unregisterTag(name: string) {
+    const command = registered.get(name);
+    registered.delete(name);
+    if (command && command === currentCommand(name)) unregisterCommand(name);
 }
 
 export function addTag(tag: Tag) {
-    unregisterCommand(tag.name);
-
+    if (nameTaken(tag.name)) return false;
     settings.store.tagsList[tag.name] = tag;
-    registerTagCommand(tag);
+    if (active) registerTagCommand(tag);
+    return true;
 }
 
 export function removeTag(name: string) {
     delete settings.store.tagsList[name];
-    unregisterCommand(name);
+    unregisterTag(name);
 }
 
 // ---- index.ts -----------------------------------------------------------------------------------
-const ArgumentRegex = /{{(.+?)}}/g;
+const ArgumentRegex = /{{(.*?)}}/g;
+
+function tagArgument(value: string) {
+    const i = value.indexOf("=");
+    return {
+        name: (i < 0 ? value : value.slice(0, i)).trim().toLowerCase(),
+        defaultValue: i < 0 ? null : value.slice(i + 1).trim()
+    };
+}
 
 export function parseTagArguments(message: string) {
     const args = [] as { name: string, defaultValue: string | null; }[];
 
     for (const [, value] of message.matchAll(ArgumentRegex)) {
-        const [name, defaultValue] = value.split("=").map(s => s.trim());
-
-        if (!name) continue;
-        if (args.some(arg => arg.name === name)) continue;
-
-        args.push({ name: name.toLowerCase(), defaultValue: defaultValue ?? null });
+        const option = tagArgument(value);
+        if (option.name && !args.some(arg => arg.name === option.name)) args.push(option);
     }
 
     return args;
 }
 
 export function registerTagCommand(tag: Tag) {
+    if (!active || nameTaken(tag.name)) return;
     const tagArguments = parseTagArguments(tag.message);
 
-    registerCommand({
+    const command: VencordCommand = {
         name: tag.name,
         description: tag.name,
         inputType: ApplicationCommandInputType.BUILT_IN,
@@ -110,8 +139,9 @@ export function registerTagCommand(tag: Tag) {
 
             const response = tag.message
                 .replace(ArgumentRegex, (fullMatch, value: string) => {
-                    const [argName, defaultValue] = value.split("=").map(s => s.trim());
-                    return findOption(args, argName, null) ?? defaultValue ?? fullMatch;
+                    const { name, defaultValue } = tagArgument(value);
+                    if (!name) return fullMatch;
+                    return findOption(args, name, null) ?? defaultValue ?? fullMatch;
                 })
                 .replaceAll("\\n", "\n");
 
@@ -119,7 +149,10 @@ export function registerTagCommand(tag: Tag) {
             doSend(channel.id, { content: response }, false, MessageActions.getSendMessageOptionsForReply(PendingReplyStore.getPendingReply(channel.id)));
             FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId: channel.id });
         },
-    }, "CustomCommands");
+    };
+    unregisterTag(tag.name);
+    registerCommand(command, "CustomCommands");
+    registered.set(tag.name, command);
 }
 
 // ---- CreateTagModal.tsx -------------------------------------------------------------------------
@@ -133,30 +166,30 @@ const EXAMPLE_RESPONSE = "Hello {{user}}! I am feeling {{mood = great}}.";
 
 function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; modalProps: { onClose(): void; }; }) {
     const [name, setName] = useState(initialValue.name);
-    // Vencord shows saved "\n" as new lines; Phoenix's field is one line, so they stay "\n" here.
-    const [message, setMessage] = useState(initialValue.message);
+    // As Vencord, a saved "\n" is a new line here, unless the field has only one.
+    const [message, setMessage] = useState(textAreaKeepsLines() ? initialValue.message.replaceAll("\\n", "\n") : initialValue.message.replaceAll("\n", "\\n"));
     const [showGuide, setShowGuide] = useState(false);
 
     const isEdit = Boolean(initialValue.name);
 
     const detectedArguments = parseTagArguments(message);
     const hasReservedEphemeral = detectedArguments.some(arg => arg.name === "ephemeral");
+    const taken = nameTaken(name);
     const nameAlreadyExists = name !== initialValue.name && getTag(name);
 
-    const notice = hasReservedEphemeral
-        ? 'The argument name "ephemeral" is reserved and cannot be used.'
-        : nameAlreadyExists
-            ? `A tag with the name "${name}" already exists and will be overwritten.`
-            : undefined;
+    const notice = taken
+        ? `Another command already uses /${name}. Choose a different name.`
+        : hasReservedEphemeral
+            ? 'The argument name "ephemeral" is reserved and cannot be used.'
+            : nameAlreadyExists
+                ? `A tag with the name "${name}" already exists and will be overwritten.`
+                : undefined;
 
-    const disabled = !name || !message || hasReservedEphemeral;
+    const disabled = !name || !message || hasReservedEphemeral || taken;
     const save = () => {
-        if (isEdit && initialValue.name !== name) {
-            removeTag(initialValue.name);
-        }
-
-        const tag = { name, message };
-        addTag(tag);
+        // Check the destination again before discarding the old name.
+        if (disabled || !addTag({ name, message })) return;
+        if (isEdit && initialValue.name !== name) removeTag(initialValue.name);
         modalProps.onClose();
     };
 
@@ -170,7 +203,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
             </ModalHeader>
             <ModalContent>
                 <Flex flexDirection="column" gap={12}>
-                    {notice && <Paragraph style={{ color: "var(--text-danger, #f23f43)" }}>{notice}</Paragraph>}
+                    {notice && <Card variant="danger" defaultPadding><Paragraph>{notice}</Paragraph></Card>}
 
                     <section>
                         <Heading className={Margins.bottom8}>Name</Heading>
@@ -187,7 +220,7 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
                             <Heading className={Margins.bottom8}>Detected Arguments</Heading>
                             {detectedArguments.map(arg => (
                                 <Paragraph key={arg.name}>
-                                    {`— ${arg.name}${arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}`}
+                                    {"— "}<strong>{arg.name}</strong>{arg.defaultValue ? ` (default: ${arg.defaultValue})` : ""}
                                 </Paragraph>
                             ))}
                         </section>
@@ -199,10 +232,10 @@ function CreateTagDialog({ initialValue, modalProps }: { initialValue: Tag; moda
                     {showGuide && (
                         <Flex flexDirection="column" gap={12}>
                             <Paragraph>
-                                {"Your response can include variables wrapped in double curly braces which will become command arguments, for example `Hello {{user}}`."}
+                                {"Your response can include variables wrapped in double curly braces which will become command arguments, for example \"Hello {{user}}\"."}
                             </Paragraph>
                             <Paragraph>
-                                {"You can specify arguments with default values by using an equals sign, for example `Hello {{user = pal}}`."}
+                                {"You can specify arguments with default values by using an equals sign, for example \"Hello {{user = pal}}\"."}
                             </Paragraph>
                             <Paragraph>{`Example Command response: ${EXAMPLE_RESPONSE}`}</Paragraph>
                             <Paragraph>{"Example usage: /greet user:@Clyde"}</Paragraph>
@@ -228,11 +261,11 @@ export function SettingsTagList() {
             <Heading tag="h4">Registered Tags</Heading>
             <Flex flexDirection="column" gap="0.5em" className={Margins.top8}>
                 {tags.map(tag => (
-                    <Card key={tag.name}>
+                    <Card key={tag.name} defaultPadding>
                         <Flex alignItems="center" gap={8}>
                             <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
-                            <Button variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
-                            <Button variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
+                            <Button data-click-revision={clickRevision(tag)} variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
+                            <Button data-click-once data-click-revision={clickRevision(tag)} variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
                         </Flex>
                     </Card>
                 ))}
@@ -255,11 +288,13 @@ export default definePlugin({
     settings,
 
     start() {
+        active = true;
         getTags().forEach(registerTagCommand);
     },
 
     stop() {
-        getTags().forEach(tag => unregisterCommand(tag.name));
+        active = false;
+        for (const name of registered.keys()) unregisterTag(name);
     },
 
     commands: [
@@ -320,7 +355,7 @@ export default definePlugin({
 
                     case "list": {
                         const content = getTags()
-                            .map(tag => `\`${tag.name}\`: ${tag.message.slice(0, 72).replaceAll("\\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
+                            .map(tag => `\`${tag.name}\`: ${graphemePrefix(tag.message, 72).replaceAll("\\n", " ").replaceAll("\n", " ")}${tag.message.length > 72 ? "..." : ""}`)
                             .join("\n");
 
                         sendBotMessage(ctx.channel.id, {

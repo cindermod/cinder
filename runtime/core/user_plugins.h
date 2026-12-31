@@ -204,8 +204,7 @@ struct Plugin {
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
 struct Written { std::string name, version; };
-// Goes through the object's own fields only: a name inside one of them is another thing's. Where it loses its way (a regular
-// expression with a quote in it, say), a field is not found, which costs a replacement and nothing else.
+// Goes through the object's own fields only. An expression used for the name or version isn't plain text.
 inline std::vector<Written> written_plugins(const std::string& src) {
     std::vector<Written> out;
     const size_t n = src.size();
@@ -224,30 +223,63 @@ inline std::vector<Written> written_plugins(const std::string& src) {
         while (i < n && src[i] != q) i += src[i] == '\\' ? 2 : 1;
         return std::min(i + 1, n);
     };
+    // At the start of an expression a slash can open a pattern. Skip its
+    // quotes, brackets and commas without swallowing division after a value.
+    bool operand = true;
+    auto before_value = [&](size_t i) {
+        if (src[i] == '!') return operand;   // prefix negation or a TypeScript non-null assertion
+        return strchr("=(:,;?[&|{", src[i]) || (src[i] == '>' && i && src[i - 1] == '=');
+    };
+    auto keyword = [&](size_t i, size_t end) {
+        return src.compare(i, end - i, "return") == 0 || src.compare(i, end - i, "throw") == 0 ||
+               src.compare(i, end - i, "case") == 0;
+    };
+    auto pattern = [&](size_t& i) {
+        if (!operand || src[i] != '/') return false;
+        bool in_class = false;
+        operand = false;
+        for (i++; i < n;) {
+            const char c = src[i++];
+            if (c == '\n' || c == '\r') break;
+            if (c == '\\') { if (i < n) i++; continue; }
+            if (c == '[') in_class = true;
+            if (c == ']') in_class = false;
+            if (c == '/' && !in_class) {
+                while (i < n && word(src[i])) i++;   // flags
+                break;
+            }
+        }
+        return true;
+    };
     static const std::string kCall = "definePlugin";
     for (size_t i = 0; i < n && out.size() < 100;) {
         i = skip(i);
         if (i >= n) break;
-        if (src[i] == '"' || src[i] == '\'' || src[i] == '`') { i = quoted(i); continue; }
-        if (!word(src[i])) { i++; continue; }
+        if (src[i] == '"' || src[i] == '\'' || src[i] == '`') { i = quoted(i); operand = false; continue; }
+        if (pattern(i)) continue;
+        if (!word(src[i])) { operand = before_value(i); i++; continue; }
         size_t e = i;
         while (e < n && word(src[e])) e++;
+        operand = keyword(i, e);
         const bool call = src.compare(i, e - i, kCall) == 0;
         i = e;
         if (!call || (e = skip(e)) >= n || src[e] != '(' || (e = skip(e + 1)) >= n || src[e] != '{') continue;
         Written w;
         std::string field;
         int depth = 1;
+        operand = true;
         for (i = e + 1; i < n && depth > 0;) {
             i = skip(i);
             if (i >= n) break;
+            if (pattern(i)) { if (depth == 1) field = "?"; continue; }
+            operand = before_value(i);
             const char c = src[i];
             if (c == '"' || c == '\'' || c == '`') {
                 const size_t end = quoted(i);
                 const std::string text = src.substr(i + 1, end - i - 2);
                 i = skip(end);
                 if (depth != 1) continue;
-                if (field.empty()) { if (i < n && src[i] == ':') { field = text; i++; } continue; }
+                if (field.empty()) { if (i < n && src[i] == ':') { field = text; i++; operand = true; } continue; }
                 if (i < n && (src[i] == ',' || src[i] == '}') && text.find_first_of("\\$\n") == std::string::npos) {
                     if (field == "name" && w.name.empty()) w.name = text;
                     if (field == "version" && w.version.empty()) w.version = text;
@@ -259,8 +291,9 @@ inline std::vector<Written> written_plugins(const std::string& src) {
                 size_t end = i;
                 while (end < n && word(src[end])) end++;
                 const std::string text = src.substr(i, end - i);
+                operand = keyword(i, end);
                 i = skip(end);
-                if (depth == 1 && field.empty() && i < n && src[i] == ':') { field = text; i++; }
+                if (depth == 1 && field.empty() && i < n && src[i] == ':') { field = text; i++; operand = true; }
                 else if (depth == 1) field = "?";
                 continue;
             }
@@ -270,6 +303,7 @@ inline std::vector<Written> written_plugins(const std::string& src) {
             else if (field.empty() || depth == 1) field = "?";
             i++;
         }
+        operand = false;
         if (!w.name.empty()) out.push_back(std::move(w));
     }
     return out;
@@ -315,7 +349,10 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     };
     is_file(p.entry);
     // Vencord's name for the part that index.tsx reaches with VencordNative.pluginHelpers: nothing has to import it.
-    if (const std::string own = own_folder(folder, p.entry); !own.empty()) p.native = resolve(own + "/native", is_file);
+    // A native/index.ts folder is an ordinary import, not a second entry.
+    if (const std::string own = own_folder(folder, p.entry); !own.empty())
+        for (const char* e : kEndings)
+            if (const auto path = own + "/native" + e; is_file(path)) { p.native = path; break; }
     size_t bytes = 0;
     while (!todo.empty()) {
         std::string path = todo.back();
@@ -369,6 +406,7 @@ inline std::string lines_around(const Plugin& p, const std::string& problem) {
 //   allowed  the user's answer for these files
 //   fresh    allowed by an answer, but not run yet: its plugins are switched on when it first runs
 //   turnOn   they had a switch that was off, and turning it on with the answer could not be saved
+//   keepOff  existing switches to leave alone when applying that answer to a file with several plugins
 //   about    the plugins it defined when it last ran (cinder.js describe()), so a plugin that is off
 //            has its place on the Plugins page without its code being loaded
 //   big      it has more files than Cinder looks at, and the user has been told
@@ -422,7 +460,8 @@ inline bool valid_entry(const nlohmann::json& e) {
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
     if (e.contains("live") && !e["live"].is_number()) return false;
     if (e.contains("link") && !e["link"].is_string()) return false;
-    if (e.contains("replaces") && (!e["replaces"].is_array() || !std::all_of(e["replaces"].begin(), e["replaces"].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
+    for (const char* k : {"replaces", "keepOff"})
+        if (e.contains(k) && (!e[k].is_array() || !std::all_of(e[k].begin(), e[k].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("cut")) {
         if (!e["cut"].is_object()) return false;
         for (const auto& [name, c] : e["cut"].items())
@@ -522,7 +561,7 @@ inline void answer(Record& r, const std::string& key, const std::string& hash, b
     e["sha256"] = hash;
     e["allowed"] = yes;
     e["fresh"] = yes;
-    for (const char* k : {"turnOn", "cut", "quiet", "replaces"}) e.erase(k);
+    for (const char* k : {"turnOn", "keepOff", "cut", "quiet", "replaces"}) e.erase(k);
 }
 
 // It ran: what it defined, for the next start.
@@ -703,6 +742,7 @@ public:
         bool gone = false;                       // its files are away, or newer ones run: it stays in the list, so the others keep their places
         bool go = false, live = false;           // step() runs it; without a question
         size_t old = kNone;                      // the same plugin with its files from before, which runs until this one does
+        size_t source_change = 0;                // a folder and its zip can have the very same files
     };
     static constexpr size_t kNone = (size_t)-1;
     Loader() = default;
@@ -757,6 +797,7 @@ public:
             next_number = std::max(next_number, number(u) + 1);
             if (host.safe) u.what = Load::Held;   // none runs, none is asked about, and nothing is written about them
             if ((u.what == Load::Run || u.what == Load::Off) && !held_by(u).empty()) u.what = Load::Held;
+            if (u.what == Load::Run || u.what == Load::Off) restore_off(u);
             if (u.loses.empty() && u.broken.empty() && u.what == Load::Run) { (run(u) ? loaded : failed)++; continue; }
             if (!u.broken.empty()) failed++;
             card(u);
@@ -796,9 +837,30 @@ public:
         for (auto& [p, unused] : s.plugins) {
             size_t i = find(p.key), newer = kNone;
             for (size_t k = 0; k < items.size(); k++) if (i != kNone && !items[k].gone && items[k].old == i) newer = k;
+            // The folder wins over a zip. Keep the current target for Remove even
+            // while a change waits for approval or the files are identical.
+            for (const size_t at : {i, newer}) if (at != kNone) {
+                Item& u = items[at];
+                if (u.files.item == p.item && u.files.zip == p.zip) continue;
+                u.files.item = p.item;
+                u.files.zip = p.zip;
+                u.source_change++;
+                news = true;
+            }
             // (too big to be checked: it has no hash, and is asked about once)
             if (i != kNone && items[newer == kNone ? i : newer].files.hash == p.hash) continue;
-            if (newer != kNone) take_away(newer);
+            if (newer != kNone) {
+                // A failed live edit left the former code running. On an exact
+                // undo, keep the checksum of that already approved code, too.
+                const Item& edit = items[newer];
+                if (edit.live && !edit.ran && !edit.question.open && !edit.problem.empty() &&
+                    items[i].files.hash == p.hash && !p.hash.empty()) {
+                    auto& e = record.plugins[p.key];
+                    if (flag_of(e, "allowed") && !flag_of(e, "fresh") && text_of(e, "sha256") == edit.files.hash)
+                        e["sha256"] = p.hash;
+                }
+                take_away(newer);
+            }
             news = true;
             if (i != kNone && items[i].files.hash == p.hash) continue;   // as it was before
             p.number = number_for(p.key);
@@ -822,6 +884,7 @@ public:
             else card(now);
         }
         if (keeps && dump(record) != was) save();
+        if (news) host.changed();   // removing or reverting a file can close its question
         return news;
     }
 
@@ -897,7 +960,7 @@ public:
     std::string removal_key(const std::string& name) const {
         const auto it = by_name.find(name);
         if (it == by_name.end() || items[it->second].gone || item_of(name).empty()) return "";
-        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name)});
+        auto snapshot = nlohmann::json::array({name, it->second, item_of(name), beside(name), items[it->second].source_change});
         // An older version may still be running while the new file awaits approval.
         for (size_t i = 0; i < items.size(); ++i)
             if (!items[i].gone && items[i].old == it->second) snapshot.push_back(i);
@@ -906,7 +969,11 @@ public:
     // Where it was downloaded from, or "".
     std::string link_of(const std::string& name) const {
         auto it = by_name.find(name);
-        return it == by_name.end() ? "" : text_of(entry_of(record, items[it->second].files.key), "link");
+        if (it == by_name.end()) return "";
+        const Plugin& p = items[it->second].files;
+        // Downloads are files. A folder may share the saved key of a linked zip.
+        if (!p.zip && p.key.find('/') != std::string::npos) return "";
+        return text_of(entry_of(record, p.key), "link");
     }
     // The file at this place came from there. Whether it runs is asked as ever.
     void clear_link(const std::string& key) {
@@ -958,6 +1025,7 @@ public:
             look_for_ours(u, true);
             if (u.what != Load::Run) continue;
             u.question.open = false;
+            host.changed();
             u.go = true;
             wake();
         }
@@ -1191,8 +1259,9 @@ public:
             if (host.has_switch(name) && !host.saved_on(name)) kept_off(u);
             return;
         }
-        if (host.on(name)) seen_on.insert(name);
-        else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
+        if (host.on(name)) {
+            if (seen_on.insert(name).second && !u.left_out) switched_on(u, name);
+        } else if (seen_on.erase(name) && !host.blocked(name)) switched_off(u);
         bool on = false;
         for (const auto& [n, i] : by_name) on = on || (i == it->second && host.on(n));
         if (!on) u.left_out = false;
@@ -1205,8 +1274,16 @@ public:
         if (!on) return;
         if (u.what == Load::Off) {
             vp_log("js: user plugin %d: switched on, loading it", number(u));
-            if (run(u)) save();
+            // The stub can predate an edit made while the plugin was off.
+            // Replace it and refresh settings and subscriptions after this pass.
+            drop_card(it->second);
+            if (run(u)) {
+                save();
+                loaded_late.insert(u.defined.begin(), u.defined.end());
+            }
             idle();
+            refreshed = true;
+            wake();
         } else if (now_on) ask(u);
     }
 
@@ -1228,6 +1305,15 @@ public:
             u.question.open = false;
             Record before = record;
             userplugins::answer(record, key, hash, yes);
+            // Allow approves the changed file. A sibling that the user switched off
+            // stays off, including when turnOn has to retry a settings write later.
+            std::set<std::string> keep_off;
+            if (yes) {
+                const auto names = names_of(record.plugins[key]);
+                if (names.size() > 1) for (const auto& name : names)
+                    if (host.has_switch(name) && !host.saved_on(name)) keep_off.insert(name);
+                if (!keep_off.empty()) record.plugins[key]["keepOff"] = keep_off;
+            }
             for (const auto& [name, version] : u.files.replaces) if (yes) {
                 record.plugins[key]["replaces"].push_back(name);
                 record.plugins[key]["turnOn"] = true;   // (the switch it shares with Cinder's may be off)
@@ -1242,6 +1328,7 @@ public:
             bool set = false, kept = true;
             for (const auto& [name, i] : by_name)
                 if ((&items[i] == &u || i == u.old) && (saved || !yes) && host.has_switch(name)) {
+                    if (keep_off.count(name)) continue;
                     kept = host.set_switch(name, yes) && kept;
                     set = true;
                     if (host.on(name)) seen_on.insert(name);
@@ -1263,14 +1350,20 @@ public:
         return false;
     }
 
-    // [{ key, sha256, file, name, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
+    // [{ key, sha256, file, name, multiple, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
     // "start", "soon": Discord crashed with it, so it was switched off.
     nlohmann::json questions() const {
         nlohmann::json out = nlohmann::json::array();
         for (const Item& u : items) {
             if (!u.question.open && u.crashed.empty()) continue;
             const nlohmann::json e = entry_of(record, u.files.key);
-            const std::string file = plugin_notes::short_name(u.files.key.substr(0, u.files.key.find('/')));   // "name.js", or the folder's name
+            // The entry key inside a zip looks like a folder. Show what the user actually added, including the suffix on a long zip name.
+            const std::string& item = u.files.item;
+            std::string file = plugin_notes::short_name(item.empty() ? u.files.key.substr(0, u.files.key.find('/')) : item);
+            if (u.files.zip && item.size() > 4 && file.size() >= 3 && file.compare(file.size() - 3, 3, "...") == 0) {
+                file = plugin_notes::short_text(item, 55, 0);
+                file.replace(file.size() - 3, 3, "\u2026" + item.substr(item.size() - 4));
+            }
             std::string shown;
             // They stand in the question above what allowing it means, so they can't push that away.
             const std::vector<std::string> names = names_of(e);
@@ -1279,13 +1372,16 @@ public:
             nlohmann::json replaces = nlohmann::json::array();
             for (const auto& [n, version] : u.files.replaces) replaces.push_back({{"name", n}, {"version", version}, {"ours", own_version(n)}});
             out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
-                           {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
+                           {"multiple", names.size() > 1}, {"changed", !shown.empty() && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
+            // Identical bytes can come from different items. Switching back must not revive an earlier click either.
+            if (u.question.open) out.back()["source"] = std::to_string(&u - items.data()) + "/" + std::to_string(u.source_change);
         }
         return out;
     }
 
     bool refreshed = false;   // page() has something new without a step()
+    std::set<std::string> loaded_late;   // loaded on first enable, check their host features again
 
 private:
     bool recovery_pending = false;
@@ -1423,7 +1519,7 @@ private:
                 e["cut"][n] = {{"why", u.crashed}};
                 if (!host.set_switch(n, false)) switches = false;
             }
-            for (const char* k : {"fresh", "turnOn", "quiet"}) e.erase(k);
+            for (const char* k : {"fresh", "turnOn", "keepOff", "quiet"}) e.erase(k);
             u.what = Load::Off;
             u.left_out = std::any_of(names.begin(), names.end(), host.on);   // (a switch that couldn't be changed)
             any = true;
@@ -1437,13 +1533,51 @@ private:
         return true;
     }
 
+    // The last enabled sibling was switched off before the pending settings
+    // write succeeded. Don't load that file just to repair the old switches.
+    void restore_off(Item& u) {
+        auto e = record.plugins.find(u.files.key);
+        if (e == record.plugins.end() || !e->contains("keepOff") || flag_of(*e, "fresh") ||
+            !flag_of(*e, "allowed") || text_of(*e, "sha256") != u.files.hash) return;
+        const auto names = names_of(*e);
+        const auto off = (*e)["keepOff"].get<std::set<std::string>>();
+        if (names.empty() || !std::all_of(names.begin(), names.end(), [&](const auto& n) { return off.count(n); })) return;
+        bool saved = true;
+        for (const auto& n : names)
+            if (host.saved_on(n) && (!own.count(n) || in_place(u, n))) saved = host.set_switch(n, false) && saved;
+        u.what = Load::Off;
+        u.left_out = std::any_of(names.begin(), names.end(), host.on);
+        if (!u.left_out && saved && host.flush()) e->erase("keepOff");
+    }
+
+    // A manual enable after the answer supersedes a pending off state.
+    void switched_on(const Item& u, const std::string& name) {
+        auto e = record.plugins.find(u.files.key);
+        if (e == record.plugins.end() || !e->contains("keepOff")) return;
+        auto& off = (*e)["keepOff"];
+        auto p = std::find(off.begin(), off.end(), name);
+        if (p == off.end()) return;
+        off.erase(p);
+        if (off.empty()) e->erase("keepOff");
+        (*e)["fresh"] = (*e)["turnOn"] = true;
+        save();
+    }
+
     // The user has switched off a plugin of this file. That is newer than a yes whose switch is still to be turned
     // on at the next start, so the record forgets that part. The files stay allowed.
     void switched_off(Item& u) {
         const nlohmann::json e = entry_of(record, u.files.key);
         if (!flag_of(e, "fresh") && !flag_of(e, "turnOn")) return;
-        record.plugins[u.files.key].erase("fresh");
-        record.plugins[u.files.key].erase("turnOn");
+        auto& current = record.plugins[u.files.key];
+        const auto names = names_of(e);
+        if (names.size() > 1) {
+            std::set<std::string> off;
+            for (const auto& n : names) if (host.has_switch(n) && !host.saved_on(n)) off.insert(n);
+            if (!off.empty()) current["keepOff"] = off;
+            if (off.size() != names.size()) { save(); return; }
+        }
+        current.erase("fresh");
+        current.erase("turnOn");
         save();
     }
 
@@ -1543,12 +1677,14 @@ private:
         // user had it off in between (switched_off).
         const bool said_yes = flag_of(was, "fresh") || ((before.empty() || only_file_card(was)) && host.on(u.files.key)) ||
                               (silent && std::any_of(before.begin(), before.end(), host.on)), turn_on = flag_of(was, "turnOn");
+        const auto keep_off = was.contains("keepOff") ? was["keepOff"].get<std::set<std::string>>() : std::set<std::string>{};
         bool set = false, kept = true, own_name = false;   // own_name: one of its plugins is called like the file
         for (nlohmann::json& a : about) {
             std::string name = text_of(a, "name");
             own_name = own_name || name == u.files.key;
-            if (said_yes && (turn_on || !host.has_switch(name))) {   // the user has just allowed it
-                kept = host.set_switch(name, true) && kept;
+            if (said_yes && (turn_on || !host.has_switch(name))) {
+                // After a failed flush the old settings may still have both on.
+                kept = host.set_switch(name, !keep_off.count(name)) && kept;
                 set = true;
                 if (host.on(name)) seen_on.insert(name);
             }
@@ -1563,7 +1699,7 @@ private:
         if (kept) {
             ran(record, u.files, about);
             // Stopped halfway: the yes still counts for what it defines when it gets through.
-            if (!ok) for (const char* k : {"fresh", "turnOn"}) if (flag_of(was, k)) record.plugins[u.files.key][k] = true;
+            if (!ok) for (const char* k : {"fresh", "turnOn", "keepOff"}) if (was.contains(k)) record.plugins[u.files.key][k] = was[k];
         }
         return ok;
     }

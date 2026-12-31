@@ -20,6 +20,9 @@
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { React } from "@webpack/common";
+
+import { Look, Preview } from "./preview";
 
 const Native = VencordNative.pluginHelpers.ShikiCodeblocks as {
     setPalette(colors: (string | null)[] | null): boolean;
@@ -127,7 +130,7 @@ const settings = definePluginSettings({
     },
     tryDiscordHighlighter: {
         type: OptionType.SELECT,
-        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colours",
+        description: "Use the more lightweight default Discord highlighter and theme. On Cinder the tokens are always Discord's; \"Always\" also keeps Discord's colors",
         options: [
             { label: "Never", value: HighlighterSetting.Never },
             { label: "Prefer Shiki instead of Discord's highlighter", value: HighlighterSetting.Secondary, default: true },
@@ -151,6 +154,16 @@ const settings = definePluginSettings({
         markers: [0, 20, 40, 60, 80, 100],
         default: 100,
         stickToMarkers: false,
+    },
+    preview: {
+        type: OptionType.COMPONENT,
+        component: () => React.createElement(Preview, {
+            // Follow the slider while the active theme is ready. A failed choice keeps the painted example.
+            look: choice?.ready ? { colors: choice.ready.colors, background: withOpacity(choice.ready.background, settings.store.bgOpacity as number) } : look,
+            notice: choice?.failed ? "The theme could not be loaded. Showing the previous theme." : choice && !choice.ready ? "Loading the theme..." : undefined,
+            instead: !running ? "Turn the plugin on to see a preview of the theme."
+                : settings.store.tryDiscordHighlighter === HighlighterSetting.Always ? "Code keeps Discord's colors." : choice?.failed ? "The theme could not be loaded." : "Loading the theme...",
+        }),
     },
 });
 
@@ -215,9 +228,13 @@ export function background(theme: ShikiTheme, bgOpacity: number) {
     let h = m[1];
     if (h.length === 3 || h.length === 4) h = [...h].map(c => c + c).join("");
     if (h.length !== 6 && h.length !== 8) return null;
-    const a = h.length === 8 ? parseInt(h.slice(6), 16) : 255;
-    const alpha = Math.round(a * Math.max(0, Math.min(100, bgOpacity ?? 100)) / 100);
-    return ((parseInt(h.slice(0, 6), 16) << 8 | alpha) >>> 0);
+    return withOpacity(parseInt(h.length === 6 ? h + "ff" : h, 16), bgOpacity);
+}
+
+function withOpacity(rgba: number | null, opacity: number) {
+    if (rgba === null) return null;
+    const alpha = Math.round((rgba & 255) * Math.max(0, Math.min(100, opacity ?? 100)) / 100);
+    return ((rgba & 0xffffff00) | alpha) >>> 0;
 }
 
 // Phoenix's code block background (background-code) in every theme; null puts Phoenix's back.
@@ -228,41 +245,93 @@ function setBackground(rgba: number | null) {
     return n !== undefined && n >= 0;
 }
 
-const themeCache = new Map<string, ShikiTheme>();
-let applied = "", bgApplied = "", timer: ReturnType<typeof setInterval> | undefined;
+// Keep only the colors that Phoenix can use, never a partial download or an error response.
+function readLook(text: string): Look {
+    const theme = parseTheme(text);
+    const colors = palette(theme).map(value => {
+        if (typeof value !== "string") return null;
+        const match = /^#?([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value.trim());
+        return match ? "#" + match[1] : null;
+    });
+    const bg = background(theme, 100);
+    if (bg === null && !colors.some(Boolean)) throw new Error("No usable theme colors");
+    return { colors, background: bg };
+}
+
+const themeCache = new Map<string, Look>();
+const retryAfter = new Map<string, number>();
+interface Choice { url: string; ready?: Look; failed?: boolean; }
+let choice: Choice | undefined;
+let look: Look | null = null, running = false;
+let bgApplied: number | null | undefined;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function selectedUrl() {
+    const { theme, customTheme, tryDiscordHighlighter } = settings.store;
+    return tryDiscordHighlighter === HighlighterSetting.Always ? null : (customTheme || theme || themes.DarkPlus) as string;
+}
+
+function paintBackground(bg: number | null) {
+    if (bg !== bgApplied && setBackground(bg)) bgApplied = bg;
+}
+
+function show(ready: Look) {
+    const bg = withOpacity(ready.background, settings.store.bgOpacity as number);
+    if (look?.colors !== ready.colors) Native.setPalette(ready.colors);
+    if (look?.colors !== ready.colors || look?.background !== bg) look = { colors: ready.colors, background: bg };
+    paintBackground(bg);
+}
 
 async function apply() {
-    const { theme, customTheme, tryDiscordHighlighter, bgOpacity } = settings.store;
-    const url = (customTheme || theme || themes.DarkPlus) as string;
-    const key = `${url}|${tryDiscordHighlighter}`;
-    const bgKey = `${key}|${bgOpacity}`;
-    if (key === applied) {
-        // Only the opacity changed, or the background still waits for Cinder's themes.
-        const t = themeCache.get(url);
-        if (bgKey !== bgApplied && t && tryDiscordHighlighter !== HighlighterSetting.Always && setBackground(background(t, bgOpacity))) bgApplied = bgKey;
+    if (!running) return;
+    const url = selectedUrl();
+    if (url === null) {
+        if (look) Native.setPalette(null);
+        choice = undefined;
+        look = null;
+        paintBackground(null);
         return;
     }
-    applied = key;
-    bgApplied = "";
-    if (tryDiscordHighlighter === HighlighterSetting.Always) { Native.setPalette(null); setBackground(null); bgApplied = bgKey; return; }
+    const now = N.now();
+    if (choice?.url === url) {
+        if (choice.ready) return show(choice.ready);
+        if (!choice.failed || now < (retryAfter.get(url) ?? 0)) return;
+    }
+
+    // An older request for the same URL can still finish after a switch or restart.
+    const request: Choice = { url };
+    choice = request;
+    for (const [link, until] of retryAfter) if (now >= until) retryAfter.delete(link);
+    if (retryAfter.has(url)) { request.failed = true; return; }
+    const current = () => {
+        if (choice !== request) return false;
+        if (selectedUrl() === url) return true;
+        choice = undefined;   // settings changed before the next tick
+        return false;
+    };
     try {
-        let t = themeCache.get(url);
-        if (!t) {
-            t = parseTheme(await (await fetch(url)).text());
-            themeCache.set(url, t);
+        let ready = themeCache.get(url);
+        if (!ready) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Theme request failed (HTTP ${response.status})`);
+            const text = await response.text();
+            if (!current()) return;
+            ready = readLook(text);
+            themeCache.set(url, ready);
         }
-        if (applied !== key) return;   // the settings changed while it loaded
-        Native.setPalette(palette(t));
-        if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
+        request.ready = ready;
+        show(ready);
     } catch (e) {
+        if (!current()) return;
         console.error("ShikiCodeblocks: could not load the theme", e);
-        setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
+        request.failed = true;
+        retryAfter.set(url, N.now() + 60_000);
     }
 }
 
 export default definePlugin({
     name: "ShikiCodeblocks",
-    description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
+    description: "Apply VS Code theme colours to Discord's built-in code highlighting.",
     tags: ["Appearance", "Chat", "Customisation"],
     authors: [Devs.Vap],
     privacy: [
@@ -273,14 +342,17 @@ export default definePlugin({
     settings,
 
     start() {
-        applied = "";
+        running = true;
         apply();
         // Settings change on Cinder's settings page as well as through settings.store.
         timer = setInterval(apply, 1000);
     },
     stop() {
         clearInterval(timer);
-        applied = bgApplied = "";
+        choice = undefined;
+        bgApplied = undefined;
+        look = null;
+        running = false;
         Native.setPalette(null);
         setBackground(null);
     },

@@ -31,7 +31,9 @@ inline bool wanted() { return cinder_setting_bool("Cinder", "nativeCode", false)
 inline bool on() { return cinder_dev_mode() && wanted(); }
 
 // plugins: the user plugins folder. changed: a page has something new to show (any thread). safe: nothing is loaded in this start.
-void init(const std::filesystem::path& plugins, bool safe, std::function<void()> changed);
+using PrepareEditor = void (*)();   // on a worker, without a plugin lock held
+void init(const std::filesystem::path& plugins, bool safe, std::function<void()> changed, PrepareEditor prepare = nullptr);
+std::filesystem::path editor_tool();   // the checked tool, only with both switches on
 // At Discord's start, before cinder_install_native_patches: loads what was built and allowed. all: the user plugins whose code ran.
 void start(const std::vector<Plugin>& all);
 // These are the user plugins now: their files are looked at again.

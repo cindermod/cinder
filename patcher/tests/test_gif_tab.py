@@ -27,19 +27,20 @@ def call(at, target):
 
 
 def new(view=0x480, start=0xff01, loads=True, keep=True, size=0x488, returns=True, arg=None, rewrite=False,
-        cx=True, none=True, keep_reg="rbx", probe=None):
+        cx=True, none=True, keep_reg="rbx", probe=None, sixth=None):
     """push rbp; push rbx; sub rsp, 0x100; lea rbp, [rsp + 0x80]; mov rbx, rcx; mov r12, r9;
     mov word ptr [rbx + view - 1], start; [mov rax, [rbp + arg]]; lea rdx, [rbp - 0x20];
     mov qword ptr [rdx], -1; mov r8, r12; call LOAD;
     [mov rbx, rax]; lea rdx, [rbp - 0x40]; mov r8d, size; mov rcx, rbx; call MEMCPY;
     mov rax, rbx; pop rbx; pop rbp; ret. A 7th argument is at rbp + 0xc8.
+    sixth: r12 is loaded from [rbp + sixth] instead (argument 6 is at 0xc0).
     probe: a frame of that size, made with `mov eax, probe; call MEMCPY; sub rsp, rax` instead."""
     code = bytearray(bytes.fromhex("55" "53" "4881ec00010000" "488dac2480000000"))
     if probe is not None:
         code = bytearray(bytes.fromhex("55" "53") + b"\xb8" + struct.pack("<i", probe))
         code += call(NEW + len(code), MEMCPY) + bytes.fromhex("4829c4" "488dac2480000000")
     code += bytes.fromhex({"rbx": "4889cb", "rsi": "4889ce"}[keep_reg]) if keep else bytes.fromhex("4889c3")   # mov rbx, rcx / rax
-    code += bytes.fromhex("4d89cc")   # mov r12, r9
+    code += bytes.fromhex("4d89cc") if sixth is None else bytes.fromhex("4c8ba5") + struct.pack("<i", sixth)   # mov r12, r9 / [rbp + sixth]
     code += bytes.fromhex("66c783") + struct.pack("<iH", view - 1, start)
     if arg is not None:
         code += bytes.fromhex("488b85") + struct.pack("<i", arg)
@@ -125,8 +126,25 @@ def good(**kw):
 
 
 def test_found():
-    assert _find(good()) == {"new": NEW, "view_store": HANDLER + 2, "view": 0x480, "load": LOAD}
+    assert _find(good()) == {"new": NEW, "view_store": HANDLER + 2, "view": 0x480, "load": LOAD, "cx": 4}
     assert _find({**good(view=0x4a0), NEW: new(view=0x4a0, size=0x4a8)})["view"] == 0x4a0
+
+
+def test_the_context_as_argument_6():
+    assert _find({**good(), NEW: new(sixth=0xc0)})["cx"] == 6
+    assert "cx not kept" in (_refused({**good(), NEW: new(sixth=0xb8)}) or "")      # argument 5
+    saved = P._gif_tab
+    try:
+        for cx, other in ((4, 6), (6, 4)):
+            P._gif_tab = lambda img: {"new": NEW, "cx": cx}
+            assert P._gif_tab_new(None, cx) == NEW
+            try:
+                P._gif_tab_new(None, other)
+            except P.Absent:
+                continue
+            raise AssertionError(f"{other} was taken for {cx}")
+    finally:
+        P._gif_tab = saved
 
 
 def test_a_frame_over_a_page():
@@ -164,7 +182,7 @@ BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), None),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), None),
     "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"),
-               {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480, "load": 0x11fe2fc0}),
+               {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480, "load": 0x11fe2fc0, "cx": 4}),
 }
 
 

@@ -172,7 +172,7 @@ The installer with `--yes` stops there and shows the command to run.
   - Cinder checks the new Discord before it goes in. If the download fails, the disk is full or the new version doesn't
     work with Cinder, your Discord stays as it is. Once yours has ended, Cinder also takes a new version in which only some
     of Cinder's parts don't work, and tells you which are off until a Cinder update. If the new one crashes twice at its start, the old one comes back,
-    as long as that one still connects.
+    as long as that one still connects. The same goes for a new one that you got with `cinder --update`.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. It asks whether the downloaded Discord goes too,
   and whether to close Discord when it is open. It keeps your Cinder settings. `cinder --purge` deletes those as well, with your
   plugins, themes, plugin data and logs ([what goes](#what---purge-deletes)).
@@ -691,7 +691,8 @@ half done:
   as it was. So does an old app left from before that cannot be deleted: the rename would move the
   folder inside it. A stop between the two renames puts the old app back before the unpack folder
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
-  before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
+  before it looks for a Phoenix. The next start of Discord does it too. After the swap the old app stays aside until the new one has run
+  for 90 seconds, so that Cinder can go back to it ([updater.md](updater.md#linux)). Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
   yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
   when the app is missing and their finished unpack folder is there). An app with the marker counts as Cinder's only in
   `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but

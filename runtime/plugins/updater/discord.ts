@@ -122,6 +122,7 @@ export function tellEnd(info: any, now = Date.now()) {
             dismiss?.();
         },
         // A click anywhere on a Windows notification never closes Discord.
+        notificationButton: v.action === "restart" ? "OK" : undefined,
         onNotificationClick: () => {
             if (v.action === "get" && !askDiscord("get")) return;
             if (v.action === "restart") showToast("The new version opens the next time you start Discord.", Toasts.Type.MESSAGE);

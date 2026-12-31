@@ -12,6 +12,7 @@
  * what Cinder has seen of the message; results older than what was loaded may only carry the id.
  */
 
+import { migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/discord";
 import definePlugin from "@utils/types";
@@ -29,9 +30,10 @@ function copyResult(id: string, channel: string) {
     };
 }
 
+migratePluginSettings("FullSearchContext", "SearchReply");
 export default definePlugin({
     name: "FullSearchContext",
-    description: "Makes the message context menu in message search results have all options you'd expect",
+    description: "Add plugin actions to search results and Copy Text when the message text is available.",
     tags: ["Utility"],
     authors: [Devs.Ven, Devs.Aria],
     privacy: [],

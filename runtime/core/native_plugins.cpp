@@ -14,6 +14,7 @@
 #include "core/log.h"
 #include "core/no_throw.h"
 #include "core/platform.h"
+#include "core/plugin_start_notes.h"
 #include "core/user_native.h"
 #include "core/zip_read.h"
 #ifndef __APPLE__
@@ -39,20 +40,21 @@ struct Item {
     std::string loaded, not_loaded;        // the library that runs; or why it doesn't
 };
 
-std::mutex g_mu;                           // the rest
-std::map<std::string, Item> g_items;
-std::optional<user_native::State> g_state;
-std::optional<Tools> g_tools;
+// Never destroyed: a look at the files or a build can still run on its thread while Discord closes.
+std::mutex& g_mu = *new std::mutex;        // the rest
+std::map<std::string, Item>& g_items = *new std::map<std::string, Item>;
+std::optional<user_native::State>& g_state = *new std::optional<user_native::State>;
+std::optional<Tools>& g_tools = *new std::optional<Tools>;
 bool g_checking = false, g_safe = false, g_marker_failed = false;
-fs::path g_plugins;
-std::function<void()> g_changed;
-std::mutex g_build_mu;                     // one compiler at a time
+fs::path& g_plugins = *new fs::path;
+std::function<void()>& g_changed = *new std::function<void()>;
+std::mutex& g_build_mu = *new std::mutex;  // one compiler at a time
 std::atomic<int> g_look{0};
 
 void changed() { if (g_changed) g_changed(); }
 
 const std::vector<Header>& packed() {
-    static const std::vector<Header> all = [] {
+    static const std::vector<Header>& all = *new std::vector<Header>([] {
         std::vector<Header> v;
         for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
             if (strncmp(e->path, "native/", 7) != 0) continue;
@@ -63,11 +65,17 @@ const std::vector<Header>& packed() {
             else vp_log("plugins: a header for C++ can't be unpacked");
         }
         return v;
-    }();
+    }());
     return all;
 }
 
 fs::path folder_of(const std::string& key) { return g_plugins / dev_files::from_utf8(key); }
+
+PrepareEditor g_editor = nullptr;
+bool g_editor_on = false;   // under g_mu
+void prepare_editor() {
+    if (g_editor && on()) cinder_no_throw("plugins: native editor files", g_editor);
+}
 
 void find_tools(bool again) {
     {
@@ -82,12 +90,15 @@ void find_tools(bool again) {
             t = user_native::find_tools(g_state->dir(), packed());
         });
         vp_log("plugins: C++: compiler %s, SDK %s, test file %s", t.compiler ? "found" : "missing", t.sdk ? "found" : "missing", t.headers ? "works" : "doesn't work");
+        bool editor;
         {
             std::lock_guard<std::mutex> lk(g_mu);
             g_tools = t;
+            editor = t.ready() && on() && !g_safe;
             g_checking = false;
         }
         changed();
+        if (editor) prepare_editor();
     });
 }
 
@@ -115,7 +126,7 @@ void build(const std::string& key) {
     plat::start_thread(2 << 20, [key] {
         user_native::Built b;
         std::string hash, input;
-        bool late = false;
+        bool late = false, found_tools = false;
         cinder_no_throw("plugins: a build", [&] {
             std::lock_guard<std::mutex> one(g_build_mu);
             Tools tools;
@@ -125,6 +136,7 @@ void build(const std::string& key) {
                 tools = user_native::find_tools(g_state->dir(), packed());
                 std::lock_guard<std::mutex> lk(g_mu);
                 g_tools = tools;
+                found_tools = tools.ready();
             }
             const Sources s = user_native::sources_in(folder_of(key));
             hash = s.hash, input = user_native::input(s, packed());
@@ -153,15 +165,24 @@ void build(const std::string& key) {
             } else if (!late) i.errors = b.errors.empty() ? "It couldn't be built." : b.errors, i.failed = hash;
         }
         changed();
+        if (found_tools) prepare_editor();
     });
 }
 
 }  // namespace
 
-void init(const fs::path& plugins, bool safe, std::function<void()> on_change) {
+fs::path editor_tool() {
+    if (!on()) return {};
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_safe || !g_tools || !g_tools->ready()) return {};
+    return g_tools->path;
+}
+
+void init(const fs::path& plugins, bool safe, std::function<void()> on_change, PrepareEditor prepare) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_state || plugins.empty()) return;
     g_plugins = plugins, g_safe = safe, g_changed = std::move(on_change);
+    g_editor = safe ? nullptr : prepare;
     g_state.emplace(plugins.parent_path() / "plugin-builds", [](const fs::path& p, const std::string& s) { return plat::write_file_atomic(p, s); });
 }
 
@@ -198,7 +219,13 @@ void start(const std::vector<Plugin>& all) {
     // Before the first of them: there after a crash, taken away when Discord closes as usual or when a minute is over.
     std::vector<std::string> keys;
     for (const auto& [p, e] : run) keys.push_back(p->key);
-    if (!g_state->running(keys)) { g_marker_failed = g_safe = true; vp_log("plugins: the note about a crash can't be written, so no C++ of user plugins is loaded"); return; }
+    plugin_start_notes().native(true);
+    if (!g_state->running(keys)) {
+        plugin_start_notes().native(false);
+        g_marker_failed = g_safe = true;
+        vp_log("plugins: the note about a crash can't be written, so no C++ of user plugins is loaded");
+        return;
+    }
     atexit([] { std::error_code none; if (g_state) fs::remove(g_state->dir() / "running.json", none); });
     int fine = 0;
     for (const auto& [p, e] : run) {
@@ -211,7 +238,7 @@ void start(const std::vector<Plugin>& all) {
     plat::start_thread(256 << 10, [] {
         std::this_thread::sleep_for(std::chrono::seconds(60));
         std::lock_guard<std::mutex> lk(g_mu);
-        g_state->running({});
+        if (g_state->running({})) plugin_start_notes().native(false);
     });
 #else
     (void)all;
@@ -224,17 +251,21 @@ void look(std::vector<Plugin> all) {
     plat::start_thread(1 << 20, [all = std::move(all), turn] {
         cinder_no_throw("plugins: a look at their C++", [&] {
             std::vector<std::string> again;
-            bool news = false, any = false;
+            bool news = false, any = false, editor = false;
             std::map<std::string, Sources> found;
             for (const Plugin& p : all) found[p.key] = user_native::sources_in(folder_of(p.key));
             {
                 std::lock_guard<std::mutex> lk(g_mu);
                 if (turn != g_look) return;   // (a newer look is on its way)
                 if (g_state->removals_pending() && g_state->retry_removals()) news = true;
+                const bool enabled = on();
+                editor = enabled && !g_editor_on;
+                g_editor_on = enabled;
                 for (auto& [key, s] : found) {
                     if (!s.any() && !g_items.count(key)) continue;
                     Item& i = g_items[key];
                     news = news || i.hash != s.hash || i.problem != s.problem;
+                    if (enabled && i.hash.empty() && !s.hash.empty()) editor = true;
                     any = any || s.any();
                     if (i.hash != s.hash) i.asking = "";   // (the question was about others)
                     i.hash = s.hash, i.problem = s.problem;
@@ -261,6 +292,7 @@ void look(std::vector<Plugin> all) {
             for (const std::string& key : again) build(key);
             if (any && on()) find_tools(false);
             if (news) changed();
+            if (any && editor) prepare_editor();
         });
     });
 }

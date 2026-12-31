@@ -1440,6 +1440,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         return EXIT_SAFE
     if safe:
         why += ", also with plugins off"
+        import linux_discord
+        linux_discord.crashes(root, sys.modules[__name__])
     try:
         write_stock(root, key, why)
     except OSError as e:
@@ -1661,8 +1663,9 @@ check() {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </d
 if check_due || [ "$(date +%s)" -ge "$(cat "$rt/discord-end" 2>/dev/null || echo 9999999999)" ] 2>/dev/null; then
    ( check >/dev/null 2>&1 9>&- & )
 fi
-# A new Discord is downloaded and scanned: it goes in now, unless one runs (or a swap that was cut short is finished).
-if grep -Eq '"state": *"(ready|swapping)"' "$data/discord.json" 2>/dev/null; then
+# A new Discord is downloaded and scanned: it goes in now, unless one runs. Or a swap, or the way back, was cut short: that is
+# finished. (Without Discord's program it was cut between two renames.)
+if grep -Eq '"state": *"(ready|swapping)"' "$data/discord.json" 2>/dev/null || {{ [ ! -x "$bin" ] && [ -f "$data/install.conf" ]; }}; then
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --discord-start </dev/null >"$said" 2>&1 9>&-
    rc=$?

@@ -13,6 +13,9 @@
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
+import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { copyWithToast, insertTextIntoChatInputBox } from "@utils/discord";
 import { closeModal, ModalContent, ModalFooter, ModalHeader, ModalRoot, ModalSize, openModal } from "@utils/modal";
@@ -26,6 +29,10 @@ const settings = definePluginSettings({
         description: "Replace timestamps in message contents",
         type: OptionType.BOOLEAN,
         default: true,
+    },
+    examples: {
+        type: OptionType.COMPONENT,
+        component: () => <Examples />,
     },
 });
 
@@ -121,7 +128,7 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     return (
         <div onClick={onClick} style={{
             background: primary ? "var(--control-primary-background-default, #5865f2)" : "var(--control-secondary-background-default, #4e5058)",
-            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4,
+            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4, textAlign: "center",
             ...(width ? { width } : {}),
         }}>
             {label}
@@ -129,13 +136,19 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     );
 }
 
-function Stepper({ label, step, setTime }: { label: string; step: number; setTime(f: (t: number) => number): void; }) {
-    const move = (n: number) => () => setTime(t => t + n);
+function Stepper({ label, step, setTime }: { label: string; step: number | "day"; setTime(f: (t: number) => number): void; }) {
+    const move = (direction: number) => () => setTime(t => {
+        if (step !== "day") return t + direction * step;
+        // The same local time tomorrow can be 23 or 25 hours away.
+        const d = new Date(t * 1000);
+        d.setDate(d.getDate() + direction);
+        return d.getTime() / 1000;
+    });
     return (
         <div style={{ display: "flex", flexDirection: "row", gap: 6 }}>
-            <Button label="-" onClick={move(-step)} />
+            <Button label="-" onClick={move(-1)} />
             <div style={{ padding: "6px 4px", width: 64, textAlign: "center" }}>{label}</div>
-            <Button label="+" onClick={move(step)} />
+            <Button label="+" onClick={move(1)} />
         </div>
     );
 }
@@ -171,12 +184,13 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
     const valid = !value.trim() || parseInput(value) !== undefined;
     const ago = preview(time, "R");
     // The long formats get rows of their own (text in a button does not wrap).
-    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
+    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s"], 272], [["S", "D"], 272], [["f"], undefined], [["F"], undefined]];
 
     return (
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
             <ModalHeader>
-                <span style={{ fontSize: 20, fontWeight: 700 }}>Timestamp Picker</span>
+                <div style={{ width: "100%", fontSize: 20, fontWeight: 700 }}>Timestamp Picker</div>
+                <div style={{ color: "var(--interactive-normal, #b5bac1)", padding: 4, flexShrink: 0 }} onClick={() => props.onClose()}>✕</div>
             </ModalHeader>
             <ModalContent>
                 <input
@@ -192,7 +206,7 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
                 />
                 <span style={{ fontSize: 16, fontWeight: 600 }}>{valid ? preview(time, "F") : "Enter a valid date and time."}</span>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
-                    <Stepper label="day" step={86400} setTime={step} />
+                    <Stepper label="day" step="day" setTime={step} />
                     <Stepper label="hour" step={3600} setTime={step} />
                 </div>
                 <div style={{ display: "flex", flexDirection: "row", gap: 12 }}>
@@ -222,6 +236,19 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
         </ModalRoot>
     );
 }
+
+// Vencord's settingsAboutComponent.
+const Examples = () => (
+    <Flex flexDirection="column" gap={8}>
+        <Paragraph>To quickly send time only timestamps, include timestamps formatted as `HH:MM` (including the backticks!) in your message.</Paragraph>
+        <Paragraph>See below for examples. If you need anything more specific, use the Date button in the chat bar!</Paragraph>
+        <Heading>Examples</Heading>
+        {["12:00", "3:51", "17:59", "24:00", "12:00 AM", "0:13PM"].map(s => {
+            const sample = `\`${s}\``, stamp = /^<t:(\d+):t>$/.exec(parseTime(sample));
+            return <Paragraph key={s}>{`${sample} → ${stamp ? clock(new Date(Number(stamp[1]) * 1000), false) : "stays as it is"}`}</Paragraph>;
+        })}
+    </Flex>
+);
 
 const SendTimestampIcon = ({ height = 20, width = 20 }: { height?: number; width?: number; }) => (
     <svg aria-hidden="true" role="img" width={width} height={height} viewBox="0 0 24 24" style={{ scale: "1.2" }} color="var(--interactive-normal, #b5bac1)">
@@ -258,7 +285,7 @@ const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat, channel }) => {
 
 export default definePlugin({
     name: "SendTimestamps",
-    description: "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
+    description: "Send timestamps easily via chat box button & text shortcuts. The settings show examples.",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
     uses: ["composer.text"],   // else its button copies the timestamp

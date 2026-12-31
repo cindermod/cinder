@@ -43,8 +43,7 @@ const settings = definePluginSettings({
     showInMemberList: {
         type: OptionType.BOOLEAN,
         description: "Show a user's Voice Channel indicator in the member and DMs list",
-        default: true,
-        onChange: redraw
+        default: true
     },
     showInMessages: {
         type: OptionType.BOOLEAN,
@@ -105,10 +104,8 @@ export default definePlugin({
     security: [],
     settings,
 
-    start: redraw,
     stop() {
-        timer = 0;   // Cinder clears the plugin's timers itself
-        (globalThis as any).__native.decorationsChanged?.();
+        timer = 0;   // Cinder clears the plugin's timers itself and refreshes the rows.
     },
     flux: {
         VOICE_STATE_UPDATES() { if (settings.store.showInMemberList) redraw(); },

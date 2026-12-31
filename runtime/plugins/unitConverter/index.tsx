@@ -13,13 +13,14 @@ import { definePluginSettings } from "@api/Settings";
 import { EquicordDevs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Menu, UserStore } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 import { convert } from "./converter";
 
 const settings = definePluginSettings({
     myUnits: {
         type: OptionType.SELECT,
-        description: "the units you use and want things converted to. defaults to imperial",
+        description: "The units you use and want things converted to. Defaults to imperial",
         options: [
             { default: true, label: "Imperial", value: "imperial" },
             { label: "Metric", value: "metric" }
@@ -91,8 +92,9 @@ export default definePlugin({
         message(children, { message }) {
             offered = undefined;
             if (!message?.id || message.deleted || !message.content) return;
-            const conversion = convert(message.content, settings.store.myUnits);
-            if (conversion === message.content) return;
+            const visible = hideSpoilers(message.content, "[spoiler]");
+            const conversion = convert(visible, settings.store.myUnits);
+            if (conversion === visible) return;
             // Messages loaded from history may only have a channel ID.
             const guildId = message.guild_id ?? (globalThis as any).__cinder.channelGuild?.(message.channel_id);
             offered = { id: message.id, channelId: message.channel_id, guildId, from: message.content, to: conversion };

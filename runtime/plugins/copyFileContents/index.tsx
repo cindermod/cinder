@@ -18,6 +18,7 @@ import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin from "@utils/types";
+import { accountCertain, currentLogin } from "cinder/stores";
 import { Menu, showToast, Toasts } from "@webpack/common";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -35,13 +36,20 @@ function isText(a: any) {
     return TEXT_EXTENSIONS.has(ext);
 }
 
-async function copyFile(a: any) {
+let run = 0, selection = 0;
+async function copyFile(a: any, active: () => boolean) {
+    if (!active()) return;
+    const chosen = ++selection;
+    const current = () => chosen === selection && active();
     if (a.size > MAX_BYTES) return showToast("File too large to copy", Toasts.Type.FAILURE);
     try {
         const res = await fetch(a.url);
+        if (!current()) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        copyWithToast(await res.text());
+        const text = await res.text();
+        if (current()) copyWithToast(text);
     } catch (e) {
+        if (!current()) return;
         console.error("[CopyFileContents] download failed", e);
         showNotification({ title: "CopyFileContents", body: `Could not download ${a.filename}` });
     }
@@ -49,14 +57,18 @@ async function copyFile(a: any) {
 
 export default definePlugin({
     name: "CopyFileContents",
-    description: "Adds a button to text file attachments to copy their contents",
+    description: "Copy the contents of a text attachment from the message menu.",
     tags: ["Utility"],
     authors: [Devs.Obsidian, Devs.Nuckyz],
     privacy: [],
     security: [],
 
+    stop() { run++; },
     contextMenus: {
         message(children, { message }) {
+            if (!accountCertain()) return;
+            const login = currentLogin(), started = run;
+            const active = () => started === run && login === currentLogin() && accountCertain();
             const files = [
                 ...(message?.attachments ?? []),
                 ...(message?.message_snapshots ?? []).flatMap((s: any) => s?.message?.attachments ?? []),
@@ -72,7 +84,8 @@ export default definePlugin({
                             ? (tooLarge ? `${a.filename} (too large to copy)` : a.filename)
                             : (tooLarge ? "File too large to copy" : "Copy File Contents")}
                         icon={tooLarge ? "Deny" : "Copy"}
-                        action={() => copyFile(a)}
+                        freshMessageAction
+                        action={() => copyFile(a, active)}
                     />
                 );
             });

@@ -9,9 +9,14 @@
 // "Playing" activity (type 0) while it detects a game, so that is the detector: the presence goes
 // out unchanged. The status setting is changed as in Vencord, through Discord's settings API (PATCH
 // /users/@me/settings-proto/1, PreloadedUserSettings.status.status), so other sessions and
-// Phoenix's own status menu follow. The current setting comes from READY and later updates; Phoenix
+// Phoenix's own status menu follow. The game rules are Vencord's; as plugins can't read Discord's
+// Registered Games, the list shows the games this plugin has seen (their names stay on this computer).
+// The current setting comes from READY and later updates; Phoenix
 // identifies with the settings version it has cached, so READY often leaves the proto out, and then
-// it is fetched (GET /users/@me/settings-proto/1) when first needed. A change waits a few seconds,
+// it is fetched (GET /users/@me/settings-proto/1) when first needed. Discord resets whatever is missing
+// from the group of settings it is sent, and the custom status and activity sharing are in this one: so
+// it is read right before each change and sent back whole, with only the status and its times changed.
+// A change waits a few seconds,
 // so a presence that flaps does not send several. Only Phoenix's own "Playing" activity counts:
 // plugins see the presence in folder order, so CustomRPC's is added after this one looks.
 // All of this is about one account: after a switch to another, nothing of the old one's status is used
@@ -22,20 +27,37 @@
 // old status of the account that is left.
 
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Flex } from "@components/Flex";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { isConnected, onAccountsChange, tellRefused, twoAccounts } from "cinder/accounts";
 import { accountGeneration } from "cinder/stores";
-import { FluxDispatcher, RestAPI, UserStore } from "@webpack/common";
+import { FluxDispatcher, RestAPI, Select, TextInput, UserStore, useState } from "@webpack/common";
 
 const logger = new Logger("AutoDNDWhilePlaying");
 const SETTLE_MS = 3000;
 
+interface Game { key: string; name: string; }
+type GameRule = "set" | "block";
+type GameRules = Record<string, { name: string; rule: GameRule; }>;
+const ruleOptions = [
+    { label: "Default", value: "default" },
+    { label: "Set status", value: "set" },
+    { label: "Block changes", value: "block" }
+];
+const MAX_SEEN = 200;
+
 let savedStatus: string | null = null;  // what to put back; null once you picked something yourself
 let lastStatus: string | null = null;   // the synced status setting, as last seen or written (null: not known)
 let shown: string | null = null;        // the status in the last presence that went out
+// playing: whether the games that run, by their rules, are to change the status.
+let games: Game[] = [], active = false;
 let playing = false, timer: any = null, seenPresence = false;
+// With savedStatus: until when it was set, and since when (raw, as Discord wrote it). For account `whose`.
+let savedTimes: { whose: string | null, status: string, expires: number, created: number[] } | null = null;
 
 // Every question to Discord takes a moment, and its answer counts only if nothing moved meanwhile. A
 // decision (apply) therefore changes nothing above until its write goes out, and it is dropped when one
@@ -70,6 +92,7 @@ function switched() {
     clearTimeout(timer);
     timer = null;
     playing = owed = false;
+    games = [];
     return true;
 }
 
@@ -160,18 +183,130 @@ async function look() {
     }
 }
 
+const rulesNow = (): GameRules => {
+    const rules = settings.store.gameRules;
+    return rules && typeof rules === "object" ? rules : {};
+};
+
+// Vencord's: by the game's id, else by its name (a rule from before Discord knew the id).
+function getGameRule(game: Game, rules: GameRules) {
+    return (Object.hasOwn(rules, game.key) ? rules[game.key] : Object.values(rules).find(entry => entry?.name === game.name))?.rule;
+}
+
+function setGameRule(key: string, name: string, rule: GameRule | "default") {
+    const rules = { ...rulesNow() };
+    if (rule === "default") delete rules[key];
+    else rules[key] = { name, rule };
+    settings.store.gameRules = rules;
+}
+
+// Vencord's handleRunningGamesChange: whether these games change the status.
+function changesStatus(running: Game[]) {
+    const rules = rulesNow(), found = running.map(game => getGameRule(game, rules));
+    if (!found.length || found.includes("block")) return false;
+    return !Object.values(rules).some(entry => entry?.rule === "set") || found.includes("set");
+}
+
+const seenGames = (): Game[] => Array.isArray(settings.store.gamesSeen) ? settings.store.gamesSeen : [];
+
+// Keeps the games for the list in the settings, the last ones first.
+function remember(running: Game[]) {
+    const seen = seenGames(), fresh = running.filter(g => !seen.some(s => s.key === g.key && s.name === g.name));
+    if (fresh.length) settings.store.gamesSeen = [...fresh, ...seen.filter(s => !fresh.some(g => g.key === s.key))].slice(0, MAX_SEEN);
+}
+
+// Something that decides about the status is different: decided again once it has settled.
+function decide(why: string, again = false) {
+    const now = changesStatus(games);
+    if (now === playing && !(again && now)) return;
+    playing = now;
+    logger.info(`${now ? "playing" : "not playing"} (${why}); deciding in ${SETTLE_MS / 1000} s`);
+    clearTimeout(timer);
+    timer = setTimeout(apply, SETTLE_MS);
+}
+
+function GameList() {
+    const { gameRules } = settings.use(["gameRules"]);
+    const [search, setSearch] = useState("");
+
+    const rows = new Map<string, { name: string; seen: boolean; }>();
+    for (const [key, entry] of Object.entries(gameRules ?? {})) rows.set(key, { name: entry?.name || key, seen: false });
+    for (const { key, name } of seenGames()) rows.set(key, { name, seen: true });
+
+    const query = search.trim().toLocaleLowerCase();
+    const filteredGames = Array.from(rows)
+        .filter(([, game]) => game.name.toLocaleLowerCase().includes(query))
+        .sort(([, a], [, b]) => a.name.localeCompare(b.name));
+
+    return (
+        <Flex flexDirection="column" gap="12px">
+            <Paragraph>By default, your status is changed for all games.</Paragraph>
+            <Paragraph>• If you set a game to "Set status", only games set to "Set status" will change your status.</Paragraph>
+            <Paragraph>• If you set a game to "Block changes", your status will not be changed while that game is running.</Paragraph>
+
+            <Flex gap="8px">
+                <TextInput value={search} onChange={setSearch} placeholder="Search games..." />
+                <Button variant="secondary" disabled={!Object.keys(gameRules ?? {}).length} onClick={() => { settings.store.gameRules = {}; }}>
+                    Reset all
+                </Button>
+            </Flex>
+
+            {!filteredGames.length
+                ? <Paragraph>{query ? `No games match "${search}"` : "Play a game while this plugin is on to see it here."}</Paragraph>
+                : filteredGames.map(([key, { name, seen }]) => (
+                    <Flex key={key} gap="8px" alignItems="center">
+                        <div style={{ width: 160, flexShrink: 0 }}>
+                            <Select
+                                options={ruleOptions}
+                                isSelected={value => value === (gameRules?.[key]?.rule ?? "default")}
+                                select={value => setGameRule(key, name, value as GameRule | "default")}
+                                serialize={value => value}
+                                closeOnSelect
+                            />
+                        </div>
+                        <Flex flexDirection="column" gap="2px">
+                            <Paragraph>{name}</Paragraph>
+                            {!seen && <Paragraph size="xs">Not played yet. Choose "Default" to remove this rule.</Paragraph>}
+                        </Flex>
+                    </Flex>
+                ))}
+        </Flex>
+    );
+}
+
+function GameRulesSection() {
+    const [open, setOpen] = useState(false);
+    return (
+        <Flex flexDirection="column" gap="12px">
+            <div style={{ width: "100%" }} onClick={() => setOpen(!open)}>
+                <Paragraph weight="medium" size="md">{`${open ? "▾" : "▸"} Game rules`}</Paragraph>
+            </div>
+            {open && <GameList />}
+        </Flex>
+    );
+}
+
+const recheck = () => { if (active) decide("settings", true); };
+
 const settings = definePluginSettings({
     statusToSet: {
         type: OptionType.SELECT,
         description: "Status to set while playing a game",
+        onChange: recheck,
         options: [
             { label: "Online", value: "online" },
             { label: "Idle", value: "idle" },
             { label: "Do Not Disturb", value: "dnd", default: true },
             { label: "Invisible", value: "invisible" },
         ]
+    },
+    gameRules: {
+        type: OptionType.COMPONENT,
+        default: {} as GameRules,
+        component: () => <GameRulesSection />,
+        onChange: () => { if (active) decide("game rules"); }
     }
-});
+}).withPrivateSettings<{ gamesSeen?: Game[]; }>(["gamesSeen"]);
 
 // ---- PreloadedUserSettings.status.status (fields 11 > 1 > 1: a StringValue) ----
 const STATUS = 11;
@@ -182,20 +317,30 @@ function bytesOf(base64: string) {
     return b;
 }
 
-// The last length-delimited field `field` in b[start, end), as [start, end); null when missing.
-function lastField(b: Uint8Array, field: number, start: number, end: number): [number, number] | null {
-    let i = start, found: [number, number] | null = null;
+// The fields in b[start, end): the number, the wire type, where it starts with its key, its content and its end.
+interface Field { no: number; wire: number; from: number; at: number; end: number; }
+function fieldsOf(b: Uint8Array, start = 0, end = b.length): Field[] {
+    let i = start;
+    const found: Field[] = [];
     const varint = () => { let r = 0, m = 1, c; do { if (i >= end) throw new Error("truncated"); c = b[i++]; r += (c & 0x7f) * m; m *= 128; } while (c & 0x80); return r; };
     while (i < end) {
-        const key = varint(), w = key & 7;
-        if (w === 0) varint();
-        else if (w === 2) { const len = varint(); if (key >>> 3 === field) found = [i, i + len]; i += len; }
-        else if (w === 1) i += 8;
-        else if (w === 5) i += 4;
+        const from = i, key = varint(), wire = key & 7;
+        let at = i;
+        if (wire === 0) varint();
+        else if (wire === 2) { const len = varint(); at = i; i += len; }
+        else if (wire === 1) i += 8;
+        else if (wire === 5) i += 4;
         else throw new Error("unknown wire type");
+        if (i > end) throw new Error("truncated");
+        found.push({ no: Math.floor(key / 8), wire, from, at, end: i });
     }
-    if (i > end) throw new Error("truncated");
     return found;
+}
+
+// The last length-delimited field `field` in b[start, end), as [start, end); null when missing.
+function lastField(b: Uint8Array, field: number, start: number, end: number): [number, number] | null {
+    const f = fieldsOf(b, start, end).filter(f => f.no === field && f.wire === 2).pop();
+    return f ? [f.at, f.end] : null;
 }
 
 // The status setting in a PreloadedUserSettings proto (base64); undefined when it is not in it.
@@ -212,13 +357,41 @@ export function statusOf(base64: string): string | undefined {
     } catch { return undefined; }
 }
 
-// A PreloadedUserSettings proto (base64) with only the status setting: what Discord's client sends.
-export function encodeStatus(status: string) {
-    const len = (n: number) => { const out: number[] = []; while (n > 0x7f) { out.push(n & 0x7f | 0x80); n >>>= 7; } out.push(n); return out; };
-    const field = (no: number, body: number[]) => [no << 3 | 2, ...len(body.length), ...body];
-    const str = [...status].map(c => c.charCodeAt(0) & 0xff);
-    return btoa(String.fromCharCode(...field(STATUS, field(1, field(1, str)))));
+// StatusSettings: status 1, custom_status 2, show_current_game 3, status_expires_at_ms 4 (a fixed64),
+// status_created_at_ms 5 (a UInt64Value).
+const EXPIRES = 4, CREATED = 5;
+const varintOf = (n: number) => { const out: number[] = []; while (n > 0x7f) { out.push(n % 128 | 0x80); n = Math.floor(n / 128); } out.push(n); return out; };
+const message = (no: number, body: number[]) => [no << 3 | 2, ...varintOf(body.length), ...body];
+
+// The status group in a proto, field by field. Throws when it can't be read: then nothing may be written.
+function statusFields(base64: string) {
+    const b = bytesOf(base64);
+    return fieldsOf(b).filter(f => f.no === STATUS && f.wire === 2)
+        .flatMap(g => fieldsOf(b, g.at, g.end).map(f => ({ ...f, raw: [...b.subarray(f.from, f.end)], body: [...b.subarray(f.at, f.end)] })));
 }
+
+// Until when the status in it is set (0: for good) and since when.
+export function timesOf(base64: string) {
+    const fields = statusFields(base64), expires = fields.filter(f => f.no === EXPIRES && f.wire === 1).pop();
+    return {
+        expires: expires ? expires.body.reduceRight((n, byte) => n * 256 + byte, 0) : 0,
+        created: fields.filter(f => f.no === CREATED).pop()?.raw ?? [],
+    };
+}
+
+// What to send for another status: the whole group from `base64`, as what is left out would be reset, with
+// this status and these times (none: for good). The other groups stay as they are when they aren't sent.
+export function withStatus(base64: string, status: string, expires = 0, created: number[] = []) {
+    const rest = statusFields(base64).filter(f => ![1, EXPIRES, CREATED].includes(f.no)).flatMap(f => f.raw);
+    const until: number[] = [];
+    for (let i = 0, n = expires; expires && i < 8; i++, n = Math.floor(n / 256)) until.push(n % 256);
+    const group = [...message(1, message(1, [...status].map(c => c.charCodeAt(0) & 0xff))), ...rest,
+        ...until.length ? [EXPIRES << 3 | 1, ...until] : [], ...created];
+    let out = "";
+    for (const byte of message(STATUS, group)) out += String.fromCharCode(byte);
+    return btoa(out);
+}
+const createdNow = () => message(CREATED, [1 << 3, ...varintOf(Date.now())]);
 
 // The status in a USER_SETTINGS_PROTO_UPDATE, undefined when it doesn't say.
 function updatedStatus(e: any): string | undefined {
@@ -248,10 +421,25 @@ async function isMe() {
     return true;
 }
 
-// Whether it is set.
-async function write(status: string, refused: string) {
+// The status to put back. One that was only set for some time, which is over: Online, as Discord does.
+function due(status: string | null, id: string | null | undefined) {
+    const times = savedTimes;
+    return status && times && times.whose === id && times.status === status && times.expires > 0 && times.expires <= Date.now() ? "online" : status;
+}
+
+// The settings as they are now, which a change is made to.
+async function current(): Promise<string> {
+    const proto = (await RestAPI.get({ url: "/users/@me/settings-proto/1" }))?.body?.settings;
+    if (typeof proto !== "string") throw new Error("Discord's answer has no settings");
+    return proto;
+}
+
+// Whether it is set. proto: from current(). back: a status that is put back, with its times.
+async function write(proto: string, status: string, back: boolean, refused: string) {
     try {
-        const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings: encodeStatus(status) }, refused });
+        const times = back && savedTimes?.whose === whose && savedTimes.status === status ? savedTimes : null;
+        const settings = times ? withStatus(proto, status, times.expires, times.created) : withStatus(proto, status, 0, createdNow());
+        const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings }, refused });
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
         return true;
     } catch (e: any) {
@@ -287,7 +475,7 @@ async function apply() {
             }
             if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
         }
-        const status = lastStatus as string, target = playing ? settings.store.statusToSet as string : savedStatus;
+        const status = lastStatus as string, target = playing ? settings.store.statusToSet as string : due(savedStatus, whose);
         const what = playing ? "playing" : "stopped playing";
         if (!target) return logger.info(`${what}: nothing to put back (${status})`);
         if (status === target) {
@@ -295,6 +483,7 @@ async function apply() {
             return logger.info(`${what}: already ${status}`);
         }
         if (playing && status === "invisible") return logger.info("playing: invisible, left alone");
+        const proto = await current();
         const mine = await isMe();
         if (!stands() || hidden()) return logger.info(`${what}: something changed meanwhile, nothing written`);
         if (!mine) {
@@ -303,9 +492,10 @@ async function apply() {
         }
         logger.info(`${what}: ${status} -> ${target}`);
         const old = savedStatus;
+        if (playing && !old) savedTimes = { whose, status, ...timesOf(proto) };
         savedStatus = playing ? old ?? status : null;
         lastStatus = target;
-        if (!await write(target, sorry(target, !playing)) && choice === run.choice && gen === accountGeneration() && lastStatus === target) {
+        if (!await write(proto, target, !playing, sorry(target, !playing)) && choice === run.choice && gen === accountGeneration() && lastStatus === target) {
             savedStatus = old;   // it is still as it was
             lastStatus = status;
             owed = true;
@@ -328,10 +518,13 @@ async function putBack(status: string, ours: string | null, id?: string) {
     const watch = (e: any) => { const now = updatedStatus(e); if (now && now !== ours) picked = true; };
     FluxDispatcher.subscribe("USER_SETTINGS_PROTO_UPDATE", watch);
     try {
+        const proto = await current();
         const mine = id ? (await RestAPI.get({ url: "/users/@me" }))?.body?.id === id && isConnected(id) : await isMe();
         if (!mine || picked || account !== accountGeneration()) return logger.info("stopped: something changed meanwhile, nothing written");
-        logger.info(`stopped: ${ours} -> ${status}`);
-        await write(status, refused);
+        whose = id ?? whose;
+        const back = due(status, whose) as string;
+        logger.info(`stopped: ${ours} -> ${back}`);
+        await write(proto, back, true, refused);
     } catch (e) {
         logger.error("Failed to ask Discord before a status change", e);
     } finally {
@@ -347,26 +540,27 @@ function see(presence: any, from: string) {
     switched();
     if (typeof presence?.status === "string") shown = presence.status;
     if (!presence || !Array.isArray(presence.activities)) return;
-    const now = presence.activities.some((a: any) => a?.type === 0);
+    games = presence.activities.filter((a: any) => a?.type === 0).map((a: any) => {
+        const name = String(a.name ?? "");
+        return { key: String(a.application_id || name), name };
+    });
     const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
     if (!seenPresence) {
         seenPresence = true;
         logger.info(`first presence (${from}): activity types ${types}`);
     }
-    if (now === playing) return;
-    playing = now;
-    logger.info(`${now ? "playing" : "not playing"} (${from}, activity types ${types}); deciding in ${SETTLE_MS / 1000} s`);
-    clearTimeout(timer);
-    timer = setTimeout(apply, SETTLE_MS);
+    remember(games.filter(g => g.name));
+    decide(`${from}, activity types ${types}`);
 }
 
 export default definePlugin({
     name: "AutoDNDWhilePlaying",
     description: "Automatically updates your online status (online, idle, dnd) when launching games",
     tags: ["Activity", "Utility"],
-    authors: [Devs.thororen],
+    authors: [Devs.thororen, Devs.Guliveer],
     privacy: [
         { text: "Changes the status others see while you play a game." },
+        { text: "Remembers the names of the games you played, on this computer only, to list them in its settings." },
     ],
     security: [],
     settings,
@@ -402,11 +596,13 @@ export default definePlugin({
     },
 
     start() {
+        active = true;
         gen = accountGeneration();
         unlisten = onAccountsChange(accountsChanged);
     },
 
     stop() {
+        active = false;
         switched();
         unlisten?.();
         clearTimeout(looking);
@@ -420,6 +616,7 @@ export default definePlugin({
         clearTimeout(timer);
         timer = null;
         playing = false;
+        games = [];
         as = null;
         identified = null;
         seenPresence = false;

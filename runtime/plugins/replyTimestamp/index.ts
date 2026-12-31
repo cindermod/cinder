@@ -17,13 +17,14 @@ import definePlugin from "@utils/types";
 import { SnowflakeUtils } from "@webpack/common";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const day = (d: Date) => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
+const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
 
-// The time of the message that was answered, seen from the reply, as native.cpp writes it (moment's
-// calendar): "6:39 PM" on the same day, "Yesterday at 6:39 PM", "Last Monday at 6:39 PM", or the date.
+// The time of the message that was answered, as native.cpp writes it: "6:39 PM" on the day of the reply, otherwise
+// moment's calendar, seen from today: "Today at 6:39 PM", "Yesterday at 6:39 PM", "Last Monday at 6:39 PM", or the date.
 export function replyTime(answered: Date, reply: Date): string {
-    const time = answered.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), days = day(reply) - day(answered);
-    if (days === 0) return time;
+    const time = answered.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), days = day(new Date(Date.now())) - day(answered);
+    if (day(answered) === day(reply)) return time;
+    if (days === 0) return `Today at ${time}`;
     if (days === 1) return `Yesterday at ${time}`;
     if (days > 1 && days < 7) return `Last ${DAYS[answered.getDay()]} at ${time}`;
     return answered.toLocaleDateString();

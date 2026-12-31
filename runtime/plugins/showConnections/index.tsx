@@ -17,6 +17,7 @@
  */
 
 import { showNotification } from "@api/Notifications";
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -68,6 +69,7 @@ const platformOf = (type: string) => platforms[type] ?? { name: type.charAt(0).t
 // logged in may see them: emptied when another one logs in.
 const connectionsCache = new Map<string, ConnectedAccount[]>();
 let gen = accountGeneration();
+let run = 0;   // counts the stops: what was asked for before one is not kept or shown after it
 const requests = requestTracker();
 function forgetOthers() {
     if (gen === accountGeneration()) return;
@@ -86,17 +88,27 @@ const label = (c: ConnectedAccount) => `${platformOf(c.type).name}: ${c.name}${c
 
 function openConnection(connection: ConnectedAccount) {
     const url = platformOf(connection.type).url?.(connection);
-    if (url) open(url);
-    else copyWithToast(connection.name);
+    if (!url) return copyWithToast(connection.name);
+
+    // Our own open() skips the link hooks. Ask OpenInApp here, just as a
+    // click on one of Vencord's connection icons does.
+    const app = plugins.OpenInApp;
+    if (app?.started && isPluginEnabled("OpenInApp")) {
+        const target = app.onOpenLink?.(url);
+        if (target === false) return;   // OpenInApp took over a short link
+        if (typeof target === "string" && target) return void open(target);
+    }
+    open(url);
 }
 
 async function loadConnections(userId: string) {
-    const asked = accountGeneration();
+    const asked = accountGeneration(), askedIn = run;
+    const late = () => asked !== accountGeneration() || askedIn !== run;
     try {
         // While somebody signs in, or two accounts are connected, it isn't clear whose view this would be.
         if (!accountCertain()) throw new Error("not sure who is signed in");
         const { body } = await RestAPI.get({ url: `/users/${userId}/profile` });
-        if (asked !== accountGeneration()) return;
+        if (late()) return;
         if (!accountCertain()) throw new Error("not sure who is signed in");
         remember(userId, body?.connected_accounts);
         const accounts = connectionsCache.get(userId) ?? [];
@@ -105,19 +117,20 @@ async function loadConnections(userId: string) {
             body: accounts.length ? accounts.map(label).join("\n") : "No connected accounts",
         });
     } catch {
-        if (asked === accountGeneration()) showNotification({ title: "Connections", body: "Could not load this user's profile" });
+        if (!late()) showNotification({ title: "Connections", body: "Could not load this user's profile" });
     }
 }
 
 export default definePlugin({
     name: "ShowConnections",
-    description: "Show connected accounts in user popouts and the DM sidebar",
+    description: "Choose Connections in a message menu to see the author's public linked accounts.",
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
     privacy: [],
     security: [],
 
     stop() {
+        run++;
         connectionsCache.clear();
     },
 
@@ -144,10 +157,13 @@ export default definePlugin({
             forgetOthers();
             const connections = connectionsCache.get(user.id);
             if (!connections) {
-                children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" action={() => loadConnections(user.id)} />);
+                children.push(<Menu.MenuItem id="vc-sc-load" label="Connections" icon="Link" freshMessageAction action={() => loadConnections(user.id)} />);
                 return;
             }
-            if (!connections.length) return;
+            if (!connections.length) {
+                children.push(<Menu.MenuItem id="vc-sc-none" label="No Connected Accounts" icon="Link" disabled action={() => { }} />);
+                return;
+            }
 
             children.push(
                 <Menu.MenuItem id="vc-sc-connections" label="Connections">
@@ -156,6 +172,7 @@ export default definePlugin({
                             id={`vc-sc-${i}`}
                             label={label(c)}
                             icon={platformOf(c.type).url?.(c) ? "LinkExternalSmall" : "Copy"}
+                            freshMessageAction
                             action={() => openConnection(c)}
                         />
                     ))}

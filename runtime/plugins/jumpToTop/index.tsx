@@ -3,15 +3,15 @@
  * Copyright (c) 2024 Vendicated and contributors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Cinder port of Vencord's JumpToTop (Devs.Kaerion). Vencord puts an up arrow in the channel
- * header's toolbar; Phoenix's header has no plugin slot, so the button sits in the chat bar, in the
- * same channel view. It opens the channel at its first message through Phoenix's discord://
+ * Cinder port of Vencord's JumpToTop (Devs.Kaerion): an up arrow before the buttons at the top of
+ * the channel, as Vencord. Where Cinder has no place there (@api/HeaderBar), it is in the chat bar. It opens the channel at its first message through Phoenix's discord://
  * handler (MessageActions.jumpToMessage, __native.navigate). The first message is looked up over
  * REST (after 0, limit 1); if that fails, the channel's own id is used, as Vencord jumps.
  * Not in forum posts, as in Vencord.
  */
 
 import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
+import { ChannelToolbarButton, channelToolbarWorks, HeaderBarButtonFactory } from "@api/HeaderBar";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { ChannelStore, MessageActions, RestAPI } from "@webpack/common";
@@ -60,11 +60,17 @@ const UpArrowIcon = ({ height = 20, width = 20 }: { height?: number; width?: num
     </svg>
 );
 
+const HeaderButton: HeaderBarButtonFactory = ({ channel }) => {
+    if (channel.isForumPost?.()) return null;
+    const login = currentLogin();
+    return <ChannelToolbarButton tooltip="Jump To Top" icon={UpArrowIcon} onClick={() => { if (login === currentLogin()) void jumpToTop(channel.id); }} />;
+};
+
 const JumpButton: ChatBarButtonFactory = ({ isMainChat, channel }) => {
-    if (!isMainChat || !channel || channel.isForumPost?.()) return null;
+    if (channelToolbarWorks() || !isMainChat || !channel || channel.isForumPost?.()) return null;
     const login = currentLogin();
     return (
-        <ChatBarButton tooltip="Jump to Top" onClick={() => { if (login === currentLogin()) void jumpToTop(channel.id); }}>
+        <ChatBarButton tooltip="Jump To Top" onClick={() => { if (login === currentLogin()) void jumpToTop(channel.id); }}>
             <UpArrowIcon />
         </ChatBarButton>
     );
@@ -91,5 +97,6 @@ export default definePlugin({
         RESUMED: cancel,
         CHANNEL_SELECT: cancel,
     },
+    headerBarButton: { icon: UpArrowIcon, render: HeaderButton },
     chatBarButton: { icon: UpArrowIcon, render: JumpButton },
 });

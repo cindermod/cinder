@@ -8,8 +8,10 @@ const slots = new Map();
 const C = bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}",
     settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,   // (its window would draw everything again and again)
     uiSet: (name, json) => { slots.set(name, json); } });
-const { default: Plugin, state } = await bundle({ ts: `
+const { default: Plugin, state, api } = await bundle({ ts: `
     import definePlugin from "@utils/types";
+    import * as accessoryApi from "@api/MessageAccessories";
+    export const api = accessoryApi;
     export const state = { asked: 0, text: "a" };
     export default definePlugin({
         name: "Example", description: "", authors: [],
@@ -57,13 +59,33 @@ pass(260);
 check("a new message has its element within 250 ms", text("13"), "cx");
 second();
 C.storeMessages([message("10")]);
-pass(260);
-check("so has one of a page of history", text("10"), "cx");
+pass(30);
+check("one of a page of history at once: it is on screen already", text("10"), "cx");
 flux("MESSAGE_CREATE", message("22", "c2"));
 second();
 C.paneChannel("c2");
-pass(260);
-check("and those of the channel that opens; the others are gone", [text("22"), slots.get("message:11")], ["cx", ""]);
+pass(30);
+check("so have those of the channel that opens; the one that was left keeps its own", [text("22"), text("11")], ["cx", "cz"]);
+state.text = "d";
+second();
+check("but is not looked at any more", [text("22"), text("11")], ["dx", "cz"]);
+C.paneChannel("c1");
+check("back there, they are on screen from the start", text("11"), "cz");
+pass(30);
+check("and up to date at once", text("11"), "dz");
+for (const id of ["c3", "c4", "c5"]) { C.paneChannel(id); flux("MESSAGE_CREATE", message("5" + id, id)); pass(260); }
+check("only the last few channels keep theirs", [text("22"), text("11"), text("5c3"), text("5c5")], [undefined, "dz", "dx", "dx"]);
+{
+    const { removeMessageAccessory, addMessageAccessory, accessories } = api;
+    const mine = accessories.get("Example");
+    removeMessageAccessory("Example");
+    pass(260);
+    check("a plugin that is turned off leaves none anywhere", [...slots].filter(([k, v]) => k.startsWith("message:") && v), []);
+    addMessageAccessory("Example", mine.render, 4);
+}
+state.text = "c";
+C.paneChannel("c1"); pass(260);
+C.paneChannel("c2"); pass(260);
 // Linux: Phoenix says itself which channel is open, and a thread beside it has a pane of its own.
 C.openChannel("c2");
 C.paneChannel("c1");
