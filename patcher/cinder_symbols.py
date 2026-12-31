@@ -327,7 +327,7 @@ GROUPS = [
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
-        ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote", "wlm", ""),                    # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
@@ -434,6 +434,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "reply_quote",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -451,6 +452,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "reply_ref_id",
+    "reply_author_name_len",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

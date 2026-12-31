@@ -532,6 +532,10 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "reply_quote": {
+      "rva": 309627909,
+      "head": "554157415641554154534881ec480800"
     }
   },
   "fields": {
@@ -585,6 +589,8 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "reply_ref_id": 24,
+    "reply_author_name_len": 280
   }
 }

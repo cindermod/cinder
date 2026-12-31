@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**53** have all they need, **37** work in part, **47** can't do anything yet.
+**54** have all they need, **38** work in part, **45** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -47,11 +47,9 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | PlatformIndicators | Text and icons after the time of a message; text after a name in the member list, and the owner’s crown; text after a name in the list of private chats |
 | PreviewMessage | Read, add to and replace the text in the message box |
 | QuickReply | Keyboard shortcuts |
-| ReplyTimestamp | The name in the line above a reply, of the message it answers |
 | RevealAllSpoilers | Show the spoilers in a message’s text as opened |
 | SecretRingToneEnabler | Cinder can't change this part of Discord |
 | ShowAllMessageButtons | Cinder can't change this part of Discord |
-| ShowMeYourName | The author’s name on a message; the name in the line above a reply, of the message it answers |
 | SpotifyControls | Elements above the account panel |
 | SpotifyCrack | Cinder can't change this part of Discord |
 | SpotifyShareCommands | Run plugin slash commands when you submit them |
@@ -73,7 +71,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | CallTimer | What it changes inside Discord |
 | CustomIdle | What it changes inside Discord |
 | CustomRPC | Pictures in what Cinder shows: avatars, icons and previews |
-| EditUsers | The author’s name on a message; the name in the line above a reply, of the message it answers; the colour of the author’s name on a message; the colour of a name in the member list |
+| EditUsers | The author’s name on a message; the colour of the author’s name on a message; the colour of a name in the member list |
 | ExpressionManager | Pictures in what Cinder shows: avatars, icons and previews |
 | FakeNitro | Keep a typed message from being sent; stop a message the user sent before it goes out, the message box kept as it was |
 | FakeProfileThemes | Pictures in what Cinder shows: avatars, icons and previews |
@@ -94,6 +92,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ServerInfo | Pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent; pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenThings | Text and icons after the time of a message |
+| ShowMeYourName | The author’s name on a message |
 | SilentTyping | Run plugin slash commands when you submit them |
 | Translate | Buttons in the bar over a message under the mouse |
 | TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
@@ -105,7 +104,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 ## Have all they need
 
-AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, KeepCurrentChannel, KeywordNotify, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceDownload, XSOverlay.
+AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, KeepCurrentChannel, KeywordNotify, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReplyTimestamp, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceDownload, XSOverlay.
 
 ## For developers
 

@@ -261,6 +261,14 @@ settings.json first, and compare with it after each step.
    nothing is changed, and the file is now `import-vencord.read.json`.
 6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
 
+## ReplyTimestamp on Linux
+
+Needs a channel with replies.
+1. Plugin on: a reply's preview shows the name and the time of the message it answers, `Name [6:39 PM]`, or a date when that
+   was another day. Compare one with the time next to the message itself.
+2. A reply to a deleted message shows no time.
+3. Scroll through a long channel with many replies: nothing flickers or crashes.
+
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the
    message with "Dismiss". Dismiss hides it.
