@@ -2581,7 +2581,12 @@ void saving_cards(DivBuf& root, const std::string& warning, bool all) {
     const unsaved::Cards settings = unsaved::settings_cards(!warning.empty(), cinder_settings_paused(), all);
     const bool data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
     if (!settings.notice && !settings.failing && !data) return;
-    const char* folder = pooled(path_text(std::filesystem::path(wpath(native_page_cinder_dir()))));
+#ifdef __APPLE__
+    const std::filesystem::path dir = plat::data_dir();
+#else
+    const std::filesystem::path dir = wpath(native_page_cinder_dir());
+#endif
+    const char* folder = pooled(path_text(dir));
     const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
     if (settings.notice) {
         info_card(root, "Settings recovery", {pooled(warning)}, true);
