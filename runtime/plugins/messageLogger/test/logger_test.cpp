@@ -189,6 +189,7 @@ int main() {
     // Where Phoenix can be kept from dropping its copy (native.cpp), the message is marked in its place
     msglog_set_keeps_own(true);
     create("170", "41", "old"); create("171", "41", "older"); create("172", "41", "bot", true); create("173", "42", "other's");
+    cinder_defer_drain();   // new messages are cached on Cinder's own thread; one it doesn't have yet is added back instead ("174")
     msglog_mark_own_delete("170");
     check(msglog_keep_own("170") && parse(del("170"))["t"] == "MESSAGE_UPDATE", "own delete, the answer first: kept, marked in place");
     msglog_mark_own_delete("171");
@@ -202,6 +203,7 @@ int main() {
     check(!msglog_keep_own("173"), "a message nobody deleted is not held");
     settings(R"("logDeletes":false)");
     create("175", "41", "x");
+    cinder_defer_drain();
     msglog_mark_own_delete("175");
     check(!msglog_keep_own("175") && del("175").empty(), "logDeletes=false: it goes");
     settings("");
