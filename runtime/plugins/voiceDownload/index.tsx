@@ -26,7 +26,9 @@ export default definePlugin({
 
     contextMenus: {
         message(children, { message }) {
-            const voice = (message?.attachments ?? []).find(a => a.waveform || (message.flags & IS_VOICE_MESSAGE));
+            // A forwarded message holds its files, and says that it is a voice message, in its copy.
+            const voice = [message, ...(message?.message_snapshots ?? []).map(s => s?.message)]
+                .flatMap(m => (m?.attachments ?? []).filter(a => a.waveform || (m.flags & IS_VOICE_MESSAGE)))[0];
             if (!voice?.url) return;
             const group = findGroupChildrenByChildId("copy-link", children) ?? children;
             group.push(<Menu.MenuItem id="vc-voice-download" label="Download Voice Message" icon="Download" freshMessageAction action={() => open(voice.url, "_blank")} />);
