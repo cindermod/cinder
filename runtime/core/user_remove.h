@@ -8,13 +8,15 @@
 namespace user_remove {
 namespace fs = std::filesystem;
 
-// What to look at when something can't be moved. Only on Windows does a program that has it open stand in the way.
-inline constexpr const char* kStuck =
+// What to look at when something can't be moved. Only on Windows does a program that has it open stand in the way: its text
+// is the one given here.
+inline const char* stuck([[maybe_unused]] const char* windows) {
 #ifdef _WIN32
-    "Close the programs that use it and try again.";
+    return windows;
 #else
-    "Check the permissions of Cinder's folder. If userplugins is a link, it has to stay on the same disk.";
+    return "Check the permissions of Cinder's folder. If userplugins is a link, it has to stay on the same disk.";
 #endif
+}
 
 // item: its name in userplugins, in UTF-8. True: it is in userplugins-removed now, where it gets a number if the name is taken.
 // A link is moved itself, never what it leads to. Another drive or a program that has a file open: false, and all stays.
