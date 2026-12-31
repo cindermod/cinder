@@ -48,3 +48,13 @@ export interface ChannelToolbarButtonProps {
  * @example <ChannelToolbarButton tooltip="Say hello" icon={MyIcon} onClick={() => showToast("Hello!")} />
  */
 export function ChannelToolbarButton(props: ChannelToolbarButtonProps): ReactNode;
+export interface HeaderBarButtonProps extends Omit<ChannelToolbarButtonProps, "tooltip"> {
+    /** `null` for none. */
+    tooltip: ReactNode;
+    /** In pixels, 18 if you leave it out. */
+    iconSize?: number;
+    position?: "top" | "bottom" | "left" | "right";
+    "aria-label"?: string;
+}
+/** From Equicord, where it stands in the title bar. Here it is at the top of the channel too. */
+export function HeaderBarButton(props: HeaderBarButtonProps): ReactNode;

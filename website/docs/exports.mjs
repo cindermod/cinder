@@ -13,7 +13,8 @@ function names(binding) {
   return binding.elements.flatMap((one) => (ts.isOmittedExpression(one) ? [] : names(one.name)));
 }
 
-export function exportsOf(code, file = 'module.js') {
+// namesOf(module): what another module exports, for `export * from`.
+export function exportsOf(code, file = 'module.js', namesOf) {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const unknown = (node, what) => {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -23,8 +24,10 @@ export function exportsOf(code, file = 'module.js') {
   for (const node of source.statements) {
     if (ts.isExportAssignment(node)) found.push('default');
     else if (ts.isExportDeclaration(node)) {
-      if (!node.exportClause) unknown(node, 'export * can’t be listed');
-      found.push(...(ts.isNamedExports(node.exportClause) ? node.exportClause.elements.map((one) => one.name.text) : [node.exportClause.name.text]));
+      if (!node.exportClause) {
+        if (!namesOf) unknown(node, 'export * can’t be listed');
+        found.push(...namesOf(node.moduleSpecifier.text).filter((name) => name !== 'default'));
+      } else found.push(...(ts.isNamedExports(node.exportClause) ? node.exportClause.elements.map((one) => one.name.text) : [node.exportClause.name.text]));
     } else if (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((one) => one.kind === ts.SyntaxKind.ExportKeyword)) {
       const isDefault = ts.getModifiers(node).some((one) => one.kind === ts.SyntaxKind.DefaultKeyword);
       if (isDefault) found.push('default');
@@ -40,11 +43,12 @@ export function exportsOf(code, file = 'module.js') {
 
 export function allExports(root = modules) {
   const all = {};
+  const namesOf = (module) => exportsOf(readFileSync(path.join(root, `${module}.js`), 'utf8'), `${module}.js`, namesOf);
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
     const file = path.relative(root, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/');
     if (file === 'cinder.js') continue; // the core itself, which runs before any module
-    all[file.slice(0, -3)] = exportsOf(readFileSync(path.join(root, file), 'utf8'), file);
+    all[file.slice(0, -3)] = namesOf(file.slice(0, -3));
   }
   return Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)));
 }

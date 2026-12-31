@@ -30,12 +30,14 @@ export const removeChannelToolbarButton = id => { if (ChannelToolbarButtonMap.de
 // Cinder: whether these buttons can be drawn here. Where not, a plugin has its button elsewhere.
 export const channelToolbarWorks = () => C.host?.works("slot.channelToolbar") === true;
 
-export function ChannelToolbarButton({ icon, tooltip, selected, onClick, onContextMenu }) {
-    return C.h(Tooltip, { text: tooltip, position: "bottom" }, tp => ({
+// Discord's own title bar takes no buttons here, so Equicord's HeaderBarButton stands in the channel's bar as well.
+export function ChannelToolbarButton(props) { return HeaderBarButton({ iconSize: 20, ...props }); }
+export function HeaderBarButton({ icon, tooltip, iconSize = 18, position = "bottom", selected, onClick, onContextMenu, "aria-label": label }) {
+    return C.h(Tooltip, { text: tooltip, position, shouldShow: tooltip != null }, tp => ({
         type: "div",
         props: {
             hoverBackground: "var(--background-modifier-hover, #3f4147)",
-            "aria-label": tooltip,
+            "aria-label": label ?? tooltip,
             style: {
                 display: "flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8,
                 color: selected ? "var(--interactive-active, #ffffff)" : "var(--interactive-normal, #b5bac1)",
@@ -44,7 +46,7 @@ export function ChannelToolbarButton({ icon, tooltip, selected, onClick, onConte
             onMouseLeave: tp.onMouseLeave,
             onClick: e => { tp.onClick(); onClick?.(e); },
             onContextMenu: e => { tp.onContextMenu(); onContextMenu?.(e); },
-            children: C.h(icon, { width: 20, height: 20 }),
+            children: C.h(icon, { width: iconSize, height: iconSize }),
         },
     }));
 }

@@ -18,6 +18,7 @@
             "electron": ["../plugin-types/cinder/electron"],
             "@api/*": ["../plugin-types/@api/*"],
             "@components/*": ["../plugin-types/@components/*"],
+            "@shared/*": ["../plugin-types/@shared/*"],
             "@utils/*": ["../plugin-types/@utils/*"],
             "@vencord/discord-types": ["../plugin-types/@vencord/discord-types"],
             "@vencord/discord-types/enums": ["../plugin-types/@vencord/discord-types/enums"],

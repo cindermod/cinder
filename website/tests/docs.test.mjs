@@ -72,6 +72,8 @@ test('text can’t become a tag', () => {
 
 test('exports and members come from the code', () => {
   assert.deepEqual(exportsOf('export const a = 1; export function b() {} export { c as d } from "x"; export default 1;').sort(), ['a', 'b', 'd', 'default']);
+  assert.deepEqual(exportsOf('export * from "@a/b"; export * as c from "x";', 'index.js', (module) => (module === '@a/b' ? ['one', 'default'] : [])), ['c', 'one']);
+  assert.throws(() => exportsOf('export * from "x";'), /can’t be listed/);
   const { found } = shapes('export const Store = { get: id => id, _own() {}, name: 1 }; export function go(a, b = 2) {}');
   assert.deepEqual(found, { Store: { has: ['get(id)', 'name'] }, go: { params: 'a, b = 2' } });
 });

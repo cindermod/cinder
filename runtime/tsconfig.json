@@ -20,6 +20,7 @@
             "cinder/*": ["./types/cinder/*", "./js/cinder/*"],
             "@api/*": ["./types/@api/*", "./js/@api/*"],
             "@components/*": ["./types/@components/*", "./js/@components/*"],
+            "@shared/*": ["./types/@shared/*", "./js/@shared/*"],
             "@utils/*": ["./types/@utils/*", "./js/@utils/*"],
             "@vencord/discord-types": ["./types/@vencord/discord-types", "./js/@vencord/discord-types/enums"],
             "@vencord/discord-types/enums": ["./types/@vencord/discord-types/enums", "./js/@vencord/discord-types/enums"],

@@ -22,7 +22,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 Vencord is licensed under the GNU General Public License, version 3 or (at your option) any later
 version, as is Cinder. The full text is in [LICENSE](LICENSE).
 
-## Equicord (AlwaysExpandRoles, CharacterCounter, CopyUserMention, ReplyTimestamp, icons)
+## Equicord (AlwaysExpandRoles, CharacterCounter, CopyUserMention, ReplyTimestamp, icons and small modules)
 
 https://github.com/Equicord/Equicord
 
@@ -32,7 +32,9 @@ the full text is in [LICENSE](LICENSE). The Equicord files these plugins follow 
 header ("Vendicated and contributors"), and the same plugins are also in Vencord, so the Cinder
 files carry that header.
 
-The icons under "Equicord" in `runtime/js/@components/Icons.js` come from Equicord's file of the same name.
+The icons under "Equicord" in `runtime/js/@components/Icons.js` come from Equicord's file of the same name. So do
+`Notice` in `runtime/js/@components/Notice.js` and `HeaderBarButton` in `runtime/js/@api/HeaderBar.js`, and in
+`runtime/js/@utils` `formatDurationMs`, `useFixedTimer` and `getUserAvatarUrl`.
 
 BlockKeywords, InRole, KeywordNotify, ToneIndicators and UnitConverter come from Equicord only. Their files
 keep the header and the authors of the Equicord files, and name the commit they follow.
