@@ -1,7 +1,7 @@
 // Node test: cinder/stores on an account switch. A READY for another account than the last one
 // clears what was known only through the old account (guilds, channels, members, relationships,
 // messages, read states, presences, sessions, the selection, favourites) and bumps
-// accountGeneration(); users stay. A READY of the same account (a reconnect) changes nothing.
+// accountGeneration(); users stay. A READY of the same account (a reconnect) refreshes the relationship list.
 // Cinder's own requests and timers started for one account (message history, favourites, the
 // Spotify token) do nothing for another; listeners hear of a switch once the new identity is set.
 // Run: node runtime/test/accountswitch_test.mjs (needs npm install in runtime/tools).
@@ -55,10 +55,43 @@ const fullA = snapshotA();
 check("account A is known", fullA.slice(0, 11), [true, true, "12", true, 1, "bobby", true, true, "dnd", 1, true]);
 check("generation 0 before any switch", accountGeneration(), 0);
 
-// ---- a reconnect of the same account keeps everything
+// ---- a reconnect with the same data keeps everything
 readyA();
 check("a READY of the same account: nothing dropped", snapshotA(), fullA);
 check("... generation unchanged", accountGeneration(), 0);
+
+// A removed nickname must not reappear beside a name in chat, in voice or in a group DM.
+const details = () => [RelationshipStore.isFriend("5"), RelationshipStore.isIgnored("5"), RelationshipStore.getNickname("5") ?? null];
+for (const key of [{ id: "5" }, { user_id: "5" }, { user: { id: "5", username: "eve" } }]) {
+    flux("RELATIONSHIP_ADD", { ...key, type: 1, nickname: "ev" });
+    flux("RELATIONSHIP_UPDATE", { ...key, user_ignored: true });
+    check("partial change keeps nickname", details(), [true, true, "ev"]);
+    flux("RELATIONSHIP_REMOVE", key);
+    check("removal forgets all relationship fields", details(), [false, false, null]);
+    flux("RELATIONSHIP_ADD", { ...key, type: 1 });
+    check("adding again starts without the old nickname", details(), [true, false, null]);
+    flux("RELATIONSHIP_REMOVE", key);
+}
+check("other relationships are unchanged", snapshotA(), fullA);
+
+const reconnect = fields => flux("READY", { user: { id: "1", username: "alice" }, session_id: "sA", ...fields });
+flux("RELATIONSHIP_ADD", { id: "5", type: 1, nickname: "ev", user_ignored: true });
+reconnect({});
+reconnect({ partial: true, relationships: [] });
+check("missing and partial lists preserve known relationships", details(), [true, true, "ev"]);
+reconnect({ relationships: [{ user_id: "5", type: 1, nickname: null, user_ignored: false }] });
+check("reconnecting can clear individual fields", details(), [true, false, null]);
+check("offline removal is reflected on reconnect", [RelationshipStore.isFriend("2"), RelationshipStore.getNickname("2") ?? null,
+    RelationshipStore.isIgnored("3"), RelationshipStore.isBlocked("4")], [false, null, false, false]);
+reconnect({ relationships: [{ id: "5", type: null }] });
+check("missing type keeps the existing relationship", RelationshipStore.isFriend("5"), true);
+flux("RELATIONSHIP_UPDATE", { id: "5", type: 0 });
+check("zero is a valid type", RelationshipStore.getMutableRelationships().get("5"), 0);
+flux("RELATIONSHIP_UPDATE", { id: "6", nickname: "old", user_ignored: true });
+reconnect({ relationships: [] });
+check("partial entries were also removed", [RelationshipStore.isIgnored("6"), RelationshipStore.getNickname("6") ?? null], [false, null]);
+check("a complete empty list removes the last record", RelationshipStore.getMutableRelationships().size, 0);
+readyA();
 
 // ---- favourites asked for under A, answered after the switch: dropped
 EmojiStore.getDisambiguatedEmojiContext?.().favoriteEmojisWithoutFetchingLatest;

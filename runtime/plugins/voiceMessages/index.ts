@@ -22,7 +22,7 @@
  */
 
 import { ApplicationCommandInputType, sendBotMessage } from "@api/Commands";
-import { openFile, sendFiles } from "@api/Upload";
+import { openFile, sendFiles, uploadSession } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -94,8 +94,8 @@ export function readOggOpus(bytes: Uint8Array) {
 
 export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
     const ogg = readOggOpus(bytes);
-    if (!ogg) return null;
-    if (!ogg.audio.length || ogg.duration <= 0) return { ...EMPTY_META, duration: Math.max(ogg.duration, EMPTY_META.duration) };
+    if (!ogg || !ogg.audio.some(p => packetMs(p) > 0)) return null;
+    if (ogg.duration <= 0) return { ...EMPTY_META };
 
     const levels = celtTimeline(ogg.audio, ogg.preSkip);
     if (levels) return {
@@ -137,7 +137,7 @@ export function estimateMeta(bytes: Uint8Array): AudioMetadata | null {
     };
 }
 
-async function sendAudio(channelId: string, data: Uint8Array, meta: AudioMetadata) {
+async function sendAudio(channelId: string, data: Uint8Array, meta: AudioMetadata, current: () => boolean) {
     const reply = PendingReplyStore.getPendingReply(channelId);
     if (reply) FluxDispatcher.dispatch({ type: "DELETE_PENDING_REPLY", channelId });
 
@@ -152,6 +152,7 @@ async function sendAudio(channelId: string, data: Uint8Array, meta: AudioMetadat
             message_reference: reply ? MessageActions.getSendMessageOptionsForReply(reply)?.messageReference : null,
         });
     } catch (e) {
+        if (!current()) return;
         console.error("[VoiceMessages] send failed", e);
         showToast("Failed to upload voice message", Toasts.Type.FAILURE);
     }
@@ -170,13 +171,15 @@ export default definePlugin({
         inputType: ApplicationCommandInputType.BUILT_IN,
         options: [],
         async execute(_args: any[], { channel }: any) {
+            const current = uploadSession();
+            if (!current()) return;
             const file = await openFile({ title: "Choose a voice message (.ogg)" });
-            if (!file) return;
+            if (!current() || !file) return;
             const data = new Uint8Array(file.data);
             const meta = estimateMeta(data);
             if (!meta)
-                return sendBotMessage(channel.id, { content: "Voice messages have to be OggOpus to be playable on iOS. This file is not, so it was not sent." });
-            await sendAudio(channel.id, data, meta);
+                return sendBotMessage(channel.id, { content: "Choose an Ogg Opus recording that contains audio. This file was not sent." });
+            await sendAudio(channel.id, data, meta, current);
         },
     }],
 });

@@ -104,12 +104,19 @@ check("a mention of a role you don't have doesn't", await post(msg(MENTIONS_CH, 
 check("a DM: the author as title", await post(msg(DM, user(BOB, "bob"), "psst")), [{ title: "bob", content: "psst" }]);
 check("a group DM without a name: named by its members", await post(msg(GDM, user(BOB, "bob"), "yo")), [{ title: "bob (bob, plain)", content: "yo" }]);
 Plugin.settings.store.dmNotifications = false;
-check("DMs off: still sent while server notifications are on, as Vencord", (await post(msg(DM, user(BOB, "bob"), "psst"))).length, 1);
+check("server notifications cannot override DMs off", await post(msg(DM, user(BOB, "bob"), "psst")), []);
+check("group DMs are independent", (await post(msg(GDM, user(BOB, "bob"), "yo"))).length, 1);
+Plugin.settings.store.groupDmNotifications = false;
+check("server notifications cannot override group DMs off", await post(msg(GDM, user(BOB, "bob"), "yo")), []);
+check("both private switches off still permits servers", (await post(msg(GEN, user(BOB, "bob"), "hi"), G)).length, 1);
 Plugin.settings.store.serverNotifications = false;
 check("DMs and server notifications off: no DM notification", await post(msg(DM, user(BOB, "bob"), "psst")), []);
 Plugin.settings.store.dmNotifications = true;
 check("server notifications off, DMs on: DMs still sent", (await post(msg(DM, user(BOB, "bob"), "psst"))).length, 1);
 check("server notifications off: none for servers", await post(msg(GEN, user(BOB, "bob"), "hi"), G), []);
+check("DMs on cannot override group DMs off", await post(msg(GDM, user(BOB, "bob"), "yo")), []);
+Plugin.settings.store.groupDmNotifications = true;
+check("group DMs on without servers", (await post(msg(GDM, user(BOB, "bob"), "yo"))).length, 1);
 Plugin.settings.store.serverNotifications = true;
 
 check("replies, embeds, stickers, images, attachments, emoji and channel mentions",
@@ -150,6 +157,34 @@ connects = [];
 Plugin.settings.store.webSocketPort = 4000;
 check("changing the port reconnects there", connects, [4000]);
 
+// Hold the avatar until after the action that invalidates a queued notification.
+const avatar = globalThis.fetch;
+let reply;
+globalThis.fetch = () => new Promise(resolve => { reply = resolve; });
+for (const why of ["disabled", "restarted", "edited", "deleted", "reconnected"]) {
+    sent = [];
+    reply = undefined;
+    const pending = msg(DM, user(BOB, "bob"), "queued");
+    flux("MESSAGE_CREATE", pending);
+    if (why === "edited") flux("MESSAGE_UPDATE", { id: pending.id, channel_id: DM, content: "changed" });
+    if (why === "deleted") flux("MESSAGE_DELETE", { id: pending.id, channel_id: DM });
+    check(why + " started the avatar request", typeof reply, "function");
+    if (why === "disabled") Plugin.settings.store.dmNotifications = false;
+    if (why === "restarted") { Plugin.stop(); Plugin.start(); }
+    if (why === "reconnected") {
+        C.intercept("send:6", JSON.stringify({ op: 6, d: { session_id: "s" } }));
+        flux("CALL_CREATE", { channel_id: GDM, message_id: "3", ringing: [ME] });
+        check("no call while the login is uncertain", sent.length, 0);
+        flux("RESUMED", {});
+    }
+    reply?.({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+    await settle();
+    check(why + " drops the pending alert", sent.length, 0);
+    Plugin.settings.store.dmNotifications = true;
+}
+globalThis.fetch = avatar;
+check("a new DM still arrives", (await post(msg(DM, user(BOB, "bob"), "after"))).length, 1);
+
 // A platform without the native side (macOS) gives an empty helper object: nothing is sent, nothing throws.
 const realNative = globalThis.VencordNative;
 globalThis.VencordNative = { pluginHelpers: { XSOverlay: Object.freeze({}) } };
@@ -167,5 +202,12 @@ try {
 process.off("unhandledRejection", onUnhandled);
 check("no native transport: no error, nothing sent", [threw, sent.length], [null, 0]);
 globalThis.VencordNative = realNative;
+
+Plugin.start();
+sent = [];
+flux("CALL_CREATE", { channel_id: DM, message_id: "4", ringing: [ME] });
+flux("READY", { session_id: "other", user: user("42", "other"), guilds: [], private_channels: [{ id: DM, type: 1 }] });
+flux("CALL_UPDATE", { channel_id: DM, message_id: "5", ringing: ["42"] });
+check("a ring on another account is independent", sent.length, 2);
 
 done();

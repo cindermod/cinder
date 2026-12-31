@@ -15,7 +15,7 @@ import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { useAwaiter } from "@utils/react";
-import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState } from "@webpack/common";
+import { ChannelStore, GuildMemberStore, GuildRoleStore, Modal, openModal, PermissionsBits, PermissionStore, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState } from "@webpack/common";
 
 import { UserRow } from "./UserRow";
 
@@ -143,7 +143,7 @@ function Owner({ owner }: { owner: any; }) {
 
 function ServerInfoTab({ guild }: { guild: any; }) {
     const ownerId = field(guild, "ownerId", "owner_id");
-    const [owner, , loading] = useAwaiter(() => UserUtils.getUser(ownerId), {
+    const [owner, , loading] = useAwaiter(() => ownerId ? UserUtils.getUser(ownerId) : Promise.resolve(null), {
         deps: [ownerId],
         fallbackValue: null
     });
@@ -156,8 +156,9 @@ function ServerInfoTab({ guild }: { guild: any; }) {
     const channels = Object.values(ChannelStore.getMutableGuildChannelsForGuild(guild.id) ?? {})
         .filter((c: any) => !c.isThread?.() && (showHidden || PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c))).length;
 
+    const roles = GuildRoleStore.getSortedRoles(guild.id);
     const Fields = {
-        "Server Owner": owner ? <Owner owner={owner} /> : loading ? "Loading..." : "Couldn't load",
+        "Server Owner": owner && (owner.username || owner.globalName || owner.global_name) ? <Owner owner={owner} /> : loading ? "Loading..." : "Couldn't load",
         "Created At": renderTimestamp(SnowflakeUtils.extractTimestamp(guild.id)),
         "Joined At": joinedAt ? renderTimestamp(new Date(joinedAt).getTime()) : "-", // Not available in lurked guild
         "Vanity Link": vanity ? <span style={{ color: "var(--text-link)" }}>{`discord.gg/${vanity}`}</span> : "-",
@@ -165,7 +166,7 @@ function ServerInfoTab({ guild }: { guild: any; }) {
         "Verification Level": ["None", "Low", "Medium", "High", "Highest"][field(guild, "verificationLevel", "verification_level")] || "?",
         "Server Boosts": `${field(guild, "premiumSubscriberCount", "premium_subscription_count") ?? 0} (Level ${field(guild, "premiumTier", "premium_tier") ?? 0})`,
         "Channels": String(channels || "?"),
-        "Roles": String(GuildRoleStore.getSortedRoles(guild.id).length - 1), // - @everyone
+        "Roles": roles.length ? String(roles.filter(role => role.id !== guild.id).length) : "?",
     };
 
     // Vencord's grid: two pairs to a row.
@@ -190,7 +191,7 @@ function ServerInfoTab({ guild }: { guild: any; }) {
 }
 
 function UserList({ guild, ids, setCount }: { guild: any; ids: string[]; setCount(count: number): void; }) {
-    const members = ids.filter(id => GuildMemberStore.isMember(guild.id, id));
+    const members = ids.filter(id => GuildMemberStore.isMember(guild.id, id) && UserStore.getUser(id));
 
     useEffect(() => setCount(members.length), [members.length]);
 

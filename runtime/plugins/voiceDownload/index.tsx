@@ -18,7 +18,7 @@ const IS_VOICE_MESSAGE = 1 << 13;
 
 export default definePlugin({
     name: "VoiceDownload",
-    description: "Adds a download to voice messages. (Opens a new browser tab)",
+    description: "Choose Download Voice Message in the message menu to open the audio file in your browser.",
     authors: [Devs.puv],
     privacy: [],
     security: [],
@@ -29,7 +29,7 @@ export default definePlugin({
             const voice = (message?.attachments ?? []).find(a => a.waveform || (message.flags & IS_VOICE_MESSAGE));
             if (!voice?.url) return;
             const group = findGroupChildrenByChildId("copy-link", children) ?? children;
-            group.push(<Menu.MenuItem id="vc-voice-download" label="Download Voice Message" icon="Download" action={() => open(voice.url, "_blank")} />);
+            group.push(<Menu.MenuItem id="vc-voice-download" label="Download Voice Message" icon="Download" freshMessageAction action={() => open(voice.url, "_blank")} />);
         },
     },
 });

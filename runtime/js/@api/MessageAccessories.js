@@ -29,6 +29,7 @@ export function addMessageAccessory(identifier, render, position, options) {
     sync();
 }
 
+C.removed?.add(name => { for (const [id, a] of [...accessories]) if (C.isOf(a.render, name)) removeMessageAccessory(id); });
 export function removeMessageAccessory(identifier) {
     accessories.delete(identifier);
     sync();

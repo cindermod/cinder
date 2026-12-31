@@ -9,6 +9,7 @@ const C = bootCinder({
 const { count } = await bundle("plugins/sessionCount/index.ts", {
     imports: BOOT_IMPORTS
 });
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, guilds: [] } }));
 C.sync();
 
 function receive(channel, bot = false) {
