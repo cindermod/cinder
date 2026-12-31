@@ -39,7 +39,6 @@ export interface Settings {
 export const Settings: Settings;
 /** `Settings` inside a component. */
 export function useSettings(paths?: string[]): Settings;
-/** Only in Cinder. Shows or hides a button that plugins have added. */
 /** Only what is saved, without the defaults. A plugin that has nothing saved isn't in it. What you change in it is saved, but not the `enabled` of a plugin. */
 export const PlainSettings: Settings;
 /**
@@ -60,6 +59,7 @@ export const SettingsStore: {
     /** Calls everybody that was added with `addGlobalChangeListener`. What you changed in `plain` is saved already. */
     markAsChanged(): void;
 };
+/** Only in Cinder. Shows or hides a button that plugins have added. */
 export function setUiElement(kind: "chatBarButtons" | "messagePopoverButtons" | "headerBarButtons", id: string, enabled: boolean): void;
 /** Only in Cinder. What is saved for a setting, or `undefined` if nobody has changed it. */
 export function savedValue(plugin: string, setting: string): any;
