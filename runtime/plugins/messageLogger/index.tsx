@@ -25,7 +25,8 @@ import { addMessageAccessory, removeMessageAccessory } from "@api/MessageAccesso
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, Menu, Modal, openModal, TabBar, Timestamp, UserStore, useState } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 interface Entry {
     edits: { content: string; timestamp?: string; }[];
@@ -226,7 +227,7 @@ function renderEdits({ message }: { message: any; }) {
     if (!entry?.edits.length || !inlineEdits()) return null;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={edit.content ?? ""} guildId={message.guild_id}
+            {entry.edits.map((edit, i) => <EditedVersion key={"e" + i} k={message.id + ":" + i + ":"} content={hideSpoilers(edit.content ?? "", "[spoiler]")} guildId={message.guild_id}
                 onEdited={() => openHistoryModal(message, entry)} />)}
         </div>
     );
@@ -254,10 +255,14 @@ export function historyTabs(message: any, entry: Entry) {
 
 function HistoryModal({ modalProps, message, entry }: { modalProps: any; message: any; entry: Entry; }) {
     const [currentTab, setCurrentTab] = useState(entry.edits.length);
+    const [revealed, setRevealed] = useState(false);
     const { sent, unlogged, timestamps, contents } = historyTabs(message, entry);
+    const original = contents[currentTab] ?? "";
+    // Mask the whole version before splitting it into lines. A spoiler can cross a line break.
+    const masked = hideSpoilers(original, "[spoiler]");
     return (
         <Modal {...modalProps} size="lg" title="Message Edit History">
-            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={setCurrentTab}>
+            <TabBar type="top" look="brand" selectedItem={currentTab} onItemSelect={(tab: number) => { setRevealed(false); setCurrentTab(tab); }}>
                 {unlogged && (
                     // Vencord's tooltip: "This edit state was not logged so it can't be displayed."
                     <TabBar.Item id={-1} disabled>
@@ -270,8 +275,13 @@ function HistoryModal({ modalProps, message, entry }: { modalProps: any; message
                     </TabBar.Item>
                 ))}
             </TabBar>
+            {masked !== original && (
+                <Button size="small" variant="secondary" data-click-revision={currentTab} onClick={() => setRevealed(!revealed)}>
+                    {revealed ? "Hide spoilers" : "Show spoilers"}
+                </Button>
+            )}
             <div style={{ paddingTop: 20 }}>
-                <EditedVersion k={"h" + currentTab + ":"} content={contents[currentTab] ?? ""} guildId={message.guild_id} plain />
+                <EditedVersion k={"h" + currentTab + ":"} content={revealed ? original : masked} guildId={message.guild_id} plain />
             </div>
         </Modal>
     );

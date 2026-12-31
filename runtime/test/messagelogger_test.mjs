@@ -70,6 +70,46 @@ version = "5";
 pass(1100);
 check("and a change is drawn beside the thread too", [drawn("11"), drawn("21")], [["newer"], ["in the thread"]]);
 
+// A closed spoiler stays out of the strip. The window can reveal one whole version at a time.
+const previous = "before ||hidden\nsecond line|| after";
+const sample = { ...edited(previous, "literal `||code||`"), content: "now ||latest||", timestamp: "2026-12-14T01:00:00Z" };
+log = { 11: sample };
+version = "6";
+pass(1100);
+const tree = key => JSON.parse(slots.get(key) || "{}");
+const nodes = n => [n, ...(n.c ?? []).flatMap(nodes)];
+const text = n => [n.s ?? "", ...(n.c ?? []).map(text)].join("");
+const strip = () => tree("message-top:11");
+const press = node => { if (node?.click) C.uiClick(node.click, 0); pass(100); };
+const marker = () => nodes(strip()).find(n => n.click && text(n).trim() === "(edited)");
+const modal = () => [...slots.keys()].filter(k => k.startsWith("modal:") && slots.get(k)).at(-1);
+const view = () => text(tree(modal()));
+const controls = () => nodes(tree(modal())).filter(n => n.click);
+const button = label => controls().find(n => text(n) === label);
+const tab = i => controls().filter(n => /\d{4}/.test(text(n)))[i];
+ok("strip masks across lines", text(strip()).includes("before [spoiler] after") && !/hidden|second line/.test(text(strip())));
+ok("strip keeps literal code", text(strip()).includes("||code||"));
+press(marker());
+ok("history opens closed", !!button("Show spoilers") && view().includes("now [spoiler]") && !view().includes("latest"));
+const stale = button("Show spoilers");
+press(stale);
+ok("reveal the current version", view().includes("latest") && !!button("Hide spoilers"));
+press(tab(0));
+ok("switching tabs closes spoilers", view().includes("before [spoiler] after") && !/hidden|second line|latest/.test(view()));
+press(stale);
+ok("a late click cannot reveal another version", !view().includes("hidden"));
+press(button("Show spoilers"));
+ok("the old words are reachable", view().includes("hidden") && view().includes("second line"));
+ok("reveal never affects the strip", !/hidden|second line/.test(text(strip())));
+press(button("Hide spoilers"));
+ok("hide again", !view().includes("hidden") && !!button("Show spoilers"));
+press(tab(1));
+ok("no reveal button for literal code", view().includes("||code||") && !button("Show spoilers") && !button("Hide spoilers"));
+press(tab(2));
+ok("the current version is closed again", view().includes("now [spoiler]") && !view().includes("latest"));
+check("the stored versions are untouched", [sample.edits[0].content, sample.content], [previous, "now ||latest||"]);
+if (modal()) C.modalClosed(modal().slice(6));
+
 // A host whose native side has no version: read every time, as nobody says when it changed.
 names = names.filter(n => n !== "entriesVersion");
 slots.clear();
