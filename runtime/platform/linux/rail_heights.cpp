@@ -10,7 +10,8 @@
 //
 // The server list is also the first thing drawn after the sign-in on every page. Cinder's own windows need the Window and
 // the App from a render: without this one they waited for the first chat, and what opens by itself at the start (the
-// welcome) gave up on the Friends page.
+// welcome) gave up on the Friends page. 2.0.102305 leaves the Window out of this render, (out, RailView, cx): there the
+// server list's items, which still get it, give it instead (site_hook in ui/ui_inject.cpp).
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -27,7 +28,7 @@ void modal_capture(void* window, void* app);                                    
 
 namespace {
 
-using RailRender = void* (*)(void* out, uint8_t* rail, void* window, void* cx);
+using RailRender = void* (*)(void* out, uint8_t* rail, void* a2, void* a3);
 using ListRemeasure = void (*)(void* list);
 RailRender g_render = nullptr;
 ListRemeasure g_remeasure = nullptr;
@@ -47,21 +48,25 @@ bool forget_heights(uint8_t* list) {
     }
 }
 
-void* hook_rail_render(void* out, uint8_t* rail, void* window, void* cx) {
+bool g_no_window = false;   // Phoenix's render is (out, RailView, cx)
+
+void* hook_rail_render(void* out, uint8_t* rail, void* a2, void* a3) {
+    void* cx = g_no_window ? a2 : a3;
     modal_redraw_note_rail(cx);
-    modal_capture(window, *(void**)cx);
+    if (!g_no_window) modal_capture(a2, *(void**)cx);
     if (!g_failed) {
         auto part = ui_inject_slot("serverlist-above");
         if (part != g_measured && forget_heights(rail + g_list)) g_measured = std::move(part);
         if (g_failed) vp_log("server list: its list isn't where it was found, plugins' parts there may lie over an icon");
     }
-    return g_render(out, rail, window, cx);
+    return g_render(out, rail, a2, a3);
 }
 
 }  // namespace
 
 void rail_heights_install() {
     const int64_t list = cinder_field_opt("rail_list", 0);
+    g_no_window = cinder_field_opt("rail_render_cx", 3) == 2;
     g_remeasure = (ListRemeasure)cinder_symbol_opt("rail_remeasure");
     if (!g_remeasure || !cinder_symbol_opt("rail_render") || list <= 0 || list > 0x4000) {
         vp_log("server list: its heights are not found on this build, plugins' parts there may lie over an icon");

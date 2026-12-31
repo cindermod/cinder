@@ -377,6 +377,10 @@ A change of the slot has to notify the RailView: gpui draws the view again as it
 a new text showed up with the next hover over the list or the next thing that Discord changed there. Its id is in the
 `Context` that `rail_render` gets, after the App pointer.
 
+`rail_render` is `(out, RailView, window, cx)`. Since 2.0.102305 it has no window, `(out, RailView, cx)`, and the map has
+`rail_render_cx` 2. The list's items get the window and the Context as their last two arguments on that build, and
+`modal_capture` is called from there (`site_hook`).
+
 | | 2.0.101686 | 2.0.101989 |
 |---|---|---|
 | rail_render | 0xc879545 | 0xca82a37 |
