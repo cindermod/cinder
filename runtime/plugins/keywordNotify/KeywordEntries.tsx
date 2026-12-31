@@ -45,7 +45,7 @@ function Entry({ entry, change }: { entry: KeywordEntry; change(part: Partial<Ke
                     <FormSwitch data-click-revision={action + 2} title="When both fit, notify" value={entry.listPriority === ListType.Whitelist} hideBorder
                         onChange={(v: boolean) => change({ listPriority: v ? ListType.Whitelist : ListType.BlackList })} />
                 )}
-                <Flex><Button data-click-revision={action + 3} variant="dangerSecondary" size="small" onClick={() => change(null)}>Delete</Button></Flex>
+                <Flex><Button data-click-once data-click-revision={action + 3} variant="dangerSecondary" size="small" onClick={() => change(null)}>Delete</Button></Flex>
             </Flex>
         </Card>
     );

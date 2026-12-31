@@ -173,7 +173,13 @@ check("tag list ends before a split emoji", (await run("/tags list")).local, ["`
 check("the tag still sends the full text", (await run("/wide")).sent, ["x".repeat(71) + "🙂!"]);
 removeTag("wide");
 
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
 // A queued click from before the redraw must not act on the next tag or open a new dialog.
+pause();
 addTag({ name: "first", message: "one" });
 addTag({ name: "second", message: "two" });
 tick();
@@ -189,6 +195,7 @@ removeTag("second");
 addTag({ name: "third", message: "three" });
 addTag({ name: "fourth", message: "four" });
 tick();
+pause();
 const previousEdit = tagButton("Edit");
 C.uiClick(tagButton("Delete"), 0); tick();
 C.uiClick(previousEdit, 0); tick();

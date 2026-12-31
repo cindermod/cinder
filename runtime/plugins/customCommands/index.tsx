@@ -265,7 +265,7 @@ export function SettingsTagList() {
                         <Flex alignItems="center" gap={8}>
                             <Paragraph size="md" weight="medium" style={{ flexGrow: 1 }}>{tag.name}</Paragraph>
                             <Button data-click-revision={clickRevision(tag)} variant="secondary" size="small" onClick={() => openCreateTagModal(tag)}>Edit</Button>
-                            <Button data-click-revision={clickRevision(tag)} variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
+                            <Button data-click-once data-click-revision={clickRevision(tag)} variant="dangerSecondary" size="small" onClick={() => removeTag(tag.name)}>Delete</Button>
                         </Flex>
                     </Card>
                 ))}

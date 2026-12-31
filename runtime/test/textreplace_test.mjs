@@ -284,7 +284,13 @@ const startRows = () => {
 };
 const rows = () => get("stringRules").map(r => r.find);
 const buttons = label => nodes(tree()).filter(x => x.click && text(x).trim() === label).map(x => x.click);
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
 for (const redraw of [false, true]) {
+    pause();
     startRows();
     const [remove] = buttons("Delete Rule");
     C.uiClick(remove, 0);
@@ -293,6 +299,7 @@ for (const redraw of [false, true]) {
     tick();
     check("one rule removed when clicking twice " + (redraw ? "across draws" : "before redraw"), rows(), ["two", "three"]);
 }
+pause();
 startRows();
 const [first, second] = buttons("Delete Rule");
 C.uiClick(first, 0); C.uiClick(second, 0); tick();

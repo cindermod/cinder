@@ -81,11 +81,18 @@ check("deleted", post({ content: "tea" }), null);
 await settle();
 check("the deletion reaches the writer without a timer", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, []);
 
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
+
 // A native action can still be queued when the editor redraws.
 const rowButtons = () => nodes(tree()).filter(x => x.click && textOf(x).trim() === "Delete").map(x => x.click);
 const rowFields = () => nodes(tree()).filter(x => x.t === "input" && x.ph === "example|regex").map(x => x.id);
 const keywords = () => getEntries().map(e => e.regex);
 const startRows = async () => {
+    pause();
     await saveEntries(["one", "two", "three"].map(regex => ({ ...newEntry(), regex })));
     renderAll();
 };
@@ -98,6 +105,13 @@ check("a normal redraw keeps the same actions", actions(), initial);
 C.uiClick(remove, 0); renderAll();
 C.uiClick(remove, 0); renderAll();
 check("a second delete across redraws removes only one keyword", keywords(), ["two", "three"]);
+// In Discord the second click of a double click arrives after the redraw, on the button now under the mouse.
+await startRows();
+C.uiClick(rowButtons()[0], 0); renderAll();
+ahead += 200; C.uiClick(rowButtons()[0], 0); renderAll();
+check("a double click removes only one keyword", keywords(), ["two", "three"]);
+ahead += 400; C.uiClick(rowButtons()[0], 0); renderAll();
+check("a later click removes the next one", keywords(), ["three"]);
 await startRows();
 const [firstField, secondField] = rowFields();
 const toggle = nodes(tree()).find(x => x.click && !textOf(x).trim()).click;
@@ -166,6 +180,7 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     C.uiInput(all().find(x => x.t === "input" && x.v === "changed").id, "typed"); C.uiClick(button, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("typed in and deleted at once: gone", regexes(), ["", "", ""]);
+    pause();
     button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("a double click on Delete removes one", regexes(), ["", ""]);

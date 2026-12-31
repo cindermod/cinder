@@ -185,6 +185,18 @@ export function clickRevision(target) {
     return nextRevision;
 }
 
+// data-click-once, on a Delete button in a list: the second click of a double click comes after the
+// list was drawn again, with the next row under the mouse. For as long as a double click may take
+// (Windows' default), a button that was not there at the first click does nothing.
+const DOUBLE_CLICK_MS = 500;
+let lastOnce = { at: -Infinity, next: 0 };
+function secondClick(id) {
+    const now = Date.now(), since = now - lastOnce.at;
+    if (since >= 0 && since < DOUBLE_CLICK_MS && id >= lastOnce.next) return true;
+    lastOnce = { at: now, next: nextClick };
+    return false;
+}
+
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
@@ -193,7 +205,7 @@ export function clickRevision(target) {
 // the colour up front ("hbg") and changes it itself; elsewhere the element is rendered again.
 function handlers(p, clicks, target) {
     if (!p.onClick && !p.onContextMenu && !p.onMouseEnter && !p.onMouseLeave) return null;
-    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner(), current: target?.current };
+    const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner(), current: target?.current, once: !!p["data-click-once"] };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
     fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
     const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
@@ -584,6 +596,7 @@ C.uiClick = (id, button, mods = 0) => {
     }
     try {
         if ((+button === 0 || +button === 2) && h.current && !h.current()) return schedule(true);
+        if (+button === 0 && h.once && secondClick(+id)) return;
         C.runAs(h.owner, fn, undefined, {
             button: +button === 2 ? 2 : 0, ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
             preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null,

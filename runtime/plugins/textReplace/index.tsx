@@ -297,6 +297,7 @@ function RuleSection({ rule, index, count, isRegex, ruleKey, canMove }: { rule: 
                     <Button
                         variant="dangerPrimary"
                         style={{ width: "100%", textAlign: "center", marginTop: 12, marginBottom: 8 }}
+                        data-click-once
                         data-click-revision={action + 3}
                         onClick={() => changeOrder(0)}
                     >
