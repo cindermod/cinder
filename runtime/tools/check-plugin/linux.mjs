@@ -42,6 +42,7 @@ export const FEATURE_SYMBOLS = {
     "text.messageHeader": ["header_time_build"],
     "text.authorName": ["header_author_name"],
     "message.authorColor": ["header_author_name"],
+    "color.memberRow": ["member_row_b"],
     "text.replyName": ["reply_quote"],
     "text.memberRow": ["member_row_a"],
     "text.dmRow": ["dm_row_render"],

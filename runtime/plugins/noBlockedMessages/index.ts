@@ -23,7 +23,7 @@
  * when this handler runs late or the plugin stopped mid-request.
  */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, migratePluginSetting } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
@@ -50,6 +50,7 @@ function limitOf(path: string) {
     return n > 0 ? n : 50;
 }
 
+migratePluginSetting("NoBlockedMessages", "ignoreBlockedMessages", "ignoreMessages");
 const settings = definePluginSettings({
     ignoreMessages: {
         description: "Completely ignores incoming messages from blocked and ignored (if enabled) users",

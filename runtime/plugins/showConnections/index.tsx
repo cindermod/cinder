@@ -17,6 +17,7 @@
  */
 
 import { showNotification } from "@api/Notifications";
+import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -87,8 +88,17 @@ const label = (c: ConnectedAccount) => `${platformOf(c.type).name}: ${c.name}${c
 
 function openConnection(connection: ConnectedAccount) {
     const url = platformOf(connection.type).url?.(connection);
-    if (url) open(url);
-    else copyWithToast(connection.name);
+    if (!url) return copyWithToast(connection.name);
+
+    // Our own open() skips the link hooks. Ask OpenInApp here, just as a
+    // click on one of Vencord's connection icons does.
+    const app = plugins.OpenInApp;
+    if (app?.started && isPluginEnabled("OpenInApp")) {
+        const target = app.onOpenLink?.(url);
+        if (target === false) return;   // OpenInApp took over a short link
+        if (typeof target === "string" && target) return void open(target);
+    }
+    open(url);
 }
 
 async function loadConnections(userId: string) {

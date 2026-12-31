@@ -13,7 +13,7 @@ bool native_page_widgets();
 // On Phoenix's UI thread, inside the settings body dispatcher: writes the page body (an
 // AnyElement) into out. page: 0 = Cinder, 1 = Plugins, 2 = Themes. False: nothing was written.
 bool native_page_build(int page, void* out, void* window, void* cx);
-// With only two pages (Cinder, Plugins), the themes go at the end of the Cinder page.
+// With only two sidebar entries, Themes gets a tab inside Cinder.
 void native_page_set_themes_inline(bool inline_);
 // The account sees Discord's staff pages (shows the "keep Experiments" switch).
 void native_page_set_staff_visible(bool visible);
@@ -25,6 +25,7 @@ void native_page_request_page_redraw();
 // Windows, from any thread: what the open Cinder modal shows changed with no input (ui/modal.cpp).
 // False: none is open or posting the refresh failed.
 bool modal_refresh_soon();
+bool modal_refresh_change_soon();   // a switch may have changed
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
 void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
@@ -54,6 +55,8 @@ bool native_page_layers();
 void native_tree_set_context(void* app, void* window);
 // The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
+// Whether an input with "rows" is a box of several lines on this build; else it has one line and keeps no line breaks.
+bool native_tree_large_text();
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id));
 // An empty box, for a caller that has to leave an element whatever happens: also works after a fault
