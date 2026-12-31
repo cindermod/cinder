@@ -2629,7 +2629,7 @@ void cinder_user_plugin_remove(const std::string& name, const std::string& expec
             return tell_user("The files couldn't be moved. Close programs using them and try again.");
         }
         folder_changed();
-        tell_user("Moved the files to userplugins-removed. Your settings are unchanged.");
+        tell_user("Moved to userplugins-removed. Your settings stay.", 1);
     });
 }
 // The question and its answer are on Cinder's own page (ui/native_page.cpp).
@@ -2673,8 +2673,7 @@ static void tell_added(const user_add::Added& a, const std::string& name) {
     if (a.ok) folder_changed();
     const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " was saved. The previous file is in userplugins-removed. Check Plugins for its status.";
     if (text.empty()) return;   // (the question comes by itself)
-    if (toast_available()) toast_show(text, a.ok ? 1 : 2);
-    else cinder_notify("Cinder", text, nullptr);
+    tell_user(text, a.ok ? 1 : 2);
 }
 void cinder_add_plugin() {
     if (g_user_dir.empty()) return;
