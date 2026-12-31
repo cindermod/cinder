@@ -184,7 +184,7 @@ Sources sources_in(const fs::path& folder) {
         ec.clear();
     }
     if (!cpp) return {};
-    if (link) return {{}, "Its folder is a link to another place. Put the folder itself into your plugins folder.", ""};
+    if (link) return {{}, "Its folder is a link to another place. Put the folder itself into your plugins folder.", "", true};
     std::sort(s.files.begin(), s.files.end());
     std::string all;
     for (const auto& [name, text] : s.files) all += name + '\0' + std::to_string(text.size()) + '\0' + text;

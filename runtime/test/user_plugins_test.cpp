@@ -211,6 +211,8 @@ int main() {
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
+        std::vector<std::string> unseen;             // names that can't be looked at
+        std::vector<Broken> away, cards;             // ... links to what isn't there; what has a card
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
@@ -264,7 +266,7 @@ int main() {
         bool dev = false;
         Disk look() {
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen; d.away = away; d.broken = cards;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; if (shut.count(p)) return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             return d;
@@ -367,6 +369,44 @@ int main() {
         check("inaccessible folder preserves its approval and crash note", !t.note.empty() && t.record == approvals && !t.ran("b.js"));
         t.crash(); t.files["/u/one/index.ts"] = "a"; t.listed = true; t.start();
         check("the recovered folder is held and the other plugin runs", !t.ran("one/index.ts") && t.ran("b.js") && !t.now["A"]);
+    }
+    {
+        // A link whose disk isn't there now, or a folder without permission: what is known of it stays, and the others go on.
+        Machine t;
+        const std::map<std::string, std::string> all_there = {{"/u/one/index.ts", "a"}, {"/u/b.js", "b"}}, without = {{"/u/b.js", "b"}};
+        t.files = all_there;
+        t.defines["one/index.ts"] = {"A"};
+        t.start(); t.say("one/index.ts", true); t.say("b.js", true);
+        t.end(); t.start();
+        const auto approvals = t.record;
+        t.unseen = {"one"};
+        check("its link leads nowhere while Discord runs: it goes on", !t.change(without) && t.logged().empty() && t.record == approvals);
+        check("... and another one is noticed", t.change({{"/u/b.js", "b"}, {"/u/c.js", "c"}}) && t.asks("c.js") && t.logged().empty());
+        t.files = without; t.end(); t.start();
+        check("not there at a start: the others run, and its yes stays", t.ran("b.js") && parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start();
+        check("... back again: it runs without a question", t.ran("one/index.ts") && !t.asks("one/index.ts"));
+        t.end();
+        t.unseen = {"one"}; t.files = without; t.away = {{"one", "one/", "It isn't there.", false}, {"new", "new/", "Nobody knows it.", false}};
+        t.start(); t.end(); t.start();
+        check("not there at a start: a card says why, and a link that nobody knows has none", t.stub("one").value("off", "") == "It isn't there." && t.stub("new").is_null() && t.ran("b.js"));
+        check("... its card stays while others change", t.change({{"/u/b.js", "b2"}}) && !t.stub("one").is_null());
+        t.unseen.clear(); t.away.clear();
+        check("... back while Discord runs: it runs without a question, and the card is gone", t.change(all_there) && t.l.step().ok && t.ran("one/index.ts") && t.stub("one").is_null());
+        t.unseen = {"one"}; t.cards = {{"one", "one/", "No permission.", false}};
+        check("nobody may look into its folder any more: it stops, and a card says why", t.change(without) && t.logged() == "unload A" && t.stub("one").value("off", "") == "No permission." && parse(t.record).plugins.contains("one/index.ts"));
+        check("... the same at a start", (t.end(), t.start(), t.stub("one").value("off", "") == "No permission." && t.ran("b.js")));
+        t.unseen.clear(); t.cards.clear();
+        check("... and with permission it runs without a question", t.change(all_there) && t.l.step().ok && t.ran("one/index.ts") && t.stub("one").is_null());
+        t.unseen = {"on"};
+        t.files = without; t.end(); t.start();
+        check("only the whole name counts", !parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start(); t.say("one/index.ts", true); t.end(); t.start();
+        t.left(R"({"running":"one/index.ts"})");
+        t.files = without; t.unseen = {"one"}; t.start();
+        check("Discord crashed with it, and it isn't there: its yes goes, the others run", t.ran("b.js") && t.note.find("one") == std::string::npos && !t.l.host.safe && !parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start();
+        check("... back again: asked about first", !t.ran("one/index.ts") && t.asks("one/index.ts"));
     }
     for (bool linked : {false, true}) {
         Machine t;

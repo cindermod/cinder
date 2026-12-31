@@ -573,19 +573,24 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     r.plugins[p.key] = std::move(now);
 }
 
-// A zip that can't be used (core/user_zips.h), or a main file that can't be read.
+// A zip that can't be used (core/user_zips.h), a main file that can't be read, or a folder or link that can't be looked into.
 struct Broken {
-    std::string name;     // "name.zip"; the file's key
+    std::string name;     // "name.zip"; the file's key; the folder's name
     std::string folder;   // "name/": what the keys of its plugin start with; the file's key
     std::string why;      // for the page
     bool zip = true;
     int number = 0;       // of the file
 };
 
-// A file that is gone is forgotten: one that turns up in its place later is new. A zip that can't be read now isn't gone.
-inline void forget_missing(Record& r, const std::vector<std::string>& keys, const std::vector<Broken>& broken = {}) {
+// Whether the plugin with this key is one of these files or in one of these folders.
+inline bool under(const std::vector<std::string>& names, const std::string& key) {
+    return std::any_of(names.begin(), names.end(), [&](const std::string& n) { return key == n || key.compare(0, n.size() + 1, n + "/") == 0; });
+}
+// A file that is gone is forgotten: one that turns up in its place later is new. A zip that can't be read now isn't gone, and
+// neither is what can't be looked at (Disk::unseen).
+inline void forget_missing(Record& r, const std::vector<std::string>& keys, const std::vector<Broken>& broken = {}, const std::vector<std::string>& unseen = {}) {
     for (auto it = r.plugins.begin(); it != r.plugins.end();) {
-        const bool there = std::find(keys.begin(), keys.end(), it.key()) != keys.end() ||
+        const bool there = std::find(keys.begin(), keys.end(), it.key()) != keys.end() || under(unseen, it.key()) ||
             std::any_of(broken.begin(), broken.end(), [&](const Broken& b) { return it.key().compare(0, b.folder.size(), b.folder) == 0; });
         it = there ? std::next(it) : r.plugins.erase(it);
     }
@@ -622,6 +627,10 @@ struct Disk {
     std::string folder;
     bool listed = true;                // false: the folder is there, but could not be read (to its end)
     std::vector<std::string> keys;     // in the order they load
+    // Names of files and folders that can't be looked at now: a link whose disk isn't there, a folder without permission. What
+    // is known of them stays as it is.
+    std::vector<std::string> unseen;
+    std::vector<Broken> away;          // those of them that are links to what isn't there now
     bool record_exists = false;        // also when it can't be read: then record is ""
     std::string record;
     std::string note;                  // user-plugins-running.json, "" when there is none
@@ -671,7 +680,7 @@ inline Start begin(const Disk& d, const std::function<bool(const std::string&)>&
         if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
         s.plugins.push_back({std::move(p), what});
     }
-    if (d.listed) forget_missing(s.record, d.keys, s.broken);
+    if (d.listed) forget_missing(s.record, d.keys, s.broken, d.unseen);
     // A damaged record stays as it is until there is an answer to write: maybe it can be read next time.
     s.keep = d.ask && (!d.record_exists || json_file(d.record).is_object());
     return s;
@@ -777,8 +786,11 @@ public:
 
     void load(const Disk& d, int& loaded, int& failed) {
         if (!d.listed) vp_log("js: the user plugins folder could not be read to its end");
+        if (!d.unseen.empty()) vp_log("js: links that lead nowhere or folders without permission in the user plugins folder: %d", (int)d.unseen.size());
         Start s = begin(d, host.on);
         record = std::move(s.record);
+        // (one that nobody has heard of isn't worth a word: Emacs makes such a link beside every file)
+        for (const Broken& b : d.away) if (known(b)) s.broken.push_back(b);
         bool revoked = false;
         if (!host.safe && host.dev && !host.dev())
             for (auto& entry : record.plugins) if (entry.is_object() && entry.erase("live")) revoked = true;
@@ -790,7 +802,7 @@ public:
         // A second plugin must not overwrite the only evidence of a crash when
         // recovery could not be saved. Retry from the original note next start.
         if (!host.safe && (d.note_unreadable || !d.note.empty())) {
-            recovery_pending = d.note_unreadable || !d.listed || (d.ask && d.record_exists && !s.keep) || !leave_out(suspects(d.note, record));
+            recovery_pending = d.note_unreadable || !d.listed || (d.ask && d.record_exists && !s.keep) || !leave_out(suspects(d.note, record), d.unseen);
             if (recovery_pending) {
                 host.safe = true;
                 vp_log("js: JS user plugins are off for this start because crash recovery is incomplete");
@@ -824,9 +836,13 @@ public:
         std::set<std::string> there;
         for (const auto& [p, what] : s.plugins) there.insert(p.key);
         for (const Broken& b : s.broken) there.insert(b.name);
+        // (what runs goes on when its link leads nowhere, and stops when it has a card that says why)
+        auto still = [&](const std::string& key) {
+            return there.count(key) || (under(d.unseen, key) && std::none_of(s.broken.begin(), s.broken.end(), [&](const Broken& b) { return key.compare(0, b.folder.size(), b.folder) == 0; }));
+        };
         for (size_t i = 0; i < items.size(); i++)
-            if (!items[i].gone && !there.count(items[i].files.key)) { vp_log("js: user plugin %d: its files are gone", number(items[i])); take_away(i); news = true; }
-        forget_missing(record, d.keys, s.broken);
+            if (!items[i].gone && !still(items[i].files.key)) { vp_log("js: user plugin %d: its files are gone", number(items[i])); take_away(i); news = true; }
+        forget_missing(record, d.keys, s.broken, d.unseen);
         if (notes != d.notes) { notes = d.notes; news = true; }
         for (const Broken& b : s.broken) {
             const size_t i = find(b.name);
@@ -1039,6 +1055,10 @@ public:
         return std::any_of(items.begin(), items.end(), [&](const Item& u) { return !u.gone && u.files.files.count(path); });
     }
 
+    bool known(const Broken& b) const {
+        for (const auto& [key, e] : record.plugins.items()) if (key == b.name || key.compare(0, b.folder.size(), b.folder) == 0) return true;
+        return false;
+    }
     static Item unusable(const Broken& b, int number) {
         Item u{{b.name, "", {}, "", number}, Load::Held, {}};
         u.files.item = b.zip ? b.name : b.name.substr(0, b.name.find('/'));
@@ -1058,7 +1078,7 @@ public:
             plain("A file in your plugins folder.", u.loses);
             vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
         } else if (!u.broken.empty() && !u.broken_zip) {
-            plain("A file in your plugins folder.", u.broken);
+            plain(plugin_file(u.files.key) ? "A file in your plugins folder." : "It is in your plugins folder.", u.broken);
             vp_log("js: user plugin %d can't be read, its page says why", number(u));
         } else if (!u.broken.empty()) {
             plain("A zip in your plugins folder.", "Cinder can't use this zip: " + u.broken);
@@ -1515,12 +1535,15 @@ private:
     }
 
     // Discord crashed with these at its last start: switched off, and their code doesn't run. The files stay allowed.
-    bool leave_out(const Suspects& s) {
+    bool leave_out(const Suspects& s, const std::vector<std::string>& unseen) {
+        bool any = false, switches = true;
+        // One that can't be looked at now loses its yes, and the others go on: it is asked about once it is back.
+        for (const auto& key : s.keys)
+            if (under(unseen, key) && record.plugins.erase(key)) any = true;
         // A listed entry that could not be collected still has its approval.
         // Missing files, in contrast, were forgotten by begin().
         for (const auto& key : s.keys)
             if (const size_t i = find(key); record.plugins.contains(key) && (i == kNone || !items[i].broken.empty())) return false;
-        bool any = false, switches = true;
         for (Item& u : items) {
             if (u.what != Load::Run || std::find(s.keys.begin(), s.keys.end(), u.files.key) == s.keys.end()) continue;
             nlohmann::json& e = record.plugins[u.files.key];

@@ -26,6 +26,7 @@ struct Sources {
     std::vector<std::pair<std::string, std::string>> files;   // "native.cpp", "parts/list.h" -> its text, in order of the names
     std::string problem;                                      // why they can't be built, in a sentence, or ""
     std::string hash;                                         // of the names and the texts, "" without C++
+    bool link = false;                                        // the folder is a link: a problem, and nothing built before is loaded
     bool any() const { return !hash.empty() || !problem.empty(); }
 };
 // The C++ of a plugin's folder. (a zip has none: it would have to be unpacked first)

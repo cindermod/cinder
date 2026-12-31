@@ -1853,7 +1853,7 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     d.folder = ustr(dir);
     userplugins::Folder in = userplugins::look_into(dir, d.folder);
     std::vector<std::string>&files = in.files, &zips = in.zips;
-    d.listed = in.listed, failed += in.left_out;
+    d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
     if (!zips.empty()) {
         std::sort(zips.begin(), zips.end());
