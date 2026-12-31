@@ -755,7 +755,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 - **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Update now" or "Restart now", and a toast after an update went in or was
-  rolled back. The bar has room for one button, so the changelog is on the page, and the notice says so. The notices come where there is
+  rolled back. Where the bar can't be used it is a system notification. A click on that never closes Discord, and the text says what
+  it does instead. The bar has room for one button, so the changelog is on the page, and the notice says so. The notices come where there is
   a page, too, but never during a voice call in this Discord: then one comes at the next look after it, every 10 minutes. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,

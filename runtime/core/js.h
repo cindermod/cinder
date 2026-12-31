@@ -47,6 +47,9 @@ struct PluginDownload {
 PluginDownload cinder_download_review();
 void cinder_download_answer(uint32_t id, bool save);
 void cinder_add_plugin_link(const std::string& name = "");
+// Before Cinder ends Discord from a native function that JS called: runs what the code of this turn left to run (the DataStore
+// hands its data to the file writer there). A job that goes on for a second is cut off, and after two seconds no other begins.
+void cinder_js_last_jobs();
 // After the core hooks: registers JS context menu patches, starts enabled plugins and the JS thread.
 void cinder_js_start();
 // In the fallback of a guarded block (core/seh.h) that JS may have run in: if this thread faulted
