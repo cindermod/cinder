@@ -45,11 +45,12 @@ const settings = definePluginSettings({
 
 type SavedSessions = Map<string, { name: string; isNew: boolean; }>;
 // One account's saved sessions. gen: which login they are for; after an account switch they are loaded anew.
-interface Saved { gen: number; key: string; sessions: SavedSessions; firstRun: boolean; }
+interface Saved { gen: number; key: string; sessions: SavedSessions; firstRun: boolean; seen: Set<string>; applied: number; }
 let saved: Saved | null = null;
 let ownSession = "";   // the session an account switch signed in with: not news
 let gen = accountGeneration();   // the last login seen (READY)
 const requests = requestTracker();
+let issued = 0, pendingDevices = 0, deviceOrder = 0;
 let run = 0;   // counts the starts and stops: an answer to a check from before one is dropped
 let running = false;
 let interval: any;
@@ -65,10 +66,10 @@ function checkInBackground() {
 async function check() {
     // While Cinder isn't sure whose answers Discord gives, the list could be another account's.
     if (!accountCertain()) return checkSoon();
-    const asked = accountGeneration(), askedIn = run;
+    const asked = accountGeneration(), askedIn = run, order = ++issued;
     try {
-        const { body } = await RestAPI.get({ url: "/auth/sessions" });
-        if (askedIn === run && asked === accountGeneration() && accountCertain() && Array.isArray(body?.user_sessions)) await checkSessions(body.user_sessions);
+        const { body, status } = await RestAPI.get({ url: "/auth/sessions" });
+        if (current(asked, askedIn)) await checkSessions(body, status, order);
     } catch { }
 }
 
@@ -80,33 +81,49 @@ function checkSoon() {
     if (running) timeout = setTimeout(check, 30_000);
 }
 
-// null: nobody is signed in, or another account signed in meanwhile.
-async function load(): Promise<Saved | null> {
+// Still the same login and the same run of the plugin, and certain whose answers these are.
+function current(login: number, started: number) {
+    return login === accountGeneration() && started === run && accountCertain();
+}
+
+// null: nobody is signed in, or another account signed in (or the plugin stopped) meanwhile.
+async function load(started: number): Promise<Saved | null> {
     const now = accountGeneration(), id = UserStore.getCurrentUser()?.id;
     if (!id) return null;
     if (saved?.gen === now) return saved;
     const key = `BetterSessions_savedSessions_${id}`;
     const stored = await DataStore.get(key) as SavedSessions | undefined;
-    if (now !== accountGeneration()) return null;
-    if (saved?.gen !== now) saved = { gen: now, key, sessions: new Map(stored ?? []), firstRun: stored == null };
+    if (!current(now, started)) return null;
+    if (saved?.gen !== now) saved = {
+        gen: now, key, sessions: new Map(stored ?? []), firstRun: stored == null,
+        seen: new Set(stored?.keys()), applied: 0,
+    };
     return saved;
 }
 
-// sessions: the list of the account that is signed in now.
-async function checkSessions(sessions: any[]) {
-    const askedIn = run;
-    const mine = await load();
-    if (!mine || askedIn !== run) return;
-    // The very first list (nothing saved yet) is the baseline, not a notification per session.
-    const first = mine.firstRun;
-    mine.firstRun = false;
-    const current = new Set<string>();
+const valid = (s: any) => typeof s?.id_hash === "string" && s.id_hash.length > 0;
+async function checkSessions(body: any, status: number, order: number) {
+    const sessions = body?.user_sessions;
+    if (!Array.isArray(sessions) || (status !== 200 && status !== 206)) return;
+    const complete = status === 200 && !body.partial && sessions.every(valid);
+    const started = run;
+    const mine = await load(started);
+    if (!mine || !current(mine.gen, started) || (mine.firstRun && !complete)) return;
+
+    // Only an unambiguous, newer reply can retire sessions. An older one can still
+    // tell us about a device we have not seen during this login.
+    const replace = complete && order > mine.applied;
+    const next = new Map(mine.sessions);
+    const listed = new Set<string>();
     for (const session of sessions) {
-        current.add(session.id_hash);
-        if (mine.sessions.has(session.id_hash)) continue;
-        const known = first || session.id_hash === ownSession;
-        mine.sessions.set(session.id_hash, { name: "", isNew: !known });
+        if (!valid(session)) continue;
+        const id = session.id_hash;
+        listed.add(id);
+        if (next.has(id) || (!replace && mine.seen.has(id))) continue;
+        const known = mine.firstRun || id === ownSession || mine.seen.has(id);
+        next.set(id, { name: "", isNew: !known });
         if (known) continue;
+        if (!current(mine.gen, started)) return;
         const ci = session.client_info ?? {};
         showNotification({
             title: "BetterSessions",
@@ -114,8 +131,18 @@ async function checkSessions(sessions: any[]) {
             permanent: true,
         });
     }
-    for (const idHash of [...mine.sessions.keys()]) if (!current.has(idHash)) mine.sessions.delete(idHash);
-    await DataStore.set(mine.key, mine.sessions);
+
+    // Announce first. A stop during notification leaves the old list available on restart.
+    if (!current(mine.gen, started)) return;
+    if (replace) {
+        for (const id of next.keys()) if (!listed.has(id)) next.delete(id);
+        mine.applied = order;
+    }
+    for (const id of listed) mine.seen.add(id);
+    mine.firstRun = false;
+    mine.sessions = next;
+    try { await DataStore.set(mine.key, next); }
+    catch { console.warn("[BetterSessions] The device list could not be saved."); }
 }
 
 export default definePlugin({
@@ -155,13 +182,19 @@ export default definePlugin({
     },
 
     httpRequest: {
-        "GET /auth/sessions"(_body, { path }) { requests.sent(path); },
+        "GET /auth/sessions"(_body, { path }) {
+            requests.sent(path);
+            // Phoenix supplies the path but no request id. Overlapping replies are all ambiguous.
+            deviceOrder = ++pendingDevices === 1 ? ++issued : 0;
+        },
     },
 
     httpResponse: {
         "GET /auth/sessions"(body, { status, path }) {
+            const order = pendingDevices ? deviceOrder : 0;
+            if (pendingDevices) pendingDevices--;
             if (!requests.answered(path) || !accountCertain()) return;
-            if (status === 200 && Array.isArray(body?.user_sessions)) checkSessions(body.user_sessions);
+            void checkSessions(body, status, order);
         },
     },
 });
