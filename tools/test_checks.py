@@ -42,6 +42,39 @@ def test_one_plugin_leaves_the_others_out():
     assert not [t for t in tests if checks.tests()[t] == "native"]
 
 
+def test_native_plugin_switches_use_their_own_definitions():
+    test = "runtime/test/native_controls_test.mjs"
+    sample = {"runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"}
+    for folder in ("betterUploadButton", "dontRoundMyTimestamps", "forceOwnerCrown"):
+        source = f"runtime/plugins/{folder}/index.ts"
+        selected, notes = checks.pick([source], [])
+        assert test in selected and not notes
+        assert not sample.intersection(selected)
+    all_runtime = {t for t, kind in checks.tests().items() if kind in ("js", "sh", "native")}
+    for folder in ("betterUploadButton", "dontRoundMyTimestamps"):
+        # The switch test reads TypeScript. It cannot cover a C++ implementation.
+        native = f"runtime/plugins/{folder}/native.cpp"
+        assert native not in checks.closure(test)
+        selected, notes = checks.pick([native], [])
+        assert notes and all_runtime | sample <= set(selected)
+    # No test reads this entry yet. Keep the broad fallback for it.
+    assert all_runtime <= set(picked("runtime/plugins/experiments/index.ts"))
+
+
+def test_native_plugin_sources_keep_the_sample_builds():
+    sample = {"runtime/test/user_native_test.cmd", "runtime/test/user_native_test.sh"}
+    source = "runtime/plugins/volumeBooster/native.cpp"
+    assert sample <= set(picked(source))
+    mixed = picked("runtime/plugins/betterUploadButton/index.ts", source)
+    assert sample | {"runtime/test/native_controls_test.mjs"} <= set(mixed)
+    for suffix in ("cpp", "cc", "cxx", "h", "HPP", "hh", "hxx", "inl", "ipp", "inc"):
+        path = "runtime/plugins/example/sub/input." + suffix
+        assert checks.NATIVE_PLUGIN_INPUT.fullmatch(path)
+        selected, notes = checks.pick([path], [])
+        assert sample <= set(selected) and notes   # a sample build alone cannot count as full coverage
+    assert not sample.intersection(picked("website/build.py"))
+
+
 def test_the_core_of_the_plugins_picks_every_js_test():
     alone = {"runtime/test/" + n + "_test.mjs" for n in "url plugin_diagnostics progress_counts".split()}      # they start no Cinder
     js = {t for t, k in checks.tests().items() if k == "js"} - alone
@@ -261,6 +294,53 @@ def test_runtime_in_a_temporary_installation_does_not_read_script_sources(monkey
     assert checks.comes_past(data, plugin)
     monkeypatch.setattr(checks, "text", lambda _: 'for name in os.listdir(ROOT / "runtime" / "plugins"):')
     assert checks.comes_past("tools/test_new_reader.py", plugin)
+
+
+def test_windows_shortcut_does_not_run_the_linux_launcher(monkeypatch):
+    shortcut, updater = "launcher/shortcut.py", "launcher/updater.py"
+    tests = ["launcher/tests/test_shortcuts.py", "launcher/tests/test_uninstall_lists.py"]
+    linux = "patcher/tests/test_linux_discord.py"
+    fixtures = {"patcher/tests/test_linux_" + n + ".py" for n in
+                ("check_deadline", "crash", "discord", "launcher_starts", "modules", "replace", "start_lock", "whole_files")}
+    files = [shortcut, *tests]
+    chosen, notes = checks.pick(files, [], set(files))
+    assert not notes and not fixtures & set(chosen)
+    assert {*tests, "launcher/tests/test_icon_after_update.py", "patcher/tests/test_net.py", "tools/test_checks.py"} <= set(chosen)
+    # These two also reach shortcut.py through the installer fixtures.
+    for name in ("steps", "update"):
+        fixture = f"patcher/tests/test_linux_{name}.py"
+        assert fixture in chosen
+        assert not checks.comes_past(fixture, tests[0], set(tests))
+    # The crash test also names the updater documentation.
+    doc = "docs/updater.md"
+    assert "patcher/tests/test_linux_crash.py" in checks.pick([*files, doc], [], set(files) | {doc})[0]
+    assert linux in checks.pick([*files, updater], [], set(files) | {updater})[0]
+    assert linux in picked(shortcut)
+    assert linux in picked(gone=[shortcut])
+    assert linux in checks.pick(["patcher/linux.py"], [], {"patcher/linux.py"})[0]
+
+    # Another path to the same module still counts, including an explicit import in the test.
+    normal = checks.reaches
+    monkeypatch.setattr(checks, "reaches", lambda f, m: normal(f, m) | ({shortcut} if f == linux else set()))
+    # Read the new import without saving that artificial result in the planner's cache.
+    closure = checks.closure
+    monkeypatch.setattr(checks, "closure", lambda t, **kw: (closure.__wrapped__ if t == linux else closure)(t, **kw))
+    assert linux in checks.pick([shortcut], [], {shortcut})[0]
+
+
+def test_a_launcher_test_edit_keeps_its_readers(monkeypatch):
+    inventory = "launcher/tests/test_uninstall_lists.py"
+    linux = "patcher/tests/test_linux_discord.py"
+    for name in ("shortcuts", "uninstall_lists", "uninstall_app", "uninstall_matching"):
+        path = f"launcher/tests/test_{name}.py"
+        chosen, _ = checks.pick([path], [], {path})
+        assert {path, inventory, "tools/test_checks.py"} <= set(chosen)
+        assert linux not in chosen
+        assert linux in picked(path)   # a new file
+    monkeypatch.setattr(checks, "text", lambda _: 'for n in os.listdir(ROOT / "launcher" / "tests"):')
+    assert checks.comes_past("patcher/tests/test_new.py", path, {path})
+    monkeypatch.setattr(checks, "text", lambda _: 'for folder in os.walk(REPO):')
+    assert checks.comes_past(linux, path, {path})
 
 
 def test_native_test_body_keeps_its_scripts_and_actual_readers(monkeypatch):
@@ -650,7 +730,9 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
 
 def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
     for name, result in (("translate_test", "738/738 passed, 136/136 plugins match, 172 files, 26544 lines, 83.0 ms/1k lines, first file 20 ms"),
-                         ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total")):
+                         ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total"),
+                         ("native_plugins_test", "6/6 checks passed, exit marker on every normal start"),
+                         ("user_await_test", "9/9 checks passed, user plugin await")):
         path = "runtime/test/" + name + ".cmd"
         log = f"green      {name:<28}   20.0 s  {result}\n1 green\n"
         assert checks.plugin_counts(path, log) == result
@@ -661,6 +743,11 @@ def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
         monkeypatch.setattr(checks, "start", lambda *args, log=log: (0, log))
         assert checks.run([path], 1) == ([], [])
         assert result in capsys.readouterr().out
+        if name in ("native_plugins_test", "user_await_test"):
+            incomplete = log.replace(result, "stopped before the final check")
+            monkeypatch.setattr(checks, "start", lambda *args, out=incomplete: (0, out))
+            assert checks.run([path], 1) == ([f"{path}: missing final plugin test result"], [])
+            assert "FAILED" in capsys.readouterr().out
 
 
 def test_a_sign_that_the_code_page_lacks_stops_nothing(monkeypatch):

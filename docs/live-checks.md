@@ -71,6 +71,11 @@ name, status and the mute, deafen and settings buttons.
    there does nothing, or the row no longer opens the menu. Leave the call: as in step 1.
 5. With SpotifyControls on and a song playing: its player and the menu both work.
 6. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+7. With the plugin back on, switch accounts. While Cinder cannot tell which account is active, neither the
+   account panel nor the profile menu should offer View Server Profile. Once the new account is confirmed,
+   try both menus in a server. Each should open that account's profile for the current server.
+8. If the menu stays open through a sign-out or switching the plugin off and on, its old item
+   should do nothing. Open the menu again to see the current profile.
 The log has `ui: right-click layer over the account panel's row is in (64 px)` once, when the panel is
 first drawn with the plugin on, and no `right-click layer failed`.
 

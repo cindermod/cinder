@@ -36,7 +36,7 @@ const PROTECTED_SEGMENT = new RegExp(
         "<a?:\\w+:\\d+>",
         "<[@#][!&]?\\d+>",
         "</[\\w -]+:\\d+>",
-        "<t:\\d+(?::[tTdDfFR])?>",
+        "<t:-?\\d+(?::[tTdDfFRsS])?>",
         "https?://\\S+",
         ":[\\w~-]+:",
         "@everyone",

@@ -669,6 +669,33 @@ def test_links_of_other_starts_wait_for_a_discord_that_is_open(tmp_path):
     assert sent == [(exe, x) for x in links] and "links" not in e.state_now()    # each once
 
 
+def test_a_second_start_checks_again_after_waiting_for_discord(tmp_path):
+    """The first launch can fail or switch copies before the next click gets open.lock."""
+    e = Env(tmp_path)
+    for now in (None, e.stock, e.cinder):
+        for args in ([], ["discord://-/channels/1/2"]):
+            write(e.state, "{}")
+            a, sent = e.args(), []
+            a.discord_args = args
+            seen = [e.stock]
+
+            @contextlib.contextmanager
+            def opening():
+                seen.append(now)
+                yield True
+
+            with mock.patch.object(cinder, "STATE_PATH", e.state), \
+                    mock.patch.object(cinder, "being_opened", return_value=False), \
+                    mock.patch.object(cinder, "load_config", return_value={}), \
+                    mock.patch.object(cinder, "pick_build", return_value=None), \
+                    mock.patch.object(cinder, "opening", opening), \
+                    mock.patch.object(cinder, "discord_exe", lambda a: seen.pop(0)), \
+                    mock.patch.object(cinder, "start_detached", lambda exe, args=(): sent.append((exe, list(args)))):
+                assert not cinder.wait_for_turn(a, lambda: False)
+            assert not seen and sent == ([(now, args)] if now else [])
+            assert [x for _, x in e.state_now().get("links", [])] == ([args] if args and not now else [])
+
+
 def test_a_link_for_a_discord_that_crashed_meanwhile_is_kept(tmp_path):
     """send_links waits for a Discord that was only just opened. Gone by then: no second one, and the link stays."""
     e = Env(tmp_path)

@@ -119,7 +119,7 @@ void say_unreadable(const char* ignore_setting) {
     std::lock_guard<std::mutex> lk(mu);
     if (said.insert(ignore_setting).second) vp_log("msglog: what is saved for MessageLogger.%s can't be read, so all it could mean is ignored", ignore_setting);
 }
-// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: comma-separated ids. A saved list that can't be
+// Vencord's ignoreUsers / ignoreChannels / ignoreGuilds: ids separated by commas or lines. A saved list that can't be
 // read lists everyone: who should have been ignored isn't known, and logging them can't be taken back.
 bool listed(const char* key, const std::string& id) {
     if (id.empty()) return false;
@@ -129,7 +129,7 @@ bool listed(const char* key, const std::string& id) {
     const std::string s = v.get<std::string>();
     size_t pos = 0;
     while (pos <= s.size()) {
-        size_t comma = s.find(',', pos);
+        size_t comma = s.find_first_of(",\r\n", pos);
         std::string part = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
         size_t a = part.find_first_not_of(" \t\r\n"), b = part.find_last_not_of(" \t\r\n");
         if (a != std::string::npos && part.substr(a, b - a + 1) == id) return true;
@@ -943,7 +943,7 @@ static std::string handle(const std::string& t, json frame) {
 // Whether ignoreChannels lists anything: the channels' parents matter only then.
 static bool ignores_channels() {
     json v = cinder_setting("MessageLogger", "ignoreChannels");
-    return v.is_string() && v.get<std::string>().find_first_not_of(" ,") != std::string::npos;
+    return v.is_string() && v.get<std::string>().find_first_not_of(" ,\t\r\n") != std::string::npos;
 }
 
 // The frames waiting for Cinder's background thread, oldest first.

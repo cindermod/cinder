@@ -66,7 +66,7 @@ s.C.sync();
 check("switched on", started, ["Pushy"]);
 s.C.definePlugin({ name: "Late", enabledByDefault: true, authors: [], start() { started.push("Late"); } });
 s.C.sync();
-check("one defined later, from a timer, is a user's as well", started, ["Pushy"]);
+check("a definition after loading is neither registered nor started", [JSON.parse(s.C.describe()).some(p => p.name === "Late"), started], [false, ["Pushy"]]);
 
 // One that can't be described (its options throw when they are read) gets a line on the Plugins page all the same.
 s = await session({ errors: /Broken/ });
@@ -139,7 +139,7 @@ const loader = body("JSModuleDef* module_loader("), run = body("userplugins::Hos
 check("an import is looked up in the allowed files, never on the disk", [loader.includes("g_user_files.find("), /read_file|upath/.test(loader)], [true, false]);
 // g_user_files gets a plugin's files in one place, translated from what was checked (p.files), and only what comes from there runs.
 const taken = body("bool take_user_files(");
-check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem)"),
+check("the code that runs is the code that was checked, under its number", [run.includes("if (!take_user_files(p, problem)) return false;"), run.includes("eval_entry(g_user_modules.name(p.entry), g_user_files.at(p.entry), &problem, &waiting)"),
     taken.includes("for (const auto& [path, src] : p.files) {"), taken.includes("ahead->second.first == src"), /read_file|upath/.test(taken),
     [...core.matchAll(/g_user_files(?:\.(?:merge|emplace|insert|try_emplace|insert_or_assign|swap)\b|\[| = )/g)].length], [true, true, true, true, false, 1]);
 check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\(([^,]*),/g)].map(m => m[1]).sort(),
@@ -195,6 +195,15 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     settings.set("Mine.enabled", true); C.syncOne("Mine");
     check("the first version runs", log, ["one starts"]);
     check("... with what it registered", alive(), "one flux,one heard,one tick,1");
+    C.beginUser("{}", `["Mine"]`);
+    setInterval(() => log.push("pending tick"), 1);
+    C.messageClickListeners.add(C.unowned(() => log.push("stray click")));
+    C.fluxListeners.get("SOMETHING").add(C.unowned(() => log.push("pending flux")));
+    check("pending replacement does not stop enabled original", [C.endUser("1", "1"), log, has("Mine")], ["[]", [], true]);
+    check("old timer, old listener and old flux handler still run", alive(), "one flux,one heard,one tick,1");
+    C.syncOne("Mine");
+    check("refresh does not double-start the original", log, []);
+    check("old hooks remain live without a second copy", alive(), "one flux,one heard,one tick,1");
     C.beginUser("{}", `["Mine"]`); file("two");
     check("the next one waits for the end of its file", log, []);
     check("a file that breaks changes nothing", [C.endUser(""), log.length, has("Mine")], ["[]", 0, true]);
@@ -216,6 +225,47 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     C.beginUser(); C.definePlugin({ name: "Mine", authors: [] });
     check("... and its name is free again", JSON.parse(C.endUser("1")).map(p => p.name), ["Mine"]);
     settings.delete("Mine.enabled");
+}
+// The loader reports an unresolved module separately from a module that completed with no definitions.
+{
+    const C = (await session()).C, events = [];
+    const names = () => JSON.parse(C.describe()).filter(p => /^Await/.test(p.name)).map(p => p.name);
+    const add = name => C.definePlugin({ name, authors: [] });
+    const waiting = () => {
+        setTimeout(() => events.push("timer"), 0);
+        C.messageClickListeners.add(C.unowned(() => { }));
+        C.fluxListeners.set("WAITING", new Set([C.unowned(() => events.push("flux"))]));
+        return C.endUser("1", "1");
+    };
+    C.beginUser();
+    check("pending file has no definition", waiting(), "[]");
+    clock++; C.tick(); C.flux("WAITING", "{}");
+    check("pending file leaves no timers, listeners or plugins", [events, C.messageClickListeners.size, names()], [[], 0, []]);
+    C.beginUser();
+    await Promise.resolve();
+    add("AwaitReady");
+    check("a resolved promise can precede definePlugin", JSON.parse(C.endUser("1", "")).map(p => p.name), ["AwaitReady"]);
+    C.beginUser("{}", '["AwaitReady"]');
+    check("a pending replacement is rejected before commit", waiting(), "[]");
+    clock++; C.tick(); C.flux("WAITING", "{}");
+    check("a failed replacement retains the previous definition only", [events, C.messageClickListeners.size, names()], [[], 0, ["AwaitReady"]]);
+    C.beginUser();
+    add("AwaitFirst");
+    check("pending after definePlugin keeps the plugin", JSON.parse(C.endUser("1", "1")).map(p => p.name), ["AwaitFirst"]);
+    C.beginUser("{}", '["AwaitReady"]');
+    add("AwaitReady");
+    check("the previous name can be retried", JSON.parse(C.endUser()).map(p => p.name), ["AwaitReady"]);
+    C.beginUser("{}", '["AwaitFirst"]');
+    check("a finished empty module still replaces the old file", [C.endUser("1", ""), names()], ["[]", ["AwaitReady"]]);
+    let release;
+    C.beginUser();
+    const later = new Promise(resolve => { release = resolve; }).then(() => add("AwaitLate"));
+    C.endUser("1", "1");
+    release();
+    await later;
+    check("an old continuation cannot register outside a load", names(), ["AwaitReady"]);
+    C.beginReload(); add("AwaitBuiltIn");
+    check("the developer reload path stays available", JSON.parse(C.endReload()), ["AwaitBuiltIn"]);
 }
 // The question is Cinder's own page's (core/user_questions.h). The code of a plugin that runs has no part in it.
 {
@@ -363,6 +413,168 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     settings.delete("Saver.enabled");
 }
 
+// File registrations belong to one load, even if a failed edit used the same
+// paths and the same callbacks. No plugin here relies on its own cleanup.
+{
+    let assets = {}, quotes = {};
+    const notes = new Map(), clicks = [], seen = [];
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => true,
+        assetOverrides: data => { if (data) assets = JSON.parse(data); return true; },
+        loadingQuotes: data => { if (data) quotes = JSON.parse(data); return true; },
+        notify: (title, body, id) => notes.set(title, id)
+    });
+    const [badges, art, tips, alerts] = await bundle(["@api/Badges", "@api/Assets", "@api/LoadingQuotes", "@api/Notifications"]);
+    function record() { seen.push([this, C.currentOwner()]); return true; }
+    function add(id, tag) {
+        const badge = { id: tag, shouldShow: record };
+        badges.addProfileBadge(badge);
+        badges.addProfileBadge(badge);
+        art.addAssetOverride(id, { data: tag });
+        tips.setLoadingQuotes(id, [tag]);
+        alerts.showNotification({ title: tag, noPersist: true, onClick: () => clicks.push(tag) });
+    }
+    function load(name, tag, before = "[]", success = true) {
+        C.beginUser("{}", before);
+        add(name + "File", tag + "F");
+        C.definePlugin({ name, authors: [], start() { add(name, tag); }, stop() { add(name, tag + "S"); } });
+        C.endUser(success ? "1" : "");
+        if (success) C.syncOne(name);
+    }
+    function checkActive(label, tags) {
+        seen.length = 0;
+        const want = [...tags].sort();
+        check(label + " badges", badges._getBadges({ userId: "7" }).map(b => b.id).sort(), want);
+        check(label + " badge callbacks", seen.map(([b]) => b.id).sort(), want);
+        check(label + " badge owners", seen.every(([b, owner]) => owner === (b.id.endsWith("F") ? null : b.id === "other" ? "Elm" : "Oak")), true);
+        check(label + " overrides", Object.values(assets).map(a => a.data).sort(), want);
+        check(label + " loading tips", Object.values(quotes).flatMap(q => q.quotes).sort(), want);
+    }
+    const names = '["Oak"]';
+    load("Oak", "old");
+    load("Elm", "other");
+    checkActive("initial", ["oldF", "old", "otherF", "other"]);
+    load("Oak", "bad", names, false);
+    checkActive("failed edit leaves previous entries", ["oldF", "old", "otherF", "other"]);
+    load("Oak", "new", names);
+    checkActive("successful edit drops the old entries", ["newF", "new", "otherF", "other"]);
+    C.removeUsers(names);
+    checkActive("removal keeps the other file", ["otherF", "other"]);
+    const titles = ["badF", "old", "oldF", "oldS", "new", "newF", "newS", "other", "other"];
+    ok("all test notifications were shown", titles.every(t => notes.get(t)));
+    for (const t of titles) C.notificationClick(notes.get(t));
+    check("only the present notification handles its click once", clicks, ["other"]);
+    C.removeUsers('["Elm"]');
+    checkActive("no entries after removing both files", []);
+}
+
+// An explicit stop can remove an entry made at file scope, even when
+// the incoming file has already provided a new value with the same id.
+{
+    let enabled = true, art, tips;
+    const history = [];
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => enabled,
+        assetOverrides: data => { if (data) art = JSON.parse(data); return true; },
+        loadingQuotes: data => { if (data) tips = JSON.parse(data); return true; },
+        notifLogAdd: data => history.push(JSON.parse(data).title),
+        notify: () => {}
+    });
+    const [assets, quotes, alerts] = await bundle(["@api/Assets", "@api/LoadingQuotes", "@api/Notifications"]);
+    const state = () => [art["sample.svg"]?.data, tips.Example?.quotes[0]];
+    function put(tag) {
+        assets.addAssetOverride("sample.svg", { data: tag });
+        quotes.setLoadingQuotes("Example", [tag]);
+    }
+    function load(tag, before) {
+        C.beginUser("{}", before);
+        put(tag);
+        C.definePlugin({ name: "Color", authors: [], stop() {
+            assets.removeAssetOverride("sample.svg");
+            quotes.removeLoadingQuotes("Example");
+        } });
+        C.endUser();
+        C.syncOne("Color");
+    }
+    const names = '["Color"]';
+    C.runAs("Other", () => put("other"));
+    load("one", "[]");
+    check("file level wins", state(), ["one", "one"]);
+    enabled = false; C.syncOne("Color");
+    check("explicit stop uncovers the other provider", state(), ["other", "other"]);
+    enabled = true; C.syncOne("Color");
+    C.runAs("Color", () => put("restart"));
+    check("publishing again after restart", state(), ["restart", "restart"]);
+    load("new", names);
+    check("stop of the old plugin left the new source alone", state(), ["new", "new"]);
+    C.runAs("Color", () => alerts.showNotification({ title: "before removal", onClick() {} }));
+    C.removeUsers(names);
+    check("removing the file restores the other provider", state(), ["other", "other"]);
+    check("removing the callback keeps notification history", history, ["before removal"]);
+}
+
+// The same renderer can be mounted in both positions and shared by two plugins.
+{
+    const drawn = new Map();
+    let now = 1000, enabled = true;
+    const C = bootCinder({
+        now: () => now, pluginEnabled: () => enabled,
+        uiSet: (slot, json) => drawn.set(slot, json)
+    });
+    const [bar] = await bundle(["@api/ServerList"]);
+    const renderer = () => C.h("text", {}, C.currentOwner() || "File");
+    const { Above, In } = bar.ServerListRenderPosition;
+    const add = slot => bar.addServerListElement(slot, renderer);
+    const remove = slot => bar.removeServerListElement(slot, renderer);
+    function start(name, slot) {
+        C.beginUser();
+        C.definePlugin({ name, authors: [], start() { add(slot); }, stop() { remove(slot); } });
+        C.endUser();
+        C.syncOne(name);
+    }
+    const show = async () => {
+        C.uiSchedule();
+        for (let i = 0; i < 3; i++) { now += 300; C.tick(); await new Promise(setImmediate); }
+        return ["serverlist-above", "serverlist-in"].map(slot => (drawn.get(slot) ?? "").match(/Pine|Fir|File/g) ?? []);
+    };
+    start("Fir", Above);
+    C.runAs("Fir", () => add(In));
+    check("one function in both positions", await show(), [["Fir"], ["Fir"]]);
+    C.runAs("Fir", () => remove(Above));
+    check("remove only the first position", await show(), [[], ["Fir"]]);
+    C.runAs("Fir", () => remove(In));
+    check("remove the other position too", await show(), [[], []]);
+    C.runAs("Fir", () => { add(In); add(In); });
+    check("repeating the registration does not duplicate it", await show(), [[], ["Fir"]]);
+    start("Pine", In);
+    check("shared callback with two owners", await show(), [[], ["Fir", "Pine"]]);
+    C.runAs("Fir", () => remove(In));
+    check("the surviving renderer is the other plugin's", await show(), [[], ["Pine"]]);
+    enabled = false; C.syncOne("Pine");
+    check("stop removes the live registration", await show(), [[], []]);
+    enabled = true; C.syncOne("Pine");
+    check("enable restores one copy", await show(), [[], ["Pine"]]);
+    C.removeUsers('["Fir","Pine"]');
+    check("nothing left after removal", await show(), [[], []]);
+
+    function load(before, success) {
+        C.beginUser("{}", before);
+        add(Above);
+        C.definePlugin({ name: "Oak", authors: [], stop() { remove(Above); } });
+        C.endUser(success ? "1" : "");
+        if (success) C.syncOne("Oak");
+    }
+    load("[]", true);
+    check("file-level registration", await show(), [["File"], []]);
+    load('["Oak"]', false);
+    check("failed reload leaves the original", await show(), [["File"], []]);
+    load('["Oak"]', true);
+    check("old stop leaves the new file", await show(), [["File"], []]);
+    C.runAs("Oak", () => remove(Above));
+    check("explicit removal of the file registration", await show(), [[], []]);
+    C.removeUsers('["Oak"]');
+}
+
 // native.ts: its functions, reached as in Vencord, and "cinder/native" and "electron" in it.
 {
     const s = await session([]), C = s.C, disk = new Map(), calls = [];
@@ -440,6 +652,34 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     const says = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
     check("... the rest says what it wanted", [says(() => electron.clipboard.readText()), says(() => electron.shell.openPath("C:\\"))], ["This plugin wants to read your clipboard, or put more than text on it. Cinder doesn't allow that.", "This plugin wants to open files and programs on this computer. Cinder doesn't allow that."]);
 }
+// Automatically checking an installed plugin must wait for a visible update preview.
+{
+    const key = "cinder-plugin-link", calls = [];
+    let opened = 0;
+    const s = await session({ has: {
+        modalOpen: () => { opened++; return true; },
+        userPluginFetch: (url, name) => { calls.push([url, name]); return ""; },
+    } });
+    s.C.askLink("First", "First"); await s.long();
+    check("taking the window does not download the update", calls, []);
+    s.C.modalClosed(key);
+    check("try the dropped window again", opened, 2);
+    s.C.modalClosed(key);
+    check("no download when neither window appeared", calls, []);
+    ok("explain how to add the plugin without the window", s.toasts.some(t => t.includes("Add Plugin")));
+    calls.length = 0;
+    s.C.askLink("Second", "Second"); await s.long();
+    s.C.modalClosed(key);
+    check("a reopened update waits for the frame too", calls, []);
+    const initial = JSON.parse(s.slots.get("modal:" + key));
+    const cancel = nodes(initial).find(n => n.click && text(n).trim() === "Cancel");
+    s.C.modalDrawn(key); s.C.modalDrawn(key); await s.long();
+    check("start one check for the displayed update", calls, [["", "Second"]]);
+    ok("Cancel is available from the first frame", !!cancel);
+    if (cancel) s.C.uiClick(cancel.click, 0);
+    check("closing the visible window clears the download", calls, [["", "Second"], ["", ""]]);
+}
+
 // A plugin from a link: nothing goes into the folder before everything in it could be seen.
 {
     const s = await session([]), calls = [];
@@ -450,6 +690,7 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
         userPluginReview: () => { calls.push(["take"]); return true; },
     });
     const l = { C: s.C, tree: () => JSON.parse(s.slots.get("modal:cinder-plugin-link") || "null") };
+    const button = label => nodes(l.tree()).find(x => x.click && text(x).trim() === label)?.click;
     const type = v => s.C.uiInput(nodes(l.tree()).find(x => x.t === "input").id, v);
     s.C.askLink("", ""); await s.long();
     ok("a link: the window says what the server sees", text(l.tree()).includes("That server sees your IP address."));
@@ -461,14 +702,32 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     click(l, "Download"); await s.long();
     ok("a wrong address: says why", text(l.tree()).includes(why) && calls.at(-1)?.[1] === "http://example.com/a.zip");
     why = "";
+    const download = button("Download");
     click(l, "Download"); await s.long();
     ok("... then it loads", text(l.tree()).includes("Downloading..."));
+    const cancel = button("Cancel");
+    ok("another Download click cannot turn into Cancel", download && cancel && cancel !== download);
     s.C.linkDone(JSON.stringify({ problem: "", name: "a.zip", same: false, files: [{ path: "index.tsx", shown: "index.tsx", lines: 300 }, { path: "b.ts", shown: "b.ts", lines: 1 }] })); await s.long();
     ok("every file is listed", ["Add a.zip?", "index.tsx (300 display rows)", "b.ts (1 display row)", "Cinder asks before running new or changed code"].every(t => text(l.tree()).includes(t)));
+    ok("a late Cancel cannot expand a file", button("Show") && cancel !== button("Show"));
     click(l, "Show"); await s.long();
     ok("... and can be read", text(l.tree()).includes("index.tsx from 0"));
+    const next = button("Next page");
     click(l, "Next page"); await s.long();
     ok("... to its end", text(l.tree()).includes("index.tsx from 200") && !text(l.tree()).includes("Next page"));
+    s.C.uiClick(next, 0); await s.long();
+    ok("a late Next page cannot go back a page", text(l.tree()).includes("index.tsx from 200"));
+
+    // While the first file is expanded, Show for b.ts occupies the position
+    // that Review in Plugins will have once the first file is collapsed.
+    const show = button("Show");
+    ok("the second file has a Show button", !!show);
+    click(l, "Hide"); await s.long();
+    s.C.uiClick(show, 0); await s.long();
+    ok("a click for the second file leaves the list open", !!button("Review in Plugins"));
+    const review = button("Review in Plugins");
+    await s.long();
+    check("an ordinary redraw keeps the same action", button("Review in Plugins"), review);
     check("no request for native review yet", calls.some(c => c[0] === "take"), false);
     click(l, "Review in Plugins", 2); await s.long();
     check("... once", calls.filter(c => c[0] === "take").length, 1);

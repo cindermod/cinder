@@ -11,10 +11,11 @@ Date.now = () => clock;
 const slots = new Map();
 const helpers = { entries: channel => { reads++; return channel === "c1" ? log : channel === "t1" ? besideLog : {}; }, entriesVersion: channel => (shown.add(channel), version), remember: (list, direct) => { remembered.push([list.map(m => m.id), direct]); }, historyIds: () => Object.keys(log) };
 let names = Object.keys(helpers);
-const boot = () => bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}", messageTopSlot: () => true,
-    settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,
+const boot = () => bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}", messageTopSlot: () => true, modalOpen: () => true, modalClose: () => true,
+    settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : key === "inlineEdits" ? inline : undefined,
     nativeHelpers: p => JSON.stringify(p === "MessageLogger" ? names : []), nativeCall: (p, name, args) => JSON.stringify(helpers[name](...JSON.parse(args)) ?? null),
     uiSet: (name, json) => { slots.set(name, json); } });
+let inline;
 let C = boot();
 
 const edited = (...old) => ({ edits: old.map(content => ({ content, timestamp: "2026-12-14T02:00:00Z" })), content: "now", deleted: false, label: false });
@@ -91,5 +92,17 @@ check("without a version it is drawn too", drawn("11"), ["a"]);
 log = { 11: edited("a", "b") };
 pass(1100);
 check("and a change is seen", drawn("11"), ["a", "b"]);
+
+// ---- the history where the old versions aren't drawn
+const menu = id => JSON.parse(C.messageMenu("MessageLogger", JSON.stringify(message(id))) || "{}").add ?? [];
+const viewer = id => menu(id).find(i => i.label === "View Edit History");
+check("old versions drawn: their (edited) opens the history, no menu item", viewer("11"), undefined);
+inline = "false";
+C.settingsChanged?.();
+pass(1100);
+check("not drawn: in the menu, only where there is a history", [drawn("11"), !!viewer("11"), !!viewer("12")], [[], true, false]);
+C.menuAction("MessageLogger", viewer("11").id);
+pass(1100);
+check("and it opens", [...slots].some(([k, v]) => k.startsWith("modal:") && v?.includes("Message Edit History")), true);
 Date.now = realNow;
 done();

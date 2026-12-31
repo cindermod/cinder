@@ -121,7 +121,7 @@ function Button({ label, primary, onClick, width }: { label: string; primary?: b
     return (
         <div onClick={onClick} style={{
             background: primary ? "var(--control-primary-background-default, #5865f2)" : "var(--control-secondary-background-default, #4e5058)",
-            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4,
+            color: primary ? "var(--control-primary-text-default, #ffffff)" : "var(--control-secondary-text-default, #ffffff)", padding: "6px 12px", borderRadius: 4, textAlign: "center",
             ...(width ? { width } : {}),
         }}>
             {label}
@@ -171,12 +171,13 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
     const valid = !value.trim() || parseInput(value) !== undefined;
     const ago = preview(time, "R");
     // The long formats get rows of their own (text in a button does not wrap).
-    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s", "S"], 176], [["D", "f"], 272], [["F"], undefined]];
+    const rows: [Format[], number | undefined][] = [[["R", "t", "T"], 176], [["d", "s"], 272], [["S", "D"], 272], [["f"], undefined], [["F"], undefined]];
 
     return (
         <ModalRoot {...props} size={ModalSize.MEDIUM}>
             <ModalHeader>
-                <span style={{ fontSize: 20, fontWeight: 700 }}>Timestamp Picker</span>
+                <div style={{ width: "100%", fontSize: 20, fontWeight: 700 }}>Timestamp Picker</div>
+                <div style={{ color: "var(--interactive-normal, #b5bac1)", padding: 4, flexShrink: 0 }} onClick={() => props.onClose()}>✕</div>
             </ModalHeader>
             <ModalContent>
                 <input
@@ -258,7 +259,7 @@ const SendTimestampButton: ChatBarButtonFactory = ({ isAnyChat, channel }) => {
 
 export default definePlugin({
     name: "SendTimestamps",
-    description: "Send timestamps easily via chat box button & text shortcuts. Read the extended description!",
+    description: "Send timestamps easily via chat box button & text shortcuts, for example `14:30` in backticks",
     tags: ["Chat", "Commands"],
     authors: [Devs.Ven, Devs.Tyler, Devs.Grzesiek11],
     uses: ["composer.text"],   // else its button copies the timestamp

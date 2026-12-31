@@ -59,7 +59,7 @@ PluginList::PluginList() {
 }
 
 static std::vector<const NativePatch*>& native_patches() {
-    static std::vector<const NativePatch*> list;   // filled by static constructors, before vp_main
+    static std::vector<const NativePatch*>& list = *new std::vector<const NativePatch*>;   // filled by static constructors, before vp_main; never destroyed
     return list;
 }
 NativePatch::NativePatch(const char* p, NativeInstallFn i, bool portable, const char* feature)
@@ -67,7 +67,7 @@ NativePatch::NativePatch(const char* p, NativeInstallFn i, bool portable, const 
     native_patches().push_back(this);
 }
 static std::vector<const NativeHelper*>& native_helpers() {
-    static std::vector<const NativeHelper*> list;   // filled by static constructors, before vp_main
+    static std::vector<const NativeHelper*>& list = *new std::vector<const NativeHelper*>;   // filled by static constructors, before vp_main
     return list;
 }
 // The user's own plugin of this name brought its native side along, so Cinder's stays out.
