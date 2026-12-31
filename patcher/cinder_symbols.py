@@ -248,6 +248,8 @@ GROUPS = [
         ("voice_user_row", "wm", ""),
         ("voice_name_leaf", "wm", ""),
         ("role_text_color", "wm", ""),
+        ("voice_name_leaf_in_place", "w", ""),       # 2.0.102307: these two change the element in its place
+        ("role_text_color_in_place", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),

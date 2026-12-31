@@ -42,8 +42,9 @@ class Image:
         text = bytearray(0x60000)
         for f, (_, code) in funcs.items():
             for k, line in enumerate(code):
-                if line.startswith("mov r8d, dword ptr [rax + "):
-                    text[f + 0x40 + 8 * k:f + 0x47 + 8 * k] = b"\x44\x8b\x80" + struct.pack("<I", int(line.split("+ ")[1][:-1], 0))
+                for start, op in (("mov r8d, dword ptr [rax + ", b"\x44\x8b\x80"), ("mov edx, dword ptr [rax + ", b"\x8b\x90")):
+                    if line.startswith(start):
+                        text[f + 0x40 + 8 * k:f + 0x44 + len(op) + 8 * k] = op + struct.pack("<I", int(line.split("+ ")[1][:-1], 0))
         self._text_bytes = bytes(text)
 
     def func_of(self, rva):
@@ -90,7 +91,7 @@ def changed(f, old, new):
 
 
 def test_found():
-    assert names(build()) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR}
+    assert names(build()) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR, "in_place": False}
 
 
 def test_the_colour_decides():
@@ -119,7 +120,7 @@ def test_other_calls_before_the_colour():
     more = f"call {OTHER:#x}\nmov rcx, r14\ncall {BG:#x}\n{LOAD}\nmov rdx, rbx"
     funcs = changed(LEAF, LOAD, more)
     funcs[LEAF] = 0xc5, funcs[LEAF][1]
-    assert names(funcs) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR}
+    assert names(funcs) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR, "in_place": False}
     refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\ncall {OTHER:#x}"))      # a call between the colour and its use
     refused("expected 1, found 0", changed(LEAF, LOAD, f"{LOAD}\nmov r8d, ecx"))         # another colour in the end
     refused("expected 1, found 0", changed(LEAF, "je 0x30030", f"je 0x30030\ncall {OTHER:#x}"))
@@ -143,16 +144,52 @@ def test_the_pattern_is_not_asked():
     assert P.SCAN_ONLY <= set(P.NATIVE_FALLBACKS) and P.SCAN_ONLY <= set(P.PATTERNS)
     find = dict((n, fn) for n, fn, _ in P._native_symbols())["role_text_color"]
     img = Image(build(), COLOURS)
-    img._voice_names = {"text_color": TEXT_COLOR}
+    img._voice_names = {"text_color": TEXT_COLOR, "in_place": False}
     assert find(img) == TEXT_COLOR
 
 
-def in_the_map(args):
-    """What symbols() puts in the map for the three names, with anchor rules that would find the row."""
-    img = Image(build(), COLOURS)
+def in_place():
+    """The code since canary 2.0.102307: leaf(Div*, env) and text_color(Div*, rgba)."""
+    funcs = build()
+    funcs[LEAF] = 0xaa, ["push rdi", "mov rsi, rdx", "mov rdi, rcx", "mov rax, qword ptr [rdx]", "cmp byte ptr [rax], 0", "je 0x30030",
+                         "mov rax, qword ptr [rsi + 8]", "mov edx, dword ptr [rax]", "mov rcx, rdi", f"call {TEXT_COLOR:#x}", "jmp 0x30060",
+                         "mov rcx, r14", f"call {OTHER:#x}", "mov edx, dword ptr [rax + 4]", "mov byte ptr [rbp - 0xa], 0", "mov rcx, rdi",
+                         f"call {TEXT_COLOR:#x}", "ret"]
+    funcs[TEXT_COLOR] = 0x40, ["push rsi", "mov rsi, rcx", "lea rcx, [rbp - 0x20]", f"call {OTHER:#x}", "nop ", "lea rdx, [rbp - 0x20]",
+                               "mov rcx, rsi", f"call {BG:#x}", "nop ", "add rsp, 0x48", "ret"]
+    return funcs
+
+
+def in_place_but(f, old, new):
+    funcs = in_place()
+    code = "\n".join(funcs[f][1])
+    assert old in code, old
+    funcs[f] = funcs[f][0], code.replace(old, new).split("\n")
+    return funcs
+
+
+def test_changed_in_its_place():
+    assert names(in_place()) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR, "in_place": True}
+    none = "expected 1, found 0"
+    refused(none, in_place_but(LEAF, "[rax + 4]", "[rax + 0]"))                                    # another colour
+    refused(none, in_place_but(LEAF, "cmp byte ptr [rax], 0", "test rax, rax"))
+    refused(none, in_place_but(LEAF, "mov rax, qword ptr [rdx]", "mov rax, qword ptr [r8]"))       # the env is another argument
+    refused(none, in_place_but(LEAF, "mov byte ptr [rbp - 0xa], 0", "mov edx, ecx"))               # another colour in the end
+    refused(none, in_place_but(LEAF, "mov byte ptr [rbp - 0xa], 0", f"call {OTHER:#x}"))
+    refused(none, in_place_but(LEAF, "mov rcx, rdi", "mov rcx, rbx"))                              # not the element it was given
+    no = "does not take (Div, colour)"
+    refused(no, in_place_but(TEXT_COLOR, "lea rcx, [rbp - 0x20]", "lea rcx, [rbp - 0x20]\nmov edx, r8d"))
+    refused(no, in_place_but(TEXT_COLOR, "mov rcx, rsi", "mov rcx, rbx"))
+    refused(no, in_place_but(TEXT_COLOR, "add rsp, 0x48", "xor eax, eax"))                         # it hands back something else
+    refused("does not read a user's id", in_place_but(ROW, "[rax + 0x48]", "[rax + 0x50]"))
+
+
+def in_the_map(args, funcs=build, names=P.SCAN_ONLY):
+    """What symbols() puts in the map for the names, with anchor rules that would find the row."""
+    img = Image(funcs(), COLOURS)
     img.is_elf, img.data, img.rva_to_off = False, bytes(0x60000), lambda rva: rva
     calls = {LEAF: [ROW + 5], TEXT_COLOR: [LEAF + 7, LEAF + 10]}
-    put = {"SYMBOLS": [s for s in P._native_symbols() if s[0] in P.SCAN_ONLY], "LAYOUT_CHECKS": {},
+    put = {"SYMBOLS": [s for s in [*P._native_symbols(), *P.SYMBOLS] if s[0] in names], "LAYOUT_CHECKS": {},
            "file_key": lambda img: "discord.exe", "_anchor": lambda img, name: (ROW, None),
            "_call_sites": lambda img, f: calls.get(f, []), "_stack_args": lambda img, f: args if f == ROW else 4}
     saved = {k: getattr(P, k) for k in put}
@@ -169,6 +206,14 @@ def in_the_map(args):
 def test_the_anchor_rules_do_not_stand_in():
     assert in_the_map(12) == ({"voice_user_row": ROW, "voice_name_leaf": LEAF, "role_text_color": TEXT_COLOR}, set())
     assert in_the_map(13) == ({}, P.SCAN_ONLY)
+
+
+def test_each_form_has_its_own_names():
+    # an older Cinder has only the names of the form before: it then leaves these colours alone
+    new = {"voice_name_leaf_in_place", "role_text_color_in_place"}
+    assert in_the_map(12, names=P.SCAN_ONLY | new) == ({"voice_user_row": ROW, "voice_name_leaf": LEAF, "role_text_color": TEXT_COLOR}, set())
+    assert in_the_map(12, in_place, P.SCAN_ONLY | new) == (
+        {"voice_user_row": ROW, "voice_name_leaf_in_place": LEAF, "role_text_color_in_place": TEXT_COLOR}, set())
 
 
 if __name__ == "__main__":

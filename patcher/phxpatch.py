@@ -4788,7 +4788,9 @@ def _voice_names(img):
     builders text_color, bg and border_color are the same code but for the field they set, so the
     pattern fits all of them (on 2.0.101989 only the last two): here the colour says which it is.
     Between loading that colour and text_color nothing else is called and r8 stays (canary 2.0.102220
-    copies the Div and asks for the theme before that)."""
+    copies the Div and asks for the theme before that).
+    Since canary 2.0.102307 both change the Div in its place ("in_place", _voice_leaf_in_place): the
+    hook of the form before would take the env for the Div, so there they have names of their own."""
     cache = img.__dict__.setdefault("_voice_names", {})
     if cache:
         return cache
@@ -4814,12 +4816,18 @@ def _voice_names(img):
         if (speaks and load is not None and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
                 and not any(_reg64(o.split(", ")[0]) == "r8" for _, o in ops[load + 1:after])):
             found.add((b, int(ops[after][1], 16)))
+    in_place = not found
+    if in_place:
+        found = _voice_leaf_in_place(img, at)
     leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
     row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
     # text_color(out, in, rgba): moves a whole Div (0x88 bytes) in and out again.
     b, e = img.func_of(text_color)
     ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)] if b == text_color else []
-    if e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
+    if in_place:
+        if e - b > 0x100 or not _colours_in_place(ops):
+            raise PatchError(f"role_text_color_in_place: {text_color:#x} does not take (Div, colour)")
+    elif e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
         raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
     if not _reads_user_of_arg5(img, row):
         raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
@@ -4827,8 +4835,61 @@ def _voice_names(img):
     args = _stack_args(img, row)
     if args is None or args > 12:
         raise PatchError(f"voice_user_row: {row:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
-    cache.update(row=row, leaf=leaf, text_color=text_color)
+    cache.update(row=row, leaf=leaf, text_color=text_color, in_place=in_place)
     return cache
+
+
+def _voice_leaf_in_place(img, at):
+    """{(leaf, text_color)} of canary 2.0.102307: leaf(Div*, env) and text_color(Div*, rgba), which hand the Div back in rax.
+    at: where the theme's "channels-default" is in its colours."""
+    found = set()
+    for m in re.finditer(rb"\x8b[\x90-\x93\x95-\x97]" + re.escape(struct.pack("<I", at)), _text_bytes(img)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b > 0x100:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        calls = [k for k, o in enumerate(ops) if o[0] == "call"]
+        k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [rdx]")), None)
+        div = next((r[1] for mn, o in ops[:k] if mn == "mov" and (r := re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), rcx", o))), None) if k else None
+        load = next((k for k, (mn, o) in enumerate(ops) if mn == "mov" and (r := re.fullmatch(r"edx, dword ptr \[\w+ \+ (\w+)\]", o)) and int(r[1], 0) == at), None)
+        after = next((c for c in calls if c > load), None) if load is not None else None
+        if not k or k > 12 or not div or after is None or load is None or ops[k + 1] != ("cmp", "byte ptr [rax], 0") or ops[k + 2][0] != "je":
+            continue
+        speaks, first = ops[k + 3:calls[0]], ops[calls[0]]
+        if (calls[0] < load and first[1].startswith("0x") and ops[after] == first and ("mov", f"rcx, {div}") in speaks
+                and any(mn == "mov" and re.fullmatch(r"edx, dword ptr \[\w+\]", o) for mn, o in speaks)
+                and ("mov", f"rcx, {div}") in ops[calls[calls.index(after) - 1] + 1:after]
+                and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[load + 1:after])):
+            found.add((b, int(first[1], 16)))
+    return found
+
+
+def _colours_in_place(ops):
+    """Whether this is text_color(Div*, rgba): it makes a colour of its second argument, untouched until then, and hands the Div
+    and that colour on. What that call returns is what it returns: the Div."""
+    calls = [k for k, o in enumerate(ops) if o[0] == "call"]
+    end = next((k for k, o in enumerate(ops) if o[0] == "ret"), None)
+    if end is None or len([k for k in calls if k < end]) != 2:
+        return False
+    first, second = calls[:2]
+    div = next((r[1] for mn, o in ops[:first] if mn == "mov" and (r := re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), rcx", o))), None)
+    made = [o[5:] for mn, o in ops[:first] if mn == "lea" and o.startswith("rcx, ")]
+    return bool(div and made and ("mov", f"rcx, {div}") in ops[first:second] and ("lea", "rdx, " + made[-1]) in ops[first:second]
+                and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[:first])
+                and not any(_reg64(o.split(", ")[0]) == "rax" for _, o in ops[second + 1:end]))
+
+
+def _voice_name_form(what, in_place):
+    """The finder of voice_name_leaf or role_text_color, in one of their two forms."""
+    def find(img):
+        r = _voice_names(img)
+        if r["in_place"] != in_place:
+            raise Absent(f"{what}: this build has the other form, see _voice_names")
+        return r[{"voice_name_leaf": "leaf", "role_text_color": "text_color"}[what]]
+    return find
 
 
 def _reads_user_of_arg5(img, fn):
@@ -9967,9 +10028,9 @@ NATIVE_FALLBACKS = {
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
     "menu_emoji_build": sym_menu_emoji_build,
-    "voice_name_leaf": lambda img: _voice_names(img)["leaf"],
+    "voice_name_leaf": _voice_name_form("voice_name_leaf", False),
     "voice_user_row": lambda img: _voice_names(img)["row"],
-    "role_text_color": lambda img: _voice_names(img)["text_color"],
+    "role_text_color": _voice_name_form("role_text_color", False),
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
@@ -10162,6 +10223,8 @@ def _native_symbols():
             if name in SCAN_ONLY:
                 try:
                     return NATIVE_FALLBACKS[name](img)
+                except Absent:
+                    raise
                 except PatchError as e:
                     raise Refused(str(e)) from None   # or symbols() would ask the anchor rules
             try:
@@ -10378,6 +10441,8 @@ def sym_rail_render_direct(img):
 
 
 SYMBOLS.append(("dm_row_render_view", sym_dm_row_render_view, "discord.exe"))
+SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
+SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))

@@ -162,6 +162,10 @@ INSTEAD = {("win", "x64"): {
     "header_time_build_21": [("header_time_build",)],
     "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
     "dm_row_render_view": [("dm_row_render",)],
+    "voice_name_leaf": [("voice_name_leaf_in_place",)],                                 # role_colors.cpp
+    "voice_name_leaf_in_place": [("voice_name_leaf",)],
+    "role_text_color": [("role_text_color_in_place",)],
+    "role_text_color_in_place": [("role_text_color",)],
     "gif_tab_new": [("gif_tab_new_cx6",)],                                              # betterGifPicker
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
