@@ -1,5 +1,5 @@
 """phxpatch on what canary 2.0.102307 changed: the formatted text painter reads the span's text through another
-register, and the settings dispatcher no longer names its source file.
+register, the settings dispatcher no longer names its source file, and buttons have look-alikes.
 
 On code made up here. Run with `python -m pytest patcher/tests/test_canary_102307.py`.
 """
@@ -177,3 +177,78 @@ def test_a_jump_back_from_further_down_counts():
     ins = [I(0x10 + k, *line.partition(" ")[::2]) for k, line in enumerate(
         ["mov r14, r8", "je 0x14", "mov r14, rdx", "jmp 0x20", "movzx eax, byte ptr [r14]", "je 0x14"])]
     assert not P._holds_argument(ins, 4, "r14", "r8")
+
+
+# ---- buttons, and the footer behind two jumps
+
+def named(monkeypatch, *functions):
+    img = Image(*functions)
+    monkeypatch.setattr(P, "funcs_referencing", lambda img, name: [(f, f + 0x80) for f in img.code])
+    monkeypatch.setattr(P, "_calls_in", lambda img, beg, end: [x for x in img.disasm(beg, end) if x.mnemonic == "call"])
+    return P._win_type_into_any(img, "Button", "ui_button")
+
+
+FILLS = ["mov r8d, 0x378", "call 0x9000", "ret"]
+HANDS_ON = ["mov r8d, 0x378", "call 0x9000", "call 0x9100", "ret"]
+
+
+def test_the_half_that_only_fills_in_an_element_is_not_into_any(monkeypatch):
+    assert named(monkeypatch, FILLS, HANDS_ON) == (0x2000, 0x378)
+    assert named(monkeypatch, FILLS) == (0x1000, 0x378)              # alone it is what older builds have
+
+
+@pytest.mark.parametrize("functions", [
+    [HANDS_ON, HANDS_ON], [FILLS, FILLS],
+    [FILLS, [x.replace("0x378", "0x360") for x in HANDS_ON]],        # of two types
+])
+def test_other_pairs_are_refused(monkeypatch, functions):
+    with pytest.raises(P.PatchError):
+        named(monkeypatch, *functions)
+
+
+class Constructors:
+    """Constructors that move a label in from r9 first, 0x100 bytes apart, each writing up to its last offset."""
+    text_rva = 0x1000
+
+    def __init__(self, *lasts):
+        self.data = bytearray()
+        for last in lasts:
+            code = (bytes.fromhex("4889c8" "498b4910" "488988") + struct.pack("<I", 0xc0) + bytes.fromhex("410f1001" "0f1180")
+                    + struct.pack("<I", 0xb0) + b"\xc6\x80" + struct.pack("<I", last) + b"\x01\xc3")
+            self.data += code + b"\xcc" * (0x100 - len(code))
+
+    def disasm(self, beg, end):
+        import capstone
+        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+        return list(md.disasm(bytes(self.data[beg - 0x1000:end - 0x1000]), beg))
+
+
+def button(monkeypatch, *lasts):
+    img = Constructors(*lasts)
+    monkeypatch.setattr(P, "_win_type_into_any", lambda img, name, what: (0x7000, 0x378))
+    monkeypatch.setattr(P, "_text_bytes", lambda img: bytes(img.data))
+    monkeypatch.setattr(P, "_call_sites", lambda img, f: [])
+    monkeypatch.setattr(P, "_win_rc_slot", lambda img, size, what: 0x2e8)
+    monkeypatch.setattr(P, "same_code", lambda img, rvas: False)
+    return P._win_button_find(img)["new"]
+
+
+def test_the_constructor_that_fills_a_whole_button(monkeypatch):
+    assert button(monkeypatch, 0x112, 0x371, 0xf3) == 0x1100
+    assert button(monkeypatch, 0x112) == 0x1000                      # alone it is taken as before
+
+
+@pytest.mark.parametrize("lasts", [(0x371, 0x371), (0x112, 0xf3), (0x112, 0x400)])
+def test_none_or_two_whole_buttons_are_refused(monkeypatch, lasts):
+    with pytest.raises(P.PatchError):
+        button(monkeypatch, *lasts)
+
+
+@pytest.mark.parametrize("jumps, found", [({}, True), ({0x9000: 0x9100}, True), ({0x9000: 0x9100, 0x9100: 0x9200}, True),
+                                          ({0x9000: 0x9100, 0x9100: 0x9200, 0x9200: 0x9300}, False)])
+def test_the_footer_behind_jumps(monkeypatch, jumps, found):
+    img = Image(["mov rbx, rcx", "mov rcx, rbx", "mov rdx, rax", "call 0x9000", "mov rax, rbx", "ret"])
+    last = max([0x9000, *jumps.values()])
+    monkeypatch.setattr(P, "_thunk_target", lambda img, f: jumps.get(f, f))
+    monkeypatch.setattr(P, "_makes_any", lambda img, f: f == last)
+    assert P._hands_out_any(img, 0x1000) is found

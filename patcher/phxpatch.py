@@ -2417,7 +2417,9 @@ def _switch_new_0x258(img):
 
 def _win_type_into_any(img, type_name, what):
     """(into_any, size): AnyElement::new::<T>, the short function that names T (its type_name) and
-    moves the T in (`mov r8d, size` before the move)."""
+    moves the T in (`mov r8d, size` before the move). Canary 2.0.102307 also has the half of it that
+    only fills in the element where it is told to: that one calls nothing but the move, and into_any
+    hands the filled element on."""
     import re
     found = set()
     for f, e in funcs_referencing(img, type_name):
@@ -2461,6 +2463,8 @@ def _win_rc_slot(img, size, what):
 
 
 def _win_button(img):
+    if len(found) > 1 and len({size for _, size in found}) == 1:
+        found = {(f, size) for f, size in found if len(_calls_in(img, *img.func_of(f))) > 1}
     """Mana's Button on Windows: {"new", "into_any", "size", "slot", "icon", "scale", "variant"}.
     Button::new(out, id, id_len, label: r9) is a leaf that starts by moving the label (`mov rax,
     rcx; mov rcx, [r9 + 0x10]; mov [rax + L + 0x10], rcx; movups xmm0, [r9]; movups [rax + L],
@@ -2512,6 +2516,19 @@ def _win_button_find(img):
             zeros += 1
             if zeros == 2:
                 variant = off
+def _last_filled(img, f):
+    """The highest offset a constructor writes from rax, where it keeps its out, up to its ret."""
+    import re
+    last = -1
+    for x in img.disasm(f, f + 0x200):
+        if x.mnemonic == "ret":
+            break
+        m = re.match(r"^\w+ ptr \[rax \+ (0x[0-9a-f]+|\d+)\], ", x.op_str)
+        if x.mnemonic.startswith("mov") and m:
+            last = max(last, int(m.group(1), 0))
+    return last
+
+
     out = {"new": new, "into_any": into_any, "size": size, "slot": _win_rc_slot(img, size, "ui_button on_click")}
     if icon is not None and scale is not None and variant is not None and icon < scale < size and icon < variant < size:
         out.update({"icon": icon, "scale": scale, "variant": variant})
@@ -2521,6 +2538,10 @@ def _win_button_find(img):
 def sym_ui_button_new(img):
     """See _win_button (2.0.101989, where the label moved and the pattern no longer fits)."""
     return _win_button(img)["new"]
+    # Canary 2.0.102307: two more constructors start the same way, of values a third of the size. Button::new
+    # fills in a Button up to its last bytes (+0x371 of 0x378 there).
+    if len(news) > 1:
+        news = {f: label for f, label in news.items() if size - 0x10 <= _last_filled(img, f) < size} or news
 
 
 def sym_ui_child_button(img):
@@ -3683,7 +3704,8 @@ def sym_ui_field_state_new(img):
         raise PatchError(f"field_state_new: the most called constructor {ranked[0][1]:#x} passes {flag}, "
                          "FieldState::new passes 0")
     closures = by_new[ranked[0][1]]
-    if len(closures) > 1 and not same_code(img, closures):
+    if len(closures) > 1 and not same_code(img, closures) and \
+            not all(_same_but_for_copies(img, closures[0], c) for c in closures[1:]):
         raise PatchError(f"field_state_new: the {len(closures)} closures calling FieldState::new are different code")
     best = max(closures, key=lambda b: (len(_call_sites(img, b)), b))
     n = len(_call_sites(img, best))
@@ -3755,6 +3777,39 @@ def sym_ui_field_state_new_multi(img):
 
     def calls(f):
         return [int(x.op_str, 16) for x in img.disasm(*img.func_of(f)) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+def _same_but_for_copies(img, a, b):
+    """True if the functions a and b are the same instructions with the same targets, where only a constant
+    loaded into an xmm register may sit elsewhere, with the same 16 bytes. same_code looks at 16 bytes from
+    8 bytes into a constant, so past the end of one of 16: canary 2.0.102307 gave each closure of FieldState
+    its own copy of the TypeId, with something else behind it."""
+    import re
+    one, two = (list(img.disasm(*img.func_of(f))) for f in (a, b))
+    if len(one) != len(two):
+        return False
+    rip = r"\[rip [+-] (0x[0-9a-f]+|\d+)\]"
+    for x, y in zip(one, two):
+        if x.mnemonic != y.mnemonic or x.address - a != y.address - b:
+            return False
+        if (x.mnemonic[0] == "j" or x.mnemonic == "call") and x.op_str.startswith("0x") and y.op_str.startswith("0x"):
+            s, t = int(x.op_str, 16), int(y.op_str, 16)
+            if s != t and s - a != t - b:
+                return False
+            continue
+        if re.sub(rip, "[rip]", x.op_str) != re.sub(rip, "[rip]", y.op_str):
+            return False
+        if "[rip " not in x.op_str:
+            continue
+        s, t = rip_target(x), rip_target(y)
+        if s == t:
+            continue
+        if not re.match(r"xmm\d+, xmmword ptr \[rip ", x.op_str):
+            return False
+        s, t = img.rva_to_off(s), img.rva_to_off(t)
+        if bytes(img.data[s:s + 16]) != bytes(img.data[t:t + 16]):
+            return False
+    return True
+
 
     def flag(f):
         try:
@@ -4118,7 +4173,7 @@ def _makes_any(img, f):
 
 def _hands_out_any(img, f):
     """True if f(out, ..) -> out gives its out to one call alone, which writes an AnyElement to it (_makes_any,
-    maybe behind one jmp), and doesn't write to it itself."""
+    maybe behind a jmp or two), and doesn't write to it itself."""
     ins = [x for x in img.disasm(*img.func_of(f)) if x.mnemonic != "nop"]
     out = _kept_out(ins)
     if not out:
@@ -4132,7 +4187,7 @@ def _hands_out_any(img, f):
         return False
     t = int(call.op_str, 16)
     try:
-        return _makes_any(img, _thunk_target(img, t))
+        return _makes_any(img, _thunk_target(img, _thunk_target(img, t)))
     except PatchError:
         return False
 

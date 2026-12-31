@@ -400,8 +400,10 @@ some finders go by have other names or are gone. Not everything is found yet.
   dispatcher from its jump table. The staff pages are views of their own now, as on Linux since 2.0.102218:
   `settings_page_has_view` is the same question there, and Cinder answers it the same way. Older Cinders have no settings on such
   a build, and say so in the log.
-- **Message menu.** An item is 0x270 bytes, and the list that walks the entries keeps a pointer to the menu's context where it
-  had the context itself.
+- **Buttons, switches and text fields.** A Button is 0x378 bytes, as on Linux, with its icon, size and look at 0x352, 0x369 and
+  0x370. Two more constructors start like Button::new, of much smaller values. The row around a switch is gone here too
+  (`ui_child_switch`). The closures that make a text field are the same code, each with its own copy of a TypeId.
+- **The settings footer** is found as since 2.0.102219, its last call now goes through two jumps.
 
 ## Discord's own updates
 
