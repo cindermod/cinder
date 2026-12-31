@@ -1631,6 +1631,18 @@ if [ -n "$without" ]; then
    fi
    stock "$@"
 fi
+# A GNOME session starts this script in the systemd service of its shell, or at a login in that of gnome-session, and moves it
+# into a scope of its own a moment later. What this script started before that stays in the service, and when the system ends
+# it for lack of memory, systemd ends the service too, and with it the session. So Discord, and what may scan it (that takes
+# as much memory), wait for the move: half a second at most in one start.
+in_gnomes() {{
+   while read -r group; do
+      case "$group" in */org.gnome.Shell@*.service | */gnome-session-manager@*.service) return 0 ;; esac
+   done 2>/dev/null </proc/self/cgroup
+   return 1
+}}
+naps=0
+wait_for_gnome() {{ while [ $naps -lt 10 ] && in_gnomes; do naps=$((naps + 1)); sleep 0.05; done; }}
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
 # Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
 # asks, a check runs in the background. (9>&-: this script may be here again with the lock below, which is not for them.)
@@ -1659,10 +1671,12 @@ check_due() {{
 }}
 check() {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }}
 if check_due || [ "$(date +%s)" -ge "$(cat "$rt/discord-end" 2>/dev/null || echo 9999999999)" ] 2>/dev/null; then
+   wait_for_gnome
    ( check >/dev/null 2>&1 9>&- & )
 fi
 # A new Discord is downloaded and scanned: it goes in now, unless one runs (or a swap that was cut short is finished).
 if grep -Eq '"state": *"(ready|swapping)"' "$data/discord.json" 2>/dev/null; then
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --discord-start </dev/null >"$said" 2>&1 9>&-
    rc=$?
@@ -1712,6 +1726,7 @@ fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+   wait_for_gnome
    said=$(note)
    CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1 9>&-
    say "$said"
@@ -1734,6 +1749,7 @@ if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    stock "$@"
 fi
 if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
+   wait_for_gnome
    said=$(note)
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
    rc=$?
@@ -1769,17 +1785,7 @@ case "$lib" in *" "* | *:*)
       stock "$@"
    fi ;;
 esac
-# A GNOME session starts this script in the systemd service of its shell, or at a login in that of gnome-session, and moves it
-# into a scope of its own a moment later. A Discord started before that stays in the service, and when the system ends it for
-# lack of memory, systemd ends the service too, and with it the session. So wait for the move, half a second at most.
-in_gnomes() {{
-   while read -r group; do
-      case "$group" in */org.gnome.Shell@*.service | */gnome-session-manager@*.service) return 0 ;; esac
-   done 2>/dev/null </proc/self/cgroup
-   return 1
-}}
-n=0
-while [ $n -lt 10 ] && in_gnomes; do n=$((n + 1)); sleep 0.05; done
+wait_for_gnome
 # Discord runs as this script's child (not exec'd) so that a crash right after the start is seen
 # (docs/updater.md "Crash loop"); signals to this script reach it, and its exit status comes back.
 # (A child started with & ignores SIGINT, as sh does for background jobs: Ctrl+C becomes a SIGTERM.)
