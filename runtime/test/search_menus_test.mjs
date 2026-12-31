@@ -73,6 +73,21 @@ const replaced = lensItem({ ...pictures, attachments: [{ url: second }] });
 check("an edited attachment retires the old click", click(image, heldPicture), []);
 check("the updated attachment", click(image, replaced), [lens + encodeURIComponent(second)]);
 check("first available link, including the query", click(image, lensItem(pictures)), [lens + encodeURIComponent(first)]);
+const received = (url, content_type) => click(image, lensItem({ ...message, attachments: [{ url, content_type }, { url: second }] }));
+const signed = "https://example.test/one.JFIF?name=test.png&signature=%2Fa%3D#view";
+check("query names cannot turn a document into a picture", received("https://example.test/document.pdf?thumb=a.png"), [lens + encodeURIComponent(second)]);
+check("ignore a picture suffix in a fragment", received("https://example.test/clip.mp4#frame.jpg"), [lens + encodeURIComponent(second)]);
+check("video type overrides an image extension", received(first, "video/mp4"), [lens + encodeURIComponent(second)]);
+check("vector media is skipped", received(first, "Image/SVG+XML; charset=utf-8"), [lens + encodeURIComponent(second)]);
+check("an explicit non-image type wins", received(first, "application/octet-stream"), [lens + encodeURIComponent(second)]);
+check("keep the entire image address exactly once", received(signed), [lens + encodeURIComponent(signed)]);
+const opaque = "https://example.test/download?item=2";
+check("image type without an extension", received(opaque, "IMAGE/PNG; charset=binary"), [lens + encodeURIComponent(opaque)]);
+for (const ext of ["BMP", "apng"]) {
+    const url = "https://example.test/photo." + ext;
+    check("also available by extension: " + ext, received(url), [lens + encodeURIComponent(url)]);
+}
+check("no image action for a document alone", menu(image, { ...message, attachments: [{ url: "https://example.test/file.pdf?cover=a.png" }] }), []);
 const thumb = { ...message, embeds: [{ image: { url: "" }, thumbnail: { url: second } }] };
 check("thumbnail when the large image has no URL", click(image, lensItem(thumb)), [lens + encodeURIComponent(second)]);
 const all = menu(image, pictures);
