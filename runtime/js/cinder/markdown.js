@@ -161,6 +161,11 @@ export function cutText(text, max) {
     }
     return text.slice(0, max);
 }
+// Discord marks an attachment by its flag or by the start of its file name.
+export function isSpoilerAttachment(file) {
+    return ((file?.flags ?? 0) & (1 << 3)) !== 0 || String(file?.filename ?? "").startsWith("SPOILER_");
+}
+
 export function hideSpoilers(text, replacement = "||spoiler||") {
     if (!text.includes("||")) return text;
     let out = "";

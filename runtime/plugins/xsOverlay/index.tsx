@@ -21,7 +21,7 @@ import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { hideSpoilers } from "cinder/markdown";
+import { hideSpoilers, isSpoilerAttachment } from "cinder/markdown";
 import { accountCertain, accountGeneration, currentLogin } from "cinder/stores";
 import { ChannelStore, GuildMemberStore, GuildRoleStore, GuildStore, MessageStore, RelationshipStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
@@ -29,9 +29,7 @@ const logger = new Logger("XSOverlay");
 
 const ChannelTypes = { DM: 1, GROUP_DM: 3 };
 const SUPPRESS_NOTIFICATIONS = 1 << 12;
-const IS_SPOILER = 1 << 3;   // MessageAttachmentFlags
-const fileName = (file: any) => ((file.flags ?? 0) & IS_SPOILER) !== 0 || String(file.filename ?? "").startsWith("SPOILER_")
-    ? "spoiler attachment" : file.filename;
+const fileName = (file: any) => isSpoilerAttachment(file) ? "spoiler attachment" : file.filename;
 
 interface ApiObject {
     sender: string,

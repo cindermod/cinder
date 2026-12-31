@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 export function formatTimestamp(seconds: number, style?: string, now?: number): string;
 /** A message's text without its marks, and with names in place of ids. */
 export function inlineText(text: string, state?: Record<string, any>): string;
+/** Whether Discord marks the file as a spoiler, by flag or name. */
+export function isSpoilerAttachment(file: { flags?: number; filename?: string; } | null | undefined): boolean;
 /** Replace each closed spoiler, leaving code and escaped markers alone. */
 export function hideSpoilers(text: string, replacement?: string): string;
 /** The first `max` letters. Never cuts a spoiler in the middle. */
