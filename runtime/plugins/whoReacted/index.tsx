@@ -222,9 +222,11 @@ function groupsOf(message: any): Group[] {
             if (entry?.state === "loaded") {
                 const shown = reactingUsers(entry).length;
                 if (shown === 0 || reactorLimit !== 0 && shown > reactorLimit) continue;
-            } else if (reactorLimit !== 0 && count > reactorLimit) {
-                // A raw count includes blocked and ignored users. Keep the menu
-                // available until the filtered list can settle the limit.
+            }
+            if (reactorLimit !== 0 && count > reactorLimit) {
+                // Vencord tests the first 100 people. Without filtering, keep the full
+                // count even after loading so a limit of 100 still hides a group of 101.
+                // With filtering, the visible list decides once it arrives.
                 mayHideUsers ??= isPluginEnabled("NoBlockedMessages") && (plugins.NoBlockedMessages as any).hasIgnoredUsers();
                 if (!mayHideUsers) continue;
             }
