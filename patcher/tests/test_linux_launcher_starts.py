@@ -131,6 +131,16 @@ def test_discord_starts_after_gnome_has_moved_the_launcher():
             assert said(h) == (scope if moves and waits else "none\n" if at is None else at), (at, said(h))
 
 
+def test_the_notice_of_a_start_without_cinder():
+    """The command first: not every desktop shows an entry's own menu. And with Cinder's icon."""
+    with home() as h:
+        write(os.path.join(h.root, "runtime", "stock"), linux.stamp(h.conf["phoenix"], h.conf["runtime"]) + "\nwhy\n")
+        assert start(h)[0] == 0
+        told = said(h, "notes")
+        assert told.startswith("-a Cinder -i dev.inimi.Cinder Discord started without Cinder why. "), told
+        assert "To try now: run " in told and told.index(" --retry") < told.index("right-click"), told
+
+
 def test_the_launcher_keeps_a_python_that_stays():
     """Run from a venv, the installer writes down the system's Python. Without a good one there, its own."""
     from unittest import mock

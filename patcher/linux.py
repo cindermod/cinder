@@ -1446,8 +1446,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         log(f"could not note that Discord starts without Cinder ({e})")
     retry = cinder_command(load_conf(root)) + " --retry"
     log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
-    tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: right-click its "
-         f"icon in the app menu, or run {retry}")
+    tell("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates. To try now: run {retry} "
+         "(or right-click its icon in the app menu, if your desktop has it there)")
     return EXIT_STOCK
 
 
@@ -1728,7 +1728,7 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: right-click its icon in the app menu, or run $cinder --retry"
+      tell "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates. To try now: run $cinder --retry (or right-click its icon in the app menu, if your desktop has it there)"
       : >"$rt/told"
    fi
    stock "$@"

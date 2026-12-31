@@ -90,7 +90,7 @@ def test_two_crashes_turn_plugins_off_and_a_third_turns_cinder_off():
         assert linux.exited(h.root, KEY, 134, 5, tell, safe=True) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
         assert key == KEY and "closed 3 times right after starting with Cinder, also with plugins off" in why, why
-        assert len(calls) == 2 and f"To try now: right-click its icon in the app menu, or run {linux.cinder_command()} --retry" in calls[1][1], calls
+        assert len(calls) == 2 and f"To try now: run {linux.cinder_command()} --retry (or right-click its icon" in calls[1][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
