@@ -446,6 +446,14 @@ export default definePlugin({
         },
     },
 
+    messagePopoverButton: {
+        icon: TranslateIcon,
+        render(message) {
+            const content = contentNow(message);
+            return content ? { label: "Translate", icon: TranslateIcon, onClick: () => translateMessage(message, content) } : null;
+        },
+    },
+
     // not used, just here in case some other plugin wants it or w/e
     translate,
 

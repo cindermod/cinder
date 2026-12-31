@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**60** have all they need, **30** work in part, **46** can't do anything yet.
+**55** have all they need, **35** work in part, **46** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -65,6 +65,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | Plugin | What is missing |
 |---|---|
 | AccountPanelServerProfile | Elements above the account panel |
+| AddAttachments | Buttons in the bar over a message under the mouse |
 | BetterFormatting | Read, add to and replace the text in the message box; a menu that a plugin’s own element opens |
 | BetterRoleContext | Pictures in what Cinder shows: avatars, icons and previews |
 | BiggerStreamPreview | Pictures in what Cinder shows: avatars, icons and previews |
@@ -76,11 +77,13 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | FakeNitro | Keep a typed message from being sent; stop a message the user sent before it goes out, the message box kept as it was |
 | FakeProfileThemes | Pictures in what Cinder shows: avatars, icons and previews |
 | GifProviderSwitcher | Run plugin slash commands when you submit them; pictures in what Cinder shows: avatars, icons and previews |
+| HideMedia | Buttons in the bar over a message under the mouse |
 | ImplicitRelationships | Pictures in what Cinder shows: avatars, icons and previews |
 | InRole | Run plugin slash commands when you submit them |
 | MessageLinkEmbeds | Pictures in what Cinder shows: avatars, icons and previews |
+| MessageLogger | Buttons in the bar over a message under the mouse |
 | PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
-| QuickMention | Read, add to and replace the text in the message box |
+| QuickMention | Buttons in the bar over a message under the mouse; read, add to and replace the text in the message box |
 | RelationshipNotifier | The bar across the top, with a button |
 | ReviewDB | Pictures in what Cinder shows: avatars, icons and previews; the bar across the top, with a button |
 | RoleColorEverywhere | The colour of the author’s name on a message; the colour of names in a voice channel’s list |
@@ -89,15 +92,17 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | ShowHiddenChannels | The name of a channel in a server’s list; keep a typed message from being sent; pictures in what Cinder shows: avatars, icons and previews |
 | ShowHiddenThings | Text and icons after the time of a message |
 | SilentTyping | Run plugin slash commands when you submit them |
+| Translate | Buttons in the bar over a message under the mouse |
 | TypingTweaks | The colour of the author’s name on a message; the text of the typing indicator; what it changes inside Discord; pictures in what Cinder shows: avatars, icons and previews |
 | UserVoiceShow | Text after a name in the member list, and the owner’s crown |
 | ViewIcons | Pictures in what Cinder shows: avatars, icons and previews |
+| ViewRaw | Buttons in the bar over a message under the mouse |
 | VolumeBooster | What it changes inside Discord |
 | WhoReacted | Pictures in what Cinder shows: avatars, icons and previews |
 
 ## Have all they need
 
-AddAttachments, AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, HideMedia, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MessageLogger, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Translate, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewRaw, VoiceDownload, XSOverlay.
+AnonymiseFileNames, AutoDNDWhilePlaying, BetterSearch, BetterSessions, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, Dearrow, Experiments, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, JumpToTop, KeepCurrentChannel, KeywordNotify, MemberCount, MessageClickActions, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, VoiceDownload, XSOverlay.
 
 ## For developers
 

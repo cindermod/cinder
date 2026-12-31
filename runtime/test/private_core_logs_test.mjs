@@ -60,7 +60,7 @@ const KNOWN = {
         "why", "what"],
     "ui/click_actions.cpp": ["from", "cmd.c_str()"],
     "ui/display_name.cpp": ["line", "how", "names[k]"],
-    "ui/message_top.cpp": ["why", "f.sym"],
+    "ui/node_slots.cpp": ["slot.what", "what", "f.sym", "why"],
     "ui/modal.cpp": ["key.c_str()", "kind[i]"],
     "ui/native_page.cpp": ["p->name", 'p->file_name ? "a user plugin" : p->name', "s.c_str()", "o->key", "p.name", "o.key", 'ps[dev_pending].file_name ? "a user plugin" : ps[dev_pending].name', "d.name", "key.c_str()",
         // why: os_open_path()'s, one of a few fixed texts and an exit status
