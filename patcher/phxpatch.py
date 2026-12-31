@@ -910,8 +910,11 @@ def sym_rich_text_glyph_runs(img):
     funcs = set()
     for c in _call_sites(img, target):
         beg, end = img.func_of(c)
-        # the span painter reads the span text: add rcx, 0x28 (its SmolStr)
-        if any(x.mnemonic == "add" and x.op_str == "rcx, 0x28" for x in img.disasm(beg, end)):
+        # the span painter reads the span text (its SmolStr): add rcx, 0x28, or since canary 2.0.102307
+        # lea rcx, [r12 + 0x28] with r12 = the span
+        if any((x.mnemonic == "add" and x.op_str == "rcx, 0x28")
+               or (x.mnemonic == "lea" and re.fullmatch(r"rcx, \[r(?!sp|bp)\w+ \+ 0x28\]", x.op_str))
+               for x in img.disasm(beg, end)):
             funcs.add(beg)
     if len(funcs) != 1:
         raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
