@@ -883,6 +883,12 @@ bool request(bool open, const std::string& key) {
     return wake();
 }
 
+#ifndef _WIN32
+// The options without the byte that keeps a window above all others (ui/modal_options.h); null: not as expected.
+const void* plain_options(const void* vt) {
+    SEH_TRY { return modal_options_vtable((const ModalOptionsVtable*)vt); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+#endif
 }  // namespace
 
 // The App last seen by a render hook (null before the first): for paint-time calls that need it
@@ -929,10 +935,8 @@ void modal_capture(void* window, void* app) {
     g_close = (CloseFn)close;
     g_opts_vt = vt;
 #ifndef _WIN32
-    SEH_TRY {
-        if (const void* plain = modal_options_vtable((const ModalOptionsVtable*)vt)) g_opts_vt = plain;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
-    if (g_opts_vt == vt) vp_log("modal: the options aren't as expected on this build, a window opened from a plugin's lies under it");
+    if (const void* plain = plain_options(vt)) g_opts_vt = plain;
+    else vp_log("modal: the options aren't as expected on this build, a window opened from a plugin's lies under it");
     vp_log("modal: %s", handoff_ok() ? "ready" : "no frame hook, modals off");
 #else
     WNDCLASSW wc{};
