@@ -17,6 +17,8 @@ import { migratePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 import { UserStore } from "@webpack/common";
+import { requestTracker } from "cinder/accounts";
+import { accountCertain } from "cinder/stores";
 
 import { clearProfiles, profileFetched, profileSaved } from "./profiles";
 import { settings } from "./settings";
@@ -24,6 +26,10 @@ import { useFormattedPronouns } from "./utils";
 
 const AUTO_MODERATION_ACTION = 24;
 let readyUser: string | undefined;
+// An answer can come after another account signed in: it isn't about that one.
+const requests = requestTracker();
+const sent = (_body: any, { path }: { path: string; }) => { requests.sent(path); };
+const counts = ({ path, status }: { path: string; status: number; }) => requests.answered(path) && accountCertain() && status === 200;
 
 function shouldShow(message: any): boolean {
     if (message.author.bot || message.author.system || message.type === AUTO_MODERATION_ACTION)
@@ -50,18 +56,24 @@ export default definePlugin({
         return useFormattedPronouns(message.author.id, message.guild_id ?? channel?.guild_id) || null;
     },
 
+    httpRequest: {
+        "GET /users/:id/profile": sent,
+        "PATCH /users/@me/profile": sent,
+        "PATCH /guilds/:id/profile/@me": sent,
+    },
+
     httpResponse: {
-        "GET /users/:id/profile"(body: any, { status }: { status: number; }) {
-            if (status === 200) profileFetched(body);
+        "GET /users/:id/profile"(body: any, answer: { status: number; path: string; }) {
+            if (counts(answer)) profileFetched(body);
         },
-        "PATCH /users/@me/profile"(body: any, { status }: { status: number; }) {
+        "PATCH /users/@me/profile"(body: any, answer: { status: number; path: string; }) {
             const me = UserStore.getCurrentUser()?.id;
-            if (status === 200 && me) profileSaved(me, null, body);
+            if (counts(answer) && me) profileSaved(me, null, body);
         },
-        "PATCH /guilds/:id/profile/@me"(body: any, { status, path }: { status: number; path: string; }) {
+        "PATCH /guilds/:id/profile/@me"(body: any, answer: { status: number; path: string; }) {
             const me = UserStore.getCurrentUser()?.id;
-            const guildId = body?.guild_id ?? /\/guilds\/(\d+)\//.exec(path)?.[1];
-            if (status === 200 && me && guildId) profileSaved(me, guildId, body);
+            const guildId = body?.guild_id ?? /\/guilds\/(\d+)\//.exec(answer.path)?.[1];
+            if (counts(answer) && me && guildId) profileSaved(me, guildId, body);
         },
     },
 

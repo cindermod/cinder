@@ -132,7 +132,7 @@ function RoleMembers({ role, guild, current, ...modalProps }: any) {
                 const name = GuildMemberStore.getNick(guild.id, id) ?? user?.globalName ?? user?.global_name ?? user?.username
                     ?? (users.current.has(id) ? "Unknown user" : "Loading...");
                 return (
-                    <div key={id} style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: 4, borderRadius: 4 }} onClick={() => { if (!stale()) openUserProfile(id); }}>
+                    <div key={id} hoverBackground="var(--background-modifier-hover, #3f4147)" style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 8, padding: 4, borderRadius: 4 }} onClick={() => { if (!stale()) openUserProfile(id); }}>
                         <img src={avatarOf(user, id)} width={24} height={24} style={{ borderRadius: "50%" }} />
                         <span style={{ fontSize: 14 }}>{name}</span>
                     </div>

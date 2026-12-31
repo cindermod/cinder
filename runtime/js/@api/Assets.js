@@ -28,7 +28,7 @@ const N = globalThis.__native;
 const C = globalThis.__cinder;
 const MAX_ENTRIES = 256, MAX_PATH = 512, MAX_DATA = 8 << 20;
 
-const overrides = new Map();   // "<owner>\n<path>" -> { path, r: { path } | { data } }, in the order added
+const overrides = new Map();   // per source and path, in the order added
 
 function utf8Length(s) {
     let n = 0;
@@ -42,7 +42,17 @@ function utf8Length(s) {
     return n;
 }
 
-const keyOf = path => `${C?.currentOwner?.() ?? ""}\n${path}`;
+const keyOf = (source, path) => JSON.stringify([source, path]);
+
+function drop(source, path) {
+    let changed = false;
+    for (const [key, entry] of overrides) {
+        if (path !== undefined && entry.path !== path) continue;
+        if (C.registeredBy(entry.source, source)) { overrides.delete(key); changed = true; }
+    }
+    return changed && push();
+}
+C.removed.add(name => drop(name));
 
 function push() {
     const all = {};
@@ -64,17 +74,16 @@ export function addAssetOverride(path, replacement) {
     if (r.path === path) throw new TypeError("addAssetOverride: a path cannot replace itself");
     if (r.path && utf8Length(r.path) > MAX_PATH) throw new RangeError(`addAssetOverride: replacement path over ${MAX_PATH} bytes`);
     if (r.data && utf8Length(r.data) > MAX_DATA) throw new RangeError("addAssetOverride: data over 8 MiB");
-    const key = keyOf(path);
+    const source = C.registrationSource(), key = keyOf(source, path);
     if (!overrides.has(key) && overrides.size >= MAX_ENTRIES) throw new RangeError(`addAssetOverride: more than ${MAX_ENTRIES} overrides`);
     overrides.delete(key);   // re-added: goes last
-    overrides.set(key, { path, r });
+    overrides.set(key, { source, path, r });
     return push();
 }
 
 // Takes away this plugin's override of `path`. True when the native side took the change.
 export function removeAssetOverride(path) {
-    if (!overrides.delete(keyOf(path))) return false;
-    return push();
+    return typeof path === "string" && drop(C.registrationSource(), path);
 }
 export function assetOverridesSupported() {
     return !!N.assetOverrides?.();

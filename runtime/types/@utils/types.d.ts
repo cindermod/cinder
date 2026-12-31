@@ -87,6 +87,8 @@ export interface HttpRequestInfo {
     path: string;
     /** The route that your plugin named, for example "/channels/:id/messages". */
     route: string;
+    /** Local to a single invite acceptance or discovery join and its reply, when supported by the host. */
+    joinId?: string;
     [name: string]: any;
 }
 /** "GET /users/:id/profile": the kind of request and its route. */
