@@ -10107,11 +10107,53 @@ SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord
 SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
 
+def _rail_render_args(img, f, at):
+    """(view, cx): which arguments of the server list's render (1 = rcx ... 4 = r9) are the RailView, whose list at `at` it
+    uses, and the Context, whose first pointer, the App, goes into its first call. Read from the code, as the count of
+    arguments on the stack is the same with one less."""
+    import re
+    low = {"rcx": 1, "rdx": 2, "r8": 3, "r9": 4}
+    holds, slots, views, cx = dict(low), {}, set(), None
+    ins = list(img.disasm(*img.func_of(f)))
+    for x, y in zip(ins, [*ins[1:], None]):
+        to, _, src = x.op_str.partition(", ")
+        for r in re.findall(rf"\[(r\w+) \+ {at:#x}\]$", x.op_str):
+            if r in holds:
+                views.add(holds[r])
+        app = re.match(r"^qword ptr \[(r\w+)\]$", src)
+        if cx is None and x.mnemonic == "mov" and to == "rcx" and app and app[1] in holds and y is not None and y.mnemonic == "call":
+            cx = holds[app[1]]
+        slot, from_slot = re.match(r"^qword ptr \[(rbp \+ 0x[0-9a-f]+)\]$", to), re.match(r"^qword ptr \[(rbp \+ 0x[0-9a-f]+)\]$", src)
+        value = holds.get(src) if x.mnemonic == "mov" else None
+        if x.mnemonic == "mov" and from_slot:
+            value = slots.get(from_slot[1])
+        if x.mnemonic == "call":
+            # the stack probe of a large frame (`mov eax, size; call`) leaves the arguments alone
+            if y is None or (y.mnemonic, y.op_str) != ("sub", "rsp, rax"):
+                for r in low:
+                    holds.pop(r, None)
+        elif x.mnemonic not in ("cmp", "test", "push"):
+            if slot:
+                slots.pop(slot[1], None)
+                if value:
+                    slots[slot[1]] = value
+            else:
+                wide = {"e" + r[1:]: r for r in holds if not r[1].isdigit()} | {r + "d": r for r in holds if r[1].isdigit()}
+                holds.pop(wide.get(to, to), None)
+                if value:
+                    holds[to] = value
+    if len(views) != 1 or cx is None:
+        raise PatchError(f"the server list's render: its view is argument {sorted(views)}, its context {cx}")
+    return views.pop(), cx
+
+
 def _rail(img):
     """The server list's own list, whose items keep the height they were measured with (runtime/ui/rail_heights.cpp).
     The same code as on Linux (scanner/src/finders/rail.rs):
 
-      render      RailView's render, (out, RailView, window, cx): the one function with "rail-list" and "rail-scroll".
+      render      RailView's render: the one function with "rail-list" and "rail-scroll".
+      direct      False: (out, RailView, window, cx). True: (RailView, window, cx), and it returns what it made (canary
+                  2.0.102307). With one shape taken for the other, the runtime would use the window as the RailView.
       remeasure   gpui's ListState::remeasure(&self), which forgets every height. The function with
                   "rail-measured-density" calls it when the density setting changed: `lea rcx, [RailView + a]; call`,
                   there `add rcx, b; jmp`.
@@ -10160,11 +10202,31 @@ def _rail(img):
         raise PatchError(f"the server list's render {render:#x} does not take four arguments")
     if not any(re.search(rf"\[r(?!bp|sp)\w+ \+ {at:#x}\]$", x.op_str) for x in img.disasm(*img.func_of(render))):
         raise PatchError(f"the server list's render does not use the list at {at:#x}")
-    got = img.__dict__["_rail_found"] = {"render": render, "remeasure": f, "list": at}
+    args = _rail_render_args(img, render, at)
+    if args not in ((2, 4), (1, 3)):
+        raise PatchError(f"the server list's render: its view is argument {args[0]}, its context {args[1]}")
+    got = img.__dict__["_rail_found"] = {"render": render, "direct": args == (1, 3), "remeasure": f, "list": at}
     return got
 
 
-SYMBOLS.append(("rail_render", lambda img: _rail(img)["render"], "discord.exe"))
+def sym_rail_render(img):
+    r = _rail(img)
+    if r["direct"]:
+        raise Absent("rail_render: it returns what it made: see rail_render_direct")
+    return r["render"]
+
+
+def sym_rail_render_direct(img):
+    """rail_render where it returns what it made. A name of its own: a Cinder that takes it for the older one would use
+    the wrong arguments."""
+    r = _rail(img)
+    if not r["direct"]:
+        raise Absent("rail_render_direct: it writes what it made to its first argument: see rail_render")
+    return r["render"]
+
+
+SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
+SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
 SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
 DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
 SYMBOLS.append(("ui_field_state_new_multi", sym_ui_field_state_new_multi, "discord.exe"))

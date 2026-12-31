@@ -157,6 +157,8 @@ INSTEAD = {("win", "x64"): {
     "message_menu_next": [("message_menu_collect",), ("message_menu_collect_direct",)],
     "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
     "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
+    "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
+    "rail_render_direct": [("rail_render",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built

@@ -184,6 +184,7 @@ GROUPS = [
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
+        ("rail_render_direct", "w", ""),               # 2.0.102307: in its place where it returns what it made
         ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),

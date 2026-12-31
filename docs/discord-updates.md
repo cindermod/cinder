@@ -410,6 +410,8 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
   where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
   a small function for each part. Records: what the functions that make them write.
+- **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
+  found the same way, so the finder reads from its code which argument is which, and calls it `rail_render_direct`.
 - **Server menu.** The builder made some items itself that now come from functions of their own.
 - **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
   `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.

@@ -163,6 +163,7 @@ DESCRIPTIONS = {
     "kv_store_set": "where the open channel is recorded",
     "a11y_node_set": "what a screen reader is told",
     "rail_render": "the server list",
+    "rail_render_direct": "the server list",
     "rail_remeasure": "the server list's row heights",
     "ui_site_settings_footer": "the settings footer",
     "footer_copy_text": "the footer's copied version text",

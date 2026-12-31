@@ -7,6 +7,6 @@ out=${TMPDIR:-/tmp}/cinder-rail-heights-test.$$
 # shellcheck disable=SC2086
 ${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS -I. -Iplatform/linux/include -Ithird_party/json -Ithird_party/minhook/include \
     test/rail_heights_test.cpp -o "$out"
-if "$out"; then rc=0; else rc=$?; fi
+if "$out" && "$out" direct; then rc=0; else rc=$?; fi
 rm -f "$out"
 exit $rc
