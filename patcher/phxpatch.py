@@ -4231,10 +4231,60 @@ def sym_ui_site_rail_item(img):
         first = e
     locs, text = _UI_SITES["ui_site_rail_item"]
     parts = [_crate_location_funcs(img, crate, path) for crate, path in locs]
-    hits = _string_funcs(img, text) & parts[0] & parts[1]
-    if len(hits) != 1 or not parts[2] or _stack_args(img, min(hits)) != 8:
-        raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}")
+    named = _string_funcs(img, text) & parts[1]
+    hits = named & parts[0]
+    if len(hits) == 1 and parts[2] and _stack_args(img, min(hits)) == 8:
+        return hits.pop()
+    # Canary 2.0.102307: only rail/items.rs is left in it. There it has to begin with the item's bounds check too,
+    # on a slice whose length is 8 after its pointer.
+    if len(named) != 1 or _stack_args(img, min(named)) != 8 or not _reads_rail_item(img, min(named)):
+        raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}; with rail/items.rs alone: "
+                         f"{[hex(f) for f in sorted(named)]}")
+    return named.pop()
+
+
+def _reads_rail_item(img, f):
+    """True if f(out, &RailView, index, ..) first looks up its item: index < the length, then the 16 bytes at pointer + index * 16."""
+    ins = img.disasm(*img.func_of(f))
+    text = "; ".join(f"{x.mnemonic} {x.op_str}" for x in ins[:next((k for k, x in enumerate(ins) if x.mnemonic == "call"), len(ins))])
+    n = re.search(r"cmp r8, qword ptr \[rdx \+ (0x[0-9a-f]+)\]; jae ", text)
+    if not n or not _kept_out(ins):
+        return False
+    at = re.search(rf"mov (r\w+), qword ptr \[rdx \+ {int(n[1], 16) - 8:#x}\]; mov (r\w+), r8; shl \2, 4; mov e\w+, dword ptr \[\1 \+ \2\]; ", text[n.end():])
+    return at is not None
+
+
+def sym_ui_site_chatbar_send(img):
+    """The chat bar's send button. On canary 2.0.102307 its builder has no Location left. It is the one function with
+    its label's key that writes a hidden button (None, 0 in its out's first word) and otherwise gives its out to a call that
+    writes an AnyElement to it. Nothing calls it: like the other buttons it is in the composer's table."""
+    try:
+        return _ui_site("ui_site_chatbar_send")(img)
+    except PatchError as e:
+        first = e
+    hits = {f for f in _string_funcs(img, _UI_SITES["ui_site_chatbar_send"][1]) if _is_send_button(img, f)}
+    if len(hits) != 1:
+        raise PatchError(f"{first}; by what it hands back: {[hex(f) for f in sorted(hits)]}")
     return hits.pop()
+
+
+def _is_send_button(img, f):
+    if _stack_args(img, f) != 5 or _call_sites(img, f):
+        return False
+    ins = img.disasm(*img.func_of(f))
+    out = _kept_out(ins)
+    if not out or not any(x.mnemonic == "mov" and x.op_str == f"qword ptr [{out}], 0" for x in ins):
+        return False
+    given = [next((x for x in ins[k + 1:k + 4] if x.mnemonic == "call"), None) for k, x in enumerate(ins) if x.op_str == f"rcx, {out}" and x.mnemonic == "mov"]
+    if len(given) != 1 or given[0] is None or not given[0].op_str.startswith("0x"):
+        return False
+    t = int(given[0].op_str, 16)
+    for _ in range(3):   # a jmp or two on the way
+        t = _thunk_target(img, t)
+    try:
+        return _makes_any(img, t)
+    except PatchError:
+        return False
 
 
 def sym_composer_render(img):
@@ -10203,7 +10253,8 @@ for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
-SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
+_OWN_SITES = {"ui_site_rail_item": sym_ui_site_rail_item, "ui_site_chatbar_send": sym_ui_site_chatbar_send}
+SYMBOLS = [(name, _OWN_SITES.get(name, fn), file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
 SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
