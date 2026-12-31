@@ -183,7 +183,9 @@ fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
     let mut hits = BTreeSet::new();
     for c in s.call_sites(runs) {
         let (b, e) = s.func_of(c)?;
-        if s.disasm(b, e)?.iter().any(|x| x.mnemonic == "add" && x.op_str == "rdi, 0x28") {
+        // The span's text, at +0x28 of the span.
+        if s.disasm(b, e)?.iter().any(|x| (x.mnemonic == "add" && x.op_str == "rdi, 0x28")
+            || (x.mnemonic == "lea" && rmatch(r"rdi, \[(rbx|rbp|r1[2-5]) \+ 0x28\]$", &x.op_str).is_some())) {
             hits.insert(b);
         }
     }

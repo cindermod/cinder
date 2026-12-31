@@ -362,7 +362,7 @@ own check before they ship.
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
 finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
-newer Canary builds up to 2.0.102253. This list is about Linux only.
+newer Canary builds up to 2.0.102305. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -438,6 +438,25 @@ newer Canary builds up to 2.0.102253. This list is about Linux only.
   same. Nothing in it names `host/section.rs` any more, and all of Cinder's settings pages hung on that name. The place of
   the page in the settings' state now comes from the function that compares it with the page of the last time, and the
   drawing function is the one that jumps by that place.
+- **Since 2.0.102305.** The finders for 2.0.102253 missed 42 functions and 20 fields, most of them because of `ui_div` alone.
+  - `ui_div` is the call right before most calls of `Div::flex`. A setter of the width is now called there more than a third as often,
+    which was too close to be sure. A setter copies the whole Div it is given, so setters are no longer counted.
+  - `rail.rs` is gone from the function that builds an item of the server list, and the typing row moved to a crate of its
+    own, `discord-desktop-chat-composer-view`, with a new name for the component. What both functions take is the same.
+  - The server menu's builder has its list at the very bottom of its stack (`mov rdi, rsp`, no `lea`). Its records are 0x548
+    bytes (0x500 before): everything from the id on is 0x48 further down, and the map says so as before.
+  - The painter of a span of rich text gets the span's text with another instruction.
+  - A second short function names the type of a button. The one Cinder needs is the one that also makes an AnyElement of it.
+  - Hardly anything calls `ui_text_input_placeholder` any more, as most text fields have it built in. It is there with the same
+    code, and is found by that now. `ui_update_entity` gets its arguments in another order.
+  - **The server list's render no longer gets the window.** It was (out, view, window, cx) and is (out, view, cx). The function
+    was found without an error, and Cinder would have read the Context from a register that holds anything. The new
+    field `rail_render_cx` is 2 there, and the finder reads it from the code of every build. Cinder needs a window
+    from the first thing drawn after the sign-in, for the windows it opens itself: there it takes it from the server
+    list's items, which still get one.
+  - The builder of the channel menu has one argument more, in front of the last one. Cinder only reads the first two there
+    and hands on all others as they are.
+  - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: 2.0.102218 stops connecting on 8 January 2027, and each newer build 14 days after it was made.
 

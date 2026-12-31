@@ -32,7 +32,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
             .fold(s.string_funcs(text), |hits, (krate, path)| &hits & &s.crate_location_funcs(krate, path));
         let mut hits = with(locs);
         // 2.0.102218 keeps the code of the last one, rail/pending.rs, in a function of its own.
-        if hits.is_empty() && name == "ui_site_rail_item" { hits = with(&locs[..2]); }
+        if hits.is_empty() && name == RAIL { hits = with(&locs[..2]); }
+        // 2.0.102305 has only the locations of rail/items.rs left in it.
+        if hits.is_empty() && name == RAIL { hits = with(&locs[1..2]); }
+        // 2.0.102305 has the typing row in the crate of the composer's view.
+        if hits.is_empty() && name == TYPING { hits = with(&[("discord-desktop-chat-composer-view", "typing_indicator.rs")]); }
         if hits.is_empty() && name == FOOTER { return node_footer(s, text); }
         // 2.0.102251 has no panic Location left in the send button's builder.
         let site = if hits.is_empty() && name == SEND { send_by_kind(s)? } else {
@@ -46,6 +50,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     Ok(*r)
 }
 
+const RAIL: &str = "ui_site_rail_item";
 const SEND: &str = "ui_site_chatbar_send";
 const TYPING: &str = "ui_site_typing";
 
@@ -107,7 +112,9 @@ fn kinds(ins: &[Ins]) -> Vec<(usize, usize, i64)> {
 /// rax, no `out`), through a few functions with one caller each. The one of them that names the component
 /// is what the view calls as before, (out, ..): it makes the node the element it writes to `out`.
 fn typing_element(s: &Scan, draws: u64) -> R<u64> {
-    let named = s.string_funcs("discord_desktop_chat::chat::typing::TypingIndicator");
+    // The second is its name in 2.0.102305.
+    let named = &s.string_funcs("discord_desktop_chat::chat::typing::TypingIndicator")
+        | &s.string_funcs("discord_desktop_chat_composer_view::typing_indicator::TypingIndicator");
     let mut inner = draws;
     for _ in 0..8 {
         let calls: Vec<u64> = s.lx_callers(inner);
@@ -123,7 +130,7 @@ fn typing_element(s: &Scan, draws: u64) -> R<u64> {
 }
 
 /// Whether the node the call at `at` gives (rax) is kept on the stack, and one later call gets it in what its
-/// last argument points at, with `out` as its first; `out` is returned.
+/// last argument points at (r9, r8 in 2.0.102305), with `out` as its first; `out` is returned.
 fn node_to_out(ins: &[Ins], at: usize) -> bool {
     let kept = ins[at + 1..].iter().take_while(|x| x.mnemonic != "call")
         .find_map(|x| x.op_str.strip_suffix(", rax").filter(|d| x.mnemonic == "mov" && d.starts_with("qword ptr [rsp + ")));
@@ -134,7 +141,7 @@ fn node_to_out(ins: &[Ins], at: usize) -> bool {
             let from = ins[..k].iter().rposition(|y| y.mnemonic == "call").map_or(0, |c| c + 1);
             let args = &ins[from..k];
             takes += args.windows(2).filter(|w| w.iter().all(|y| y.mnemonic == "mov") && w[0].op_str == format!("rax, {kept}")
-                && rmatch(r"qword ptr \[r9(?: \+ \w+)?\], rax$", &w[1].op_str).is_some()).count();
+                && rmatch(r"qword ptr \[r[89](?: \+ \w+)?\], rax$", &w[1].op_str).is_some()).count();
         }
     }
     takes == 1 && returns_out(ins)
@@ -260,6 +267,8 @@ mod tests {
     fn the_typing_row_s_node_becomes_the_element_in_out() {
         let ok = |lines: &str| node_to_out(&code(lines), 2);
         assert!(ok(ROW));
+        assert!(ok(&ROW.replace("r9", "r8")));                                                              // 2.0.102305
+        assert!(!ok(&ROW.replace("r9", "rcx")));
         assert!(!ok(&ROW.replace("mov rax, qword ptr [rsp + 0xf0]", "mov rax, qword ptr [rsp + 0xf8]")));   // not the node
         assert!(!ok(&ROW.replace("mov rdi, r15", "mov rdi, r13")));                                         // not to out
         assert!(!ok(&ROW.replace("mov rax, r15", "mov rax, r13")));                                         // out is not returned

@@ -14,10 +14,10 @@ use cinder_scan::image::Elf;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-/// A tuple of names in cinder_symbols.py: `NAME = ( "a", "b", )`.
+/// A tuple of names in cinder_symbols.py: `NAME = ( "a", "b", )`, without its comments.
 fn py_tuple(text: &str, name: &str) -> Vec<String> {
     let start = text.find(&format!("\n{name} = (")).unwrap_or_else(|| panic!("{name} not in cinder_symbols.py"));
-    let body = &text[start + name.len() + 5..];
+    let body = &text[start + name.len() + 5..].lines().map(|l| l.split('#').next().unwrap()).collect::<Vec<_>>().join("\n");
     let body = &body[..body.find(')').expect("tuple end")];
     body.split(',').map(|s| s.trim().trim_matches('"').to_string()).filter(|s| !s.is_empty()).collect()
 }
@@ -85,12 +85,12 @@ fn the_menu_layouts_the_runtime_knows_are_read_from_the_code_too() {
     }
 }
 
-/// 2.0.102251 and 2.0.102253 lost the source file names that some finders went by. The other ways to the same
+/// Since 2.0.102251 builds lost the source file names that some finders went by. The other ways to the same
 /// functions have to give the reference maps' addresses on the builds before.
 #[test]
 #[ignore = "needs Phoenix binaries: CINDER_GOLDEN_BINS"]
 fn functions_that_lost_their_file_names_are_found_without_them_too() {
-    use cinder_scan::finders::{navmenus, settings, sites, util::Scan};
+    use cinder_scan::finders::{native, navmenus, settings, sites, util::Scan};
     let bins = std::env::var("CINDER_GOLDEN_BINS").unwrap_or_default();
     assert!(!bins.trim().is_empty(), "CINDER_GOLDEN_BINS is not set: no Phoenix binary to look in");
     for bin in bins.split_whitespace() {
@@ -98,7 +98,8 @@ fn functions_that_lost_their_file_names_are_found_without_them_too() {
         let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&golden).unwrap()).unwrap();
         let img = Elf::open(bin, cinder_scan::finders::scan_threads(None).unwrap()).unwrap();
         let s = Scan::new(&img);
-        for (name, found) in [("menu_user_kind_build", navmenus::user_kind_by_strings(&s)), ("ui_site_chatbar_send", sites::send_by_kind(&s))] {
+        for (name, found) in [("menu_user_kind_build", navmenus::user_kind_by_strings(&s)), ("ui_site_chatbar_send", sites::send_by_kind(&s)),
+                              ("ui_text_input_placeholder", native::text_input_placeholder(&s))] {
             assert_eq!(Some(found.unwrap_or_else(|e| panic!("{bin}: {e:?}"))), map["symbols"][name]["rva"].as_u64(), "{name} in {bin}");
         }
         let (page, dispatch) = settings::page_and_dispatch(&s).unwrap_or_else(|e| panic!("{bin}: {e:?}"));

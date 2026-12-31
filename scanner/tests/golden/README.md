@@ -16,6 +16,7 @@ first 12 hex digits of the binary's sha256).
 | linux-7d70c30ec215.json | stable 2.0.102204 | 7d70c30ec215a367b9d26ff42e056910eb0b14a915b7a792a805abf2cc7bd14f | see below |
 | linux-b34fed1a93b2.json | Canary 2.0.102247 | b34fed1a93b2c38404414070b53445ae88e9867b9e3a3966823ef419388a96d2 | see below |
 | linux-58c369145a16.json | Canary 2.0.102253 | 58c369145a16c41a280bf0c8a231ca466e67f162a51922054cc6ff7adfee0e77 | see below |
+| linux-e06c7d9298bb.json | Canary 2.0.102305 | e06c7d9298bb69d344af5eff03584b017c9f653092bd1627cfde3666b01cd9f2 | see below |
 | osx-x64-5514f334428d.json | stable 2.0.101989 (Discord's Intel Mac build) | 5514f334428d9c0abd88d1f89b5b00f452cf4ad736265136fe54f6bf6079f9df | see below |
 
 The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one from #247's
@@ -28,9 +29,10 @@ The map of 2.0.102204 is `cinder-scan`'s own too. It has the same symbols and fi
 the two builds. The row is of the binary in Discord's own package; the two above are of patched
 copies, so Discord's own 2.0.101989 has another sha256.
 
-The maps of Canary 2.0.102247 and 2.0.102253 are `cinder-scan`'s own as well, of the binaries in Discord's own packages. They
+The maps of Canary 2.0.102247, 2.0.102253 and 2.0.102305 are `cinder-scan`'s own as well, of the binaries in Discord's own packages. They
 stand for the stable build that comes after 2.0.102204: docs/discord-updates.md says what is different in them. The user
 menu, the send button, the typing row and the settings pages are found in another way in the second than in the first.
+In the third the server list's render has no window among its arguments, which `rail_render_cx` says.
 
 One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
 picked the constructor's twin that takes the label as a SharedString, because it is called most often

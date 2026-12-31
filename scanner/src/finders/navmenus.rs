@@ -380,14 +380,23 @@ fn pushes(s: &Scan, f: u64) -> R<Vec<(u64, u64, Option<i64>)>> {
             };
             let Some(size) = size else { continue };
             if (0x100..=0x800).contains(&size) && grow_size(s, g) == Some(size) {
-                let v = (i > 0).then(|| rmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", &ins[i - 1].op_str)
-                    .filter(|_| ins[i - 1].mnemonic == "lea").map(|m| parse_int(&m[1]).unwrap())).flatten();
+                let v = i.checked_sub(1).and_then(|b| list_slot(&ins[b]));
                 out.push((g, size, v));
             }
             break;
         }
     }
     Ok(out)
+}
+
+/// The rsp slot of the list that x gives as the first argument: `lea rdi, [rsp + V]`, or `mov rdi, rsp`
+/// for the one at the very bottom of the stack (the server menu's in 2.0.102305).
+fn list_slot(x: &Ins) -> Option<i64> {
+    match (x.mnemonic.as_str(), x.op_str.as_str()) {
+        ("mov", "rdi, rsp") => Some(0),
+        ("lea", op) => rmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", op).and_then(|m| parse_int(&m[1])),
+        _ => None,
+    }
 }
 
 /// What `lea rdi, [r + r*4]; shl rdi, 8` multiplies r with.
@@ -413,8 +422,8 @@ fn vec_moves(s: &Scan, f: u64, vecs: &BTreeSet<i64>) -> R<BTreeSet<u64>> {
     let mut out = BTreeSet::new();
     for i in 2..ins.len() {
         if ins[i].mnemonic != "movaps" || ins[i].op_str != "xmmword ptr [rsi], xmm0" || ins[i - 1].mnemonic != "movups" { continue; }
-        let Some(m) = rmatch(r"xmm0, xmmword ptr \[rsp \+ (0x[0-9a-f]+|[0-9])\]$", &ins[i - 1].op_str) else { continue };
-        if !vecs.contains(&parse_int(&m[1]).unwrap()) { continue; }
+        let Some(m) = rmatch(r"xmm0, xmmword ptr \[rsp(?: \+ (0x[0-9a-f]+|[0-9]))?\]$", &ins[i - 1].op_str) else { continue };
+        if !vecs.contains(&m.get(1).map_or(0, |v| parse_int(v.as_str()).unwrap())) { continue; }
         if !ins[i.saturating_sub(4)..i - 1].iter().any(|y| y.mnemonic == "mov" && rmatch(r"qword ptr \[rsi \+ 0x10\], r\w+$", &y.op_str).is_some()) { continue; }
         for y in &ins[i + 1..(i + 9).min(ins.len())] {
             if y.mnemonic == "call" {
@@ -1081,6 +1090,13 @@ mod tests {
         // 2.0.102218's page with a menu of its own: the list goes back to its caller as it is.
         assert!(handed_on(&code("lea rdi, [rsp + 0x10]\ncall 0x800\nmovups xmm0, xmmword ptr [rsp + 0x10]\nmovups xmmword ptr [rbx], xmm0\nret"), &to).is_empty());
         assert!(handed_on(&code(&build.replace("lea rsi, [rsp + 0x20]", "mov rsi, r14")), &to).is_empty());
+    }
+
+    #[test]
+    fn a_list_at_the_very_bottom_of_the_stack_is_slot_0() {
+        let slot = |line: &str| list_slot(&code(line)[0]);
+        assert_eq!((slot("lea rdi, [rsp + 8]"), slot("lea rdi, [rsp + 0x28]"), slot("mov rdi, rsp")), (Some(8), Some(0x28), Some(0)));
+        assert_eq!((slot("mov rdi, rbx"), slot("lea rsi, [rsp + 8]"), slot("mov rdi, qword ptr [rsp + 8]")), (None, None, None));
     }
 
     #[test]
