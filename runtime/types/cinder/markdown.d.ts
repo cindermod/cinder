@@ -6,8 +6,8 @@ export function formatTimestamp(seconds: number, style?: string, now?: number): 
 export function inlineText(text: string, state?: Record<string, any>): string;
 /** Whether Discord marks the file as a spoiler, by flag or name. */
 export function isSpoilerAttachment(file: { flags?: number; filename?: string; } | null | undefined): boolean;
-/** Replace each closed spoiler, leaving code and escaped markers alone. */
-export function hideSpoilers(text: string, replacement?: string): string;
+/** Replace each closed spoiler once, leaving code and escaped markers alone. */
+export function hideSpoilers(text: string, replacement?: string | (() => string)): string;
 /** Test whether a link appears only inside a closed spoiler in this message. */
 export function spoilerLinkTest(text: string): (url?: string) => boolean;
 /** The first `max` letters. Never cuts a spoiler in the middle. */

@@ -25,6 +25,7 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { TooltipContainer } from "@components/TooltipContainer";
 import { Button, Menu, MessageStore, Modal, openModal, SearchableSelect, showToast, useEffect, useMemo, useState } from "@webpack/common";
+import { hideSpoilers } from "cinder/markdown";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
 
@@ -214,11 +215,24 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
     return { sourceLanguage: isText(data.detected_language?.label) ? data.detected_language.label : "?", text: data.translation };
 }
 
+function spoilerCount(text: string) {
+    let count = 0;
+    hideSpoilers(text, () => { count++; return ""; });
+    return count;
+}
+
 export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
     const s = settings.store;
     const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
     try {
-        return await service(text, s[`${kind}Input`], s[`${kind}Output`]);
+        // A Translate click on just a spoiler asks for that text. Otherwise keep hidden
+        // words out of the request. The original still identifies the message after an edit.
+        if (kind === "received" && text.includes("||") && hideSpoilers(text, "").trim())
+            text = hideSpoilers(text, "[spoiler]");
+        const result = await service(text, s[`${kind}Input`], s[`${kind}Output`]);
+        if (kind === "sent" && spoilerCount(text) !== spoilerCount(result.text))
+            throw "Auto Translate changed the spoiler markers. Keeping the original message.";
+        return result;
     } catch (e) {
         const userMessage = typeof e === "string"
             ? e

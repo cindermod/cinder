@@ -181,7 +181,7 @@ export function hideSpoilers(text, replacement = "||spoiler||") {
             if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
             // Every spoiler, one-line ones too: its words are hidden anyway, and handed on as typed a
             // || in its code or escapes would end it early in inlineText.
-            out += replacement;
+            out += typeof replacement === "function" ? replacement() : replacement;
             i = e + 2;
             continue;
         }

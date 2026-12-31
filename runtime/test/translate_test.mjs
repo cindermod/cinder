@@ -115,6 +115,30 @@ check("clicking Translate: the translation is shown under the message", shown().
 check("menu: still Translate while it is shown (no Hide item)", c[0].props.children[1].props.label, "Translate");
 check("forwarded-message previews get no translation", Translate.renderMessageAccessory({ message: { id: "50" }, isMessageSnapshot: true }), null);
 
+// Translate from the message menu. Hide before asking any provider, even on fallback.
+const byClick = m => open({ id: "77", ...m })[0].props.children[1].props.action();
+for (const [label, source, expected] of [
+    ["mixed", { content: "bon ||a\nb|| jour" }, "bon [spoiler] jour"],
+    ["forward", { message_snapshots: [{ message: { content: "mot ||cache||" } }] }, "mot [spoiler]"],
+    ["AutoMod", { embeds: [{ type: "auto_moderation_message", rawDescription: "un ||deux||" }] }, "un [spoiler]"],
+    ["only spoilers", { content: " ||mot||\n||autre|| " }, " ||mot||\n||autre|| "],
+    ["literal code", { content: "`||mot||` ||un `||` deux||" }, "`||mot||` [spoiler]"],
+]) {
+    reset(); answers.push(google("fr", "ok"));
+    await byClick(source);
+    check("Translate click: " + label, requests.map(r => r.url), [googleUrl("auto", "en", expected)]);
+}
+s.service = "deepl"; s.deeplApiKey = "k:fx";
+reset(); answers.push({ status: 456, text: "" }, google("fr", "ok"));
+await byClick({ content: "ici ||un||" });
+check("DeepL and fallback mask the same words", [JSON.parse(requests[0].body).text, requests[1].url],
+    [["ici [spoiler]"], googleUrl("auto", "en", "ici [spoiler]")]);
+s.service = "kagi";
+reset(); answers.push({ status: 200, json: { translation: "ok" } });
+await byClick({ content: "ici ||deux||" });
+check("Kagi gets the visible words", JSON.parse(requests[0].body).text, "ici [spoiler]");
+s.service = "google";
+
 // ---- Auto Translate ---------------------------------------------------------------------------
 s.sentInput = "auto"; s.sentOutput = "fr";
 const msg = { content: "hello" };
@@ -127,6 +151,25 @@ s.autoTranslate = true;
 reset(); answers.push(google("en", "bonjour"));
 await Translate.onBeforeMessageSend("1", msg);
 check("Auto Translate: sent translated, with the sent languages", [msg.content, requests[0].url], ["bonjour", googleUrl("auto", "fr", "hello")]);
+const warning = "Auto Translate changed the spoiler markers. Keeping the original message.";
+for (const [label, draft, reply] of [
+    ["lost both markers", "the ||answer||", "la reponse"],
+    ["lost one bar", "the ||answer||", "la ||reponse|"],
+    ["separated bars", "the ||answer||", "la | |reponse| |"],
+    ["one of two lost", "||one|| and ||two||", "||un|| et deux"],
+    ["moved into code", "||one||", "`||un||`"],
+    ["unexpected spoiler", "one", "||un||"],
+]) {
+    const outgoing = { content: draft };
+    reset(); answers.push(google("en", reply));
+    const failed = await run(Translate.onBeforeMessageSend("1", outgoing));
+    check("Auto Translate: " + label, [outgoing.content, failed, toasts, requests.map(r => r.url)],
+        [draft, { threw: warning }, [[warning, 2]], [googleUrl("auto", "fr", draft)]]);
+}
+const order = { content: "||one|| and ||two||" };
+reset(); answers.push(google("en", "||deux|| et ||un||"));
+await Translate.onBeforeMessageSend("1", order);
+check("Auto Translate accepts reordered closed spoilers", [order.content, toasts], ["||deux|| et ||un||", []]);
 
 // ---- translations that no longer fit
 const text = (id, content) => ({ id, channel_id: "1", content });
