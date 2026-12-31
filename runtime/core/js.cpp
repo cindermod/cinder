@@ -73,6 +73,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
+#ifdef _WIN32
+#include "core/js_timezone.h"
+#endif
 #include "core/updater_native.h"
 #include "core/error_log.h"
 #include "core/user_modules.h"
@@ -2784,7 +2787,14 @@ static bool js_init(const std::filesystem::path& user_dir) {
     js_guard_depth = &cinder_guard_depth;
     cinder_guard_on_stop([](int depth) { g_mu.abandon_inside(depth); });
 #endif
+#ifdef _WIN32
+    JSRuntimeOptions options{};
+    options.version = JS_RUNTIME_OPTIONS_VERSION;
+    options.timezone_offset = js_timezone::offset;
+    g_rt = JS_NewRuntime3(&options);
+#else
     g_rt = JS_NewRuntime();
+#endif
     if (!g_rt) return false;
     JS_SetMaxStackSize(g_rt, 256 * 1024);
     JS_SetMemoryLimit(g_rt, JsMemory::kLimit);
