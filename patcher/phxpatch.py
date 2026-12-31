@@ -1921,6 +1921,7 @@ SYMBOLS = [
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
     ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
+    ("settings_page_has_view", lambda img: sym_settings_page_has_view(img), "discord.exe"),   # defined further down
     ("settings_page_subnav", sym_settings_page_subnav, "discord.exe"),
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
@@ -12827,11 +12828,24 @@ def _check_message_menu_ctx(img, rva):
 def _holds_argument(ins, at, reg, first):
     """Whether the register `reg` still holds the argument that came in the register `first` when ins[at]
     runs. Copies are followed in the order of the code, through registers and the rbp frame; anything else
-    that writes a copy, and a call for the registers it may change, ends it."""
+    that writes a copy, and a call for the registers it may change, ends it. Code right after a `jmp` that is
+    only reached by jumps from further up (canary 2.0.102307) goes on with what all of those still held."""
     import re
+    last = {}       # {address: the last instruction that jumps there}
+    for k, x in enumerate(ins):
+        if x.mnemonic[0] == "j" and x.op_str.startswith("0x"):
+            last[x.op_str] = k
+    jumped, after_jmp = {}, False
     full = lambda r: next(iter(sorted((n for n in _reg_family(r) if n[0] == "r" and n[-1] not in "bwd"), key=len)))
     held = {first}
-    for x in ins[:at]:
+    for k, x in enumerate(ins[:at + 1]):
+        if after_jmp and (here := hex(x.address)) in jumped and last[here] < k:
+            held = jumped[here]
+        if k == at:
+            break
+        after_jmp = x.mnemonic == "jmp"
+        if x.mnemonic[0] == "j" and x.op_str.startswith("0x"):
+            jumped[x.op_str] = jumped.get(x.op_str, held) & held
         if x.mnemonic == "call":
             held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
             continue
@@ -12878,12 +12892,51 @@ def _check_pages_drawn(img, name, ins, reads):
     """The dispatcher draws the borrowed pages itself: each has a case of its own in the jump table. Page 1's case
     draws nothing, because Discord draws that page somewhere else. Canary 2.0.102220 has the staff pages there too:
     the runtime's hook is never asked for them, and Cinder's rows would open Discord's internal pages."""
-    pages = _staff_pages(img)
+    if elsewhere := _drawn_elsewhere(img, ins, reads):
+        raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+
+
+def _drawn_elsewhere(img, ins, reads):
+    """The borrowed pages with page 1's empty case."""
+    pages, out = _staff_pages(img), set()
     for k, _ in reads:
-        table = rip_target(ins[k + 1])
-        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(table))
-        if elsewhere := [p for p in pages if cases[p] == cases[1]]:
-            raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(rip_target(ins[k + 1])))
+        out |= {p for p in pages if cases[p] == cases[1]}
+    return sorted(out)
+
+
+def sym_settings_page_has_view(img):
+    """has(&views: rcx, &page: rdx) -> bool: what User Settings asks to know whether a page is drawn by a view of its
+    own; the body dispatcher is only called if not. Canary 2.0.102307 has such views for the staff pages, and the
+    runtime answers no for the ones that are Cinder's. As on Linux (scanner/src/finders/settings.rs): the function
+    that draws User Settings asks it about its map of views and, on a yes, the settings themselves; it is a hash
+    map's contains_key, and nothing else asks it."""
+    import re
+    if not _drawn_elsewhere(img, *_settings_page_reads(img, sym_settings_page_dispatch(img))):
+        raise Absent("settings_page_has_view: the body dispatcher draws the staff pages")
+    body = _one({b for b, _ in funcs_referencing(img, "us-sidebar-native")}
+                & {b for b, _ in funcs_referencing(img, "dom-user-settings")}, "function that draws User Settings")
+    ins = [x for x in img.disasm(*img.func_of(body)) if x.mnemonic != "nop"]
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    tested = lambda k: ops[k + 1:k + 2] == [("test", "al, al")] and ops[k + 2:k + 3] and ops[k + 2][0] == "je"
+    hits = set()
+    for k, (mnemonic, target) in enumerate(ops):
+        if mnemonic != "call" or not target.startswith("0x") or not tested(k):
+            continue
+        args = ops[max(0, k - 4):k]
+        if ("mov", "byte ptr [rdx], al") not in args or not any(m == "lea" and re.match(r"rcx, \[r\w+ \+ 0x", o) for m, o in args):
+            continue
+        asks = next((j for j in range(k + 1, min(k + 20, len(ops))) if ops[j][0] == "call"), None)
+        if asks is None or not tested(asks) or not any(m == "mov" and re.fullmatch(r"rax, qword ptr \[rax \+ 0x38\]", o)
+                                                       for m, o in ops[k + 1:asks]):
+            continue
+        f = int(target, 16)
+        look = [(x.mnemonic, x.op_str) for x in img.disasm(*img.func_of(f))]
+        first = next((j for j, (m, _) in enumerate(look) if m == "cmp"), len(look))
+        if look[first:first + 1] == [("cmp", "qword ptr [rcx + 0x18], 0")] and look[first + 1][0] == "je" \
+                and ("xor", "eax, eax") in look and len(list(_call_sites(img, f))) == 1:
+            hits.add(f)
+    return _one(hits, "settings_page_has_view")
 
 
 def _check_settings_dispatch(img, rva):
@@ -12926,7 +12979,12 @@ def _check_settings_dispatch_closure(img, rva):
     elif _stack_args(img, rva) != 4:
         why = "takes more than the registers' arguments"
     else:
-        return _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
+        if _drawn_elsewhere(img, ins, reads):
+            try:
+                sym_settings_page_has_view(img)      # with it the runtime has the dispatcher draw them
+            except PatchError:
+                _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
+        return
     raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 

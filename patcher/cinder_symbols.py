@@ -85,7 +85,7 @@ GROUPS = [
         ("settings_category_header", "wlm", "l"),
         ("settings_page_dispatch", "wlm", "l"),
         ("settings_page_dispatch_closure", "w", ""),   # 2.0.102180: (out, id, &{state, data, vtable, window, cx}), as on Linux
-        ("settings_page_has_view", "l", ""),           # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
+        ("settings_page_has_view", "wl", ""),          # 2.0.102218: (&views, &page) -> bool, whether a view of its own draws the page
         ("settings_page_subnav", "wl", ""),            # the entries under a page in the sidebar, on newer builds
         ("settings_category_table", "m", ""),
         ("settings_page_dispatch_table", "m", ""),

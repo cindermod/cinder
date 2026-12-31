@@ -391,6 +391,18 @@ list is about Linux only.
 - It needs the same libraries and versions of them as 2.0.102204 (glibc up to 2.35), and says when it was built in the
   same way: this one stops connecting on 8 January 2027.
 
+## What changes on Windows in canary 2.0.102307
+
+Discord's interface moved into new crates (`desktop-user-settings-view`, `desktop-shell-view` and more), so the source files that
+some finders go by have other names or are gone. Not everything is found yet.
+
+- **Settings.** `host/section.rs` is gone: the page's offset (0x428, before 0x3e8) comes from on_page_changed, and the body
+  dispatcher from its jump table. The staff pages are views of their own now, as on Linux since 2.0.102218:
+  `settings_page_has_view` is the same question there, and Cinder answers it the same way. Older Cinders have no settings on such
+  a build, and say so in the log.
+- **Message menu.** An item is 0x270 bytes, and the list that walks the entries keeps a pointer to the menu's context where it
+  had the context itself.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron

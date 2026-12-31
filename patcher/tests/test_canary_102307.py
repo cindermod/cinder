@@ -117,3 +117,63 @@ def test_the_dispatcher_is_the_table_with_the_shared_empty_case():
 def test_no_or_two_dispatchers_are_refused(functions):
     with pytest.raises(P.PatchError):
         P._dispatch_by_table(Tables(*functions), 0x428)
+
+
+# ---- whether a page has a view of its own
+
+LOOKUP = ["push rbx", "cmp qword ptr [rcx + 0x18], 0", "je 0x2004", "mov al, 1", "xor eax, eax", "ret"]
+ASKS = ["mov al, byte ptr [rbp + 0x189]", "lea rdx, [rbp + 0x2f0]", "mov byte ptr [rdx], al", "lea rcx, [rbx + 0xe8]", "call 0x2000",
+        "nop", "test al, al", "je 0x1020", "mov rax, qword ptr [rax + 0x38]", "call qword ptr [rip + 0x100]", "test al, al", "je 0x1030"]
+
+
+def has_view(monkeypatch, body, lookup, calls=1, elsewhere=(22,)):
+    img = Image(body, lookup)
+    for name, fake in {"sym_settings_page_dispatch": lambda img: 0x1000, "_settings_page_reads": lambda img, f: ([], []),
+                       "_drawn_elsewhere": lambda img, ins, reads: list(elsewhere), "_call_sites": lambda img, f: [0x1000] * calls,
+                       "funcs_referencing": lambda img, text: [img.func_of(0x1000)]}.items():
+        monkeypatch.setattr(P, name, fake)
+    return P.sym_settings_page_has_view(img)
+
+
+def test_the_lookup_of_the_views_is_found(monkeypatch):
+    assert has_view(monkeypatch, ASKS, LOOKUP) == 0x2000
+
+
+def test_a_dispatcher_that_draws_the_pages_has_none(monkeypatch):
+    with pytest.raises(P.Absent):
+        has_view(monkeypatch, ASKS, LOOKUP, elsewhere=())
+
+
+@pytest.mark.parametrize("body, lookup, calls", [
+    (ASKS, LOOKUP, 2),                                                          # somebody else asks it too
+    (ASKS, [x.replace("0x18", "0x20") for x in LOOKUP], 1),                     # not a map's
+    ([x for x in ASKS if x != "mov byte ptr [rdx], al"], LOOKUP, 1),            # not about a page
+    ([x.replace("0x38", "0x40") for x in ASKS], LOOKUP, 1),                     # the settings are not asked
+])
+def test_other_questions_are_refused(monkeypatch, body, lookup, calls):
+    with pytest.raises(P.PatchError):
+        has_view(monkeypatch, body, lookup, calls)
+
+
+# ---- an argument after a stretch of code that is jumped over
+
+def holds(*code):
+    return P._holds_argument([I(0x10 + k, *line.partition(" ")[::2]) for k, line in enumerate(code)], len(code) - 1, "r14", "r8")
+
+
+def test_code_that_is_jumped_over_changes_nothing():
+    assert holds("mov r14, r8", "je 0x14", "mov r14, rdx", "jmp 0x20", "movzx eax, byte ptr [r14]")
+
+
+@pytest.mark.parametrize("code", [
+    ("mov r14, r8", "je 0x13", "mov r14, rdx", "movzx eax, byte ptr [r14]"),                           # runs on into it
+    ("mov r14, r8", "je 0x15", "mov r14, rdx", "je 0x15", "jmp 0x20", "movzx eax, byte ptr [r14]"),    # one of two jumps comes after
+])
+def test_code_that_may_have_run_counts(code):
+    assert not holds(*code)
+
+
+def test_a_jump_back_from_further_down_counts():
+    ins = [I(0x10 + k, *line.partition(" ")[::2]) for k, line in enumerate(
+        ["mov r14, r8", "je 0x14", "mov r14, rdx", "jmp 0x20", "movzx eax, byte ptr [r14]", "je 0x14"])]
+    assert not P._holds_argument(ins, 4, "r14", "r8")

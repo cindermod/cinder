@@ -196,6 +196,8 @@ def a_map(system=("win", "x64"), without=(), channel="stable", build="2.0.200000
          "signature": None}
     for needs in mn.NEEDS[system].values():
         for need in needs.split():
+            if need.partition("?")[0] in mn.SINCE_SYMBOL.get(system, {}):
+                continue        # only for maps that have it
             for n in [x for x in need.replace("?", "+").split("|") if x not in mn.SINCE_SYMBOL.get(system, {})][-1].split("+"):
                 if n not in without:
                     m["fields" if n[0] == "#" else "symbols"][n.lstrip("#")] = \
@@ -227,6 +229,8 @@ def test_each_feature_is_missed(system, allow):
     assert mn.missing(a_map(system)) == {} and mn.why_not(a_map(system)) is None
     for feature, needs in mn.NEEDS[system].items():
         for need in needs.split():
+            if need.partition("?")[0] in mn.SINCE_SYMBOL.get(system, {}):
+                continue
             gone = mn.missing(a_map(system, without=names(need.rpartition("?")[2])))
             assert feature in gone and gone[feature].loses == mn.LOSES[feature] and gone[feature].reason is None, need
 
@@ -336,6 +340,17 @@ def test_each_new_value_is_one_the_runtime_takes():
     for system, symbols in mn.SINCE_SYMBOL.items():
         asks = names(" ".join(mn.NEEDS[system].values()))
         assert all(n in asks and (since is None or mn._version(since)) for n, since in symbols.items())
+
+
+def test_staff_pages_with_views_of_their_own_need_a_newer_cinder(allow, monkeypatch):
+    new = "settings_page_has_view"
+    m = a_map(channel="canary")
+    m["symbols"][new], m["cinder_min"] = {"rva": "0x1000", "head": "00" * 16}, "9999.0.0"
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "1.1.0"})
+    assert mn.missing(m) == {}
+    m["cinder_min"] = "1.0.1"
+    assert set(mn.missing(m)) == {"settings"}
 
 
 def test_a_settings_loader_that_only_newer_cinders_hook(allow, monkeypatch):
