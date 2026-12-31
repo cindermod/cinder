@@ -41,7 +41,7 @@ LOSES = {
     "events": "what Cinder puts into Discord's live connection could break it",
 }
 
-# One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a.
+# One need per word: a symbol, or #field. a|b: one of the two is enough. a+b: both together. a?b: b, when the map has a (a?a: an a that is there has to be one the runtime takes).
 # Elements: ui/native_page.cpp native_page_init, what turns "native pages off" everywhere
 ELEMENTS = "ui_div ui_gap ui_items_center ui_child_div ui_child_str ui_child_any ui_div_into_any"
 WIDGETS = "ui_switch_new ui_button_new ui_child_button ui_select_new ui_select_label ui_select_options ui_select_value ui_select_into_any"
@@ -71,12 +71,15 @@ NEEDS = {
         "base": "gateway_peek gateway_parse_a gateway_parse_b gateway_decode gateway_on_message gateway_decode_text gateway_poll "
                 "gateway_ws_next ws_buffer_frame_a ws_buffer_frame_b bytes_static_clone rest_request rest_encode_body rest_future_poll "
                 "rest_future_drop text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs icon_names",
-        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page",
+        "settings": f"{ENTRY}|settings_page_dispatch_closure settings_page_changed settings_sidebar #settings_page_off+#settings_prev_off|settings_set_page "
+                    "settings_page_has_view?settings_page_has_view",
         "pages": f"{WIN} {WIN_WIDGETS}",
         "plugins": f"{WIN_WIDGETS} {TEXT_FIELDS} #ui_text_input_size",
         "version": f"ui_site_settings_footer {WIN}",
         "text": "text_paint wrapped_line_paint shaped_line_paint shaped_line_paint_runs rich_text_glyph_runs paint_svg #text_run_size",
-        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_item+message_menu_next|message_menu_item+message_menu_collect|message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smolstr_new",
         "notices": f"{NOTICES} shown_notice_dismiss_click string_clone message_notice_new|global_banner_new smolstr_new",   # the last two: its button
         "modals": MODALS,
@@ -141,6 +144,10 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
          | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
+                                  # the staff pages are views of their own: older Cinders have no settings there
+                                  "settings_page_has_view": None,
+                                  # the message menu's builder gets ctx, not &ctx: older Cinders have no plugin entries there
+                                  "message_menu_collect_direct": None,
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
@@ -161,6 +168,7 @@ NICE = {
     "look_name_new look_name_into_any #look_name_size": "Discord's fonts and effects on names: they have their colours only",
     "ui_gpui_wndproc #ui_redraw_msg #ui_redraw_token ui_app_notify": "pages and toasts redraw a little late",
     "#ui_element_id #ui_window_viewport": "long parts of pages don't scroll by themselves",
+    "ui_field_state_new_multi ui_text_area_new ui_text_area_placeholder ui_child_text_area": "text settings of several lines are edited in one line",
     "#ui_scroll_handle scroll_handle_new": "scrollbars in Cinder's and plugins' windows",
     "#ui_button_variant #ui_button_scale #ui_button_icon": "buttons have text only, or one look",
     "#style_text_white_space #style_text_font_weight #style_text_font_size #style_text_color #style_padding #style_margin #style_size "
@@ -168,7 +176,13 @@ NICE = {
     "#style_overflow #style_position #style_inset #style_cursor_pointing_hand #style_flex_grow #style_flex_shrink #style_flex_basis "
     "#style_border_widths #style_border_color #interactivity_element_id": "a plainer look of plugins' own elements",
     "#settings_keep_page": "which of the staff pages stays",
-    "settings_page_has_view": "Cinder's settings on Linux, but only where the staff pages are views of their own: other builds don't have it",
+    "settings_page_has_view": "Cinder's settings, but only where the staff pages are views of their own: other builds don't have it",
+    "#menu_item_label #menu_item_id #menu_item_icon #menu_item_icon_2 #menu_item_disabled #menu_item_danger":
+        "entries in the user and channel menus, but only where the items have a size the runtime doesn't know: other builds don't have them",
+    "#menu_record_label #menu_record_id #menu_record_icon #menu_record_icon_2 #menu_record_disabled #menu_record_danger":
+        "entries in the server menu and the emoji picker's, but only where its records have a size the runtime doesn't know: other builds don't have them",
+    "#menu_chain_item #menu_chain_slot #menu_chain_menu #menu_chain_icon_2":
+        "entries in the emoji picker's menu, but only where it is a chain of a size the runtime doesn't know: other builds don't have them",
     "#menu_ctx_direct": "plugins' entries in the message menu on Linux, but only where the menu hands its context on as it is: other builds don't have it",
     "#rail_render_cx": "Cinder's windows and redraws of the server list on Linux, but only where the list's render gets no window: other builds don't have it",
     "settings_page_subnav": "two of Discord's own entries show under Cinder's Themes page",
@@ -184,13 +198,16 @@ NICE = {
     "#request_frame_force": "pages redraw a little late on Linux",
     "ui_task_post #ui_task_run #ui_task_location #ui_task_time": "toasts, windows and redraws wait for Discord's next frame on Linux",
     "app_update_end #app_pending_updates": "toasts and redraws come a little late on Wayland",
-    "#a11y_label #a11y_role": "on Linux, the names of plugins' buttons for screen readers",
+    "#a11y_label #a11y_role": "the names of plugins' buttons for screen readers",
     # other parts of Cinder in the same files, each off by itself
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
     "rest_encode_body": "plugins that change what Discord sends",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
+    "ui_site_channel_toolbar": "plugins' buttons in the channel header",
+    "member_list_child_call": "the place above the member list",
+    "member_list_child": "the place above the member list",
     "settings_sidebar": "nothing on the Mac: only a test build asks for it",
     "rich_text_glyph_runs": "on Linux, icons in the middle of formatted text",
     "ui_site_account_panel": "the place above the account panel on older versions",
@@ -217,8 +234,8 @@ def _hex(value):
 
 
 def _has(m, name):
-    part = m.get("symbols")
-    return isinstance(part, dict) and part.get(name) is not None
+    part = m.get("fields" if name.startswith("#") else "symbols")
+    return isinstance(part, dict) and part.get(name.lstrip("#")) is not None
 
 
 def _too_new(m, name, since, value=None):
@@ -263,7 +280,7 @@ def lacks(m, needs):
     out = []
     for need in needs.split():
         only_with, _, need = need.rpartition("?")
-        if only_with and _wrong(m, only_with):
+        if only_with and not _has(m, only_with):
             continue
         ways = [([w for w in (_wrong(m, n) for n in way.split("+")) if w], all(_has(m, n) for n in way.split("+")))
                 for way in need.split("|")]

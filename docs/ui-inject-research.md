@@ -361,7 +361,7 @@ longer with the page's name, and nothing (None) when no channel is open. `kv_sto
 there, so the open channel stays the one they belong to. Both chat panes report their channel then, in turns, each time
 they are drawn; without the record the selection would go back and forth with them.
 
-## 13. The server list's heights (runtime/platform/linux/rail_heights.cpp)
+## 13. The server list's heights (runtime/ui/rail_heights.cpp)
 
 The server list is a gpui list in RailView, and its items keep the height they were first measured with. Phoenix has the
 list measure again only when it changes something itself: servers come and go, or the density setting changes (the

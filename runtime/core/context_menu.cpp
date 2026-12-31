@@ -31,9 +31,11 @@
 // a pointer to one: (out, &ctx, &entry). The hooks then pass entries instead of pairs: Phoenix's own
 // as they are, ours (and the donors') as {kind, flag, 0...}. Items are 0x220 bytes; the kinds moved
 // (0 is add-reaction there), so kKindTable is disproved by the first ids learned and stays off.
-// 2.0.102221 (Linux): the builder takes the context itself again, (out, ctx, &entry) (field
-// menu_ctx_direct), and items are 0x270 bytes with every part moved and a second icon, which stock items
-// show with the first; the fields menu_item_* say where the parts are (core/menu_layout.h).
+// 2.0.102221 on Linux, canary 2.0.102307 on Windows: the builder takes the context itself again,
+// (out, ctx, &entry), and items are 0x270 bytes with every part moved and a second icon, which stock items
+// show with the first; the fields menu_item_* say where the parts are (core/menu_layout.h). In such a map
+// message_menu_collect has another name, message_menu_collect_direct: an older Cinder would read every
+// message id from the wrong place, so it finds no function and leaves its entries out.
 // The id/label layout is checked on every item before use and the icon/danger offsets against the
 // stock items' own icons (core/menu_item_style.h); anything that does not match turns that part off.
 #include "core/context_menu.h"
@@ -913,15 +915,17 @@ bool context_menu_install() {
     }
     if (!cinder_symbol_opt("message_menu_item") && cinder_symbol_opt("message_menu_entry_item")) {
         // 2.0.101989: 16-byte entries, passed by reference; only message_menu_collect walks them.
-        if (!cinder_symbol_opt("message_menu_collect")) {
+        const bool direct = cinder_symbol_opt("message_menu_collect_direct") != nullptr;
+        if (!direct && !cinder_symbol_opt("message_menu_collect")) {
             vp_log("menu: message_menu_entry_item without message_menu_collect, plugin menu items off");
             return false;
         }
         g_entry = 16;
-        g_ctx_indirect = cinder_field_opt("menu_ctx_direct", 0) != 1;
+        g_ctx_indirect = !direct;
         HookUnit unit;   // both or neither
         bool ok = cinder_hook("message_menu_entry_item", (void*)&build_hook_ref, (void**)&g_build_ref_orig) &&
-                  cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig);
+                  (direct ? cinder_hook("message_menu_collect_direct", (void*)&collect_hook, (void**)&g_collect_orig)
+                          : cinder_hook("message_menu_collect", (void*)&collect_hook, (void**)&g_collect_orig));
         vp_log(ok ? "menu: message menu entries are 16 bytes, passed by reference: hooks on"
                   : "menu: message context menu hooks missing, plugin menu items off");
         if (ok && !g_ctx_indirect) vp_log("menu: the builder takes the context itself");

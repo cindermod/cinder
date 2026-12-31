@@ -21,6 +21,7 @@ struct MenuRecordLayout {
     size_t size = 0, label = 0, id = 0, disabled = 0;
     size_t icon = 0;     // where the emoji menu made of records stores it, 0 if not known
     size_t icon_2 = 0;   // since 2.0.102221: a second one
+    size_t danger = 0;   // 2 is red, as in an item; 0 if not known
     explicit operator bool() const { return label != 0; }
 };
 
@@ -61,17 +62,18 @@ MenuRecordLayout menu_record_layout(size_t size, Field&& field) {
     switch (size) {
     case 0x488: return {size, 0x1b8, 0x1a0, 0x476};
     case 0x498: return {size, 0x1b8, 0x1a0, 0x486};
-    case 0x4b0: return {size, 0x1b8, 0x1a0, 0x49e, 0x496};   // the icon: 2.0.101989, `mov word ptr [rdx + 0x496], icon`
+    case 0x4b0: return {size, 0x1b8, 0x1a0, 0x49e, 0x496, 0, 0x4aa};   // 2.0.101989: `mov word ptr [rdx + 0x496], icon`, `mov byte ptr [rdx + 0x4aa], 2`
     }
     auto at = [&](const char* name, size_t bytes) -> size_t {
         const int64_t v = field(name);
         return v >= 8 && size <= kMenuItemMax && (uint64_t)v + bytes <= size ? (size_t)v : 0;
     };
     MenuRecordLayout l{size, at("menu_record_label", 24), at("menu_record_id", 24), at("menu_record_disabled", 1),
-                       at("menu_record_icon", 2), at("menu_record_icon_2", 2)};
-    // The icons may be missing, but not wrong.
-    const bool icons = (l.icon || field("menu_record_icon") < 0) && (l.icon_2 || field("menu_record_icon_2") < 0);
-    return l.label && l.id && l.disabled && icons && l.label % 8 == 0 && l.id % 8 == 0 ? l : MenuRecordLayout{};
+                       at("menu_record_icon", 2), at("menu_record_icon_2", 2), at("menu_record_danger", 1)};
+    // The icons and the red may be missing, but not wrong.
+    const bool rest = (l.icon || field("menu_record_icon") < 0) && (l.icon_2 || field("menu_record_icon_2") < 0) &&
+                       (l.danger || field("menu_record_danger") < 0);
+    return l.label && l.id && l.disabled && rest && l.label % 8 == 0 && l.id % 8 == 0 ? l : MenuRecordLayout{};
 }
 
 // `size` and `slot` as the runtime reads them from Phoenix's code; the fields must say the same.

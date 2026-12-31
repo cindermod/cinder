@@ -18,7 +18,7 @@ import { ChatBarButton, ChatBarButtonFactory } from "@api/ChatButtons";
 import { definePluginSettings } from "@api/Settings";
 import { copyWithToast } from "@utils/clipboard";
 import definePlugin, { OptionType } from "@utils/types";
-import { graphemes } from "cinder/graphemes";
+import { graphemes, splitMessageTokens } from "cinder/graphemes";
 import { currentLogin, accountCertain } from "cinder/stores";
 import { ContextMenuApi, DraftStore, DraftType, Menu, SelectedChannelStore } from "@webpack/common";
 
@@ -65,6 +65,9 @@ const escape = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 
 function doFormat(s: Record<string, any>, text: string, wrapper: string, offset: number): string {
     if (!wrapper || text.substring(offset, offset + wrapper.length) !== wrapper) return text;
+    // A disabled style can still have the same wrapper as an active one.
+    const active = FORMATS.find(([id]) => s[id + "Format"] && s[id + "Wrapper"] === wrapper)?.[0];
+    if (!active) return text;
     let returnText = text;
     const len = text.length;
     const begin = text.indexOf(wrapper, offset);
@@ -86,33 +89,33 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
         const convert = (letter: string) => {
             const index = replaceList.indexOf(letter);
             letterNum += 1;
-            if (wrapper === s.fullwidthWrapper) {
+            if (active === "fullwidth") {
                 if (s.fullWidthMap) return index !== -1 ? fullwidthList[index] : letter;
                 return index !== -1 ? letterNum === middle.length ? letter.toUpperCase() : letter.toUpperCase() + " " : letter;
-            } else if (wrapper === s.superscriptWrapper) {
+            } else if (active === "superscript") {
                 return index !== -1 ? superscriptList[index] : letter;
-            } else if (wrapper === s.smallcapsWrapper) {
+            } else if (active === "smallcaps") {
                 return index !== -1 ? smallCapsList[index] : letter;
-            } else if (wrapper === s.upsidedownWrapper) {
+            } else if (active === "upsidedown") {
                 return index !== -1 ? upsideDownList[index] : letter;
-            } else if (wrapper === s.leetWrapper) {
+            } else if (active === "leet") {
                 return index !== -1 ? leetList[index] : letter;
-            } else if (wrapper === s.thiccWrapper) {
+            } else if (active === "thicc") {
                 return index !== -1 ? thiccList[index] : letter;
-            } else if (wrapper === s.variedWrapper) {
+            } else if (active === "varied") {
                 const compare = s.startCaps ? 1 : 0;
                 if (letter.toLowerCase() === letter.toUpperCase()) letterNum = letterNum - 1;
                 return index !== -1 ? letterNum % 2 === compare ? letter.toUpperCase() : letter.toLowerCase() : letter;
-            } else if (wrapper === s.firstcapsWrapper) {
+            } else if (active === "firstcaps") {
                 if (letterNum === 1 || middle[letterNum - 2] === " ") return letter.toUpperCase();
-            } else if (wrapper === s.uppercaseWrapper) {
+            } else if (active === "uppercase") {
                 return letter.toUpperCase();
-            } else if (wrapper === s.lowercaseWrapper) {
+            } else if (active === "lowercase") {
                 return letter.toLowerCase();
             }
             return letter;
         };
-        if (wrapper === s.upsidedownWrapper) {
+        if (active === "upsidedown") {
             const parts = graphemes(middle).map(convert);
             if (s.reorderUpsidedown) parts.reverse();
             return before + parts.join("") + after;
@@ -123,6 +126,37 @@ function doFormat(s: Record<string, any>, text: string, wrapper: string, offset:
 }
 
 export function format(text: string, s: Record<string, any> = settings.store): string {
+    const wraps = activeFormats(s).map(f => f.wrapper);
+    if (!wraps.some(w => text.includes(w))) return text;
+    const parts = splitMessageTokens(text);
+    if (parts.length === 1) return formatPlain(text, s);
+
+    // A wrapper can span several links or mentions. Give each a single
+    // character so reversing moves it as a unit and a wrapper inside it
+    // can't end the outer format. Never borrow a character the user typed.
+    const used = new Set(text + wraps.join(""));
+    const tokens = new Map<string, string>();
+    let code = 0xe000, masked = parts[0];
+    for (let i = 1; i < parts.length; i += 2) {
+        while (code <= 0xf8ff && used.has(String.fromCharCode(code))) code++;
+        if (code > 0xf8ff) return text;
+        const key = String.fromCharCode(code++);
+        let token = parts[i], end = "";
+        // A bare URL runs to the next space, including any closing wrapper.
+        if (/^https?:\/\//i.test(token)) {
+            const close = wraps.find(w => token.endsWith(w) && masked.includes(w));
+            if (close) {
+                token = token.slice(0, -close.length);
+                end = close;
+            }
+        }
+        tokens.set(key, token);
+        masked += key + end + parts[i + 1];
+    }
+    return formatPlain(masked, s).replace(/[\ue000-\uf8ff]/g, c => tokens.get(c) ?? c);
+}
+
+function formatPlain(text: string, s: Record<string, any>): string {
     for (let i = 0; i < text.length; i++) {
         if (text[i] === "`") {
             const next = text.indexOf("`", i + 1);

@@ -1,8 +1,8 @@
-// platform/linux/rail_heights.cpp: the server list measures its items again when a plugin's part in it changed. Build and
+// ui/rail_heights.cpp: the server list measures its items again when a plugin's part in it changed. Build and
 // run test/rail_heights_test.sh from runtime/.
 #include <cstdio>
 #include <cstring>
-#include "platform/linux/rail_heights.cpp"
+#include "ui/rail_heights.cpp"
 
 static bool g_have = true;
 static int64_t g_offset = 0x370, g_cx = 0;   // g_cx: the map's rail_render_cx, 0 not in it
@@ -39,10 +39,12 @@ void modal_redraw_note_rail(const void* cx) { g_noted = cx; }
 static void *g_window_seen = nullptr, *g_app_seen = nullptr;
 static int g_captured_before = -1;
 void modal_capture(void* window, void* app) { g_window_seen = window; g_app_seen = app; if (g_captured_before < 0) g_captured_before = g_renders; }
+#ifndef _WIN32
 CinderFaultGuard::CinderFaultGuard() {}
 CinderFaultGuard::~CinderFaultGuard() {}
 void CinderFaultGuard::caught() noexcept {}
 void CinderFaultGuard::stopped() noexcept {}
+#endif
 
 static int g_bad = 0;
 static void check(const char* name, bool ok) { if (!ok) { g_bad++; printf("FAIL %s\n", name); } }

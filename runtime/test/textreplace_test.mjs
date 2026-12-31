@@ -24,12 +24,13 @@ function vencordApply(content, stringRules, regexRules) {
     return content.trim();
 }
 
+const writes = [];
 const stored = new Map();
 const uiSlots = new Map();
 let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
-    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { if (p === "TextReplace") writes.push(k); return stored.set(`${p}.${k}`, v); },
     uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: id => { queueMicrotask(() => C.settingsDone(id, "copy.json")); return true; }, settingsFlush: id => { queueMicrotask(() => C.settingsDone(id, "1")); return true; },
 }, { allowErrors: /Invalid regex in a rule$/ });   // the bad patterns the test enters
 const [{ default: Plugin, applyRules, migrateRules }, { renderAll }, { planImport, applyImport }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui", "cinder/vencordImport"],
@@ -152,6 +153,17 @@ check("editor: typing saves the rule", strip(get("stringRules")), [{ name: "", f
 check("editor: title follows find", titles()[0], "Rule 1 - brb");
 type("Type a message to test rules on", "ok brb");
 check("editor: tester shows the result", text(tree()).includes("ok be right back"), true);
+{
+    const hint = inputs().find(x => x.ph?.includes("message") && /optional/i.test(x.ph)).ph;
+    check("editor: short hint for the optional condition", hint, "Text the message must contain (optional)");
+    type(hint, "ok");
+    type("Type a message to test rules on", "brb brb");
+    check("editor: both words stay until the condition matches", text(tree()).includes("brb brb"), true);
+    type("Type a message to test rules on", "ok brb brb");
+    check("editor: replace every match when the condition is met", text(tree()).includes("ok be right back be right back"), true);
+    type(hint, "");
+    type("Type a message to test rules on", "ok brb");
+}
 {   // the result is drawn in the normal text colour (Vencord's TextInput), the empty box in muted
     const colorOf = s => nodes(tree()).find(x => x.st?.bg && text(x) === s)?.st?.color;
     const result = colorOf("ok be right back");
@@ -181,6 +193,133 @@ click("Empty Rule 1");
 type("The regex pattern", "/a(/");
 check("editor: bad regex shows the error", /SyntaxError|Invalid|unterminated/i.test(text(tree())), true);
 check("editor: bad regex does not break sending", send("ok brb"), "brb");
+C.settingsExpanded("TextReplace", false);
+
+// ---- 5. older arrays can arrive while the editor is open ------------------------------------------
+stored.clear();
+put("stringRules", vStr);
+put("regexRules", vRe);
+C.settingsExpanded("TextReplace", true);
+tick();
+const previousRules = [
+    { find: "alpha", replace: "one", extra: "kept" },
+    { find: "beta", replace: "two", id: "shared" },
+    { find: "again", replace: "twice", id: "shared" },
+    { find: "delta", replace: "four", id: "   " },
+];
+const previousRegex = [
+    { find: "gamma", replace: "three" },
+    { find: "/last/g", replace: "end", id: "shared" },
+    { find: "kept", replace: "ok", id: "unchanged" },
+];
+const oldPlan = planImport(JSON.stringify({ settings: { plugins: {
+    TextReplace: { enabled: true, stringRules: previousRules, regexRules: previousRegex },
+} } }));
+check("live import: done", (await applyImport(oldPlan, false)).ok, true);
+tick();
+const ids = () => [...get("stringRules"), ...get("regexRules")].map(r => r.id);
+const repairedIds = ids();
+check("live import: distinct nonempty ids in both lists", new Set(repairedIds.filter(id => typeof id === "string" && id.trim())).size, 7);
+check("live import: keep the first and all other valid ids", [repairedIds[1], repairedIds[6]], ["shared", "unchanged"]);
+check("live import: preserve rule data and order", [strip(get("stringRules")), strip(get("regexRules"))], [strip(previousRules), strip(previousRegex)]);
+click("Rule 1 - alpha");
+const editInputs = () => inputs().filter(x => x.ph === "The text to replace" || x.ph === "The regex pattern");
+check("live import: only the chosen rule opens", editInputs().map(x => x.v), ["alpha"]);
+type("The text to replace", "first");
+check("live import: typing changes the chosen rule only", [get("stringRules").map(r => r.find), get("regexRules").map(r => r.find)],
+    [["first", "beta", "again", "delta"], ["gamma", "/last/g", "kept"]]);
+check("live import: test the edited rules", applyRules("first beta gamma"), "one two three");
+type("Search for a rule...", "one");
+check("live import: search with no names or conditions", titles()[0], "Rule 1 - first");
+type("Search for a rule...", "");
+writes.length = 0;
+tick(); Plugin.start(); tick();
+check("live import: no writes on redraw or restart", [writes, ids()], [[], repairedIds]);
+C.settingsExpanded("TextReplace", false);
+
+// Starting directly with old arrays repairs only the list that needs it.
+put("stringRules", previousRules);
+put("regexRules", vRe);
+writes.length = 0;
+Plugin.start();
+check("start: one write to the affected list", writes, ["stringRules"]);
+check("start: never change the other array", get("regexRules"), vRe);
+check("start: rule ids persist", ids().filter(Boolean).length, 8);
+writes.length = 0;
+Plugin.start();
+check("start: no redundant writes", writes, []);
+
+// A broken entry must neither eat its neighbours nor stop later, valid rules from applying.
+const malformed = [null, 7, {}, { find: "first" }, { find: 3, replace: "bad" }, { find: "one", replace: null }];
+const mixed = [...malformed, { find: "one", replace: "two", id: "only" }];
+put("stringRules", mixed);
+put("regexRules", [{ find: "[", replace: "invalid", id: "wrong" }, { find: "/(two)/g", replace: "[$1]", id: "right" }]);
+writes.length = 0;
+Plugin.start();
+let result;
+try { result = applyRules("one one"); } catch { result = "threw"; }
+check("invalid entries and a bad pattern do not block later matches", result, "[two] [two]");
+C.settingsExpanded("TextReplace", true);
+tick();
+check("editor: unreadable entries leave valid ones visible", titles().includes("Rule 7 - one"), true);
+check("editor: no rewrite or removal of unreadable entries", [get("stringRules"), writes], [mixed, []]);
+C.settingsExpanded("TextReplace", false);
+put("stringRules", []);
+put("regexRules", [{ find: "/(?=b)/g", replace: "!", id: "zero" }]);
+check("regex: zero-width matches", applyRules("abb"), "a!b!b");
+put("regexRules", [{ find: "/(ab)(c)/g", replace: "$$:$2:$1:$&", id: "groups" }]);
+check("regex: dollar, captures and whole match", applyRules("abc"), "$:c:ab:abc");
+
+// Clicks in flight can arrive on either side of a redraw.
+let group = 0;
+const startRows = () => {
+    C.settingsExpanded("TextReplace", false);
+    tick();
+    group++;
+    put("stringRules", ["one", "two", "three"].map(find => ({ id: "list" + group + find, find, replace: "x" })));
+    put("regexRules", []);
+    C.settingsExpanded("TextReplace", true);
+    tick();
+    ["one", "two", "three"].forEach((name, i) => click("Rule " + (i + 1) + " - " + name));
+};
+const rows = () => get("stringRules").map(r => r.find);
+const buttons = label => nodes(tree()).filter(x => x.click && text(x).trim() === label).map(x => x.click);
+// Time between clicks that are not a double click.
+const clock = Date.now;
+let ahead = 0;
+Date.now = () => clock() + ahead;
+const pause = () => { ahead += 1000; };
+for (const redraw of [false, true]) {
+    pause();
+    startRows();
+    const [remove] = buttons("Delete Rule");
+    C.uiClick(remove, 0);
+    if (redraw) tick();
+    C.uiClick(remove, 0);
+    tick();
+    check("one rule removed when clicking twice " + (redraw ? "across draws" : "before redraw"), rows(), ["two", "three"]);
+}
+pause();
+startRows();
+const [first, second] = buttons("Delete Rule");
+C.uiClick(first, 0); C.uiClick(second, 0); tick();
+check("two different deletes still count", rows(), ["three"]);
+startRows();
+const one = editInputs()[0].id, down = buttons("Move Down")[0];
+C.uiClick(down, 0);
+C.uiInput(one, "moving");
+tick();
+check("typing follows the moved rule before redraw", rows(), ["two", "moving", "three"]);
+check("the moved input keeps its identity", editInputs()[1].id, one);
+C.uiClick(down, 0); tick();
+check("the old move cannot move the next rule", rows(), ["two", "moving", "three"]);
+C.uiInput(one, "after"); tick();
+check("typing also follows it after redraw", rows(), ["two", "after", "three"]);
+startRows();
+const moveBeforeSearch = buttons("Move Down")[0];
+type("Search for a rule...", "one");
+C.uiClick(moveBeforeSearch, 0); tick();
+check("filtering never turns a move into a delete", rows(), ["one", "two", "three"]);
 C.settingsExpanded("TextReplace", false);
 
 // ---- timing --------------------------------------------------------------------------------------

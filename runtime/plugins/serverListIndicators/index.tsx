@@ -114,7 +114,8 @@ export default definePlugin({
     renderIndicator: () => {
         const { mode } = settings.store;
         return <ErrorBoundary noop>
-            <div style={{ marginBottom: "4px" }}>
+            {/* Discord's own 8 px under the Home button: on Cinder this is part of that button's item, so its gap comes after this. */}
+            <div style={{ marginTop: "8px", marginBottom: "4px" }}>
                 {!!(mode & IndicatorType.FRIEND) && <FriendsIndicator />}
                 {!!(mode & IndicatorType.SERVER) && <ServersIndicator />}
             </div>

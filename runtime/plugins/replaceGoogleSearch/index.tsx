@@ -68,10 +68,10 @@ function makeSearchItem(src: string) {
     const name = replacementEngine === "custom" ? (url && label) : replacementEngine;
     const target = name && replacementEngine !== "off" ? engines.get(name) : undefined;
     if (target) {
-        return <Menu.MenuItem label={`Search with ${name}`} id="vc-search-custom-engine" icon="MagnifyingGlass" freshMessageAction action={() => search(src, target)} />;
+        return <Menu.MenuItem label={`Search Full Message with ${name}`} id="vc-search-custom-engine" icon="MagnifyingGlass" freshMessageAction action={() => search(src, target)} />;
     }
     return (
-        <Menu.MenuItem label="Search Text" id="vc-search-text">
+        <Menu.MenuItem label="Search Full Message" id="vc-search-text">
             {Array.from(engines, ([engine, destination]) => (
                 <Menu.MenuItem key={engine} id={"vc-search-" + engine} label={engine} icon="MagnifyingGlass" freshMessageAction action={() => search(src, destination)} />
             ))}
@@ -81,7 +81,7 @@ function makeSearchItem(src: string) {
 
 export default definePlugin({
     name: "ReplaceGoogleSearch",
-    description: "Replaces the Google search with different Engines",
+    description: "Search the full text of a message with an engine you choose.",
     authors: [Devs.Moxxie, Devs.Ethan],
     privacy: [
         { text: "Sends the full message text to the search engine you choose, even if you selected only a few words.",

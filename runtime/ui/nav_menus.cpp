@@ -594,6 +594,7 @@ void append_b(void* vec, const Ctx& c) {
             for (size_t ki : {g_b.icon, g_b.icon_2})
                 if (ki && *(uint16_t*)(buf + ki) == 0xffff) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
+        if (it.danger && g_b.danger && !buf[g_b.danger]) buf[g_b.danger] = 2;   // as Phoenix's "Leave Server"
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
     publish_guild_actions(rows);

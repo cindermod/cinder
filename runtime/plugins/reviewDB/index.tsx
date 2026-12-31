@@ -44,7 +44,8 @@ import { closeModal, hasModalOpen, openModalWhenReady } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { cutText } from "cinder/markdown";
 import { accountCertain, accountGeneration } from "cinder/stores";
-import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
+import { clickRevision } from "cinder/ui";
+import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -211,6 +212,7 @@ export async function loadToken() {
     if (uid !== tokenUser) rdbUser = null;
     token = all[uid]?.token ?? "";
     tokenUser = uid;
+    return true;
 }
 
 export const loggedIn = () => !!token && tokenUser === myId();
@@ -225,10 +227,10 @@ export async function logout() {
 
 // ReviewDB answered 401 to a request with this account's token: the login is gone (expired or
 // revoked; ReviewDB answers {"message":"Unauthorized"}). Forget it, unless it was replaced meanwhile.
-async function expire(uid: string, sent: string) {
+async function expire(uid: string, sent: string, current?: () => boolean) {
     if (tokenUser === uid && token === sent) token = "";
     await saveToken(uid, "", sent);
-    showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
+    if (!current || current()) showToast("Your ReviewDB login has expired. Log in again.", Toasts.Type.FAILURE);
 }
 
 const accountChanged = () => showToast("Your Discord account changed while logging in to ReviewDB. Log in again.", Toasts.Type.FAILURE);
@@ -299,7 +301,8 @@ async function rdbFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 // ---- writing (Vencord's reviewDbApi): with the token; failures are toasts, null.
-async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}): Promise<T | null> {
+// Only an automatic check ends with its run. A request the user made still completes.
+async function rdbRequest<T = any>(path: string, options: { method?: string; body?: unknown; } = {}, current?: () => boolean): Promise<T | null> {
     const sent = loggedIn() ? token : "", who = tokenUser;
     const headers: Record<string, string> = { Accept: "application/json", Authorization: sent };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
@@ -307,15 +310,17 @@ async function rdbRequest<T = any>(path: string, options: { method?: string; bod
         method: options.method ?? "GET", headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
     }).catch(() => null);
+    if (current && !current()) return null;
     if (!res) {
         showToast("Network error: Failed to connect to ReviewDB.", Toasts.Type.FAILURE);
         return null;
     }
     if (res.status === 401 && sent) {
-        await expire(who, sent);
+        await expire(who, sent, current);
         return null;
     }
     const data = await res.json().catch(() => null);
+    if (current && !current()) return null;
     if (!res.ok) {
         showToast(data?.message ?? `ReviewDB: Request failed with status ${res.status}`, Toasts.Type.FAILURE);
         return null;
@@ -373,11 +378,11 @@ export const currentRdbUser = () => rdbUser;
 // An answer that comes back after the Discord account changed (or after a newer ask) is the old
 // account's: dropped, so its admin rights, blocks and notices never become the new account's.
 let userAsks = 0;
-export async function refreshUser() {
+export async function refreshUser(current?: () => boolean) {
     const uid = myId(), ask = ++userAsks;
     if (!loggedIn() || !uid) return (rdbUser = null);
-    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" });
-    if (ask !== userAsks || myId() !== uid || !loggedIn()) return null;
+    const user = await rdbRequest<ReviewDBCurrentUser>("/users", { method: "POST" }, current);
+    if ((current && !current()) || ask !== userAsks || myId() !== uid || !loggedIn()) return null;
     return (rdbUser = user);
 }
 
@@ -396,29 +401,31 @@ const SEEN_KEY = "rdb-last-review";
 // (a ban, a warning, news) in a modal, read once it was closed. Run when the login is known: at start and on
 // CONNECTION_OPEN (READY, and an account switch), after loadToken.
 export async function checkAccount() {
-    const uid = myId();
-    const user = await refreshUser();
-    if (!user || !uid || myId() !== uid) return;
-    let news = false;
+    const uid = myId(), session = reviewSession();
+    const current = () => session === reviewSession() && myId() === uid;
+    const user = await refreshUser(current);
+    if (!user || !uid || !current() || !loggedIn()) return;
     await DataStore.update(SEEN_KEY, (seen: Record<string, number> | undefined) => {
         seen ??= {};
+        if (!current() || !loggedIn()) return seen;
         const last = seen[uid] ?? 0;
         if (settings.store.notifyReviews && last && last < user.lastReviewID) {
             seen[uid] = user.lastReviewID;
-            news = user.lastReviewID !== 0;
+            // Report it in the same turn that marks it seen. Stop can run while the save finishes.
+            if (user.lastReviewID !== 0) showToast("You have new reviews on your profile!");
         }
         if (!last) seen[uid] = user.lastReviewID ?? 0;
         return seen;
     });
-    if (news) showToast("You have new reviews on your profile!");
+    if (!current() || !loggedIn()) return;
     const n = user.notification;
     if (n) showNotification(n, uid);
 }
 
 // The login (and so the account) is known again: start and CONNECTION_OPEN.
 async function accountReady() {
-    await loadToken();
-    if (loggedIn()) await checkAccount();
+    const session = reviewSession();
+    if (await loadToken() && session === reviewSession() && loggedIn()) await checkAccount();
 }
 
 const shownNotifications = new Set<string>();   // account and id: once per session, also after a reconnect
@@ -538,6 +545,8 @@ function BlockedUsers() {
     const [shownFor, setShownFor] = useState<string | null>(null);
     const [blocks, setBlocks] = useState<ReviewDBUser[] | null | "failed">(null);
     const [busy, setBusy] = useState(false);
+    const pending = useRef(new WeakSet<ReviewDBUser>()).current;
+    const generation = reviewSession();
     const loads = useRef(0);
     const load = (uid: string) => {
         const n = ++loads.current;
@@ -561,10 +570,15 @@ function BlockedUsers() {
                 <div key={b.discordID} style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <img src={b.profilePhoto || defaultAvatar(b.discordID)} width={24} height={24} style={{ borderRadius: "50%" }} />
                     <span style={{ fontSize: 14, flexGrow: 1 }}>{b.username}</span>
-                    <Button size="small" variant="dangerSecondary" disabled={busy} onClick={async () => {
+                    <Button size="small" variant="dangerSecondary" disabled={busy} data-click-revision={-clickRevision(b)} onClick={async () => {
+                        if (pending.has(b) || !canAct(generation)) return;
+                        pending.add(b);
                         setBusy(true);
-                        if (await unblockUser(b.discordID)) setBlocks(blocks.filter(x => x.discordID !== b.discordID));
-                        setBusy(false);
+                        try {
+                            if (await unblockUser(b.discordID))
+                                setBlocks(list => Array.isArray(list) ? list.filter(x => x !== b) : list);
+                            else pending.delete(b);
+                        } finally { setBusy(false); }
                     }}>Unblock</Button>
                 </div>
             ))}
@@ -597,6 +611,12 @@ function useStateOf<T>(id: number | string, init: T): [T, (v: T | ((old: T) => T
     return [of(kept), v => keep(k => ({ id, value: typeof v === "function" ? (v as (old: T) => T)(of(k)) : v }))];
 }
 
+// A row can move or gain a button between frames. Distinguish the action as well as the
+// review, and keep these numbers separate from the positive revisions of the draft.
+function useActionRevision(id: number, action: string) {
+    return useMemo(() => -clickRevision({}), [id, action]);
+}
+
 // An action that asks first, inline: "Delete" becomes "Delete this review? Yes / No".
 // One run at a time: a second click on Yes before the first answer is ignored (state changes only
 // show on the next render, so the ref guards it).
@@ -605,20 +625,23 @@ function ConfirmAction({ id, label, question, run }: { id: number; label: string
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const generation = reviewSession();
+    // Opening the question, confirming it and cancelling it are three different clicks.
+    const choice = useMemo(() => ({ answered: false, no: {} }), [id, label, asking]);
     const yes = async () => {
-        if (running.current || !canAct(generation)) return;
+        if (choice.answered || running.current || !canAct(generation)) return;
+        choice.answered = true;
         running.current = true;
         setAsking(false);
         setBusy(true);
         try { await run(); } finally { running.current = false; setBusy(false); }
     };
     if (busy) return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: 0.6 }}>{label}</span>;
-    if (!asking) return <span style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={() => setAsking(true)}>{label}</span>;
+    if (!asking) return <span data-click-revision={-clickRevision(choice)} style={{ color: "var(--text-muted)", fontSize: 12 }} onClick={() => setAsking(true)}>{label}</span>;
     return (
         <span style={{ display: "flex", gap: 6, fontSize: 12 }}>
             <span>{question}</span>
-            <span style={{ color: "var(--text-danger, #f23f43)" }} onClick={yes}>Yes</span>
-            <span style={{ color: "var(--text-muted)" }} onClick={() => setAsking(false)}>No</span>
+            <span style={{ color: "var(--text-danger, #f23f43)" }} data-click-revision={-clickRevision(choice)} onClick={yes}>Yes</span>
+            <span style={{ color: "var(--text-muted)" }} data-click-revision={-clickRevision(choice.no)} onClick={() => { choice.answered = true; setAsking(false); }}>No</span>
         </span>
     );
 }
@@ -630,18 +653,20 @@ function OnceAction({ id, label, run }: { id: number; label: string; run: () => 
     const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const generation = reviewSession();
+    const revision = useActionRevision(id, label);
     const go = async () => {
         if (running.current || !canAct(generation)) return;
         running.current = true;
         setBusy(true);
         try { await run(); } finally { running.current = false; setBusy(false); }
     };
-    return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: busy ? 0.6 : 1 }} onClick={busy ? undefined : go}>{label}</span>;
+    return <span style={{ color: "var(--text-muted)", fontSize: 12, opacity: busy ? 0.6 : 1 }} data-click-revision={revision} onClick={busy ? undefined : go}>{label}</span>;
 }
 
 function Votes({ review }: { review: Review; }) {
     const [vote, setVote] = useStateOf<boolean | null>(review.id, review.userVote ?? null);
     const [score, setScore] = useStateOf(review.id, review.score ?? 0);
+    const up = useActionRevision(review.id, "up"), down = useActionRevision(review.id, "down");
     const voting = useRef(false);
     const generation = reviewSession();
     useEffect(() => {
@@ -667,9 +692,9 @@ function Votes({ review }: { review: Review; }) {
     }
     return (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, fontSize: 12 }}>
-            <span style={{ color: vote === true ? "#23a55a" : "var(--text-muted)" }} onClick={() => submit(true)}>▲</span>
+            <span style={{ color: vote === true ? "#23a55a" : "var(--text-muted)" }} data-click-revision={up} onClick={() => submit(true)}>▲</span>
             <span style={{ color: score > 0 ? "#23a55a" : score < 0 ? "#f23f43" : "var(--text-muted)" }}>{String(score)}</span>
-            <span style={{ color: vote === false ? "#f23f43" : "var(--text-muted)" }} onClick={() => submit(false)}>▼</span>
+            <span style={{ color: vote === false ? "#f23f43" : "var(--text-muted)" }} data-click-revision={down} onClick={() => submit(false)}>▼</span>
         </div>
     );
 }
@@ -681,13 +706,14 @@ const SPOILER = /\|\|[\s\S]+?\|\|/;
 function ReviewText({ id, comment }: { id: number; comment: string; }) {
     const [showAll, setShowAll] = useStateOf(id, false);
     const [showSpoilers, setShowSpoilers] = useStateOf(id, false);
+    const more = useActionRevision(id, "more"), spoilers = useActionRevision(id, "spoilers");
     const long = comment.length > 200 && !showAll && !showSpoilers;
     const text = long ? cutText(comment, 200) + "..." : comment;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14 }}>
             {showSpoilers ? <span>{text}</span> : Parser.parseGuildEventDescription(text)}
-            {long && <span style={{ color: "var(--text-link)" }} onClick={() => setShowAll(true)}>Read more</span>}
-            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
+            {long && <span style={{ color: "var(--text-link)" }} data-click-revision={more} onClick={() => setShowAll(true)}>Read more</span>}
+            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} data-click-revision={spoilers} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
         </div>
     );
 }
@@ -784,7 +810,7 @@ function ReviewInput({ profileId, name, isAuthor, refetch, draft }: {
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <div style={{ flexGrow: 1 }}>
-                    <TextArea id={`review-draft-${draft.generation}`} value={text} onChange={setText}
+                    <TextArea rows={1} id={`review-draft-${draft.generation}`} value={text} onChange={setText}
                         placeholder={isAuthor ? `Update review for @${name}` : `Review @${name}`} />
                 </div>
                 <Button data-click-revision={revision} size="small" disabled={busy || !comment || tooLong} onClick={submit}>{busy ? "Sending..." : isAuthor ? "Update" : "Submit"}</Button>
@@ -808,6 +834,7 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
     }
     const draft = saved.current;
     const [page, setPage] = useState(1);
+    const previous = useActionRevision(page, "previous"), next = useActionRevision(page, "next");
     const [data, setData] = useState<UserReviewsData | null>(null);
     const [fetches, setFetches] = useState(0);
     const refetch = () => setFetches(n => n + 1);
@@ -853,9 +880,9 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
             </div>
             {pages > 1 && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 12 }}>
-                    <Button size="small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+                    <Button size="small" disabled={page <= 1} data-click-revision={previous} onClick={() => setPage(page - 1)}>Previous</Button>
                     <span style={{ color: "var(--text-muted)" }}>{`Page ${page} of ${pages}`}</span>
-                    <Button size="small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+                    <Button size="small" disabled={page >= pages} data-click-revision={next} onClick={() => setPage(page + 1)}>Next</Button>
                 </div>
             )}
             {data && !data.hasOptedOut && (
@@ -870,7 +897,10 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
 // Votes, hidden reviews, permissions and unsent text all belong to the account that opened the window.
 const reviewWindows = new Map<string, string>();
 function dismissReviews(all = false) {
-    if (all) reviewEpoch++;
+    if (all) {
+        reviewEpoch++;
+        loads++;
+    }
     for (const [key, generation] of reviewWindows) {
         if (all || generation !== reviewSession()) {
             reviewWindows.delete(key);
