@@ -410,6 +410,8 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
   where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
   a small function for each part. Records: what the functions that make them write.
+- **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
+  8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
 - **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
   found the same way, so the finder reads from its code which argument is which, and calls it `rail_render_direct`.
 - **Server menu.** The builder made some items itself that now come from functions of their own.

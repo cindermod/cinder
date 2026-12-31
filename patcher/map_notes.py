@@ -99,6 +99,7 @@ FIELDS = {
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "look_avatar_size": "mana Avatar: size of an Avatar, which stands for its whole layout (ui/user_look.cpp)",
     "look_name_size": "Discord's DisplayName: size of one, which stands for its whole layout (ui/user_look.cpp)",

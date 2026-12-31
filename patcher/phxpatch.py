@@ -10300,25 +10300,26 @@ DERIVED_FIELDS["a11y_role"] = lambda img: _win_a11y(img)["a11y_role"]
 
 
 # Leyline's TextArea, the box of several lines (TextInput draws one line and doesn't take Enter, whatever its
-# FieldState allows). The size and offsets are those of 2.0.102170 and canary 2.0.102244; the runtime
-# (native_page.cpp, TextArea) writes the rows itself, so a TextArea of another layout is refused.
-TEXT_AREA_SIZE, TEXT_AREA_ENTITY, TEXT_AREA_PLACEHOLDER = 0x1b0, 0x148, 0x110
-TEXT_AREA_MIN_ROWS, TEXT_AREA_MAX_ROWS = 0x198, 0x19a       # Option<u8> each: is there one, then the number
+# FieldState allows). The runtime (native_page.cpp, TextArea) writes the rows itself, so a TextArea of another layout is refused.
+# size: (the entity, the placeholder, the rows: two Option<u8>, the least and the most, each "is there one" and then the number)
+TEXT_AREAS = {0x1b0: (0x148, 0x110, 0x198),      # 2.0.102170, canary 2.0.102244
+              0x1c0: (0x150, 0x118, 0x1a0)}      # canary 2.0.102307: one more number at +0x58
 
 
 def _win_text_area(img):
-    """{"into_any", "new"}. TextArea::new(out, &Entity<FieldState>) -> out clones the entity to +0x148 first, sets
-    the placeholder to None (0xff) and clears only the first byte of both numbers of rows: the second is not
+    """{"into_any", "new", "size", "placeholder", "rows"}. TextArea::new(out, &Entity<FieldState>) -> out clones the entity
+    into it first, sets the placeholder to None (0xff) and clears only the first byte of both numbers of rows: the second is not
     set, as for an Option<u8> that is None."""
     import re
     got = img.__dict__.get("_text_area")
     if got is not None:
         return got
     into_any, size = _win_type_into_any(img, "leyline::hosted::text_area::TextArea", "ui_text_area")
-    if size != TEXT_AREA_SIZE:
-        raise PatchError(f"ui_text_area: TextArea is {size:#x} bytes, proven is {TEXT_AREA_SIZE:#x}")
+    if size not in TEXT_AREAS:
+        raise PatchError(f"ui_text_area: TextArea is {size:#x} bytes, proven are {', '.join(map(hex, TEXT_AREAS))}")
+    entity, placeholder, rows = TEXT_AREAS[size]
     found = set()
-    for m in re.finditer(re.escape(b"\x48\x81\xc1" + TEXT_AREA_ENTITY.to_bytes(4, "little") + b"\xe8"), _text_bytes(img)):
+    for m in re.finditer(re.escape(b"\x48\x81\xc1" + entity.to_bytes(4, "little") + b"\xe8"), _text_bytes(img)):
         try:
             b, e = img.func_of(img.text_rva + m.start())
         except PatchError:
@@ -10334,24 +10335,28 @@ def _win_text_area(img):
                 size_of = {"byte": 1, "word": 2, "dword": 4, "qword": 8}[s[1]]
                 for k in range(size_of):
                     sets[int(s[2], 16) + k] = int(s[3], 0) >> 8 * k & 0xff
-        if sets.get(TEXT_AREA_PLACEHOLDER) == 0xff and \
-                all(sets.get(o) == 0 and o + 1 not in sets for o in (TEXT_AREA_MIN_ROWS, TEXT_AREA_MAX_ROWS)):
+        if sets.get(placeholder) == 0xff and all(sets.get(o) == 0 and o + 1 not in sets for o in (rows, rows + 2)):
             found.add(b)
-    img._text_area = {"into_any": into_any, "new": _one(found, "ui_text_area_new: TextArea::new")}
+    img._text_area = {"into_any": into_any, "new": _one(found, "ui_text_area_new: TextArea::new"),
+                      "size": size, "placeholder": placeholder, "rows": rows}
     return img._text_area
 
 
 def sym_ui_text_area_placeholder(img):
     """fn(out, self: *mut TextArea, placeholder: *const SharedString) -> out, as for TextInput. It has a copy per
-    codegen unit: the same code, the most called is taken. What nothing calls is no setter (cleanup code)."""
-    _win_text_area(img)
-    found = [f for f in _field_setters(img, TEXT_AREA_PLACEHOLDER, TEXT_AREA_SIZE)
-             if _takes_value_ptr(img, f, TEXT_AREA_PLACEHOLDER) and _call_sites(img, f)]
+    codegen unit: the same code, the most called is taken. What nothing calls is no setter, nor is what doesn't copy a whole
+    TextArea to out (both are cleanup code)."""
+    area = _win_text_area(img)
+    size = f"r8d, {area['size']:#x}"
+    found = [f for f in _field_setters(img, area["placeholder"], area["size"])
+             if _takes_value_ptr(img, f, area["placeholder"]) and _call_sites(img, f)
+             and any(x.mnemonic == "mov" and x.op_str == size for x in img.disasm(*img.func_of(f)))]
     if not found or not same_code(img, found):
         raise PatchError(f"ui_text_area_placeholder: {len(found)} setters, not copies of one")
     return max(found, key=lambda f: (len(_call_sites(img, f)), f))
 
 
+DERIVED_FIELDS["ui_text_area_rows"] = lambda img: _win_text_area(img)["rows"]
 SYMBOLS.append(("ui_text_area_new", lambda img: _win_text_area(img)["new"], "discord.exe"))
 SYMBOLS.append(("ui_text_area_placeholder", sym_ui_text_area_placeholder, "discord.exe"))
 SYMBOLS.append(("ui_child_text_area", lambda img: _win_div_child(img, _win_text_area(img)["into_any"], "ui_child_text_area"), "discord.exe"))

@@ -2137,15 +2137,16 @@ std::string field_text(const StringField& f) {
 
 #ifdef _WIN32
 // Leyline's TextArea, the box of several lines: TextInput draws one line and doesn't take Enter, whatever its
-// FieldState allows. All four or none. The finders refuse a TextArea of another size, or one that keeps the entity,
-// the placeholder or the rows elsewhere (the patcher, _win_text_area).
+// FieldState allows. All four or none. The finders refuse a TextArea whose size and places they don't know (the patcher, _win_text_area).
 struct TextArea {
-    static constexpr size_t kSize = 0x1b0, kMinRows = 0x198, kMaxRows = 0x19a;   // rows: Option<u8>, set or not and the number
+    static constexpr size_t kSize = 0x1c0;   // the largest: 0x1b0 until 2.0.102170
+    // two Option<u8>, the least and the most: set or not, and the number. A map without the field is of an older build.
+    size_t rows = (size_t)cinder_field_opt("ui_text_area_rows", 0x198);
     FieldNew state = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
     InputNew make = (InputNew)cinder_symbol_opt("ui_text_area_new");
     InputStr placeholder = (InputStr)cinder_symbol_opt("ui_text_area_placeholder");
     DivChild child = (DivChild)cinder_symbol_opt("ui_child_text_area");
-    explicit operator bool() const { return state && make && placeholder && child; }
+    explicit operator bool() const { return state && make && placeholder && child && rows >= 0x100 && rows + 4 <= kSize; }
 };
 static_assert(sizeof(InputBuf) >= TextArea::kSize, "InputBuf holds a TextArea too");
 const TextArea& text_area() {
@@ -2157,8 +2158,7 @@ void add_text_area(DivBuf& out, DivBuf& box, InputBuf& a, InputBuf& b, const voi
     text_area().make(a.b, entity);
     text_area().placeholder(b.b, a.b, &ph);
     const uint8_t rows[] = {1, min_rows, 1, 15};
-    static_assert(TextArea::kMaxRows == TextArea::kMinRows + 2);
-    memcpy(b.b + TextArea::kMinRows, rows, sizeof rows);
+    memcpy(b.b + text_area().rows, rows, sizeof rows);
     text_area().child(out.b, box.b, b.b);
 }
 #endif

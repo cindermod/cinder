@@ -374,7 +374,22 @@ def text_area(size=0x1b0, entity=0x148, placeholder=0x110, rows=(b"\xc6\x86\x98\
 def test_the_box_of_several_lines():
     img, patch = text_area()
     with patch:
-        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW}
+        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW, "size": 0x1b0, "placeholder": 0x110, "rows": 0x198}
+
+
+NEWER = dict(size=0x1c0, entity=0x150, placeholder=0x118, rows=(b"\xc6\x86\xa0\x01\x00\x00\x00", b"\xc6\x86\xa2\x01\x00\x00\x00"))
+
+
+def test_the_box_of_several_lines_since_canary_102307():
+    img, patch = text_area(**NEWER)
+    with patch:
+        assert P._win_text_area(img) == {"into_any": AREA_ANY, "new": AREA_NEW, "size": 0x1c0, "placeholder": 0x118, "rows": 0x1a0}
+        assert P.DERIVED_FIELDS["ui_text_area_rows"](img) == 0x1a0
+    # each size only with its own places
+    for part, old in (("size", 0x1b0), ("entity", 0x148), ("placeholder", 0x110)):
+        img, patch = text_area(**{**NEWER, part: old})
+        with patch:
+            assert "found 0" in refused(P._win_text_area, img), part
 
 
 def test_a_box_of_another_layout_is_refused():
@@ -392,6 +407,9 @@ def test_the_placeholder_of_the_box_of_several_lines():
     for at, n in ((0x2000, 1), (0x2100, 3), (0x2200, 0)):
         img.code(at, code if n else [b"\x90"] + code)                    # the last: other code, but nothing calls it
         callers(img, 0x8000 + 0x10 * at // 0x100 * 0x10, at, n)
+    # cleanup code of something else, which has a value at 0x110 and one at 0x1b0
+    img.code(0x2300, [bytes.fromhex("4889c8" "4883b9b0010000ff" "488d8a10010000"), ("call", RET), b"\xc3"])
+    callers(img, 0x9000, 0x2300, 6)
     with patch:
         assert P.sym_ui_text_area_placeholder(img) == 0x2100
     img, patch = text_area()
