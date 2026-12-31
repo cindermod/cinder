@@ -202,9 +202,11 @@ function handlers(p, clicks, target) {
 }
 
 // What a screen reader is told about an element with a mouse handler: "al", its name (aria-label or title; without one the
-// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button.
+// text in it counts), and whether it is a link. The native side makes everything else that is clicked a button, but for
+// what is aria-hidden ("ah"): it is left out, and still works with the mouse.
 function spoken(type, p, ptr) {
-    if (!ptr || p["aria-hidden"] === true || p["aria-hidden"] === "true") return null;
+    if (!ptr) return null;
+    if (p["aria-hidden"] === true || p["aria-hidden"] === "true") return { ah: 1 };
     const al = [p["aria-label"], p.title, type === "img" ? p.alt : ""].find(s => typeof s === "string" && s.trim());
     const link = p.role ? p.role === "link" : type === "a";
     // (never half of a character at the end: the native side would refuse the whole description)
