@@ -837,6 +837,56 @@ def test_shell_a_logout_tells_discord_once():
             assert open(signals).read().split() == ["up", *want, "saved"] and p.returncode == 0, (everybody, sent, open(signals).read())
 
 
+ROUNDS = """
+note() { echo /dev/null; }
+say() { :; }
+check_due() { false; }
+stand_in() { n=$((round %% 50 * 20)); while [ $n -gt 0 ]; do n=$((n - 1)); done; }   # a Discord that ends at once, or a little later
+bin=stand_in data=$T lib='' pre='' safe='' round=0
+while [ $round -lt 400 ]; do
+%s
+   round=$((round + 1))
+done
+echo "all $round"
+"""
+
+
+def test_shell_a_discord_that_ends_at_once_leaves_nothing_behind():
+    """The part of the launcher from Discord's start to its end, many times, in each sh it can run in. The helper in the background is
+    told to end while it still starts, and has to end with its sleep of half an hour."""
+    if sys.platform != "linux" or not shutil.which("sh"):
+        raise unittest.SkipTest("the shell launcher runs on Linux")
+    left = {}
+    for name in filter(shutil.which, ("sh", "dash", "bash", "busybox")):
+        with tempfile.TemporaryDirectory() as t:
+            text = open(shell_home(t).launcher).read()
+            part = text[text.index("t0=$(date +%s)"):text.index("# linux.py counts it")]
+            assert "kill $look" in part
+            with open(os.path.join(t, "rounds"), "w") as f:
+                f.write(ROUNDS % part)
+            # (Started as sh, which is what bash and busybox go by. And in a group of its own.)
+            p = subprocess.Popen(["sh", f.name], executable=shutil.which(name), env={"T": t, "HOME": t, "PATH": "/usr/bin:/bin"}, text=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+            try:
+                assert p.communicate(timeout=60)[0] == "all 400\n", name
+                deadline = time.time() + 10
+                while (rest := in_group(p.pid)) and time.time() < deadline:
+                    time.sleep(0.05)
+                if rest:
+                    left[name] = len(rest), sorted(set(rest))
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(p.pid, signal.SIGKILL)
+    assert not left, left
+
+
+def in_group(pgid):
+    """What still runs in this process group."""
+    out = subprocess.run(["ps", "-eo", "pgid=,stat=,args="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    return [row[2] for row in rows if row[0] == str(pgid) and not row[1].startswith("Z")]
+
+
 def test_shell_a_stock_marker_for_another_stamp_is_ignored():
     with tempfile.TemporaryDirectory() as t:
         s = shell_home(t)

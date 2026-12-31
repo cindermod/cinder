@@ -1791,13 +1791,17 @@ trap 'kill -s TERM $pid 2>/dev/null' INT
 # While Discord runs: once it has lasted {crash_secs} s, that is reported right then (a logout or a power cut can end this
 # script without a word): it ends the crash count and what is on trial. And the checks above, when they are due.
 (
-   trap 'kill $nap 2>/dev/null; exit 0' TERM
-   nap= wait_for={look_every}
+   # sh can lose a signal that comes before the trap is set. This script sends its own once Discord is gone, so that is looked at
+   # too. A sleep that only just starts can lose a TERM as well, but not a -9. (Before the first one, $! is Discord or so.)
+   slept=$!
+   trap '[ $! = $slept ] || kill -9 $! 2>/dev/null; exit 0' TERM
+   kill -0 $pid 2>/dev/null || exit 0
+   wait_for={look_every}
    {{ [ -f "$data/launcher-state.json" ] || grep -Eq '"state": *"trial"' "$data/discord.json" 2>/dev/null; }} && wait_for={crash_secs}
    while :; do
       sleep $((wait_for + 5)) &
-      nap=$!
-      wait $nap
+      wait $!
+      slept=$!
       kill -0 $pid 2>/dev/null || exit 0
       if [ $wait_for = {crash_secs} ]; then
          said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" 0 {crash_secs} $safe >"$said" 2>&1; say "$said"
