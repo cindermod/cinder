@@ -348,7 +348,7 @@ GROUPS = [
         ("sound_send", "w", ""),
         ("voice_sound_play", "w", ""),
         ("voice_sound_loop", "w", ""),
-        ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
         ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
@@ -434,6 +434,7 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "masked_link_paste",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

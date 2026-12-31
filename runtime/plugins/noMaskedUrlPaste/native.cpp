@@ -12,8 +12,9 @@
 // link; otherwise it answers format!("[{}]({})", selection, link). The patcher
 // (phxpatch._masked_link_paste) finds it by that format's template and checks its shape: out
 // from rcx, the None written as -1 in out's first word (the String's capacity niche), out
-// returned. While the plugin is on it answers None, as for a paste that is not a link, so the
-// editor pastes the link over the selection.
+// returned. Linux has the same function (0x19613c10 on 2.0.102204; scanner/src/finders/masked.rs).
+// While the plugin is on it answers None, as for a paste that is not a link, so the editor pastes the
+// link over the selection.
 #include <windows.h>
 #include <cstdint>
 #include "MinHook.h"

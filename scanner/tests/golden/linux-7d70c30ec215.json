@@ -532,6 +532,10 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "masked_link_paste": {
+      "rva": 425802768,
+      "head": "41574156534881ec800000004989d649"
     }
   },
   "fields": {
