@@ -532,6 +532,22 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "pending_friends_row": {
+      "rva": 434998624,
+      "head": "534881ec800000004889fb4889e74889"
+    },
+    "pending_home_total": {
+      "rva": 436578528,
+      "head": "4156534881ec880000004889fb488d7c"
+    },
+    "message_requests_count": {
+      "rva": 435209568,
+      "head": "554157415641554154534881ece80000"
+    },
+    "message_requests_badge_ret": {
+      "rva": 199635851,
+      "head": "4889442450488dbc2470020000e856eb"
     }
   },
   "fields": {

@@ -118,7 +118,7 @@ int main() {
     count row = (count)g_hooks[g_row_fn].detour, total = (count)g_hooks[g_total_fn].detour;
 
     // Builds the counts were not compared on: no hooks, whichever way Cinder starts it.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         CHECK(g_hooks.empty());
@@ -127,9 +127,11 @@ int main() {
         CHECK(g_hooks.empty());
         CHECK(logged("NoPendingCount: off, the badge counts were not compared on"));
     }
-    reset("phoenix-2.0.102170");   // compared as well
-    cinder_install_native_patches(true);
-    CHECK(both_enabled());
+    for (const char* same : {"phoenix-2.0.102170", "linux-e2779f8468c8", "linux-3c7b1c35f689", "linux-7d70c30ec215"}) {   // compared as well
+        reset(same);
+        cinder_install_native_patches(true);
+        CHECK(both_enabled());
+    }
 
     // 2.0.101989 without one of the three symbols, or with two of them the same: nothing hooked.
     for (int which = 0; which < 6; which++) {

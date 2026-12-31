@@ -16,6 +16,8 @@
 // While the plugin is on, the Friends row answers 0 and the total leaves out the hidden counts
 // (clamped at 0). Not covered yet: the other place Phoenix adds the friend
 // request count (0xcce8fc0, rax:rdx too) and the Nitro offers count.
+// Linux (2.0.101989 to 2.0.102204; scanner/src/finders/pending.rs) has the same three functions, with the
+// same answers in the same registers, and the same call for the badge.
 // Phoenix redraws a badge when its store changes, so a settings change shows from then on.
 #include <windows.h>
 #include <atomic>
@@ -38,6 +40,13 @@ using count_t = u64(__fastcall*)(u64, u64, u64, u64);
 count_t g_row_orig = nullptr, g_total_orig = nullptr, g_requests = nullptr;
 
 constexpr const char* kPlugin = "NoPendingCount";
+
+// Compared instruction by instruction on these three, with the Message Requests row.
+constexpr const char* kLinuxBuilds[] = {
+    "linux-e2779f8468c8",   // 2.0.101989
+    "linux-3c7b1c35f689",   // 2.0.102170
+    "linux-7d70c30ec215",   // 2.0.102204
+};
 
 // The two settings the hooks use, re-read only when the settings change (the badges are drawn
 // often). Unset or not a boolean: Vencord's default, hidden.
@@ -100,7 +109,7 @@ void hook_badge(uint8_t* requests) {
 
 void start() {
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared(kLinuxBuilds)) { vp_log("NoPendingCount: off, the badge counts were not compared on %s", *build ? build : "this build"); return; }
     uint8_t* row = cinder_symbol_opt("pending_friends_row");
     uint8_t* total = cinder_symbol_opt("pending_home_total");
     uint8_t* requests = cinder_symbol_opt("message_requests_count");
@@ -132,5 +141,5 @@ void start() {
 
 // The plugin itself (definition, settings) is index.ts; this is its native side.
 // Registered as portable so it starts off the baseline build, but start() only hooks on the
-// builds in core/compared_builds.h (it reads no struct offsets).
+// builds in core/compared_builds.h and kLinuxBuilds (it reads no struct offsets).
 static NativePatch reg{"NoPendingCount", start, true};

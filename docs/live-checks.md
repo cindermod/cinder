@@ -199,20 +199,20 @@ export default definePlugin({
    change within a second, with no hover.
 
 ## NoPendingCount
-Windows, 2.0.101989 or 2.0.102170. Needs the other account, not a friend of yours. Each count is its own result:
-write down what each one did.
+Windows, 2.0.101989 or 2.0.102170, or Linux, 2.0.101989, 2.0.102170 or 2.0.102204. Needs the other account, not a friend of
+yours. Each count is its own result: write down what each one did.
 1. Plugin off: from the other account, send a friend request and a DM that lands in Message Requests. Note the
    badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
    went up by 2 (the total of both).
 2. Plugin on, all settings on, restart:
    - Friends row: no badge. The request is still there under Friends > Pending.
    - The total: gone, or back to what it was before step 1.
-   - Message Requests row: still there, and still with its badge (not covered yet).
+   - Message Requests row: still there, without its badge (on Windows from 2.0.102170 on).
    - Nitro offers count, if the account has one: unchanged (not covered yet).
 3. "Hide incoming friend requests count" off, restart: the Friends row shows 1 again and the total
    counts only the friend request.
 4. That one on and "Hide message requests count" off, restart: no Friends badge, and the total counts
-   only the message request.
+   only the message request. That row has its badge again.
 5. Plugin off, restart: every badge as in step 1.
 
 ## FakeProfileThemes
