@@ -910,8 +910,11 @@ def sym_rich_text_glyph_runs(img):
     funcs = set()
     for c in _call_sites(img, target):
         beg, end = img.func_of(c)
-        # the span painter reads the span text: add rcx, 0x28 (its SmolStr)
-        if any(x.mnemonic == "add" and x.op_str == "rcx, 0x28" for x in img.disasm(beg, end)):
+        # the span painter reads the span text (its SmolStr): add rcx, 0x28, or since canary 2.0.102307
+        # lea rcx, [r12 + 0x28] with r12 = the span
+        if any((x.mnemonic == "add" and x.op_str == "rcx, 0x28")
+               or (x.mnemonic == "lea" and re.fullmatch(r"rcx, \[r(?!sp|bp)\w+ \+ 0x28\]", x.op_str))
+               for x in img.disasm(beg, end)):
             funcs.add(beg)
     if len(funcs) != 1:
         raise PatchError(f"rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {len(funcs)}")
@@ -946,6 +949,26 @@ def sym_message_menu_item(img):
             raise Refused("message_menu_item: the builder takes its menu entry by reference: see "
                              "message_menu_entry_item")
     return f
+
+
+def _menu_ctx_direct(img, f):
+    """The register in which a message menu builder (out, ctx, &entry) keeps ctx, or None. Canary 2.0.102307
+    passes ctx itself where it was &ctx: the code before the jump table keeps rdx and reads nothing through it,
+    and the cases read many fields of what it kept, among them the message, whose first 8 bytes (its id)
+    they read. &ctx was read once at the start, and only at +0."""
+    import re
+    ins = list(img.disasm(*img.func_of(f)))
+    jump = next((k for k, x in enumerate(ins[:40]) if x.mnemonic == "jmp"), None)
+    if jump is None or not re.fullmatch(r"r\w+", ins[jump].op_str):
+        return None
+    head = ins[:jump]
+    if not any(x.mnemonic == "movzx" and x.op_str.endswith("byte ptr [r8]") for x in head) or any("[rdx" in x.op_str for x in head):
+        return None
+    kept = [m[1] for x in head if x.mnemonic == "mov" and (m := re.fullmatch(r"(r(?:bx|si|di|1[2-5])), rdx", x.op_str))]
+    if len(kept) != 1:
+        return None
+    fields = {m[1] for x in ins[jump:] for m in [re.search(r"\[" + kept[0] + r" \+ (0x[0-9a-f]+|\d+)\]", x.op_str)] if m}
+    return kept[0] if len(fields) >= 4 else None
 
 
 def sym_message_menu_entry_item(img):
@@ -983,6 +1006,8 @@ def sym_message_menu_entry_item(img):
             raise PatchError(f"message_menu_entry_item: nothing calls the id leaf {leaf:#x}")
 
         def takes_entry(f):
+            if _menu_ctx_direct(img, f):
+                return True
             ctx = kind = False
             for x in img.disasm(f, min(img.func_of(f)[1], f + 0x80)):
                 if x.mnemonic == "jmp":
@@ -1007,11 +1032,11 @@ def sym_message_menu_entry_item(img):
     return f
 
 
-def _message_menu_collect_entries(img):
+def _message_menu_collect_entries(img, direct=False):
     """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
     message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
-    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20, and the empty case writes
-    Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20]), and the
+    empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
     import re
     item = sym_message_menu_entry_item(img)
     out = set()
@@ -1025,7 +1050,8 @@ def _message_menu_collect_entries(img):
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
         has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
         if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
-                and has("lea", r"^r\w+, \[rdx \+ 0x20\]$") and has("add", r"^r\w+, 0x10$")
+                and (has("mov", r"^rdx, qword ptr \[rdx \+ 0x20\]$") if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
+                and has("add", r"^r\w+, 0x10$")
                 and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
             out.add(b)
     if len(out) != 1:
@@ -1077,7 +1103,17 @@ def sym_message_menu_collect(img):
     try:
         return _message_menu_collect_pairs(img)
     except Refused:
+        if _menu_ctx_direct(img, sym_message_menu_entry_item(img)):
+            raise Absent("message_menu_collect: the builder gets the context itself: see message_menu_collect_direct") from None
         return _message_menu_collect_entries(img)
+
+
+def sym_message_menu_collect_direct(img):
+    """message_menu_collect where the builder gets the menu's context itself (canary 2.0.102307). A name of its own:
+    a Cinder that takes it for the older one would read every message id from the wrong place."""
+    if not _menu_ctx_direct(img, sym_message_menu_entry_item(img)):
+        raise Absent("message_menu_collect_direct: the builder gets a pointer to the context: see message_menu_collect")
+    return _message_menu_collect_entries(img, True)
 
 
 def _message_menu_collect_pairs(img):
@@ -1577,6 +1613,46 @@ def sym_settings_page_title(img):
     return title
 
 
+def _page_offset_from_changed(img):
+    """The same offset without host/section.rs, which canary 2.0.102307 no longer has. on_page_changed, one of the
+    functions naming the settings panels, compares the page with the previous one and then keeps it there:
+    `mov cl, [r + page]; cmp cl, [r + prev]; ...; mov [r + prev], cl`."""
+    import re
+    offs = set()
+    for f, e in funcs_referencing(img, "account_paneldata_and_privacy_panel"):
+        ins = img.disasm(f, min(e, f + 0x600))
+        for k, x in enumerate(ins):
+            m = re.fullmatch(r"cl, byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", x.op_str)
+            if x.mnemonic != "mov" or not m:
+                continue
+            near = [(y.mnemonic, y.op_str) for y in ins[k + 1:k + 8]]
+            for mnemonic, ops in near[:3]:
+                prev = re.fullmatch(rf"cl, (byte ptr \[{m[1]} \+ 0x[0-9a-f]+\])", ops)
+                if mnemonic == "cmp" and prev and ("mov", f"{prev[1]}, cl") in near:
+                    offs.add(int(m[2], 16))
+    return _one(offs, "settings page offset (on_page_changed)")
+
+
+def _dispatch_by_table(img, off):
+    """The body dispatcher without host/section.rs: the one function with a jump table on the page byte that has a
+    case for each of the 31 pages, where many pages share page 1's empty case (16 on 2.0.102170, 24 on canary
+    2.0.102307). on_page_changed has such a table too, but there page 1 has a case of its own."""
+    import re
+    t, hits = bytes(img.text), set()
+    for m in re.finditer(rb"\x0f\xb6[\x80-\xbf]\x24?" + re.escape(struct.pack("<I", off)), t, re.S):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        ins = list(img.disasm(img.text_rva + m.start(), min(e, img.text_rva + m.start() + 0x20)))
+        if len(ins) < 3 or ins[1].mnemonic != "lea" or ins[2].mnemonic != "movsxd" or (table := rip_target(ins[1])) is None:
+            continue
+        cases = [table + c for c in struct.unpack_from("<31i", img.data, img.rva_to_off(table))]
+        if all(b <= c < e for c in cases) and cases.count(cases[1]) >= 8:
+            hits.add(b)
+    return _one(hits, "settings body dispatcher (by its jump table)")
+
+
 def _section_page_offset(img):
     """Offset of the selected page in HostState, from the body dispatcher in host/section.rs."""
     funcs = set()
@@ -1590,6 +1666,8 @@ def _section_page_offset(img):
                             funcs.add(img.func_of(site))
                         except PatchError:
                             pass
+    if not funcs:
+        return _page_offset_from_changed(img)
     offs = set()
     for b, e in funcs:
         ins = img.disasm(b, e)
@@ -1754,6 +1832,8 @@ def sym_settings_page_dispatch(img):
                             if x.mnemonic == "movzx" and x.op_str.endswith(f"+ {off:#x}]") \
                                     and ins[k + 1].mnemonic == "lea" and ins[k + 2].mnemonic == "movsxd":
                                 hits.add(b)
+    if not hits and not img.is_elf:
+        return _dispatch_by_table(img, off)
     return _one(hits, "settings body dispatcher")
 
 
@@ -1853,6 +1933,7 @@ SYMBOLS = [
     ("message_menu_entry_item", sym_message_menu_entry_item, "discord.exe"),
     ("message_menu_next", sym_message_menu_next, "discord.exe"),
     ("message_menu_collect", sym_message_menu_collect, "discord.exe"),
+    ("message_menu_collect_direct", sym_message_menu_collect_direct, "discord.exe"),
     ("ui_switch_inner_label", sym_ui_switch_inner_label, "discord.exe"),
     ("ui_switch_inner_description", sym_ui_switch_inner_description, "discord.exe"),
     ("icon_names", sym_icon_names, "discord.exe"),
@@ -1874,6 +1955,7 @@ SYMBOLS = [
     ("settings_category_header", sym_settings_category_header, "discord.exe"),
     ("settings_page_dispatch", sym_settings_page_dispatch, "discord.exe"),
     ("settings_page_dispatch_closure", sym_settings_page_dispatch, "discord.exe"),   # the check knows which of the two it is
+    ("settings_page_has_view", lambda img: sym_settings_page_has_view(img), "discord.exe"),   # defined further down
     ("settings_page_subnav", sym_settings_page_subnav, "discord.exe"),
     ("tokio_try_current", sym_tokio_try_current, "discord.exe"),
     ("tokio_enter", lambda img: _tokio(img)["enter"], "discord.exe"),
@@ -2369,7 +2451,9 @@ def _switch_new_0x258(img):
 
 def _win_type_into_any(img, type_name, what):
     """(into_any, size): AnyElement::new::<T>, the short function that names T (its type_name) and
-    moves the T in (`mov r8d, size` before the move)."""
+    moves the T in (`mov r8d, size` before the move). Canary 2.0.102307 also has the half of it that
+    only fills in the element where it is told to: that one calls nothing but the move, and into_any
+    hands the filled element on."""
     import re
     found = set()
     for f, e in funcs_referencing(img, type_name):
@@ -2379,6 +2463,8 @@ def _win_type_into_any(img, type_name, what):
                  if x.mnemonic == "mov" and re.match(r"^r8d, 0x[0-9a-f]+$", x.op_str)]
         if sizes:
             found.add((f, sizes[0]))
+    if len(found) > 1 and len({size for _, size in found}) == 1:
+        found = {(f, size) for f, size in found if len(_calls_in(img, *img.func_of(f))) > 1}
     if len(found) != 1:
         raise PatchError(f"{what}: expected 1 short into_any naming {type_name}, found {len(found)}")
     return found.pop()
@@ -2430,6 +2516,19 @@ def _win_button(img):
     return img._win_button
 
 
+def _last_filled(img, f):
+    """The highest offset a constructor writes from rax, where it keeps its out, up to its ret."""
+    import re
+    last = -1
+    for x in img.disasm(f, f + 0x200):
+        if x.mnemonic == "ret":
+            break
+        m = re.match(r"^\w+ ptr \[rax \+ (0x[0-9a-f]+|\d+)\], ", x.op_str)
+        if x.mnemonic.startswith("mov") and m:
+            last = max(last, int(m.group(1), 0))
+    return last
+
+
 def _win_button_find(img):
     import re
     into_any, size = _win_type_into_any(img, "mana_gpui::components::button::Button", "ui_button")
@@ -2439,6 +2538,10 @@ def _win_button_find(img):
         news[img.text_rva + m.start()] = int.from_bytes(m.group(1), "little") - 0x10
     if not news:
         raise PatchError("ui_button_new: no Button::new")
+    # Canary 2.0.102307: two more constructors start the same way, of values a third of the size. Button::new
+    # fills in a Button up to its last bytes (+0x371 of 0x378 there).
+    if len(news) > 1:
+        news = {f: label for f, label in news.items() if size - 0x10 <= _last_filled(img, f) < size} or news
     # One Button::new, or identical copies (then the most called); its label inside the Button.
     if len(news) > 1 and not same_code(img, sorted(news)):
         raise PatchError(f"ui_button_new: {len(news)} different label-moving leaves: {[hex(a) for a in sorted(news)]}")
@@ -3635,7 +3738,8 @@ def sym_ui_field_state_new(img):
         raise PatchError(f"field_state_new: the most called constructor {ranked[0][1]:#x} passes {flag}, "
                          "FieldState::new passes 0")
     closures = by_new[ranked[0][1]]
-    if len(closures) > 1 and not same_code(img, closures):
+    if len(closures) > 1 and not same_code(img, closures) and \
+            not all(_same_but_for_copies(img, closures[0], c) for c in closures[1:]):
         raise PatchError(f"field_state_new: the {len(closures)} closures calling FieldState::new are different code")
     best = max(closures, key=lambda b: (len(_call_sites(img, b)), b))
     n = len(_call_sites(img, best))
@@ -3672,6 +3776,39 @@ def _field_state_flag(img, f):
                 pass
         raise PatchError(f"field_state_new: constructor {f:#x} sets its flag with `{x.mnemonic} {x.op_str}`")
     raise PatchError(f"field_state_new: constructor {f:#x} passes no flag")
+
+
+def _same_but_for_copies(img, a, b):
+    """True if the functions a and b are the same instructions with the same targets, where only a constant
+    loaded into an xmm register may sit elsewhere, with the same 16 bytes. same_code looks at 16 bytes from
+    8 bytes into a constant, so past the end of one of 16: canary 2.0.102307 gave each closure of FieldState
+    its own copy of the TypeId, with something else behind it."""
+    import re
+    one, two = (list(img.disasm(*img.func_of(f))) for f in (a, b))
+    if len(one) != len(two):
+        return False
+    rip = r"\[rip [+-] (0x[0-9a-f]+|\d+)\]"
+    for x, y in zip(one, two):
+        if x.mnemonic != y.mnemonic or x.address - a != y.address - b:
+            return False
+        if (x.mnemonic[0] == "j" or x.mnemonic == "call") and x.op_str.startswith("0x") and y.op_str.startswith("0x"):
+            s, t = int(x.op_str, 16), int(y.op_str, 16)
+            if s != t and s - a != t - b:
+                return False
+            continue
+        if re.sub(rip, "[rip]", x.op_str) != re.sub(rip, "[rip]", y.op_str):
+            return False
+        if "[rip " not in x.op_str:
+            continue
+        s, t = rip_target(x), rip_target(y)
+        if s == t:
+            continue
+        if not re.match(r"xmm\d+, xmmword ptr \[rip ", x.op_str):
+            return False
+        s, t = img.rva_to_off(s), img.rva_to_off(t)
+        if bytes(img.data[s:s + 16]) != bytes(img.data[t:t + 16]):
+            return False
+    return True
 
 
 def _same_but_one_call(img, a, b, old, new):
@@ -4070,7 +4207,7 @@ def _makes_any(img, f):
 
 def _hands_out_any(img, f):
     """True if f(out, ..) -> out gives its out to one call alone, which writes an AnyElement to it (_makes_any,
-    maybe behind one jmp), and doesn't write to it itself."""
+    maybe behind a jmp or two), and doesn't write to it itself."""
     ins = [x for x in img.disasm(*img.func_of(f)) if x.mnemonic != "nop"]
     out = _kept_out(ins)
     if not out:
@@ -4084,7 +4221,7 @@ def _hands_out_any(img, f):
         return False
     t = int(call.op_str, 16)
     try:
-        return _makes_any(img, _thunk_target(img, t))
+        return _makes_any(img, _thunk_target(img, _thunk_target(img, t)))
     except PatchError:
         return False
 
@@ -4950,6 +5087,15 @@ def _funcs_naming(img, text):
     return out
 
 
+def _helps(img, g, f, here):
+    """Whether f calls g, and only functions in `here` do."""
+    try:
+        callers = {img.func_of(c)[0] for c in _call_sites(img, g)}
+    except PatchError:
+        return False
+    return g != f and f in callers and callers <= here
+
+
 def _menu_by_ids(img, name):
     """The menu builder `name` by its source file and item ids (_MENU_IDS). Refused when more than
     one function has them all; PatchError when none has (the reference rules may still find it)."""
@@ -4957,10 +5103,16 @@ def _menu_by_ids(img, name):
     hits = set(_location_funcs_any(img, path))
     if not hits:
         raise PatchError(f"{name}: no function has a Location of {path.rsplit(chr(92), 1)[-1]}")
-    for t in ids:
-        hits &= _funcs_naming(img, t)
-        if not hits:
-            raise PatchError(f"{name}: no function of its file references all its ids (not {t!r})")
+    here, named = set(hits), {t: _funcs_naming(img, t) for t in ids}
+    hits = {f for f in here if all(f in named[t] for t in ids)}
+    if not hits:
+        # canary 2.0.102307: some items are made in functions of their own that only this file calls. The builder
+        # still names most of the ids itself.
+        most = {f for f in here if 2 * sum(f in named[t] for t in ids) > len(ids)}
+        hits = {f for f in most if all(f in named[t] or any(_helps(img, g, f, here) for g in named[t]) for t in ids)}
+    if not hits:
+        lost = [t for t in ids if not here & named[t]]
+        raise PatchError(f"{name}: no function of its file references all its ids" + (f" (not {', '.join(map(repr, lost))})" if lost else ""))
     if len(hits) > 1:
         raise Refused(f"{name}: {len(hits)} functions of its file reference all its ids: " +
                       ", ".join(f"{f:#x}" for f in sorted(hits)))
@@ -5144,6 +5296,113 @@ def sym_menu_item_new_inner(img):
     if not same:
         raise PatchError(f"menu_item_new_inner: expected 1 u64 item constructor in the channel menu, found {[hex(c) for c in cands]}")
     return cands[0]
+
+
+# ---- where a menu item keeps its parts, for the sizes runtime/core/menu_layout.h doesn't know (canary 2.0.102307)
+
+_ITEM_PART = re.compile(   # fn(out, item, value): writes it at item + 0x20 (or + 0x30, a submenu) + offset, moves the item
+    rb"\x56\x48\x83\xec\x20\x48\x89\xce\x48\x8b\x0a\x48\x83\xe9\x02\xb8\x01\0\0\0\x48\x0f\x43\xc1\x48\x85\xc0\x74."
+    rb"\x48\x83\xf8\x01\x75.\xb8\x30\0\0\0\xeb.\xb8\x20\0\0\0"
+    rb"(?:(?P<word>\x66\x44\x89\x84\x02)|(?P<unless>\x41\x80\xf0\x01\x44\x88\x84\x02)|(?P<byte>\x44\x88\x84\x02)|(?P<two>\xc6\x84\x02(?=....\x02)))"
+    rb"(?P<at>....)\x02?\x41\xb8(?P<size>....)", re.S)
+
+
+def _menu_item_parts(img):
+    """{label, id, icon, icon_2, disabled, danger} of the message, user, channel and group DM menus' items. The label
+    and the id (None in a fresh item) are where the template behind menu_item_new_inner puts them, the others where the
+    small functions write that set one part of an item: two of them the icons (each with a hundred callers, every
+    other u16 with few), one the opposite of its argument (enabled), one a 2 (red), which another sets from its
+    argument."""
+    size = _menu_grow(img, ("menu_channel_build", "menu_gdm_build"))[1]
+    t = img.secs[".text"]
+    sets = {"word": {}, "unless": {}, "byte": {}, "two": {}}
+    for m in _ITEM_PART.finditer(img.data, t.PointerToRawData, t.PointerToRawData + t.SizeOfRawData):
+        if int.from_bytes(m["size"], "little") == size:
+            at = 0x20 + int.from_bytes(m["at"], "little")
+            sets[m.lastgroup if m.lastgroup in sets else next(k for k in sets if m[k])][at] = \
+                len(_call_sites(img, m.start() - t.PointerToRawData + t.VirtualAddress))
+    most = max(sets["word"].values(), default=0)
+    icons = sorted(at for at, n in sets["word"].items() if n * 4 >= most)
+    danger = [at for at in sets["two"] if at in sets["byte"]]
+    if most < 20 or len(icons) > 2 or len(danger) != 1 or len(sets["unless"]) != 1:
+        raise PatchError(f"menu item parts: icons {[hex(a) for a in icons]}, red {[hex(a) for a in danger]}, "
+                         f"greyed out {[hex(a) for a in sets['unless']]}")
+    new = next((int(x.op_str, 16) for x in _menu_ins(img, sym_menu_item_new_inner(img)) if x.mnemonic == "call"), None)
+    ops, off = [], img.rva_to_off(new)   # a leaf: .pdata doesn't have it
+    for x in img.cs.disasm(bytes(img.data[off:off + 0x200]), new):
+        ops.append(f"{x.mnemonic} {x.op_str}")
+        if x.mnemonic == "ret":
+            break
+    label = [int(m[1], 16) for a, b in zip(ops, ops[1:]) if a == "movups xmm0, xmmword ptr [rdx]"
+             and (m := re.fullmatch(r"movups xmmword ptr \[rax \+ (0x[0-9a-f]+)\], xmm0", b))]
+    if len(label) != 1 or "mov cl, 0xff" not in ops or f"mov byte ptr [rax + {label[0] + 0x18:#x}], cl" not in ops:
+        raise PatchError("menu item parts: no label with an empty id behind it in a fresh item")
+    out = {"label": label[0] + 0x20, "id": label[0] + 0x38, "icon": icons[0], "disabled": next(iter(sets["unless"])), "danger": danger[0]}
+    return {**out, "icon_2": icons[1]} if len(icons) == 2 else out
+
+
+def _menu_record_parts(img):
+    """The same of a record of the server menu. Its constructor, (out, id, len, &label), puts the label behind the id.
+    The others are what the functions that make records write into one: the same u16 in two places 4 bytes apart (the
+    icons), a 2 as a byte (red), and in the server menu's builder the opposite of a flag (greyed out)."""
+    from collections import Counter
+    size, new = _menu_grow(img, ("menu_guild_build",))[1], sym_menu_guild_item_new(img)
+    store = re.compile(r"(xmmword|word|byte) ptr \[(r(?!bp|sp)\w+) \+ (0x[0-9a-f]+)\], (\w+)")
+    ops = [(x.mnemonic, x.op_str) for x in _menu_ins(img, new)]
+    texts = [int(m[3], 16) for a, b in zip(ops, ops[1:]) if a[0] == b[0] == "movups" and a[1].startswith("xmm0, xmmword ptr [r")
+             and (m := store.fullmatch(b[1]))]
+    if len(texts) != 2 or texts[0] != texts[1] + 0x18:
+        raise PatchError(f"menu record parts: its texts are at {[hex(a) for a in texts]}")
+    words, pairs, red, grey = Counter(), Counter(), Counter(), set()
+    build = _menu_fn(img, "menu_guild_build")
+    for f in {img.func_of(c)[0] for c in _call_sites(img, new)}:
+        ins, wrote, seen = _menu_ins(img, f), {}, set()
+        for k, x in enumerate(ins):
+            m = store.fullmatch(x.op_str) if x.mnemonic == "mov" else None
+            if not m or not size - 0x40 < int(m[3], 16) < size:
+                continue
+            at = int(m[3], 16)
+            if m[1] == "word":
+                wrote.setdefault(m[4], set()).add(at)
+            elif m[4] == "2":
+                seen.add(at)
+            elif f == build and any(y.mnemonic == "xor" and y.op_str == f"{m[4]}, 1" for y in ins[max(k - 2, 0):k]):
+                grey.add(at)
+        words.update({at for v in wrote.values() for at in v})
+        pairs.update({at for v in wrote.values() for at in v if at + 4 in v and at + 2 not in v})
+        red.update(seen)
+    icon = (pairs or words).most_common(2)
+    if not icon or icon[0][1] < 5 or len(icon) > 1 and icon[1][1] * 2 > icon[0][1] or len(grey) != 1 or not red \
+            or len(red) > 1 and red.most_common(2)[1][1] * 4 > red.most_common(1)[0][1]:
+        raise PatchError(f"menu record parts: icons {[(hex(a), n) for a, n in icon]}, greyed out {[hex(a) for a in grey]}, "
+                         f"red {[(hex(a), n) for a, n in red.most_common(3)]}")
+    out = {"label": texts[0], "id": texts[1], "icon": icon[0][0], "disabled": grey.pop(), "danger": red.most_common(1)[0][0]}
+    return {**out, "icon_2": icon[0][0] + 4} if pairs else out
+
+
+def _menu_part(kind, part):
+    known, builders, read = {"item": ((0x210, 0x218, 0x220), ("menu_channel_build", "menu_gdm_build"), _menu_item_parts),
+                             "record": ((0x488, 0x498, 0x4b0), ("menu_guild_build",), _menu_record_parts)}[kind]
+
+    def find(img):
+        if _menu_grow(img, builders)[1] in known:
+            raise FieldDefault(f"menu_{kind}_{part}: core/menu_layout.h knows this size")
+        cache = img.__dict__.setdefault("_menu_parts", {})
+        if kind not in cache:
+            try:
+                cache[kind] = read(img)
+            except PatchError as e:
+                cache[kind] = e
+        if isinstance(cache[kind], PatchError):
+            raise cache[kind]
+        if part not in cache[kind]:
+            raise FieldDefault(f"menu_{kind}_{part}: these have one icon")
+        return cache[kind][part]
+    return find
+
+
+DERIVED_FIELDS.update({f"menu_{kind}_{part}": _menu_part(kind, part) for kind in ("item", "record")
+                       for part in ("label", "id", "icon", "icon_2", "disabled", "danger")})
 
 
 def _thunk_target(img, f):
@@ -12749,7 +13008,8 @@ def _menu_ctx_message(img, builder):
     item reads it) and reads the first 8 bytes of (the message's id)."""
     from collections import Counter
     ins = list(img.disasm(builder, img.func_of(builder)[1]))
-    reg = next((m[1] for x in ins[:32] if x.mnemonic == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx\]$", x.op_str))), None)
+    reg = _menu_ctx_direct(img, builder) or \
+        next((m[1] for x in ins[:32] if x.mnemonic == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx\]$", x.op_str))), None)
     if reg is None:
         raise PatchError("menu_ctx_message: the message menu builder does not load its context")
     loads, ids = Counter(), Counter()
@@ -12780,11 +13040,24 @@ def _check_message_menu_ctx(img, rva):
 def _holds_argument(ins, at, reg, first):
     """Whether the register `reg` still holds the argument that came in the register `first` when ins[at]
     runs. Copies are followed in the order of the code, through registers and the rbp frame; anything else
-    that writes a copy, and a call for the registers it may change, ends it."""
+    that writes a copy, and a call for the registers it may change, ends it. Code right after a `jmp` that is
+    only reached by jumps from further up (canary 2.0.102307) goes on with what all of those still held."""
     import re
+    last = {}       # {address: the last instruction that jumps there}
+    for k, x in enumerate(ins):
+        if x.mnemonic[0] == "j" and x.op_str.startswith("0x"):
+            last[x.op_str] = k
+    jumped, after_jmp = {}, False
     full = lambda r: next(iter(sorted((n for n in _reg_family(r) if n[0] == "r" and n[-1] not in "bwd"), key=len)))
     held = {first}
-    for x in ins[:at]:
+    for k, x in enumerate(ins[:at + 1]):
+        if after_jmp and (here := hex(x.address)) in jumped and last[here] < k:
+            held = jumped[here]
+        if k == at:
+            break
+        after_jmp = x.mnemonic == "jmp"
+        if x.mnemonic[0] == "j" and x.op_str.startswith("0x"):
+            jumped[x.op_str] = jumped.get(x.op_str, held) & held
         if x.mnemonic == "call":
             held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
             continue
@@ -12831,12 +13104,51 @@ def _check_pages_drawn(img, name, ins, reads):
     """The dispatcher draws the borrowed pages itself: each has a case of its own in the jump table. Page 1's case
     draws nothing, because Discord draws that page somewhere else. Canary 2.0.102220 has the staff pages there too:
     the runtime's hook is never asked for them, and Cinder's rows would open Discord's internal pages."""
-    pages = _staff_pages(img)
+    if elsewhere := _drawn_elsewhere(img, ins, reads):
+        raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+
+
+def _drawn_elsewhere(img, ins, reads):
+    """The borrowed pages with page 1's empty case."""
+    pages, out = _staff_pages(img), set()
     for k, _ in reads:
-        table = rip_target(ins[k + 1])
-        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(table))
-        if elsewhere := [p for p in pages if cases[p] == cases[1]]:
-            raise PatchError(f"{name}: pages {elsewhere} are drawn somewhere else, Cinder can't take them over")
+        cases = struct.unpack_from("<31i", img.data, img.rva_to_off(rip_target(ins[k + 1])))
+        out |= {p for p in pages if cases[p] == cases[1]}
+    return sorted(out)
+
+
+def sym_settings_page_has_view(img):
+    """has(&views: rcx, &page: rdx) -> bool: what User Settings asks to know whether a page is drawn by a view of its
+    own; the body dispatcher is only called if not. Canary 2.0.102307 has such views for the staff pages, and the
+    runtime answers no for the ones that are Cinder's. As on Linux (scanner/src/finders/settings.rs): the function
+    that draws User Settings asks it about its map of views and, on a yes, the settings themselves; it is a hash
+    map's contains_key, and nothing else asks it."""
+    import re
+    if not _drawn_elsewhere(img, *_settings_page_reads(img, sym_settings_page_dispatch(img))):
+        raise Absent("settings_page_has_view: the body dispatcher draws the staff pages")
+    body = _one({b for b, _ in funcs_referencing(img, "us-sidebar-native")}
+                & {b for b, _ in funcs_referencing(img, "dom-user-settings")}, "function that draws User Settings")
+    ins = [x for x in img.disasm(*img.func_of(body)) if x.mnemonic != "nop"]
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    tested = lambda k: ops[k + 1:k + 2] == [("test", "al, al")] and ops[k + 2:k + 3] and ops[k + 2][0] == "je"
+    hits = set()
+    for k, (mnemonic, target) in enumerate(ops):
+        if mnemonic != "call" or not target.startswith("0x") or not tested(k):
+            continue
+        args = ops[max(0, k - 4):k]
+        if ("mov", "byte ptr [rdx], al") not in args or not any(m == "lea" and re.match(r"rcx, \[r\w+ \+ 0x", o) for m, o in args):
+            continue
+        asks = next((j for j in range(k + 1, min(k + 20, len(ops))) if ops[j][0] == "call"), None)
+        if asks is None or not tested(asks) or not any(m == "mov" and re.fullmatch(r"rax, qword ptr \[rax \+ 0x38\]", o)
+                                                       for m, o in ops[k + 1:asks]):
+            continue
+        f = int(target, 16)
+        look = [(x.mnemonic, x.op_str) for x in img.disasm(*img.func_of(f))]
+        first = next((j for j, (m, _) in enumerate(look) if m == "cmp"), len(look))
+        if look[first:first + 1] == [("cmp", "qword ptr [rcx + 0x18], 0")] and look[first + 1][0] == "je" \
+                and ("xor", "eax, eax") in look and len(list(_call_sites(img, f))) == 1:
+            hits.add(f)
+    return _one(hits, "settings_page_has_view")
 
 
 def _check_settings_dispatch(img, rva):
@@ -12879,7 +13191,12 @@ def _check_settings_dispatch_closure(img, rva):
     elif _stack_args(img, rva) != 4:
         why = "takes more than the registers' arguments"
     else:
-        return _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
+        if _drawn_elsewhere(img, ins, reads):
+            try:
+                sym_settings_page_has_view(img)      # with it the runtime has the dispatcher draw them
+            except PatchError:
+                _check_pages_drawn(img, "settings_page_dispatch_closure", ins, reads)
+        return
     raise PatchError(f"settings_page_dispatch_closure: {rva:#x} {why}")
 
 

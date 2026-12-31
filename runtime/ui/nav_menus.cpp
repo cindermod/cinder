@@ -24,12 +24,16 @@
 // so, whichever functions the build has. The emoji menu's chain items grew too (0xe0 to 0xe8); their
 // layout is read from the code and each item checked (append_chain).
 //
+// 2.0.102221 (Linux) moved every part of all three (0x270, 0x500 and 0x130 bytes). From there on the map
+// has their offsets (core/menu_layout.h); a size without them turns that kind of menu off.
+//
 // Adding only: hiding stock items would need their drop glue, which is not known. The menus are
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/features.h"
 #include "core/symbols.h"
 #include "core/context_menu.h"
 #include "core/menu_items.h"
+#include "core/menu_layout.h"
 #include "core/utf8_text.h"
 #include "ui/tooltip.h"
 #include "json.hpp"
@@ -112,11 +116,14 @@ fn20 g_orig[kFns];
 
 // Item sizes: read from the Vec::push each kind of menu uses (its `imul reg, reg, size`), so a
 // build whose items grew (2.0.101652's message menu items did, 0x210 to 0x218) still pushes whole
-// items. 0x210 and 0x488 on 2.0.101321. The buffers below hold up to kItemMax.
+// items. 0x210 and 0x488 on 2.0.101321. The buffers below hold up to kItemMax. Where the parts are goes
+// with the size: g_a and g_b (core/menu_layout.h), set where the size is learned.
 size_t g_item_a = 0x210, g_item_b = 0x488;
-constexpr size_t kItemMax = 0x800;
-constexpr size_t kAId = 0xc8, kAVtable = 0x18, kAData = 0x10, kALabel = 0xb0;
-constexpr size_t kBId = 0x1a0, kBLabel = 0x1b8;
+constexpr size_t kItemMax = kMenuItemMax;
+constexpr size_t kAVtable = 0x18, kAData = 0x10;
+MenuItemLayout g_a;
+MenuRecordLayout g_b;
+int64_t menu_field(const char* name) { return cinder_field_opt(name, -1); }
 const char kGuildPrefix[] = "cinder:";
 
 bool g_failed_a = false, g_failed_b = false;   // a layout surprise turns that kind of menu off
@@ -322,14 +329,14 @@ bool new_item_a(uint8_t* buf, const char* text, u64 capture, const char* what) {
     if (g_inner) ((item_new5_t)g_fn[ITEM_INNER])(buf, label, 0, 0, capture);
     else ((item_new_t)g_fn[ITEM_NEW])(buf, label, capture, 0);
     // A fresh item: plain (tag 2), id None, a click closure with a vtable.
-    bool ok = *(u64*)buf == 2 && buf[kAId] == 0xff && *(u64*)(buf + kAVtable);
+    bool ok = *(u64*)buf == 2 && buf[g_a.id] == 0xff && *(u64*)(buf + kAVtable) && menu_fresh_item_fits(buf, g_a);
     if (ok && g_check) {
         // Not the baseline: our label where the item keeps it, and the u64 in the closure's RcBox
         // {strong, weak, value}. Then the label and id offsets hold for converting it.
         u64 rc = *(u64*)(buf + kAData), v = ~capture;
-        ok = buf[kALabel] == 24 && *(const char**)(buf + kALabel + 8) == text && rc > 0x10000 &&
+        ok = buf[g_a.label] == 24 && *(const char**)(buf + g_a.label + 8) == text && rc > 0x10000 &&
              read_bytes((const void*)(rc + 0x10), &v, sizeof v) && v == capture &&
-             context_menu_adopt_layout(kALabel, kAId, buf, g_item_a);
+             context_menu_adopt_layout(g_a.label, g_a.id, buf, g_item_a);
     }
     // Unconverted, the item would keep Phoenix's click (with a real user or channel id).
     ok = ok && context_menu_layout_known();
@@ -532,12 +539,8 @@ R20 __fastcall finish_a_hook(ARGS20) {
 // 0x488 on 2.0.101321 (0x7403d7f), +0x486 of 0x498 on 2.0.101652 (0x102304c9), +0x49e of 0x4b0 on
 // 2.0.101989 (0x122ef483; `xor al, 1; mov [rdx + 0x49e], al` before the 0x4b0-byte copy, as at the
 // three such sites on 2.0.101652).
-size_t guild_disabled_offset() {
-    return g_item_b == 0x488 ? 0x476 : g_item_b == 0x498 ? 0x486 : g_item_b == 0x4b0 ? 0x49e : 0;
-}
-// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it, for the server menu's too: known for the 0x4b0-byte
-// record alone (2.0.101989, `mov word ptr [rdx + 0x496], icon`).
-size_t record_icon_offset() { return g_item_b == 0x4b0 ? 0x496 : 0; }
+// A record's icon (u16, 0xffff none), where the emoji picker's builder stores it, for the server menu's too:
+// +0x496 of 0x4b0. Since 2.0.102221 the map says where, and the picker's copy items have it in a second place too.
 std::mutex g_guild_mu;
 struct GuildAction { std::string nav, plugin, id; std::function<void()> native; };
 std::map<std::string, GuildAction> g_guild_actions;   // our id -> what to run
@@ -573,7 +576,7 @@ void append_b(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         ((guild_item_new_t)g_fn[GUILD_ITEM_NEW])(buf, id.data(), id.size(), label);
         // Off the baseline the label is read back too.
-        if (*(u64*)buf != ~0ull || buf[kBLabel] != 24 || (g_check && *(const char**)(buf + kBLabel + 8) != text)) {
+        if (*(u64*)buf != ~0ull || buf[g_b.label] != 24 || (g_check && *(const char**)(buf + g_b.label + 8) != text)) {
             g_failed_b = true;
             vp_log("menus: unexpected server menu record, plugin items made of them off");
             break;
@@ -581,16 +584,17 @@ void append_b(void* vec, const Ctx& c) {
         // A phoenixAction isn't run from this menu (Cinder has no click arguments for it here): greyed out.
         if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
-            if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
+            buf[g_b.disabled] = 1;
             rows.emplace_back(std::move(id), GuildAction{});
         } else {
             rows.emplace_back(std::move(id), GuildAction{c.nav, it.plugin, it.id, it.native});
         }
-        if (size_t ki = !it.icon.empty() ? record_icon_offset() : 0) {
-            int icon = phoenix_icon(it.icon);
+        if (int icon = it.icon.empty() ? -1 : phoenix_icon(it.icon); icon >= 0) {
             // The same constructor makes the server menu's records and the picker's: "none" is what it leaves there.
-            if (icon >= 0 && *(uint16_t*)(buf + ki) == 0xffff) *(uint16_t*)(buf + ki) = (uint16_t)icon;
+            for (size_t ki : {g_b.icon, g_b.icon_2})
+                if (ki && *(uint16_t*)(buf + ki) == 0xffff) *(uint16_t*)(buf + ki) = (uint16_t)icon;
         }
+        if (it.danger && g_b.danger && !buf[g_b.danger]) buf[g_b.danger] = 2;   // as Phoenix's "Leave Server"
         push_item(vec, buf, PUSH_B, GROW_B, g_inline_b, g_item_b);
     }
     publish_guild_actions(rows);
@@ -650,8 +654,10 @@ R20 __fastcall guild_click_hook(ARGS20) {
 // element as above, the functions taking the same arguments in the SysV registers. It has no rc_alloc:
 // the RcBox comes from menu_chain_alloc, Phoenix's __rust_alloc(size, align), which the stock click
 // setters call (`mov edi, 0x28; mov esi, 8`) and which returns null when out of memory.
-constexpr size_t kSlotSize = 0x38, kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
-size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
+// 2.0.102221 (Linux): items of 0x130 bytes with the slot at +0xd8, a menu value of 0xb8, and a second icon in the
+// item, which stock items set to the first's; the element and the functions are as before.
+constexpr size_t kSlotSize = kMenuSlotSize, kElemLabel = 0x88, kElemClick = 0x100;
+MenuChainLayout g_chain_layout;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
 using chain_item_new_t = void(__fastcall*)(uint8_t* out, const char* id, size_t len, const uint8_t* label);
 using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_t* icon);
@@ -695,9 +701,9 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         const char* text = intern(it.label);
         *(const char**)(label + 8) = text;
         *(u64*)(label + 16) = strlen(text);
-        alignas(16) uint8_t item[kChainMax], tmp[kChainMax];
+        alignas(16) uint8_t item[kMenuChainMax], tmp[kMenuChainMax];
         memset(item, 0, sizeof item);
-        const size_t kChainSlot = g_chain_slot;
+        const size_t kChainSlot = g_chain_layout.slot;
         // The click's RcBox first: without memory no item is made (and none leaks).
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
         if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }
@@ -716,7 +722,11 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             *(uint16_t*)(arg + 8) = (uint16_t)icon;
             memset(tmp, 0, sizeof tmp);
             ((chain_icon_t)g_fn[CHAIN_ICON])(tmp, item, arg);
-            memcpy(item, tmp, g_chain_item);
+            memcpy(item, tmp, g_chain_layout.size);
+            if (g_chain_layout.icon_2) {
+                const uint16_t both[3] = {(uint16_t)icon, 0xffff, 0};   // as the stock items have it
+                memcpy(item + g_chain_layout.icon_2, both, sizeof both);
+            }
         }
         u64 seq;
         {
@@ -740,9 +750,9 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             return;
         }
         memcpy(item + kChainSlot, slot, kSlotSize);
-        alignas(16) uint8_t next[kChainMenu];
+        alignas(16) uint8_t next[kMenuChainMax];
         ((chain_push_t)g_fn[CHAIN_PUSH])(next, menu, item);   // moves the menu and the item
-        memcpy(menu, next, sizeof next);
+        memcpy(menu, next, g_chain_layout.menu);
     }
 }
 
@@ -768,7 +778,7 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
-// ---- the emoji picker's menu made of the server menu's records (2.0.101989)
+// ---- the emoji picker's menu made of the server menu's records (2.0.101989, on Linux since 2.0.102221)
 // The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
 // emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
 // list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
@@ -881,12 +891,13 @@ size_t grow_stride(const uint8_t* fn) {
 }
 
 // How items get onto a menu's list: Phoenix's push function (2.0.101321), else where the builders
-// push inline, Cinder's push with the list's grow_one, its item size one of the sizes Cinder knows
-// (`known`: the baseline's, 2.0.101652's and 2.0.101989's).
-bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& inline_push, const char* what) {
+// push inline, Cinder's push with the list's grow_one, its items ones whose layout Cinder knows
+// (`layout_of(size)`, core/menu_layout.h).
+template <class Layout, class LayoutOf>
+bool learn_push(Fn push, Fn grow, size_t& size, Layout& layout, LayoutOf layout_of, bool& inline_push, const char* what) {
     if (g_fn[push]) {
         if (!learn_stride(g_fn[push], size, what)) return false;
-        if (size == known[0] || size == known[1] || size == known[2]) return true;
+        if ((layout = layout_of(size))) return true;
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, size);
         return false;
     }
@@ -895,7 +906,7 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& 
         vp_log("menus: %s: no push function and no grow_one with an item size, those menus off", what);
         return false;
     }
-    if (v != known[0] && v != known[1] && v != known[2]) {
+    if (!(layout = layout_of(v))) {
         vp_log("menus: %s items are %#zx bytes on this build, a size Cinder does not know: those menus off", what, v);
         return false;
     }
@@ -907,7 +918,7 @@ bool learn_push(Fn push, Fn grow, size_t& size, const size_t (&known)[3], bool& 
 
 // The emoji menu's item layout on this build: the push's item stride and the constructor's slot
 // (`push rsi; sub rsp, 0x20; mov rsi, rcx; add rcx, slot`; Linux: `push rbx; mov rbx, rdi; add rdi,
-// slot`), one of the pairs Cinder knows.
+// slot`, the slot in one byte or, from 0x80 on, in four).
 bool learn_chain() {
     size_t size = push_stride(g_fn[CHAIN_PUSH]);
 #if defined(__linux__)
@@ -915,19 +926,25 @@ bool learn_chain() {
 #else
     static const uint8_t head[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x48, 0x83, 0xc1};
 #endif
-    uint8_t code[sizeof head + 1];
-    if (!read_bytes(g_fn[CHAIN_ITEM_NEW], code, sizeof code) || memcmp(code, head, sizeof head) != 0) {
+    constexpr size_t kAdd = sizeof head - 2;   // the add's opcode: 0x83 with one byte, 0x81 with four
+    uint8_t code[sizeof head + 4];
+    bool known = read_bytes(g_fn[CHAIN_ITEM_NEW], code, sizeof code);
+    const bool wide = known && code[kAdd] == 0x81;
+    if (wide) code[kAdd] = 0x83;
+    if (!known || memcmp(code, head, sizeof head) != 0) {
         vp_log("menus: the emoji menu's item constructor does not start as known, those menus off");
         return false;
     }
     size_t slot = code[sizeof head];
-    if (!((size == 0xe0 && slot == 0x30) || (size == 0xe8 && slot == 0x38))) {
+    if (wide) { uint32_t v; memcpy(&v, code + sizeof head, sizeof v); slot = v; }
+    const MenuChainLayout layout = menu_chain_layout(size, slot, menu_field);
+    if (!layout) {
         vp_log("menus: emoji menu items are %#zx bytes with the element at +%#zx, a layout Cinder does not know: those menus off", size, slot);
         return false;
     }
-    if (size != g_chain_item) vp_log("menus: emoji menu items are %#zx bytes on this build (%#zx on the baseline)", size, g_chain_item);
-    g_chain_item = size;
-    g_chain_slot = slot;
+    constexpr size_t kBaseline = 0xe0;
+    if (size != kBaseline) vp_log("menus: emoji menu items are %#zx bytes on this build (%#zx on the baseline)", size, kBaseline);
+    g_chain_layout = layout;
     return true;
 }
 
@@ -990,15 +1007,15 @@ bool nav_menus_install() {
     g_inner = !g_fn[ITEM_NEW] && g_fn[ITEM_INNER];
     g_check = !cinder_is_baseline();
     // 2.0.101989: 0x220 and 0x4b0 (the item template grew at its end; label, id, click and the
-    // server record's id and label are where they were, checked by reading each item back).
-    static const size_t kSizesA[3] = {0x210, 0x218, 0x220}, kSizesB[3] = {0x488, 0x498, 0x4b0};
+    // server record's id and label are where they were, checked by reading each item back). Other
+    // sizes need the map's fields.
     bool a = (g_fn[ITEM_NEW] || g_inner) && (g_fn[PUSH_A] || g_fn[GROW_A]) && g_fn[FINISH_A] &&
-             learn_push(PUSH_A, GROW_A, g_item_a, kSizesA, g_inline_a, "user/channel");
+             learn_push(PUSH_A, GROW_A, g_item_a, g_a, [](size_t n) { return menu_item_layout(n, menu_field); }, g_inline_a, "user/channel");
     g_ok_a = a;
     const bool records = g_fn[GUILD_ITEM_NEW] && (g_fn[PUSH_B] || g_fn[GROW_B]) &&
-                         learn_push(PUSH_B, GROW_B, g_item_b, kSizesB, g_inline_b, "server");
+                         learn_push(PUSH_B, GROW_B, g_item_b, g_b, [](size_t n) { return menu_record_layout(n, menu_field); }, g_inline_b, "server");
     bool b = records && g_fn[GUILD_BUILD] && g_fn[GUILD_FINISH] && g_fn[GUILD_CLICK];
-    if (a) context_menu_note_item_size(g_item_a);   // where Phoenix's disabled flag is
+    if (a) context_menu_note_item_layout(g_a);   // where Phoenix's disabled flag is, or every part
     int menus = 0;
     if (a && hook(FINISH_A, (void*)&finish_a_hook)) {
         bool user = g_fn[USER_BUILD] && g_fn[USER_COLLECT];
@@ -1029,7 +1046,8 @@ bool nav_menus_install() {
         hook(EMOJI_OPEN, (void*)&emoji_open_hook))
         list = true;
     // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but on Windows its picker shows the list:
-    // there the older hook alone is no emoji menu. On Linux the picker of that build still uses the older kind.
+    // there the older hook alone is no emoji menu. On Linux it shows the list too (seen on 2.0.102204), but maps
+    // of builds before 2.0.102221 don't have its functions: the older hook is all there is.
 #if defined(__linux__)
     if (list || chain) {
 #else
