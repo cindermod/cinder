@@ -43,7 +43,7 @@ function CategoriesModal({ channelId, modalProps }: { channelId: string; modalPr
                             <Button size="small" variant="secondary" data-click-revision={revision} onClick={open(category)}>Edit Category</Button>
                             {canMoveCategoryInDirection(category.id, -1) && <Button size="small" variant="secondary" data-click-revision={revision} onClick={then(() => moveCategory(category.id, -1))}>Move Up</Button>}
                             {canMoveCategoryInDirection(category.id, 1) && <Button size="small" variant="secondary" data-click-revision={revision} onClick={then(() => moveCategory(category.id, 1))}>Move Down</Button>}
-                            <Button size="small" variant="dangerSecondary" data-click-revision={revision} onClick={then(() => removeCategory(category.id))}>Delete Category</Button>
+                            <Button size="small" variant="dangerSecondary" data-click-once data-click-revision={revision} onClick={then(() => removeCategory(category.id))}>Delete Category</Button>
                         </div>
                     </div>
                 ))}

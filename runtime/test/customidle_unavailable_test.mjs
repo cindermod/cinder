@@ -24,5 +24,6 @@ check("the plugin loads although its helper throws", error, null);
 check("the helper was asked", calls, 1);
 const idle = Plugin?.settings?.def?.idleTimeout;
 check("only the timeouts that work without it", idle?.markers, [0, 10]);
+check("no numeric entry for a missing timer", idle?.stickToMarkers, true);
 check("and the text says so", /Other times don't work/.test(idle?.description ?? ""), true);
 done();

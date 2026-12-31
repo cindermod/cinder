@@ -3674,6 +3674,56 @@ def _field_state_flag(img, f):
     raise PatchError(f"field_state_new: constructor {f:#x} passes no flag")
 
 
+def _same_but_one_call(img, a, b, old, new):
+    """True if the functions a and b are the same instructions, where a calls `old` and b calls `new` instead."""
+    import re
+    one, two = (list(img.disasm(*img.func_of(f))) for f in (a, b))
+    if len(one) != len(two):
+        return False
+    swapped = 0
+    for x, y in zip(one, two):
+        if x.mnemonic != y.mnemonic or x.address - a != y.address - b:
+            return False
+        if x.mnemonic[0] == "j" or x.mnemonic == "call":
+            if x.op_str.startswith("0x") and y.op_str.startswith("0x"):
+                s, t = int(x.op_str, 16), int(y.op_str, 16)
+                if (s, t) == (old, new):
+                    swapped += 1
+                elif s != t and s - a != t - b:
+                    return False
+                continue
+        rip = r"\[rip [+-] (0x[0-9a-f]+|\d+)\]"
+        if re.sub(rip, "[rip]", x.op_str) != re.sub(rip, "[rip]", y.op_str):
+            return False
+    return swapped == 1
+
+
+def sym_ui_field_state_new_multi(img):
+    """ui_field_state_new for a field of several lines: (out, app, window), the same App::new closure, with the
+    other small wrapper around FieldState's builder, the one that passes 1 (_field_state_flag). Only a closure
+    that is ui_field_state_new instruction by instruction but for that one call is taken: the others also set a
+    first value, a limit or the like from what their caller holds."""
+    single = _symbol_any(img, "ui_field_state_new")
+
+    def calls(f):
+        return [int(x.op_str, 16) for x in img.disasm(*img.func_of(f)) if x.mnemonic == "call" and x.op_str.startswith("0x")]
+
+    def flag(f):
+        try:
+            return _field_state_flag(img, f)
+        except PatchError:
+            return None
+
+    new = _one({t for t in calls(single) if flag(t) == 0}, "field_state_new_multi: FieldState::new")
+    builder = calls(new)[0]
+    wrappers = {img.func_of(c)[0] for c in _call_sites(img, builder)}
+    multi = _one({w for w in wrappers if flag(w) == 1}, "field_state_new_multi: the constructor that passes 1")
+    copies = {f for f in {img.func_of(c)[0] for c in _call_sites(img, multi)} if _same_but_one_call(img, single, f, new, multi)}
+    if not copies:
+        raise PatchError("field_state_new_multi: no closure is ui_field_state_new with the other constructor")
+    return max(copies, key=lambda f: (len(_call_sites(img, f)), f))
+
+
 _RICH_TEXT_STATE = "mana_gpui::components::rich_text::state::RichTextState"
 
 
@@ -8463,6 +8513,40 @@ def _value_flow(img, beg, end, seeds):
     return [(a, m, o) for a, _, m, o in ins], {ins[k][0]: st for k, st in before.items()}
 
 
+def sym_idle_state_set(img):
+    """CustomIdle's "remain in idle": presence.rs's set_idle(out, &client, state, reason): state 1 idle, 0 active
+    again, 2 as it was. The idle timer's poll calls it with what its comparison gave (`cmp elapsed,
+    timeout; adc state, 1`) and reason 0: the first call after that comparison, with
+    `mov r8d, state; xor r9d, r9d` right before it. The function must look at the state in r8 that way itself
+    (`cmp r8b, 2` on the register it keeps it in). Input calls it with 0 and reason 1.
+    0xc7b6ee0 on 2.0.102170."""
+    import re
+    timer = _idle_timer(img)
+    beg, end = img.func_of(timer["poll"])
+    ins = [(i.address, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+    hits = set()
+    for k, (_, m, o) in enumerate(ins):
+        ma = re.fullmatch(r"(r1[0-5]|r[89])b, 1", o)
+        if m != "adc" or not ma or ins[k - 1][1] != "cmp":
+            continue
+        for j in range(k + 1, min(k + 24, len(ins))):
+            if ins[j][1] != "call":
+                continue
+            before = [(x[1], x[2]) for x in ins[j - 3:j]]
+            if ("mov", f"r8d, {ma.group(1)}d") in before and ("xor", "r9d, r9d") in before and ins[j][2].startswith("0x"):
+                hits.add(int(ins[j][2], 16))
+            break
+    fn = _one(sorted(hits), "idle_state_set: the call with the idle timer's result")
+    beg, end = img.func_of(fn)
+    if beg != fn:
+        raise PatchError(f"idle_state_set: {fn:#x} is inside the function at {beg:#x}")
+    head = [(i.mnemonic, i.op_str) for i in img.disasm(beg, end)][:80]
+    kept = [re.fullmatch(r"(r1[0-5]|r[89])d, r8d", o) for m, o in head if m == "mov"]
+    if not any(m and ("cmp", f"{m.group(1)}b, 2") in head for m in kept):
+        raise PatchError(f"idle_state_set: {fn:#x} doesn't tell state 2 (as it was) apart")
+    return fn
+
+
 def _idle_timer(img):
     """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
     spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
@@ -9539,6 +9623,343 @@ for _name in ("new_node", "add_cached", "keyed_element"):
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
 SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
+
+
+def _rail(img):
+    """The server list's own list, whose items keep the height they were measured with (runtime/ui/rail_heights.cpp).
+    The same code as on Linux (scanner/src/finders/rail.rs):
+
+      render      RailView's render, (out, RailView, window, cx): the one function with "rail-list" and "rail-scroll".
+      remeasure   gpui's ListState::remeasure(&self), which forgets every height. The function with
+                  "rail-measured-density" calls it when the density setting changed: `lea rcx, [RailView + a]; call`,
+                  there `add rcx, b; jmp`.
+      list        a + b, the ListState in the RailView: a pointer to {counts, RefCell flag +0x10, state}."""
+    import re
+    got = img.__dict__.get("_rail_found")
+    if got is not None:
+        return got
+
+    def head(rva, size):
+        return list(img.disasm(rva, rva + size))
+
+    def remeasure(f):
+        """(function, b) if f is that thunk and ends where the RefCell is checked first."""
+        ins = head(f, 0x10)
+        m = ins and ins[0].mnemonic == "add" and re.match(r"^rcx, (0x[0-9a-f]+|\d+)$", ins[0].op_str)
+        if not m or len(ins) < 2:
+            return None
+        jump, to = ins[1], None
+        for _ in range(4):
+            if jump.mnemonic != "jmp" or not jump.op_str.startswith("0x"):
+                break
+            to = int(jump.op_str, 16)
+            jump = head(to, 8)[0]
+        if to is None:
+            return None
+        ins = head(to, 0x40)
+        for k, x in enumerate(ins[:-2]):
+            r = re.match(r"^(r\w+), qword ptr \[rcx\]$", x.op_str) if x.mnemonic == "mov" else None
+            if r:
+                ok = (ins[k + 1].mnemonic, ins[k + 1].op_str) == ("cmp", f"qword ptr [{r[1]} + 0x10], 0") and ins[k + 2].mnemonic == "jne"
+                return (to, int(m[1], 0)) if ok else None
+        return None
+
+    beg, end = img.func_of(_one(_string_funcs(img, "rail-measured-density"), "the server list's density check"))
+    ins, hits = list(img.disasm(beg, end)), set()
+    for x, y in zip(ins, ins[1:]):
+        m = re.match(r"^rcx, \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "lea" else None
+        if m and y.mnemonic == "call" and y.op_str.startswith("0x"):
+            found = remeasure(int(y.op_str, 16))
+            if found:
+                hits.add((found[0], int(m[1], 16) + found[1]))
+    f, at = _one(hits, "ListState::remeasure")
+    render = _one(_string_funcs(img, "rail-list") & _string_funcs(img, "rail-scroll"), "the server list's render")
+    if _stack_args(img, render) != 4:
+        raise PatchError(f"the server list's render {render:#x} does not take four arguments")
+    if not any(re.search(rf"\[r(?!bp|sp)\w+ \+ {at:#x}\]$", x.op_str) for x in img.disasm(*img.func_of(render))):
+        raise PatchError(f"the server list's render does not use the list at {at:#x}")
+    got = img.__dict__["_rail_found"] = {"render": render, "remeasure": f, "list": at}
+    return got
+
+
+SYMBOLS.append(("rail_render", lambda img: _rail(img)["render"], "discord.exe"))
+SYMBOLS.append(("rail_remeasure", lambda img: _rail(img)["remeasure"], "discord.exe"))
+DERIVED_FIELDS["rail_list"] = lambda img: _rail(img)["list"]
+SYMBOLS.append(("ui_field_state_new_multi", sym_ui_field_state_new_multi, "discord.exe"))
+
+
+_A11Y_NAMES = (0x13, 0xf, 0x10, 0x19)     # accesskit's AuthorId, Label, Description, RoleDescription
+
+
+def _win_a11y(img):
+    """{"a11y_label", "a11y_role"}: where gpui's Interactivity keeps what a screen reader is told, as
+    scanner/src/finders/access.rs finds it on Linux. Interactivity::write_a11y sets four properties from four
+    SharedStrings in a row, each only when its first byte isn't 0xff (None): `cmp byte ptr [r + X], 0xff` ... `mov dl,
+    property; call set`. Its callers in gpui's prepaint read the role, for which 0xff and 0xe (GenericContainer) are
+    none, after testing the same element's id (reloaded in between on canary 2.0.102244)."""
+    import re
+    got = img.__dict__.get("_a11y")
+    if got is not None:
+        return got
+    d, per = _text_bytes(img), []
+    for prop in _A11Y_NAMES:                                       # mov dl, property; call set
+        here = set()
+        for m in re.finditer(re.escape(bytes([0xb2, prop, 0xe8])), d):
+            try:
+                here.add(img.func_of(img.text_rva + m.start())[0])
+            except PatchError:
+                pass
+        per.append(here)
+    writers = set.intersection(*per)
+
+    def names(f):
+        ins, out, targets = img.disasm(*img.func_of(f)), {}, set()
+        guard = None
+        for k, x in enumerate(ins[:-1]):
+            m = re.match(r"^byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\], 0xff$", x.op_str) if x.mnemonic == "cmp" else None
+            if m:
+                guard = (m[1], int(m[2], 16))
+            m = re.match(r"^dl, (0x[0-9a-f]+|\d+)$", x.op_str) if x.mnemonic == "mov" else None
+            if m and int(m[1], 0) in _A11Y_NAMES and ins[k + 1].mnemonic == "call":
+                if guard is None or int(m[1], 0) in out:
+                    return None
+                out[int(m[1], 0)] = guard
+                targets.add(ins[k + 1].op_str)
+                guard = None
+        if set(out) != set(_A11Y_NAMES) or len(targets) != 1 or len({r for r, _ in out.values()}) != 1:
+            return None
+        at = [out[p][1] for p in _A11Y_NAMES]
+        return at[1] if at == [at[0] + 0x18 * i for i in range(4)] else None
+
+    found = {(f, n) for f in writers if (n := names(f)) is not None}
+    write, label = _one(found, "a11y_label: Interactivity::write_a11y")
+    eid, roles, n = _win_element_id(img), set(), 0
+    for c in {img.func_of(s)[0] for s in _call_sites(img, write)}:
+        ins = img.disasm(*img.func_of(c))
+        if not any(x.mnemonic == "cmp" and re.match(rf"^byte ptr \[r\w+ \+ {eid:#x}\], 0xff$", x.op_str) for x in ins):
+            continue
+        for k, x in enumerate(ins):
+            m = re.match(r"^(e\w+), byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str) if x.mnemonic == "movzx" else None
+            tested = {y.op_str for y in ins[k + 1:k + 9] if y.mnemonic == "cmp"} if m else ()
+            if m and f"{m[1]}, 0xe" in tested and f"{m[1]}, 0xff" in tested:
+                roles.add(int(m[2], 16))
+                n += 1
+    role = _one(roles, "a11y_role")
+    if n < 2 or not 0 < label < 0x400 or label % 8 or not 0x400 <= role < 0x1000:
+        raise PatchError(f"a11y: label {label:#x}, role {role:#x} read by {n} callers of write_a11y")
+    img._a11y = {"a11y_label": label, "a11y_role": role}
+    return img._a11y
+
+
+DERIVED_FIELDS["a11y_label"] = lambda img: _win_a11y(img)["a11y_label"]
+DERIVED_FIELDS["a11y_role"] = lambda img: _win_a11y(img)["a11y_role"]
+
+
+# Leyline's TextArea, the box of several lines (TextInput draws one line and doesn't take Enter, whatever its
+# FieldState allows). The size and offsets are those of 2.0.102170 and canary 2.0.102244; the runtime
+# (native_page.cpp, TextArea) writes the rows itself, so a TextArea of another layout is refused.
+TEXT_AREA_SIZE, TEXT_AREA_ENTITY, TEXT_AREA_PLACEHOLDER = 0x1b0, 0x148, 0x110
+TEXT_AREA_MIN_ROWS, TEXT_AREA_MAX_ROWS = 0x198, 0x19a       # Option<u8> each: is there one, then the number
+
+
+def _win_text_area(img):
+    """{"into_any", "new"}. TextArea::new(out, &Entity<FieldState>) -> out clones the entity to +0x148 first, sets
+    the placeholder to None (0xff) and clears only the first byte of both numbers of rows: the second is not
+    set, as for an Option<u8> that is None."""
+    import re
+    got = img.__dict__.get("_text_area")
+    if got is not None:
+        return got
+    into_any, size = _win_type_into_any(img, "leyline::hosted::text_area::TextArea", "ui_text_area")
+    if size != TEXT_AREA_SIZE:
+        raise PatchError(f"ui_text_area: TextArea is {size:#x} bytes, proven is {TEXT_AREA_SIZE:#x}")
+    found = set()
+    for m in re.finditer(re.escape(b"\x48\x81\xc1" + TEXT_AREA_ENTITY.to_bytes(4, "little") + b"\xe8"), _text_bytes(img)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if img.text_rva + m.start() - b > 0x20 or e - b > 0x200:
+            continue
+        ins = img.disasm(b, e)
+        me = next((x.op_str.split(", ")[0] for x in ins[:4] if x.mnemonic == "mov" and x.op_str.endswith(", rcx")), None)
+        sets = {}
+        for x in ins:
+            s = re.match(rf"^(\w+) ptr \[{me} \+ (0x[0-9a-f]+)\], (0x[0-9a-f]+|\d+)$", x.op_str) if x.mnemonic == "mov" else None
+            if s:
+                size_of = {"byte": 1, "word": 2, "dword": 4, "qword": 8}[s[1]]
+                for k in range(size_of):
+                    sets[int(s[2], 16) + k] = int(s[3], 0) >> 8 * k & 0xff
+        if sets.get(TEXT_AREA_PLACEHOLDER) == 0xff and \
+                all(sets.get(o) == 0 and o + 1 not in sets for o in (TEXT_AREA_MIN_ROWS, TEXT_AREA_MAX_ROWS)):
+            found.add(b)
+    img._text_area = {"into_any": into_any, "new": _one(found, "ui_text_area_new: TextArea::new")}
+    return img._text_area
+
+
+def sym_ui_text_area_placeholder(img):
+    """fn(out, self: *mut TextArea, placeholder: *const SharedString) -> out, as for TextInput. It has a copy per
+    codegen unit: the same code, the most called is taken. What nothing calls is no setter (cleanup code)."""
+    _win_text_area(img)
+    found = [f for f in _field_setters(img, TEXT_AREA_PLACEHOLDER, TEXT_AREA_SIZE)
+             if _takes_value_ptr(img, f, TEXT_AREA_PLACEHOLDER) and _call_sites(img, f)]
+    if not found or not same_code(img, found):
+        raise PatchError(f"ui_text_area_placeholder: {len(found)} setters, not copies of one")
+    return max(found, key=lambda f: (len(_call_sites(img, f)), f))
+
+
+SYMBOLS.append(("ui_text_area_new", lambda img: _win_text_area(img)["new"], "discord.exe"))
+SYMBOLS.append(("ui_text_area_placeholder", sym_ui_text_area_placeholder, "discord.exe"))
+SYMBOLS.append(("ui_child_text_area", lambda img: _win_div_child(img, _win_text_area(img)["into_any"], "ui_child_text_area"), "discord.exe"))
+
+
+def sym_ui_app_notify(img):
+    """gpui's App::notify(app, entity id: edx low, r8d high), what a view's cx.notify() calls: every view that read
+    the entity is drawn anew. As on Linux: the callees of FieldState::set_value's closure call it; of their
+    callees, the one with over 1000 callers that keeps the id's two halves side by side (`mov [rbp + X], edx;
+    mov [rbp + X + 4], r8d`, the key of window_invalidators_by_entity) and takes that map from the app
+    (`lea r64, [app + imm]`, app in rcx or a copy) before its first call."""
+    import re
+
+    def body(f):
+        try:
+            return list(img.disasm(*img.func_of(f)))
+        except PatchError:         # a function too small for .pdata
+            return []
+
+    def calls(f):
+        return {int(x.op_str, 16) for x in body(f) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+    found = set()
+    for f in {u for t in calls(_symbol_any(img, "ui_field_set_value_call")) for u in calls(t)}:
+        if len(_call_sites(img, f)) < 1000:
+            continue
+        ins = body(f)[:40]
+        first = next((k for k, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        at = {}
+        for x in ins[:first]:
+            m = re.match(r"^dword ptr \[rbp ([+-]) (0x[0-9a-f]+|\d+)\], (edx|r8d)$", x.op_str) if x.mnemonic == "mov" else None
+            if m:
+                at[m[3]] = int(m[2], 0) * (1 if m[1] == "+" else -1)
+        app = {"rcx"} | {x.op_str[:-5] for x in ins[:first] if x.mnemonic == "mov" and re.match(r"^r\w+, rcx$", x.op_str)}
+        maps = [m[1] for x in ins[:first] if x.mnemonic == "lea" and (m := re.match(r"^r\w+, \[(r\w+) \+ 0x[0-9a-f]+\]$", x.op_str))]
+        if len(at) == 2 and at["r8d"] == at["edx"] + 4 and app & set(maps):
+            found.add(f)
+    return _one(found, "ui_app_notify")
+
+
+def sym_member_list_view(img):
+    """The render of the view the server's member list is in: (the view, its Context) -> element. The Context has the App
+    first, the view's own id after it, and that id is what gpui needs to draw the list anew (runtime/ui/member_row.cpp).
+    The view holds what it shows as an Rc<dyn ..> (data and vtable next to each other) and starts with two calls through
+    it, slot 6 (+0x30) and then slot 3 (+0x18), each with the App (canary 2.0.102244: a third between them); nothing else in the app starts like that."""
+    import re
+    dyn = rb"\x48\x8b[\x40-\x7f]\x10\x48\x8b[\x40-\x7f]\x30\x48\xff[\xc8-\xcf]\x48\x83[\xe0-\xe7]\xf0"
+    fs = set()
+    for m in re.finditer(dyn, _text_bytes(img), re.S):
+        try:
+            fs.add(img.func_of(img.text_rva + m.start())[0])
+        except PatchError:
+            continue
+    hits = set()
+    for f in fs:
+        beg, end = img.func_of(f)
+        ins = [(x.mnemonic, x.op_str) for x in img.disasm(beg, min(end, beg + 0x200))]
+        me = next((x for m, o in ins if m == "mov" and (x := re.match(r"rcx, qword ptr \[rcx \+ (0x[0-9a-f]+)\]$", o))), None)
+        cx = next((x[1] for m, o in ins if m == "mov" and (x := re.match(r"(r\w+), rdx$", o))), None)
+        if not me or not cx:
+            continue
+        vtable = re.compile(rf"rax, qword ptr \[r\w+ \+ {int(me[1], 16) + 8:#x}\]$")
+        slots = [x[1] for m, o in ins if m == "mov" and (x := re.match(r"rax, qword ptr \[rax \+ (0x18|0x30)\]$", o))]
+        if slots == ["0x30", "0x18"] and sum(m == "mov" and bool(vtable.match(o)) for m, o in ins) >= 2 and \
+                ("mov", f"rdx, qword ptr [{cx}]") in ins:
+            hits.add(f)
+    return _one(hits, "member_list_view")
+
+
+def sym_message_deleted_remove(img):
+    """What takes a message out of Phoenix's own list once the user's delete request succeeded: (app, channel, message),
+    runtime/plugins/messageLogger/native.cpp. A small function: it drops the message (the only call that is still given
+    all three), tells the channel's views (a key of kind 9 with the channel) and sends an event without fields, whose
+    tag is a niche value (0x800000000000000e)."""
+    import re
+    fs = set()
+    for m in re.finditer(rb"[\x48\x49][\xb8-\xbf]\x0e\x00\x00\x00\x00\x00\x00\x80", _text_bytes(img), re.S):
+        try:
+            beg, end = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if end - beg <= 0x180:
+            fs.add((beg, end))
+    hits = set()
+    for beg, end in fs:
+        ins = [(x.mnemonic, x.op_str) for x in img.disasm(beg, end)]
+        kept = {m[2]: m[1] for n, o in ins[:12] if n == "mov" and (m := re.match(r"(r\w+), (rcx|rdx|r8)$", o))}
+        if len(kept) != 3:
+            continue
+        again = [("mov", f"{to}, {kept[to]}") for to in ("rcx", "rdx", "r8")]
+        whole = sum(n == "call" and set(again) <= set(ins[max(0, k - 3):k]) for k, (n, _) in enumerate(ins))
+        kind = next((k for k, (n, o) in enumerate(ins) if n == "mov" and re.match(r"byte ptr \[r[sb]p.*\], 9$", o)), None)
+        if whole == 1 and kind is not None and ins[kind + 1][0] == "mov" and ins[kind + 1][1].endswith(f"], {kept['rdx']}") and \
+                sum(n == "call" for n, _ in ins) == 4:
+            hits.add(beg)
+    return _one(hits, "message_deleted_remove")
+
+
+def _channel_row(img):
+    """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
+    view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
+    reads the view by the id it got (`mov edx, [..]; mov r8d, [.. + 4]; call ui_entity_map_get`). "view": 0 for a weak
+    entity that is the first argument itself (2.0.102170), else its offset in the second one (canary 2.0.102244: 0x38)."""
+    import re
+    item, get = _symbol_any(img, "channel_list_item"), _symbol_any(img, "ui_entity_map_get")
+    full = lambda r: "r" + r[1:] if r[0] == "e" else re.sub(r"[dwb]$", "", r)
+    hits = {}
+    for f in {g for c in _callers(img, item) for g in _callers(img, c)}:
+        ins = [(x.mnemonic, x.op_str) for x in list(img.disasm(*img.func_of(f)))[:80]]
+        up = next((k for k, x in enumerate(ins) if x[0] == "call"), None)
+        read = next((k for k, x in enumerate(ins) if x == ("call", f"{get:#x}")), None)
+        if up is None or read is None or read <= up:
+            continue
+        if ins[up + 1][0] != "cmp" or not re.match(r"dword ptr \[r\w+\], 0$", ins[up + 1][1]):
+            continue
+        near = ins[max(up, read - 5):read]
+        if not any(m == "mov" and s.startswith("edx, dword ptr [") for m, s in near) or \
+                not any(m == "mov" and s.startswith("r8d, dword ptr [") for m, s in near):
+            continue
+        at = {"rcx": ("rcx", 0), "rdx": ("rdx", 0)}   # register -> (argument, offset)
+        for m, s in ins[:up]:
+            to = re.match(r"(\w+)(?:, |$)", s)
+            if m in ("push", "cmp", "test") or not to or not re.match(r"(r|e)\w+$", to[1]):
+                continue
+            old, reg = dict(at), full(to[1])
+            at.pop(reg, None)
+            if m == "mov" and (x := re.match(r"\w+, (r\w+)$", s)) and x[1] in old:
+                at[reg] = old[x[1]]
+            elif m == "add" and reg in old and (x := re.match(r"\w+, (0x[0-9a-f]+|\d+)$", s)):
+                at[reg] = (old[reg][0], old[reg][1] + int(x[1], 0))
+            elif m == "lea" and (x := re.match(r"\w+, \[(r\w+) \+ (0x[0-9a-f]+|\d+)\]$", s)) and x[1] in old:
+                at[reg] = (old[x[1]][0], old[x[1]][1] + int(x[2], 0))
+        who = at.get("rdx")
+        if who == ("rcx", 0):
+            hits[f] = 0
+        elif who and who[0] == "rdx" and who[1] > 0:
+            hits[f] = who[1]
+    f = _one(set(hits), "channel_list_row")
+    return {"row": f, "view": hits[f]}
+
+
+def sym_channel_list_row(img):
+    return _channel_row(img)["row"]
+
+
+DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
+
+
+SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
+SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
+SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
+SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
@@ -9731,6 +10152,7 @@ def sym_experiment_eval_bool(img):
 SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
 # CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
 SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
+SYMBOLS.append(("idle_state_set", sym_idle_state_set, "discord.exe"))
 
 
 def _workspace_hooks(img):

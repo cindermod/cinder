@@ -20,5 +20,6 @@ export function requestRedraw() { globalThis.__native.requestRedraw?.(); }
 // (Linux and macOS for now, __native.channelListRows), as a redraw is expensive.
 export function redrawChannelNames() {
     const N = globalThis.__native;
-    if (N.channelListRows?.() !== 0) N.requestRedraw?.();
+    if (N.channelListRows?.() === 0) return;
+    if (N.channelNamesChanged) N.channelNamesChanged(); else N.requestRedraw?.();
 }

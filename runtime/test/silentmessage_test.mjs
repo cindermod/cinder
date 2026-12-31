@@ -15,9 +15,9 @@ const C = bootCinder({
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, pluginEnabled: n => !off.has(n),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-});
-const [SilentModule, NoReplyModule, SilentTypingModule] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
-    "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
+}, { allowErrors: /executing command "silenttype" \(a text\)$/ });
+const [SilentModule, NoReplyModule, SilentTypingModule, , { FluxDispatcher }] = await bundle(["plugins/silentMessageToggle/index.tsx", "plugins/noReplyMention/index.tsx",
+    "plugins/silentTyping/index.tsx", "plugins/anonymiseFileNames/index.ts", "@webpack/common"], { imports: BOOT_IMPORTS });
 const Silent = SilentModule.default;
 C.sync();
 
@@ -232,5 +232,15 @@ check("a queued click belongs to its original account", isOn("55"), false);
 check("the same text does not reuse an old Enter", silent(post(body("same text"), "50")), false);
 check("the same file name does not reuse an old upload", silent(post(body("", files(["again.png"])), "51")), false);
 check("the same nonce cannot inherit another account's choice", silent(post({ ...retry, flags: 0 }, "52")), false);
+
+// A malformed privacy command is consumed, leaves typing hidden and explains the error privately.
+const feedback = [];
+FluxDispatcher.subscribe("MESSAGE_CREATE", ({ message }) => feedback.push(message));
+typing.isEnabled = true;
+check("SilentTyping: typo consumed", C.runCommand("/silenttype value:treu", "6"), true);
+await new Promise(resolve => setImmediate(resolve));
+check("SilentTyping: typo leaves typing hidden", [typing.isEnabled, typingBlocked("6")], [true, "BLOCK"]);
+check("SilentTyping: private help", [feedback.length, feedback[0]?.channel_id, feedback[0]?.flags, /true.*false/.test(feedback[0]?.content ?? "")],
+    [1, "6", 64, true]);
 Date.now = realNow;
 done();

@@ -5,6 +5,7 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
+const slots = new Map();
 const sent = [];
 let supported = true;
 let enabled = true;
@@ -12,6 +13,7 @@ let windows = true;
 const warnings = [];
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => enabled,
+    uiSet: (slot, tree) => slots.set(slot, tree),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     loadingQuotesPlatform: () => windows,
     log: (level, msg) => { if (/warn/i.test(String(level)) || /no quotes shown/.test(String(msg))) warnings.push(String(msg)); },
@@ -22,7 +24,7 @@ const C = bootCinder({
     },
 }, { allowErrors: false });
 // One bundle, so the plugin and the test share @api/LoadingQuotes (as plugins do in Cinder).
-const [{ default: Plugin, quotePool }, api] = await bundle(["plugins/loadingQuotes/index.ts", "js/@api/LoadingQuotes.js"]);
+const [{ default: Plugin, quotePool }, api, { renderAll }] = await bundle(["plugins/loadingQuotes/index.ts", "js/@api/LoadingQuotes.js", "cinder/ui"]);
 C.sync();
 
 const last = () => sent[sent.length - 1];
@@ -65,6 +67,48 @@ C.sync();
 check("stopped: its quotes removed", last(), {});
 Plugin.settings.store.additionalQuotes = "after stop";
 check("a settings change while off sends nothing", JSON.stringify(last()), "{}");
+
+// The native pool keeps at most 1,000 quotes of 1,000 UTF-8 bytes each.
+// Check what the plugin page says without sending a new pool while switched off.
+const panel = () => {
+    renderAll();
+    return slots.get("setting:LoadingQuotes:limits") ?? "";
+};
+const config = Plugin.settings.store;
+const pushes = sent.length;
+C.settingsExpanded("LoadingQuotes", true);
+config.enablePluginPresetQuotes = false;
+config.enableDiscordPresetQuotes = false;
+config.additionalQuotesDelimiter = "";
+config.additionalQuotes = "one|two";
+check("empty delimiter explains the default", panel().includes("|"), true);
+check("empty delimiter uses vertical bar", quotePool(config).quotes, ["one", "two"]);
+config.additionalQuotesDelimiter = "|";
+config.additionalQuotes = "é".repeat(500);
+check("exactly 1,000 bytes fits", panel().includes("skipped"), false);
+config.additionalQuotes += "a";
+check("one extra byte warns", panel().includes("skipped"), true);
+check("no valid quote warns about Discord's own tips", panel().includes("own tips"), true);
+config.additionalQuotes += "|short";
+check("a valid quote removes the notice about Discord's tips", panel().includes("own tips"), false);
+config.additionalQuotes = "🎲".repeat(250);
+check("250 four-byte characters fit", panel().includes("skipped"), false);
+config.additionalQuotes += "🎲";
+check("a four-byte character past the limit warns", panel().includes("skipped"), true);
+config.additionalQuotes = "q|".repeat(1000);
+check("exactly 1,000 entries fit", panel().includes("first 1,000"), false);
+config.enablePluginPresetQuotes = true;
+check("the plugin presets count too", panel().includes("first 1,000"), true);
+config.additionalQuotes = "q|".repeat(965) + "x".repeat(1001);
+check("skipped quotes do not use a slot", panel().includes("first 1,000"), false);
+check("discarded entries are still explained", panel().includes("skipped"), true);
+config.enablePluginPresetQuotes = false;
+config.additionalQuotes = "";
+check("all inputs empty explains the fallback", panel().includes("fallback"), true);
+config.enableDiscordPresetQuotes = true;
+check("Discord tips clear the fallback notice", panel().includes("fallback"), false);
+check("explaining the settings never publishes a pool", sent.length, pushes);
+C.settingsExpanded("LoadingQuotes", false);
 
 // A build without the hook: the plugin says so once per push (a warning, not an error).
 supported = false;
