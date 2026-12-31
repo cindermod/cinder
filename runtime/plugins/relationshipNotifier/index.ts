@@ -22,7 +22,7 @@ import { loadingReady } from "cinder/stores";
 
 import { onChannelDelete, onGuildDelete, onRelationshipRemove, removeFriend, removeGroup, removeGuild } from "./functions";
 import settings from "./settings";
-import { setGroupsComing, syncAndCheckGroups, syncAndRunChecks, syncFriends, syncGuilds, syncNewGroup } from "./utils";
+import { setGroupsComing, stopChecks, syncAndCheckGroups, syncAndRunChecks, syncFriends, syncGuilds, syncNewGroup } from "./utils";
 
 export default definePlugin({
     name: "RelationshipNotifier",
@@ -75,6 +75,8 @@ export default definePlugin({
             syncAndCheckGroups();
         }, 5000);
     },
+
+    stop: stopChecks,
 
     removeFriend,
     removeGroup,
