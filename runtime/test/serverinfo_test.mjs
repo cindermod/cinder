@@ -1,12 +1,13 @@
 // Synthetic servers and native menu actions. Only inspect the data passed to the modal.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-const slots = new Map(), opens = [], requests = [];
+const slots = new Map(), opens = [], requests = [], profiles = [];
 let held = false;
 const C = bootCinder({
     pluginEnabled: p => p === "ServerInfo", now: () => 1000, changesHeld: () => held,
     settingGet: (_, k) => k === "welcomeSeen" ? "true" : undefined,
     uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opens.push(key); return true; },
+    openUrl: url => { profiles.push(url); return true; },
     imageMarker: (src, w, h) => JSON.stringify([src, w, h]),
     modalClose: key => C.modalClosed(key),
     rest: (id, method, url) => { requests.push([method, url]); return false; },
@@ -26,7 +27,7 @@ flux("READY", {
     user: { id: "1", username: "me" },
     users: [
         { id: "2", username: "jules", discriminator: "0" },
-        { id: "4", username: "lee", discriminator: "0" },
+        { id: "4", username: "lee", global_name: "Lee", discriminator: "0" },
         { id: "5", username: "max", discriminator: "0" },
     ],
     relationships: [{ id: "2", type: 1 }, { id: "3", type: 1 }, { id: "4", type: 2 }, { id: "5", type: 0, user_ignored: true }],
@@ -78,6 +79,22 @@ async function selectTab(label) {
 await selectTab("Friends");
 ok("both loaded and unnamed members have a label", shown().includes("Friends (2)") && shown().includes("jules") && shown().includes("Unknown user"));
 
+const member = name => {
+    const body = JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1]);
+    return nodes(body).find(n => n.click && text(n).includes(name))?.click;
+};
+check("the account name appears once without a display name", shown().split("jules").length - 1, 1);
+const friend = member("jules");
+await settle();
+check("a redraw keeps the same profile action", member("jules"), friend);
+C.uiClick(friend, 0);
+await settle();
+check("the current row opens its own profile", profiles.splice(0), ["https://discord.com/users/2"]);
+flux("RELATIONSHIP_REMOVE", { id: "2" });
+await settle();
+ok("the other friend is left", shown().includes("Unknown user") && !shown().includes("jules"));
+C.uiClick(friend, 0);
+check("a delayed click does not follow a different member", profiles.splice(0), []);
 await selectTab("Blocked Users");
 ok("empty blocked list has a count", shown().includes("Blocked Users (0)"));
 await selectTab("Ignored Users");
@@ -88,7 +105,13 @@ await settle();
 ok("no role list", shown().includes("Roles?"));
 await selectTab("Ignored Users");
 ok("one ignored member", shown().includes("Ignored Users (1)") && shown().includes("max"));
+const ignored = member("max");
 await selectTab("Blocked Users");
+ok("distinct display and account names are both visible", shown().includes("Lee") && shown().includes("lee"));
+C.uiClick(ignored, 0);
+check("a late profile click cannot switch tabs", profiles.splice(0), []);
+C.uiClick(member("lee"), 0);
+check("a current click on the new tab still works", profiles.splice(0), ["https://discord.com/users/4"]);
 ok("same count in reverse order", shown().includes("Ignored Users (1)") && shown().includes("Blocked Users (1)"));
 ok("the selected list has its own member", shown().includes("lee") && !shown().includes("max"));
 use(item("12"));
