@@ -37,7 +37,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { activitySharing, assetResolver, isLink } from "cinder/activities";
+import { activitySharing, assetResolver, hiddenByPlugins, isLink } from "cinder/activities";
 
 import { isButtonReady, RPCSettings } from "./RpcSettings";
 
@@ -391,7 +391,7 @@ export default definePlugin({
     gatewaySend: {
         ...sharing.gatewaySend,
         PRESENCE_UPDATE(d: any) {
-            if (!d || !shouldAdd(d.status)) return;
+            if (!d || !shouldAdd(d.status) || hiddenByPlugins(current, d.status)) return;
             return { ...d, activities: withActivity(d.activities) };
         },
     },

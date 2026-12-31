@@ -30,7 +30,6 @@
  * Not ported: reading the Last.fm page without an API key (see lastfm.ts).
  */
 
-import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
 import { LinkButton } from "@components/Button";
 import { Card } from "@components/Card";
@@ -40,7 +39,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
-import { activitySharing, assetResolver } from "cinder/activities";
+import { activitySharing, assetResolver, hiddenByPlugins } from "cinder/activities";
 
 import { LastFMScrobbler } from "./lastfm";
 import { invalidateListenBrainzCache, ListenBrainzScrobbler } from "./listenbrainz";
@@ -426,28 +425,13 @@ const sharing = activitySharing((allowed: boolean) => {
     else if (!before) updatePresence();
 });
 
-// Vencord's activity goes through the filters of these two. Here they may have looked at the presence
-// already when this plugin's turn comes, so they are asked about the song on its own.
-function hiddenByPlugins(status: unknown) {
-    return ["IgnoreActivities", "GameActivityToggle"].some(name => {
-        if (!isPluginEnabled(name)) return false;
-        const plugin = plugins[name] as any;
-        const filter = plugin?.gatewaySend?.PRESENCE_UPDATE;
-        if (!plugin?.started || typeof filter !== "function") return true;
-        try {
-            const answer = filter.call(plugin, { status, activities: [current] });
-            return answer !== undefined && !answer?.activities?.length;
-        } catch { return true; }
-    });
-}
-
 function addTo(presence: any) {
     if (!current || !presence || presence.status === "invisible" || !sharing.allowed()) return;
     if (currentSettings !== settingsNow()) return drop();   // made with settings that changed since
     const others: any[] = Array.isArray(presence.activities) ? presence.activities : [];
     if (settings.store.hideWithActivity && others.some(a => a?.type !== ActivityType.CUSTOM_STATUS)) return;
     if (settings.store.hideWithSpotify && others.some(a => a?.type === ActivityType.LISTENING)) return;
-    if (hiddenByPlugins(presence.status)) return;
+    if (hiddenByPlugins(current, presence.status)) return;
     return { ...presence, activities: [...others, current] };
 }
 

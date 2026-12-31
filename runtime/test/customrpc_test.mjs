@@ -34,7 +34,7 @@ const C = bootCinder({
         return true;
     },
 });
-const [{ default: Plugin, setRpc, createActivity, previewActivity, selectProfile }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui"]);
+const [{ default: Plugin, setRpc, createActivity, previewActivity, selectProfile }, { renderAll }] = await bundle(["plugins/customRPC/index.tsx", "cinder/ui", "plugins/gameActivityToggle/index.ts", "plugins/ignoreActivities/index.ts"]);
 C.sync();
 Object.assign(Plugin.settings.store, { profiles: [{ id: "a", label: "A", appID: "100000000000000001", appName: "Mine", type: 0 }], selectedProfileId: "a" });
 await setRpc();
@@ -358,4 +358,35 @@ check("select beyond the eighth option", [press("Next"), press("Profile 9"), sto
 check("reopen at the selected profile and add another", [openProfiles(), press("Add profile"), store.profiles.length], [true, true, 11]);
 check("the new profile is selected", store.selectedProfileId === store.profiles[10]?.id && !!store.selectedProfileId, true);
 
+// CustomRPC never adds an activity to IDENTIFY. Only its own addition to PRESENCE_UPDATE
+// needs filtering. The other two plugins can have seen the presence before it was added.
+C.settingsExpanded("CustomRPC", false);
+const app = "100000000000000001";
+store.profiles = [{ ...game, appID: app }];
+store.selectedProfileId = game.id;
+ready(SHARING_ON);
+await setRpc();
+const gameToggle = C.plugins.find(p => p.name === "GameActivityToggle");
+const ignore = C.plugins.find(p => p.name === "IgnoreActivities");
+const order = [...C.plugins], group = [Plugin, gameToggle, ignore];
+const original = [{ name: "Custom Status", type: 4, state: "Here" }, { name: "Tournament", type: 5 }];
+const visible = () => {
+    const d = { status: "online", activities: original };
+    const out = C.intercept("send:3", JSON.stringify({ op: 3, d }));
+    return (out ? JSON.parse(out).d : d).activities.map(a => a.name);
+};
+for (const sequence of ["012", "021", "102", "120", "201", "210"]) {
+    C.plugins.splice(0, C.plugins.length, ...[...sequence].map(i => group[i]), ...order.filter(p => !group.includes(p)));
+    const got = [], want = [];
+    for (const byType of [false, true]) for (const show of [true, false]) for (const byId of [false, true]) {
+        ignore.settings.store.ignorePlaying = byType;
+        ignore.settings.store.listMode = 1;
+        ignore.settings.store.idsList = byId ? app : "";
+        gameToggle.settings.store.showCurrentGame = show;
+        got.push(visible());
+        want.push(["Custom Status", "Tournament", ...(!byType && show && !byId ? ["Example"] : [])]);
+    }
+    check("activity filters in order " + sequence, got, want);
+}
+C.plugins.splice(0, C.plugins.length, ...order);
 done();
