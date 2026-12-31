@@ -206,6 +206,9 @@ GROUPS = [
     ("Opened spoilers (ui/spoilers.cpp)", [
         ("spoiler_is_open", "w", ""),
     ]),
+    ("Message hover bar: plugins' buttons over a message (ui/message_popover.cpp)", [
+        ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
+    ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
         ("msg_text_build", "wm", ""),
         ("ui_node_new_node", "wm", ""),

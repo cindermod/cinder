@@ -924,6 +924,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool click_actions_install(); cinder_feature_try({"message.click", "slot.message"}, click_actions_install); }
 #ifdef _WIN32
     { extern void msglog_keep_own_install(); msglog_keep_own_install(); }   // plugins/messageLogger/native.cpp
+    { extern bool message_popover_install(); cinder_feature_try("slot.messagePopover", message_popover_install); }
 #endif
     // Modals: the hooks are confirmed in Phoenix's hook table and the lookup, options vtable and
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by

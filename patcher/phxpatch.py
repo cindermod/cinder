@@ -5916,6 +5916,59 @@ def sym_hover_bar_render(img):
     return hits[0]
 
 
+_QUICK_KEY = b"\x04bar-\xc0\x07", "-quick-", b"\xc0"   # format_args!("bar-{}-quick-{}", message id, emoji)
+
+
+def _hover_bar_quick(img):
+    """{"fn", "id"}: hover_bar_quick(bar node, &env) -> bar node, the step of the message hover bar that adds the quick
+    reactions (ui/message_popover.cpp), and where env points to the message's id. The bar is built by steps handing the
+    node on, so what a hook adds after this one stands where Vencord has its message popover buttons. Called once, from
+    hover_bar_render, also when there are no quick reactions; the id is the first argument of the buttons' keys."""
+    bar = sym_hover_bar_render(img)
+    b, e = img.func_of(bar)
+    calls = {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+    hits = {}
+    before, text, after = _QUICK_KEY
+    keys = [s - len(before) for s in img.strings(text) if s >= len(before)]
+    for s in keys:
+        at = img.rva_to_off(s)
+        if bytes(img.data[at:at + len(before) + len(text) + len(after)]) != before + text.encode() + after:
+            continue
+        for r in img.refs(s):
+            try:
+                f, end = img.func_of(r)
+            except PatchError:
+                continue
+            if f not in calls:
+                continue
+            ins = [(x.mnemonic, x.op_str) for x in img.disasm(f, end)]
+            # what env (rdx) gives, by register, until rdx is written
+            env = {}
+            for n, o in ins[:60]:
+                if n == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx(?: \+ (0x[0-9a-f]+|\d))?\]$", o)):
+                    env[m[1]] = int(m[2] or "0", 0)
+                elif n == "call" or o.startswith(("rdx,", "edx,")):
+                    break
+            # the arguments: [args] = the id's address, [args + 8] = its formatter; then format(out, key, args)
+            for k, (n, o) in enumerate(ins):
+                if n != "lea" or not (m := re.match(r"r8, \[(rbp [+-] 0x[0-9a-f]+)\]$", o)) or not any(c == "call" for c, _ in ins[k + 1:k + 3]):
+                    continue
+                store = next((s for c, s in reversed(ins[max(0, k - 14):k]) if c == "mov" and s.startswith(f"qword ptr [{m[1]}], ")), "")
+                reg = store.rpartition(", ")[2]
+                if reg in env:
+                    hits.setdefault(f, set()).add(env[reg])
+    if len(hits) != 1 or len(ids := next(iter(hits.values()))) != 1:
+        raise PatchError(f"hover_bar_quick: expected 1 step with the quick reactions' keys, found { {hex(f): sorted(v) for f, v in hits.items()} }")
+    return {"fn": next(iter(hits)), "id": next(iter(ids))}
+
+
+def sym_hover_bar_quick(img):
+    return _hover_bar_quick(img)["fn"]
+
+
+DERIVED_FIELDS["hover_bar_quick_id"] = lambda img: _hover_bar_quick(img)["id"]
+
+
 _GIF_PICKER = "discord_desktop_expressions::chat::gif_picker::GifPicker::"
 
 
@@ -9960,6 +10013,7 @@ SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
+SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))
 SYMBOLS.append(("ui_child_switch", sym_ui_child_switch, "discord.exe"))
 # Nav menus where the builders push inline (2.0.101652): the item lists' grow_one, and the item
 # constructor the old menu_item_new_u64 wrapper called (found on 2.0.101321 too).
@@ -12678,7 +12732,7 @@ def _takes_at_most(name, n):
 
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
-    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8,
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
     "header_author_name": 16, "header_time_build": 20, "ui_site_rail_item": 12, "ui_site_typing": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through

@@ -103,6 +103,7 @@ HOOKS = {
     "channel_list_item": ("ui/channel_list.cpp", "item_hook"), "channel_list_label": ("ui/channel_list.cpp", "label_hook"),
     "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
     "hover_bar_render": ("plugins/showAllMessageButtons/native.cpp", "render_hook"),
+    "hover_bar_quick": ("ui/message_popover.cpp", "quick_hook"),
     "rtc_panel_text": ("plugins/callTimer/native.cpp", "panel_hook"), "rtc_status_label": ("plugins/callTimer/native.cpp", "label_hook"),
     "char_counter_render": ("plugins/characterCounter/native.cpp", "render_hook"),
     "emoji_query": ("plugins/favoriteEmojiFirst/native.cpp", "hook"),

@@ -306,6 +306,7 @@ DESCRIPTIONS = {
     "char_counter_render": "the character counter display",
     "char_counter_props": "the character limit check",
     "hover_bar_render": "the message hover buttons",
+    "hover_bar_quick": "plugins' message hover buttons",
     "gif_picker_new": "the GIF picker",
     "gif_picker_view_store": "the GIF picker's Favorites view",
     "gif_picker_chat_pick": "picking a GIF for the chat box",
