@@ -6,7 +6,7 @@
     python tools/checks.py run  [--base origin/develop]        the same, and runs those that this system can run
     python tools/checks.py run  --all                          every test that this system can run (the nightly run)
     python tools/checks.py pick --files runtime/js/@api/Http.js tools/version.py      as if these had changed
-    options: --only js,py,sh,native,ps1   --json FILE   --list (names every test that is left out)
+    options: --only js,py,sh,native,ps1   --at-once 3 (sh tests side by side)   --json FILE   --list (names every test that is left out)
 
 A test counts as affected when the changed file is one it reaches: it imports it, includes it or names it, or something it
 imports does. When that can't be told, more is picked:
@@ -21,6 +21,7 @@ runners, tests that install, uninstall or stop programs are not run at all (ONLY
 """
 import argparse
 import collections
+import concurrent.futures
 import functools
 import io
 import json
@@ -358,7 +359,7 @@ NATIVE_OR_DATA = {f"{folder}/test_{name}.py" for folder, names in (
     ("launcher/tests", "cinder_mac doctor_mac launcher uninstall_lists updater"),
     ("patcher/tests", "arm_discord linux_check_deadline linux_crash linux_desktop linux_discord linux_found linux_install "
                       "linux_launcher_starts linux_maps linux_official linux_replace linux_steps linux_update linux_whole_files "
-                      "mapapply stale_maps symbol_decls"),
+                      "mapapply pkg_hints stale_maps symbol_decls"),
     ("tools", "mapai mapneeds own_cinder release"),
 ) for name in names.split()}
 
@@ -673,11 +674,12 @@ def limit(what, minutes):
     return max(minutes, LONGER_ON_ARM.get(what, 0)) if system() == "windows" and platform.machine() == "ARM64" else minutes
 
 
-def run(picked, minutes, within=None):
+def run(picked, minutes, within=None, at_once=1):
     """Prints one line per command. Returns ([failed], [(not run, why)]). within: minutes for all of them together. What is
-    left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job."""
+    left then counts as failed, and the list of what failed is still printed before GitHub's own limit stops the job.
+    at_once: how many of the sh tests run side by side. Each keeps to files of its own, and most of their time is one compiler."""
     bad, not_run = [], []
-    end = time.monotonic() + within * 60 if within else float("inf")
+    end = [time.monotonic() + within * 60 if within else float("inf")]
     by_kind = collections.defaultdict(list)
     for t in sorted(picked):
         k = tests()[t]
@@ -687,39 +689,52 @@ def run(picked, minutes, within=None):
         else:
             by_kind[k].append(t)
     for kind in KINDS:
-        for what, command, folder in commands(kind, by_kind[kind]) if by_kind[kind] else ():
-            began = time.monotonic()
-            if began >= end:
-                bad.append(f"{what}: not started, the {within} minutes for all tests were over")
-                continue
-            remaining = end - began
-            seconds = min(limit(what, minutes) * 60, remaining)
-            code, said = start(command, folder, seconds)
-            if code is None:
-                code = f"stopped after {seconds / 60:.1f} minutes"
-                # A Windows wait can time out just before the clock reaches the deadline.
-                if seconds == remaining:
-                    end = began
-            # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
-            result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
-            detail = cargo_counts(said) if kind == "cargo" else ""
-            if kind == "native" and code == 0:
-                detail = plugin_counts(what, said)
-                if not detail and what in ("runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
-                    code = "missing final plugin test result"
-            last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
-            skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
-            state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
-            print(f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}", flush=True)
-            if kind == "py" and state == "ok":      # (else they are in what it said, below)
-                for line in slowest(said):
-                    print(f"{'':<8}{line}", flush=True)
-            if skipped:
-                bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
-            if skipped or code != 0:
-                bad.append(what if isinstance(code, int) else f"{what}: {code}")
-                print(f"---- {what}: {code}\n{shortened(said)}", flush=True)
+        todo = commands(kind, by_kind[kind]) if by_kind[kind] else []
+        with concurrent.futures.ThreadPoolExecutor(at_once if kind == "sh" else 1) as pool:
+            try:
+                for said, wrong in pool.map(lambda one, kind=kind: run_one(kind, one, minutes, within, end), todo):   # in the order of todo
+                    if said:
+                        print(said, flush=True)
+                    bad += wrong
+            except BaseException:      # Ctrl+C: what hasn't started stays out
+                end[0] = float("-inf")
+                raise
     return bad, not_run
+
+
+def run_one(kind, one, minutes, within, end):
+    """(what to print, [failed]) of one of commands(). end: [when the time for all of them is over]."""
+    what, command, folder = one
+    began = time.monotonic()
+    if began >= end[0]:
+        return "", [f"{what}: not started, the {within} minutes for all tests were over"]
+    remaining = end[0] - began
+    seconds = min(limit(what, minutes) * 60, remaining)
+    code, said = start(command, folder, seconds)
+    if code is None:
+        code = f"stopped after {seconds / 60:.1f} minutes"
+        # A Windows wait can time out just before the clock reaches the deadline.
+        if seconds == remaining:
+            end[0] = began
+    # pytest's own result: a program can still say something after it, as when the tests' folder can't be deleted
+    result = re.findall(r"^(?:=+ )?((?:no tests ran|\d+ \w+(?:, \d+ \w+)*) in [\d.]+s.*)", said, flags=re.M) if kind == "py" else []
+    detail = cargo_counts(said) if kind == "cargo" else ""
+    if kind == "native" and code == 0:
+        detail = plugin_counts(what, said)
+        if not detail and what in ("runtime/test/native_plugins_test.cmd", "runtime/test/user_await_test.cmd"):
+            code = "missing final plugin test result"
+    last = (detail or (result or said.strip().splitlines() or [""])[-1])[:120]
+    skipped = kind == "py" and (code == 5 or (code == 0 and not re.search(r"\d+ passed", last)))
+    state = "SKIPPED" if skipped else "ok" if code == 0 else "FAILED"
+    lines, bad = [f"{state:<8}{time.monotonic() - began:6.1f} s  {what}  {last}"], []
+    if kind == "py" and state == "ok":      # (else they are in what it said, below)
+        lines += [f"{'':<8}{line}" for line in slowest(said)]
+    if skipped:
+        bad.append(f"{what}: not one test in it ran. If that is right on this system, SYSTEM in tools/checks.py has to say so")
+    if skipped or code != 0:
+        bad.append(what if isinstance(code, int) else f"{what}: {code}")
+        lines.append(f"---- {what}: {code}\n{shortened(said)}")
+    return "\n".join(lines), bad
 
 
 def main(argv=None):
@@ -735,7 +750,10 @@ def main(argv=None):
     ap.add_argument("--list", action="store_true", help="name every test that is left out")
     ap.add_argument("--minutes", type=float, default=15, help="for one command")
     ap.add_argument("--within", type=float, help="minutes for all commands together: less than the job's own limit")
+    ap.add_argument("--at-once", type=int, default=1, help="how many of the sh tests run side by side")
     a = ap.parse_args(argv)
+    if a.at_once < 1:
+        ap.error("--at-once takes 1 or more")
     if isinstance(sys.stdout, io.TextIOWrapper):
         # A log that is watched shows each line at once. A sign that Windows' code page lacks is a "?" there: what a test
         # said must not stop the others, nor the list of what failed.
@@ -789,7 +807,7 @@ def main(argv=None):
         print(f"FAILED: {t}: picked, and no job of .github/workflows/checks.yml runs it")
     if a.do != "run":
         return 1 if lost else 0
-    bad, not_run = run(mine, a.minutes, a.within)
+    bad, not_run = run(mine, a.minutes, a.within, a.at_once)
     for t, why in not_run:
         print(f"not run: {t}: {why}")
     print(f"\n{len(mine) - len(not_run)} picked and run, {len(not_run)} not run, {len(left)} left out, {len(bad)} failed" + "".join(f"\nFAILED: {b}" for b in bad))

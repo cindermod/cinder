@@ -49,7 +49,7 @@ LINES = {
         "version": (("native page: ready", " plugin element sites ("), ("site settings_footer", "native pages off", "plugin elements off")),
         "text": (hooks("text_paint", "wrapped_line_paint", "shaped_line_paint", "shaped_line_paint_runs", "rich_text_glyph_runs")
                  + ("inline icons: paint_svg found",), ("icons in text are left blank", "icons and images in text off")),
-        "menu": (("hook message_menu_collect|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
+        "menu": (("hook message_menu_collect|hook message_menu_collect_direct|hook message_menu_next",), ("plugin menu items off", "menu patches off")),
         "toasts": (("toast: hook ",), ("toasts are logged only",)),
         "notices": (("notice: ready",), ("notices fall back to notifications",)),
         "requests": REQUESTS,
