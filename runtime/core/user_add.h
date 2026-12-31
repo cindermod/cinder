@@ -44,6 +44,16 @@ inline bool read_current(const fs::path& path, size_t limit, std::string& out) {
     return true;
 }
 
+// The system's file window gave an error and no bytes. name: "" when no file was chosen, so there was no window.
+inline Added not_opened(const std::string& name, const std::string& error) {
+    if (name.empty()) {   // (its own words first: a toast shows about 60 letters)
+        std::string said = error + ".";
+        if (said[0] >= 'a' && said[0] <= 'z') said[0] = (char)(said[0] - 'a' + 'A');
+        return {false, false, said};
+    }
+    return {false, false, "The file couldn't be opened."};
+}
+
 // name: the file's own, in UTF-8. Only an explicit update may replace a file, and only the version the user reviewed.
 inline Added add(const fs::path& cinder, const std::string& name, const std::string& bytes, const Write& write, const std::string* previous = nullptr) {
     auto no = [](std::string why) { return Added{false, false, std::move(why)}; };
@@ -76,7 +86,12 @@ inline Added add(const fs::path& cinder, const std::string& name, const std::str
     // Written beside the folder first, so a full disk changes nothing in it.
     const fs::path away = cinder / "userplugins-removed";
     fs::create_directories(away, ec);
-    const std::string failed = "The plugin couldn't be saved. Check if your disk is full.";
+    const std::string failed = std::string("The plugin couldn't be saved. ") +
+#ifdef _WIN32
+        "Check if your disk is full.";
+#else
+        "Check if your disk is full. " + user_remove::kStuck;
+#endif
     if (ec || fs::symlink_status(away, ec).type() != fs::file_type::directory) return no(failed);
     // Reserve a fresh directory. An earlier attempt or a removed plugin can
     // own any existing name, including the former <name>.adding path.
@@ -106,7 +121,7 @@ inline Added add(const fs::path& cinder, const std::string& name, const std::str
             return no("The installed plugin changed. Check for an update again.");
     }
     if (there.type() == fs::file_type::regular && !user_remove::move_away(cinder, name, &old)) {
-        return no("The version from before couldn't be moved away. Close the programs that have it open, then try again.");
+        return no(std::string("The version from before couldn't be moved away. ") + user_remove::kStuck);
     }
     fs::rename(next, plugins / file, ec);
     if (!ec) return {true, !old.empty(), "", key};
