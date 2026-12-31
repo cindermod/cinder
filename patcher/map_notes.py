@@ -35,6 +35,18 @@ KINDS = {
 # Fields: what struct and member each one is (an offset unless the note says otherwise).
 FIELDS = {
     "menu_ctx_message": "message context menu: offset of the menu context's Message pointer",
+    "menu_item_label": "message, user, channel and group DM menus' items: offset of the label",
+    "menu_item_id": "message, user, channel and group DM menus' items: offset of the id",
+    "menu_item_icon": "message, user, channel and group DM menus' items: offset of the icon (0xffff: none)",
+    "menu_item_icon_2": "message, user, channel and group DM menus' items: offset of the second icon, which stock items set to the first's",
+    "menu_item_disabled": "message, user, channel and group DM menus' items: offset of the greyed out flag",
+    "menu_item_danger": "message, user, channel and group DM menus' items: offset of the look byte (2: red)",
+    "menu_record_label": "server and emoji menus' records: offset of the label",
+    "menu_record_id": "server and emoji menus' records: offset of the id",
+    "menu_record_icon": "server and emoji menus' records: offset of the icon (0xffff: none)",
+    "menu_record_icon_2": "server and emoji menus' records: offset of the second icon, which stock items set to the first's",
+    "menu_record_disabled": "server and emoji menus' records: offset of the greyed out flag",
+    "menu_record_danger": "server and emoji menus' records: offset of the look byte (2: red)",
     "channel_item_id": "channel list sidebar item: offset of the channel id",
     "channel_item_name": "channel list sidebar item: offset of the channel name (SmolStr)",
     "row_message_id": "message row render: offset of the row's message id",
@@ -140,8 +152,11 @@ INSTEAD = {("win", "x64"): {
     "menu_guild_items_push": [("menu_guild_items_grow",)],
     "rc_alloc": [("ui_alloc_or_oom",), ("rust_alloc",)],                                # nav_menus.cpp, nav_menus_install
     "ui_alloc_or_oom": [("rust_alloc",)],                                               # native_page.cpp, win_alloc
-    "message_menu_item": [("message_menu_entry_item", "message_menu_collect")],         # context_menu.cpp
-    "message_menu_next": [("message_menu_collect",)],
+    "message_menu_item": [("message_menu_entry_item", "message_menu_collect"),          # context_menu.cpp
+                          ("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_next": [("message_menu_collect",), ("message_menu_collect_direct",)],
+    "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built
