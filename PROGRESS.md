@@ -58,7 +58,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | BlockPhoenix | 🚫 | Keeps the desktop app from switching to Phoenix | Cinder runs on Phoenix itself |
 | BlurNSFW | ⚠️ | Use Discord's spoiler blur for attachments in age-restricted channels. | Click to reveal an attachment. Link previews stay visible, and Discord's setting to always show spoilers still applies. |
 | CallTimer | ⚠️ | Adds a timer to vcs | Voice panel timer; "In voice for ..." is in the user's right-click menu instead of the voice hover card (not checked live yet) |
-| CharacterCounter | ✅ | Adds a character counter to the chat input | Native: The composer shows "count/max" starting at zero to keep the chat still. Colours stay Phoenix's (Vencord's colorEffects setting not ported) |
+| CharacterCounter | ✅ | Adds a character counter to the chat input | Native: The composer shows "count/max" starting at zero to keep the chat still. Yellow, orange and red near the limit, as Vencord. The number of selected characters isn't shown |
 | ChatInputButtonAPI | ✅ | API to add buttons to the chat input | `@api/ChatButtons`: buttons left of the gift button, Windows and macOS |
 | ClearURLs | ✅ | Automatically removes tracking elements from URLs you send | Ported |
 | ClientTheme | ✅ | Recreation of the old client theme experiment. Add a color to your Discord client theme | Tints every theme's grey tokens through Cinder's themes, as Vencord's neutral variables (light from Phoenix's built-in light table); hex field and presets instead of a colour picker; contrast warning without the switch-theme button. Not checked live yet |

@@ -23,6 +23,7 @@
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them. It also tells
 // which lines belong to a deleted message, so what has no mark turns red there too (redden_row).
+#include "core/counter_color.h"
 #include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/word_mark.h"
@@ -225,10 +226,23 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
     return true;
 }
 
+// CharacterCounter's number. The texts of messages have no place here, so one that reads the same keeps its colour.
+bool recolor_counter(uint8_t* runs, size_t nruns) {
+    int32_t rgb = counter_color::shown().rgb;
+    uint32_t muted;
+    if (rgb == counter_color::kMuted) {
+        if (!themes_colour("text-muted", &muted) || !(muted & 255)) return false;
+        rgb = (int32_t)(muted >> 8);
+    }
+    for (size_t i = 0; i < nruns; i++) color_run(runs + i * kRunSize, rgb);
+    return true;
+}
+
 // Rewrites the colours of the runs of one painted text; true if any run changed. at: where it is, null for a text that is
 // part of a message or whose place isn't known.
 bool recolor_text(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, const header_color::Place* at) {
     if (!runs || !nruns || nruns > 4096 || n > (1u << 20)) return false;
+    if (at && counter_color::is(t, n)) { g_row.other(); return recolor_counter(runs, nruns); }
     bool changed = false;
     if (n > 100 || (n && t[0] == '@')) g_row.other();
     if (n >= 12 && n <= kTypingMax && !memcmp(t + n - 9, "typing...", 9)) changed = role_colors_names() && recolor_typing(t, n, runs, nruns);

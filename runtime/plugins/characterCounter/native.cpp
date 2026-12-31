@@ -12,7 +12,7 @@
 //   - counter_render (0x670234f)(props) formats the number inline and makes it a SmolStr with
 //     SmolStr::new (0xaefc9a9): its first SmolStr::new call is the number. While it runs, that one
 //     call gets "count/max" instead.
-// Colours stay Phoenix's (red past the limit).
+// Its colour, as Vencord's plugin: core/counter_color.h, set where the text is painted.
 //
 // 2.0.101652 inlines counter_state into its caller, counter_props (0x1147b275; 0xbdc9bd1 on
 // 2.0.101321)(out, text ptr, text len, max), which counts the draft's UTF-16 units itself and
@@ -29,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include "MinHook.h"
+#include "core/counter_color.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
@@ -53,7 +54,7 @@ fn8_t g_state_orig = nullptr, g_render_orig = nullptr, g_props_orig = nullptr;
 int64_t g_remaining = 8, g_max = 0x30, g_count = 0x38, g_flair = 0x40, g_upsell = 0x28;
 
 
-thread_local char t_text[48];
+thread_local const char* t_text = "";
 thread_local bool t_armed = false;
 
 // A bare remaining count is misleading at zero. Keep the host behavior if formatting is unavailable.
@@ -117,9 +118,11 @@ u64 __fastcall render_hook(ARGS8) {
     const uint8_t* p = (const uint8_t*)a1;
     bool armed = false;
     if (p && *(const u64*)p == 1 && enabled()) {
-        snprintf(t_text, sizeof t_text, "%llu/%llu", (unsigned long long)*(const u64*)(p + g_count),
-                 (unsigned long long)*(const u64*)(p + g_max));
+        t_text = counter_color::show(*(const u64*)(p + g_count), *(const u64*)(p + g_max),
+                                     cinder_setting_bool("CharacterCounter", "colorEffects", true));
         t_armed = armed = true;
+    } else {
+        counter_color::hide();
     }
     u64 r = g_render_orig(PASS8);
     if (armed) t_armed = false;
