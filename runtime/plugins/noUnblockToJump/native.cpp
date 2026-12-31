@@ -13,6 +13,8 @@
 // there), or allowed, 0x8000000000000000 in the first qword (the reason enum's niche tag; the
 // finder checks the function still writes exactly that). On a reason the caller opens the dialog
 // (0xa109e06 on 2.0.101989) instead of navigating; on allowed it navigates.
+// Linux: the same check and the same tag (0x1a0db6d0 on 2.0.102204;
+// scanner/src/finders/jump.rs).
 // While the plugin is on, the hook writes allowed without calling Phoenix's check, as Vencord's
 // returns before it (check.h, run by test/nounblocktojump_check_test.cpp). Moderators' "Are you
 // sure?" for a likely spammer's message goes too: it is the same reason.
@@ -31,7 +33,6 @@
 
 namespace {
 
-#ifdef _WIN32
 using check_t = void*(__fastcall*)(void*, void*, void*);
 check_t g_orig = nullptr;
 std::atomic<bool> g_logged_on{false}, g_logged_off{false};
@@ -69,9 +70,6 @@ void start() {
     }
     cinder_hook("jump_rejection_for_message", (void*)&check_hook, (void**)&g_orig);
 }
-#else
-void start() { cinder_feature_none(); vp_log("NoUnblockToJump: Windows only for now, off on this platform"); }
-#endif
 
 }  // namespace
 

@@ -532,6 +532,10 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "jump_rejection_for_message": {
+      "rva": 437106384,
+      "head": "554157415641554154534883ec484989"
     }
   },
   "fields": {
