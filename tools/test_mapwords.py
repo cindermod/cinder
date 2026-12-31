@@ -46,21 +46,22 @@ def test_every_name_in_the_table_is_one_cinder_knows():
     assert not [n for n in said if cinder_symbols.is_pattern_helper(n)]           # so the runtime uses no helper
 
 
-def test_a_replacement_counts_only_when_all_of_it_is_in_the_map():
-    for name, choices in map_notes.INSTEAD["win", "x64"].items():
-        assert split(a_map(missing=[name])) == ([name], {}), name
-        for names in choices:
-            symbols, fields = [n for n in names if n[0] != "#"], [n[1:] for n in names if n[0] == "#"]
-            missing, why = split(a_map(symbols, fields, [name]))
-            assert missing == [] and list(why) == [name] and all(n.lstrip("#") in why[name] for n in names)
-            assert re.fullmatch(r"[ -~]{1,%d}" % map_notes.MAX_REASON, why[name])
-            for less in names:
-                assert split(a_map([n for n in symbols if n != less], [n for n in fields if "#" + n != less], [name])) == ([name], {})
-            for zero in fields:                             # "not found", as a number
-                assert split(a_map(symbols, fields, [name]) | {"fields": dict.fromkeys(fields, 8) | {zero: -1}}) == ([name], {})
-            assert split(a_map(symbols, fields, [name], removed=[name])) == ([name], {})
-            for platform in ("linux", "osx", "ios"):        # another runtime
-                assert split(a_map(symbols, fields, [name], platform)) == ([name], {})
+@pytest.mark.parametrize("system, name", [(p, n) for (p, _), table in map_notes.INSTEAD.items() for n in table])
+def test_a_replacement_counts_only_when_all_of_it_is_in_the_map(system, name):
+    assert split(a_map(missing=[name], platform=system)) == ([name], {})
+    for names in map_notes.INSTEAD[system, "x64"][name]:
+        symbols, fields = [n for n in names if n[0] != "#"], [n[1:] for n in names if n[0] == "#"]
+        missing, why = split(a_map(symbols, fields, [name], system))
+        assert missing == [] and list(why) == [name] and all(n.lstrip("#") in why[name] for n in names)
+        assert re.fullmatch(r"[ -~]{1,%d}" % map_notes.MAX_REASON, why[name])
+        for less in names:
+            assert split(a_map([n for n in symbols if n != less], [n for n in fields if "#" + n != less], [name], system)) == ([name], {})
+        for zero in fields:                             # "not found", as a number
+            assert split(a_map(symbols, fields, [name], system) | {"fields": dict.fromkeys(fields, 8) | {zero: -1}}) == ([name], {})
+        assert split(a_map(symbols, fields, [name], system, removed=[name])) == ([name], {})
+        for other in {"win", "linux", "osx", "ios"} - {system}:        # another runtime, unless its own table says the same
+            if names not in map_notes.INSTEAD.get((other, "x64"), {}).get(name, []):
+                assert split(a_map(symbols, fields, [name], other)) == ([name], {})
 
 
 def test_helpers_places_and_the_rest():

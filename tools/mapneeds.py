@@ -209,6 +209,7 @@ NICE = {
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
     "rest_encode_body": "plugins that change what Discord sends",
+    "rail_render rail_remeasure #rail_list": "a plugin's part below the Home button lies over the first server, and Cinder's windows wait for the first chat",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
     "ui_site_channel_toolbar": "plugins' buttons in the channel header",
