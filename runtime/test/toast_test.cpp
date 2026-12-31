@@ -28,6 +28,9 @@ static uint8_t* phoenix_current(void* app) { return (uint8_t*)app; }
 void vp_log(const char*, ...) {}
 bool modal_any_open() { return g_window; }
 void cinder_notify(const std::string&, const std::string& body, std::function<void()>) { g_notified = body; }
+#ifdef __linux__
+void cinder_notify_too(const std::string&, const std::string& body) { g_notified = body; }
+#endif
 void modal_redraw_any() {}
 uint8_t* cinder_symbol_opt(const char* name) {
     return !strcmp(name, "toast_show") ? (uint8_t*)&phoenix_show : !strcmp(name, "theme_current") ? f_current : nullptr;

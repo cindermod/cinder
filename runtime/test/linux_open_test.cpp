@@ -47,6 +47,8 @@ bool modal_any_open() { return false; }
 void toast_show(const std::string& t, int kind) { std::lock_guard<std::mutex> lk(g_mu); g_told = t + (kind == 2 ? "" : " (not a failure)"); }
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) __attribute__((weak));   // (toasts are there)
 void cinder_notify(const std::string&, const std::string&, std::function<void()>) {}
+void cinder_notify_too(const std::string&, const std::string&) __attribute__((weak));
+void cinder_notify_too(const std::string&, const std::string&) {}
 static std::string told() { std::lock_guard<std::mutex> lk(g_mu); return std::exchange(g_told, ""); }
 namespace plat {
 void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).detach(); }
