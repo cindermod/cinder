@@ -9,7 +9,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => enabled, dataLoad: () => data, dataSave: d => { data = d; return true; },
     uiSet: (slot, json) => slots.set(slot, json),
 });
-const [{ default: P, saveEntries, newEntry }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+const [{ default: P, saveEntries, newEntry, getEntries, loadEntries }, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
 C.sync();
 await new Promise(r => setImmediate(r));
 
@@ -81,6 +81,21 @@ check("deleted", post({ content: "tea" }), null);
 await settle();
 check("the deletion reaches the writer without a timer", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, []);
 
+// A read still in flight when the editor saves cannot undo that save.
+const pending = loadEntries();
+await saveEntries([{ ...newEntry(), regex: "after" }]);
+await pending;
+check("a save wins in the editor", getEntries().map(e => e.regex), ["after"]);
+check("a save wins in matching", post({ content: "after" }), ["1"]);
+await loadEntries();
+check("a save survives reopening", getEntries().map(e => e.regex), ["after"]);
+const stale = loadEntries();
+await saveEntries([{ ...newEntry(), regex: "typing" }], true);
+await stale;
+check("a stale read leaves the typing delay alone", [post({ content: "after" }), post({ content: "typing" })], [["1"], null]);
+now += 1000; C.tick();
+check("the delayed edit then counts", post({ content: "typing" }), ["1"]);
+
 // ---- the settings while the plugin is off: the saved keywords are still there ----
 enabled = false; C.sync();
 const kept = { regex: "kept", ignoreCase: false, ignoreBots: true, whitelist: [], blacklist: [], listPriority: "BlackList" };
@@ -88,7 +103,7 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
 {
     const slots = new Map();
     const C = bootCinder({ now: () => now, pluginEnabled: () => false, dataLoad: () => data, dataSave: d => { data = d; return true; }, uiSet: (slot, json) => slots.set(slot, json) });
-    const [, { renderAll }] = await bundle(["plugins/keywordNotify", "cinder/ui"], { imports: BOOT_IMPORTS });
+    const [{ loadEntries }, { renderAll }, store] = await bundle(["plugins/keywordNotify", "cinder/ui", "@api/DataStore"], { imports: BOOT_IMPORTS });
     C.sync();
     const all = () => nodes(JSON.parse(slots.get("setting:KeywordNotify:keywords") || "null"));
     const add = () => all().filter(x => x.click && textOf(x).trim() === "Add Keyword Entry").at(-1);
@@ -96,6 +111,11 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     ok("off: nothing can be changed before the saved keywords are there", !add());
     await settle(); renderAll();
     ok("... then they are shown", all().some(x => x.t === "input" && x.v === "kept"));
+    const input = all().find(x => x.t === "input" && x.v === "kept").id;
+    await loadEntries();
+    C.uiInput(input, "still here"); renderAll();
+    check("a second load leaves open rows editable", all().find(x => x.t === "input")?.v, "still here");
+    C.uiInput(input, "kept"); renderAll();
     C.uiClick(add().click, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("... and one more is added to them", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries.map(e => e.regex), ["kept", ""]);
@@ -112,6 +132,17 @@ data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [kept] } }
     button = remove(); C.uiClick(button, 0); C.uiClick(button, 0); renderAll();
     now += 400; C.tick(); await settle();
     check("a double click on Delete removes one", regexes(), ["", ""]);
+
+    C.settingsExpanded("KeywordNotify", ""); renderAll();
+    const key = "KeywordNotify_keywordEntries";
+    await store.set(key, { unknown: true });
+    C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll();
+    ok("an unreadable list is never offered as empty", !add() && all().some(x => x.s?.includes("Couldn't read your keywords")));
+    check("the unreadable value is untouched", await store.get(key), { unknown: true });
+    C.settingsExpanded("KeywordNotify", ""); renderAll();
+    await store.set(key, [kept]);
+    C.settingsExpanded("KeywordNotify", "1"); renderAll(); await settle(); renderAll();
+    ok("reopening retries a failed read", !!add() && all().some(x => x.t === "input" && x.v === "kept"));
 }
 ok("off by default", !P.enabledByDefault);
 done();

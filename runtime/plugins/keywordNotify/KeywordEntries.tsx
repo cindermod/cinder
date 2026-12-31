@@ -46,13 +46,14 @@ function Entry({ entry, index, change }: { entry: KeywordEntry; index: number; c
 
 export function KeywordEntries() {
     const update = useForceUpdater();
-    const [loaded, setLoaded] = useState(false);
+    const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
     // While the plugin is off nothing has read the saved keywords yet. Closed: what was typed counts at once.
     useEffect(() => {
-        loadEntries().then(() => setLoaded(true));
+        loadEntries().then(ok => setStatus(ok ? "ready" : "failed"));
         return applyEntries;
     }, []);
-    if (!loaded) return <Paragraph>Loading your keywords...</Paragraph>;
+    if (status === "loading") return <Paragraph>Loading your keywords...</Paragraph>;
+    if (status === "failed") return <Paragraph>Couldn't read your keywords. Reopen these settings to try again.</Paragraph>;
 
     const entries = getEntries();
     // What each row stands for. Two changes can come before the next draw, so they go by the entry and not by its place.
