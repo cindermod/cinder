@@ -141,7 +141,9 @@ These names work in a .json theme too. `--brand-experiment` and `--brand-500` bo
 
 Discord has more than 700 colour names. These are the most useful ones.
 
-**Checked** means that Cinder's own code uses this colour, so we know what it does. We looked at the large backgrounds in Discord on Linux. We've described the others based on their names. If one does something else, please [open an issue on GitHub](https://github.com/cindermod/cinder/issues).
+**Checked** means that Cinder's own code uses this colour, so we know what it does.
+
+We looked at the large backgrounds in Discord on Linux. We've described the others based on their names. If one does something else, please [open an issue on GitHub](https://github.com/cindermod/cinder/issues).
 
 [names]
 
