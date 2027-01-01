@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "MinHook.h"
 #include "core/hook_batch.h"
@@ -219,8 +220,53 @@ bool decode_image(const std::string&, uint32_t& w, uint32_t& h, std::string& rgb
     rgba.assign((size_t)w * h * 4, '\x40');
     return true;
 }
-void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).join(); }
+static bool g_start_over = true;      // false: the thread goes on by itself, as the real one does
+void start_thread(size_t, std::function<void()> fn) {
+    std::thread t(std::move(fn));
+    if (g_start_over) t.join(); else t.detach();
 }
+}
+// A theme's picture that is ready to be made before inline_icons_init has run, as when Discord starts with the theme on.
+struct Early {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool over = false;
+    std::string why;
+    std::shared_ptr<PageSource> source;
+    bool wait(std::chrono::milliseconds most) { std::unique_lock<std::mutex> lk(mu); return cv.wait_for(lk, most, [&] { return over; }); }
+};
+static Early& early_picture() {
+    Early& e = *new Early;       // (its thread can outlive main)
+    g_file_w = 200, g_file_h = 100;
+    plat::g_start_over = false;
+    e.source = page_source_still(std::make_shared<const std::string>("early"), 200, 100, [&e](const std::string& why) {
+        std::lock_guard<std::mutex> lk(e.mu);
+        e.why = why, e.over = true;
+        e.cv.notify_all();
+    });
+    plat::g_start_over = true;
+    return e;
+}
+#ifdef __linux__
+// The same in a process of its own, as it is settled once per process. fn's result is how that one ends.
+static bool apart(int (*fn)()) {
+    const pid_t child = fork();
+    if (!child) { alarm(20); exit(fn()); }
+    int how = -1;
+    return child > 0 && waitpid(child, &how, 0) == child && WIFEXITED(how) && !WEXITSTATUS(how);
+}
+static int pictures_cant_be_drawn() {
+    Early& e = early_picture();
+    const bool waits = !e.wait(200ms);
+    g_fields.erase("render_image_shift");
+    inline_icons_init(g_exe);
+    PageFrame now;
+    return !(waits && e.wait(10s) && e.why == "it could not be made ready" && !e.source->now(g_exe, now));
+}
+static int discord_quits_meanwhile() {       // (main's thread ends the process, and the other one still waits)
+    return early_picture().wait(200ms);
+}
+#endif
 static void page_pictures() {
     for (auto [w, h, want_w, want_h] : {std::array{1920, 1080, 1920, 1080}, {1620, 1080, 1620, 1080}, {3840, 2160, 1920, 1080}, {1080, 1920, 608, 1080}, {4096, 1, 1920, 1}, {1, 1, 1, 1}}) {
         g_file_w = (uint32_t)w, g_file_h = (uint32_t)h;
@@ -527,6 +573,19 @@ static void needs() {
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);   // what a run said is there even if it hangs
     image_policy::few = 0;   // each one counts here
+#ifdef __linux__
+    CHECK(apart(&pictures_cant_be_drawn));
+    const auto quits = std::chrono::steady_clock::now();
+    CHECK(apart(&discord_quits_meanwhile) && std::chrono::steady_clock::now() - quits < 10s);
+#endif
+    {
+        Early& e = early_picture();
+        CHECK(!e.wait(200ms));                       // nothing says that it can't be used
+        CHECK(inline_icons_init(g_exe));
+        PageFrame now;
+        CHECK(e.wait(10s) && e.why.empty() && e.source->now(g_exe, now) && now.image && now.w == 200 && now.h == 100);
+        e.source.reset();
+    }
     // A map that doesn't say where a RenderImage's parts are: pictures only on the versions where that is known.
     const std::map<std::string, int64_t> with_shift = g_fields;
     for (const char* build : {kCinderBaseline, "phoenix-2.0.101652", "phoenix-2.0.999999"}) {

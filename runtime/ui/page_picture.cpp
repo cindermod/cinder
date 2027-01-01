@@ -107,6 +107,7 @@ std::shared_ptr<PageSource> page_source_still(const std::shared_ptr<const std::s
         g_there.push_back(s = std::make_shared<Still>(file, w, h));
     }
     plat::start_thread(1 << 20, [s, done = std::move(done)] {
+        inline_images_wait();      // (the themes are read before it is known where Discord paints pictures)
         std::string why;
         if (!cinder_no_throw("themes: a page's picture", [&] { why = s->unpack(); })) why = "no memory for it";
         if (!why.empty()) {   // (the next time it is tried again)
