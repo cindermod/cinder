@@ -7277,7 +7277,9 @@ def _forum_defaults(img):
     channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
     0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989. On 2.0.102180 layout (0xd1664c0) tests the flag
     as sort does, and an experiment can let a channel with the flag choose too (list only where its own
-    default says 1); arguments and answers are the same."""
+    default says 1); arguments and answers are the same. On canary 2.0.102318 the forum body doesn't reach the
+    resolver (0x1416f426) so soon; the forum's sort menu (sort_menu.rs) still calls it, and is asked when
+    the body gives nothing."""
     cache = img.__dict__.setdefault("_forum_defaults_cache", {})
     if cache:
         return cache
@@ -7301,23 +7303,27 @@ def _forum_defaults(img):
             and any(x.mnemonic == "cmp" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 1") for x in ins) \
             and any(x.mnemonic == "and" and x.op_str.startswith("al, byte ptr [") for x in ins)
 
-    hits = set()
-    seen = set()
-    for body, _ in funcs_referencing(img, "forum-grid"):
-        for c1 in _callees(img, body):
-            for f in [c1, *_callees(img, c1)]:
-                if f in seen:
-                    continue
-                seen.add(f)
-                ins = small(f)
-                if not ins:
-                    continue
-                calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
-                if len(calls) != 3:
-                    continue
-                pair = _forum_getter_pair(calls, is_layout, is_sort)
-                if pair:
-                    hits.add((f, *pair))
+    def resolvers(bodies):
+        hits, seen = set(), set()
+        for body in bodies:
+            for c1 in _callees(img, body):
+                for f in [c1, *_callees(img, c1)]:
+                    if f in seen:
+                        continue
+                    seen.add(f)
+                    ins = small(f)
+                    if not ins:
+                        continue
+                    calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+                    if len(calls) != 3:
+                        continue
+                    pair = _forum_getter_pair(calls, is_layout, is_sort)
+                    if pair:
+                        hits.add((f, *pair))
+        return hits
+
+    hits = resolvers([b for b, _ in funcs_referencing(img, "forum-grid")]) \
+        or resolvers(_location_funcs_any(img, _DESKTOP + "discord-desktop-forums-view/src\\sort_menu.rs"))
     if len(hits) != 1:
         raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
                          f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
