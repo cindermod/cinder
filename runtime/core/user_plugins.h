@@ -17,7 +17,9 @@
 #include <vector>
 #include "json.hpp"
 #include "core/json_get.h"
+#include "core/betterdiscord.h"
 #include "core/log.h"
+#include "core/own_instead.h"
 #include "core/plugin_notes.h"
 
 namespace userplugins {
@@ -745,6 +747,7 @@ struct Host {
     std::function<bool(const std::string& text)> write_note;         // user-plugins-running.json; "" takes it away. None: no notes
     std::function<double()> now;                                     // seconds, for that note
     std::function<bool()> dev;                                       // development mode: errors with the lines around them
+    std::function<std::string()> have;                               // tools/plugin-report/have.json, asked for only when it is needed
     bool safe = false;                                               // every plugin is off for this start (core/safe_mode.h)
     std::function<bool(const std::string& name)> saved_on;           // ... and what its switch says: on isn't asked then
     std::function<bool(const std::string& name)> may_be_off;         // it, or a feature it can need, is off in this version of Discord
@@ -764,6 +767,9 @@ public:
         bool broken_zip = false;
         std::string loses;                       // Cinder has that plugin itself, and its own is used: why, for the page in development mode
         std::vector<std::string> ours, also;     // ... which ones of Cinder's, and the other plugins of this file
+        own_instead::How how = own_instead::How::Same;   // ... what those are to it
+        bool other = false;                      // made for BetterDiscord: loses, whether or not Cinder has something itself
+        std::string needs;                       // ... and what it needs, when Cinder has nothing
         bool replacing = false;                  // the user allowed files.replaces
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
         std::string crashed;                     // Discord crashed with it, and the user is told: "start" or "soon"
@@ -987,9 +993,10 @@ public:
     }
     // The files whose report (core/plugin_report.h) belongs on that plugin's page, or nullptr: none for what never runs.
     // The plugins of Cinder's that are used in the place of the file with this card.
-    std::vector<std::string> ours_for(const std::string& name) const {
+    struct Ours { std::vector<std::string> names; own_instead::How how = own_instead::How::Same; };
+    Ours ours_for(const std::string& name) const {
         auto it = by_name.find(name);
-        return it == by_name.end() || items[it->second].gone ? std::vector<std::string>{} : items[it->second].ours;
+        return it == by_name.end() || items[it->second].gone ? Ours{} : Ours{items[it->second].ours, items[it->second].how};
     }
     const Plugin* read_for(const std::string& name) const {
         auto it = by_name.find(name);
@@ -1118,7 +1125,7 @@ public:
         };
         if (!u.loses.empty()) {
             plain("A file in your plugins folder.", loses_text(u));
-            vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
+            vp_log(u.other ? "js: user plugin %d is one for BetterDiscord, not run" : "js: user plugin %d is not used, Cinder has that plugin itself", number(u));
         } else if (!u.broken.empty() && !u.broken_zip) {
             plain(plugin_file(u.files.key) ? "A file in your plugins folder." : "It is in your plugins folder.", u.broken);
             vp_log("js: user plugin %d can't be read, its page says why", number(u));
@@ -1443,7 +1450,7 @@ public:
         nlohmann::json out = nlohmann::json::array();
         for (const Item& u : items) {
             if (!host.safe && !u.gone && !u.loses.empty() && text_of(entry_of(record, u.files.key), "told") != u.files.hash) {
-                out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file_name(u)}, {"ours", u.ours}, {"also", u.also}});
+                out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file_name(u)}, {"ours", u.ours}, {"also", u.also}, {"how", (int)u.how}, {"other", u.other}, {"needs", u.needs}});
                 continue;
             }
             if (!u.question.open && u.crashed.empty()) continue;
@@ -1545,12 +1552,21 @@ private:
         return file;
     }
     std::string loses_text(const Item& u) const {
+        if (u.other) return betterdiscord::kIs + (u.needs.empty() ? "" : " " + u.needs);
         return (u.ours.size() == 1 ? "Cinder already has this plugin, so this file doesn't run." : "Cinder already has " + std::to_string(u.ours.size()) + " plugins of this file, so it doesn't run.") +
                (host.dev && host.dev() ? " " + u.loses : "");
     }
     // Which of Cinder's plugins the file would replace, and whether it may.
     void look_for_ours(Item& u, bool asks) {
-        u.ours.clear(), u.also.clear();
+        u.ours.clear(), u.also.clear(), u.needs.clear();
+        u.other = false, u.how = own_instead::How::Same;
+        if (const auto main = u.files.files.find(u.files.entry); main != u.files.files.end()) if (const betterdiscord::Found f = betterdiscord::look(u.files.item, main->second); f.is) {
+            betterdiscord::Own o = betterdiscord::own(json_file(host.have ? host.have() : ""), f.name, own);
+            if (o.names.empty()) u.needs = f.why;
+            u.ours = std::move(o.names), u.how = o.part ? own_instead::How::Partly : own_instead::How::Alike;
+            u.other = true, u.loses = betterdiscord::kIs, u.what = Load::Held;
+            return;
+        }
         for (const auto& [path, src] : u.files.files) for (const Written& w : written_plugins(src)) {
             if (!own.count(w.name)) { u.also.push_back(w.name); continue; }
             const std::string was = std::exchange(u.loses, "");

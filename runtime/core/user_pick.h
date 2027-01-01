@@ -138,6 +138,8 @@ public:
         }
     }
     const std::string& problem() const { return zip_.problem(); }
+    // Whether there are plugins for BetterDiscord in it, by their names.
+    bool has_betterdiscord() const { return std::any_of(paths_.begin(), paths_.end(), [](const auto& p) { return betterdiscord::named_so(p.first); }); }
     // The commit that GitHub made this zip of, or "".
     std::string commit() const { return user_address::commit(zip_.comment()); }
 

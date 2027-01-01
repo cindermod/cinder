@@ -10,7 +10,9 @@
 #include <utility>
 #include <vector>
 #include "json.hpp"
+#include "core/betterdiscord.h"
 #include "core/json_get.h"
+#include "core/own_instead.h"
 #include "core/plugin_notes.h"
 #include "core/report_words.h"
 
@@ -26,6 +28,8 @@ struct Shown {
     bool question = true;            // false: only says why something doesn't run, title is all of it
     bool card = false;               // ... and this has a card all the same, which OK takes away
     std::vector<std::string> ours;   // Cinder's own plugins that are used in place of the file
+    own_instead::How how = own_instead::How::Same;
+    std::string news;                // what the notice says about it
     bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
 };
 
@@ -42,11 +46,22 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
     Shown s;
     const std::string name = json_str(q, "name", ""), file = json_str(q, "file", ""), problem = json_str(q, "problem", "");
     s.key = json_str(q, "key", ""), s.hash = json_str(q, "sha256", "");
-    if (const std::vector<std::string> ours = names_at(q, "ours"); !ours.empty()) {
+    const std::vector<std::string> ours = names_at(q, "ours");
+    if (json_bool(q, "other")) {
+        s.question = false, s.card = true;
+        s.ours = ours, s.how = q.value("how", 0) == (int)own_instead::How::Partly ? own_instead::How::Partly : own_instead::How::Alike;
+        s.title = betterdiscord::kIs;
+        s.intro = {file + " is in your plugins folder. It doesn't run."};
+        if (const std::string needs = json_str(q, "needs"); !needs.empty()) s.intro.push_back(needs);
+        s.news = "Cinder can't run " + file + ", a BetterDiscord plugin. See Plugins in Cinder's settings.";
+        return s;
+    }
+    if (!ours.empty()) {
         s.question = false, s.card = true;
         s.ours = ours;
         s.title = ours.size() == 1 ? "Cinder already has this plugin" : "Cinder already has these plugins";
         s.intro = {file + " is in your plugins folder. It doesn't run, because Cinder uses its own."};
+        s.news = s.title + (ours.size() == 1 ? ": " + ours[0] : "") + ". See Plugins in Cinder's settings.";
         // (names out of the file: in quotes, and not more than a card has room for)
         const std::vector<std::string> also = names_at(q, "also");
         std::string others;
@@ -141,7 +156,7 @@ public:
         for (const Shown& s : list_) {
             if (!s.question) {
                 if (std::exchange(told_[s.id], true)) continue;
-                return !s.card ? s.title : s.title + (s.ours.size() == 1 ? ": " + s.ours[0] : "") + ". See Plugins in Cinder's settings.";
+                return s.card ? s.news : s.title;
             }
             open++;
             one = s.title;

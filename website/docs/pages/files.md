@@ -84,6 +84,12 @@ Cinder has its own version of many plugins. If a file in your folder defines one
 
 If Cinder's own plugin is off and can be used on your system, there is a button that turns it on. If it can't do everything there yet, the lines above the button say what is missing. If it can't do anything, there is no button.
 
+### BetterDiscord plugins {since: 1.2.0}
+
+Cinder can't run plugins that were made for BetterDiscord. They work on the web page that Discord's old app was. If you put one into your folder, Cinder recognizes it, never runs it and doesn't ask you to allow it.
+
+The top of the Plugins page then names Cinder's own plugin for the same thing, or for a part of it, if Cinder knows one. You can turn it on there if it can be used on your system. Else the page says what the file needs that isn't here.
+
 ### What a user plugin can't do
 
 - Its types aren't checked. Your editor does that.

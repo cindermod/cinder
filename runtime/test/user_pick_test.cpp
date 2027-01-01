@@ -239,6 +239,11 @@ static void packs() {
     same("a folder with a space or a sign in its name", asked("github.com/alice/pets", repository({{"my #1 cat/index.ts", plugin("Cat")}})).got.url, "https://github.com/alice/pets/tree/HEAD/my%20%231%20cat");
     check("... comes back", asked("https://github.com/alice/pets/tree/HEAD/my%20%231%20cat", repository({{"my #1 cat/index.ts", plugin("Cat")}}), "Cat.zip").got.problem.empty());
     check("no plugin there", asked("github.com/alice/pets", repository({{"a.ts", ""}})).got.problem == "There is no plugin at this address.");
+    const std::string moth = "/** @name MothLamp */\nmodule.exports = class { start() { BdApi.a(); } };";
+    check("only plugins for BetterDiscord there", asked("github.com/alice/pets", repository({{"Plugins/MothLamp/MothLamp.plugin.js", moth}, {"a.ts", ""}})).got.problem == betterdiscord::kOnly);
+    check("... beside one for Cinder they aren't named", asked("github.com/alice/pets", repository({{"MothLamp.plugin.js", moth}, {"cat/index.ts", plugin("Cat")}})).got.name == "Cat.zip");
+    const Got lamp = asked("github.com/alice/pets/blob/HEAD/MothLamp.plugin.js", repository({{"MothLamp.plugin.js", moth}})).got;
+    check("... the address of one", lamp.problem == betterdiscord::kIs && lamp.name == "MothLamp.plugin.js", lamp.name + ": " + lamp.problem);
 
     // names
     for (const auto& [name, file] : std::map<std::string, std::string>{{"Cat", "Cat.zip"}, {"../../Cat", "Cat.zip"}, {"a/b:c*", "abc.zip"}, {"CON", "cat.zip"}, {"com1.x", "cat.zip"}, {"index", "cat.zip"}, {"...", "cat.zip"}, {"Cat. ", "Cat.zip"}, {"C\xe2\x80\xae\xe2\x80\x8b" "at", "Cat.zip"}, {"K\xc3\xa4tzchen", "K\xc3\xa4tzchen.zip"}, {std::string(500, 'x'), std::string(60, 'x') + ".zip"}, {"", "cat.zip"}})

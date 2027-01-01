@@ -195,10 +195,10 @@ inline Several several(const std::string& bytes, const std::string& name, const 
     if (exact || (file && leaf != "index" + userplugins::ending_of(leaf))) {
         if (user_pick::One one = s.files->at(place, file); !one.main.empty()) s.all.push_back(std::move(one));
         problem = exact ? "This plugin isn't at its old place any more. If it moved, remove it on its page under Plugins, then add it again from its new address."
-                        : "This file isn't a plugin by itself. Use the address of the folder it is in.";
+                        : betterdiscord::named_so(leaf) ? betterdiscord::kIs : "This file isn't a plugin by itself. Use the address of the folder it is in.";
     } else {
         s.all = s.files->find(file ? place.substr(0, place.size() - std::min(place.size(), leaf.size() + 1)) : place);
-        problem = "There is no plugin at this address.";
+        problem = s.files->has_betterdiscord() ? betterdiscord::kOnly : "There is no plugin at this address.";
     }
     if (!s.files->problem().empty()) problem = "Cinder can't use these files: " + s.files->problem(), s.all.clear();
     if (!s.all.empty()) problem.clear();

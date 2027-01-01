@@ -1822,6 +1822,7 @@ userplugins::Host user_plugin_host() {
     h.write_note = [](const std::string& s) { return !g_dev_dir.empty() || write_running(s); };
     h.now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     h.dev = cinder_dev_mode;
+    h.have = [] { std::string s; source_of("have.json", s); return s; };
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
     return h;
@@ -2124,8 +2125,8 @@ void list_plugins(bool start) {
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + from + "\n" + cpp.text + "\n" + cpp.button;
         const userplugins::Plugin* const read_for = file.empty() ? nullptr : g_user_plugins.read_for(name);
         if (read_for) all += "\n" + read_for->key + "\n" + read_for->hash;
-        const std::vector<std::string> ours = file.empty() ? std::vector<std::string>{} : g_user_plugins.ours_for(name);
-        for (const std::string& one : ours) all += "\n" + one;
+        const userplugins::Loader::Ours ours = file.empty() ? userplugins::Loader::Ours{} : g_user_plugins.ours_for(name);
+        for (const std::string& one : ours.names) all += "\n" + one;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
@@ -2133,7 +2134,8 @@ void list_plugins(bool start) {
         d.name = keep(name);
         d.live = live;
         if (!from.empty()) d.link = keep(from);
-        for (const std::string& one : ours) d.ours.push_back(keep(one));
+        for (const std::string& one : ours.names) d.ours.push_back(keep(one));
+        d.ours_how = ours.how;
         if (read_for) d.report_key = keep(read_for->key), d.report_hash = keep(read_for->hash);
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
@@ -2715,6 +2717,14 @@ json link_said(user_link::Got& got, bool update) {
             got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
     } else if (got.problem.empty()) got.problem = user_add::taken(g_user_dir, name);
     user_link::tie(got);
+    std::string theirs = betterdiscord::stem(name);
+    if (got.problem.empty() && got.index.empty() && got.files.size() == 1)
+        if (const betterdiscord::Found f = betterdiscord::look(name, got.files.begin()->second); f.is) got.problem = betterdiscord::kIs, theirs = f.name;
+    if (got.problem == betterdiscord::kIs) {
+        std::string have;
+        source_of("have.json", have);
+        got.problem += betterdiscord::also(json_file(have), theirs);
+    }
     json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", update && got.problem.empty() && got.previous == got.bytes}, {"files", json::array()},
                  {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}, {"missing", json::array()}};
     for (const auto& [path, source] : got.files)

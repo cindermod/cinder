@@ -72,7 +72,8 @@ export default function Vencord() {
         <h2>What doesn’t work</h2>
         <p>
           Some plugins are missing a part. The <a href="/library">plugin list</a> marks them as “Partial” and usually
-          says what’s missing. There’s also no cloud sync for settings.
+          says what’s missing. There’s also no cloud sync for settings. Plugins made for BetterDiscord can’t run in
+          Cinder.
         </p>
         <p>These {missing.length} Vencord plugins aren’t in Cinder:</p>
         <ul className="absent">

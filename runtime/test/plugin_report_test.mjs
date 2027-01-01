@@ -1,7 +1,7 @@
 // What a plugin needs that Cinder doesn't have (tools/plugin-report): the code is taken apart, never run. Small plugins made for
 // this test, translated as Cinder does it. Run: node test/plugin_report_test.mjs (needs tools/npm install).
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { facts } from "../tools/plugin-report/facts.mjs";
@@ -12,6 +12,17 @@ import { check, done, ok, R } from "./harness.mjs";
 
 const found = await facts(R), { scan, judge } = reader(JSON.parse(JSON.stringify(found)));
 const read = name => readFileSync(join(R, name), "utf8");
+
+// ---- the lists beside it, which the app reads
+{
+    const have = JSON.parse(read("tools/plugin-report/have.json"));
+    const cinders = new Set(readdirSync(join(R, "plugins")).flatMap(d => ["index.ts", "index.tsx"].filter(f => existsSync(join(R, "plugins", d, f))).flatMap(f => [...read(`plugins/${d}/${f}`).matchAll(/\bname:\s*"([^"]+)"/g)].map(m => m[1]))));
+    const all = [...Object.entries(have.same), ...Object.entries(have.part)], plain = s => s.replaceAll(" ", "").toLowerCase();
+    check("what Cinder has for a BetterDiscord plugin are plugins of Cinder's", all.flatMap(([, ours]) => ours).filter(n => !cinders.has(n)), []);
+    ok("... some for each, and each once", all.length > 50 && all.every(([name, ours]) => name && ours.length && new Set(ours).size === ours.length) && new Set(all.map(([name]) => plain(name))).size === all.length);
+    const words = read("core/report_words.h"), ids = [...words.slice(words.indexOf("kPlain[]"), words.indexOf("};", words.indexOf("kPlain[]"))).matchAll(/\{"([^"]+)", "/g)].map(m => m[1]);
+    check("the plain words on the question are for features that there are", [ids.length > 15, ids.filter(id => !found.features[id])], [true, []]);
+}
 
 // ---- the code taken apart
 const plain = list => list.map(t => typeof t === "string" ? t : [t.open, ...plain(t)]);

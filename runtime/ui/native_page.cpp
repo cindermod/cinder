@@ -3021,7 +3021,7 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         DivBuf box, row;
         card(box, 12, 8);
         hrow(row, 8);
-        if (own_plugins(box, row, {p.ours.begin(), p.ours.end()}, own_instead::How::Same, std::string("page-") + p.name)) add_div(box, row);
+        if (own_plugins(box, row, {p.ours.begin(), p.ours.end()}, p.ours_how, std::string("page-") + p.name)) add_div(box, row);
         add_div(c, box);
     }
     plugin_report::Words report;
@@ -3212,7 +3212,7 @@ void user_questions(DivBuf& root) {
             add_label(c, pooled(q.title), 20, 600, g_look.text);
             for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
             hrow(row, 8);
-            own_plugins(c, row, q.ours, own_instead::How::Same, id);
+            own_plugins(c, row, q.ours, q.how, id);
             add_button(row, pooled("cinder-ask-no-" + id), "OK", action(K_ANSWER, (size_t)q.id, 0), {BV_SECONDARY});
             add_div(c, row);
             add_div(root, c);

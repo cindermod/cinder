@@ -267,10 +267,13 @@ int main() {
             l.host.unload = [this](const std::vector<std::string>& names) { for (const std::string& n : names) log.push_back("unload " + n); };
             l.host.clock = [this] { return 1.8e9 + clock; };
             l.host.dev = [this] { return dev; };
+            l.host.have = [this] { asked_have++; return have; };
             const Disk d = look();
             l.load(d, loaded, failed);
         }
         bool dev = false;
+        std::string have;                            // tools/plugin-report/have.json
+        int asked_have = 0;
         Disk look() {
             Disk d;
             d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen; d.away = away; d.broken = cards;
@@ -635,12 +638,12 @@ int main() {
             Questions q;
             check("... a card at the top of Plugins", q.set(all, none) && draw(q, 1000).size() == 1);
             const Shown s = draw(q, 1000)[0];
-            check("... that is no question and allows nothing", !s.question && s.title == "Cinder already has this plugin" && s.intro == std::vector<std::string>{"x.js is in your plugins folder. It doesn't run, because Cinder uses its own."} && s.can.empty() && s.trust.empty() && s.ours == o.l.ours_for("x.js"));
+            check("... that is no question and allows nothing", !s.question && s.title == "Cinder already has this plugin" && s.intro == std::vector<std::string>{"x.js is in your plugins folder. It doesn't run, because Cinder uses its own."} && s.can.empty() && s.trust.empty() && s.ours == o.l.ours_for("x.js").names);
             Shown out;
             check("... a yes to it is none", q.answer(s.id, true, 1000000, out) == Questions::Click::None && !o.l.answer("x.js", s.hash, true) && !o.ran("x.js"));
             check("... the notice says it once", q.news() == s.title + ": " + s.ours[0] + ". See Plugins in Cinder's settings." && q.news().empty());
             check("... OK takes it away, for good", q.answer(s.id, false, 1000, out) == Questions::Click::Ok && o.l.told(out.key, out.hash) && o.l.questions().empty() && (o.end(), o.start(), o.l.questions().empty()) && !o.ran("x.js"));
-            check("... its page still has it", o.l.ours_for("x.js") == s.ours && text_of(o.stub("x.js"), "off").find("already has this plugin") != std::string::npos);
+            check("... its page still has it", o.l.ours_for("x.js").names == s.ours && text_of(o.stub("x.js"), "off").find("already has this plugin") != std::string::npos);
             o.change({{"/u/x.js", std::string(src) + " // other"}});
             check("... and other files are said again", o.l.questions().size() == 1 && !o.l.told("x.js", s.hash) && !o.l.told("y.js", s.hash));
             o.record_full = true;
@@ -659,7 +662,7 @@ int main() {
             q.set(with(many).l.questions(), none);
             check("... not all of forty", draw(q, 1)[0].intro[1].find("\u201cMine4\u201d and 35 more.") != std::string::npos);
             Machine& both = with("definePlugin({ name: \"Ours\", version: \"9\" }); definePlugin({ name: \"Plain\" });");
-            check("one that is higher doesn't help when another isn't", both.l.ours_for("x.js") == std::vector<std::string>{"Plain"} && !both.ran("x.js"));
+            check("one that is higher doesn't help when another isn't", both.l.ours_for("x.js").names == std::vector<std::string>{"Plain"} && !both.ran("x.js"));
         }
         check("with every plugin off nothing is said", with("definePlugin({ name: \"Ours\" })", true).l.questions().empty());
         check("a list of its own in the record is a damaged entry", parse(R"({"plugins":{"x.js":{"told":["a"]},"y.js":{"told":"a"}}})").plugins.size() == 1);
@@ -694,6 +697,79 @@ int main() {
         own_instead::Mine always{"Ours", true}, users{"Ours", true}, away{"Ours"};
         always.required = users.users = true;
         check("always on, a file of the user's in its place, or not on the page", offer(always) == "Cinder has its own Ours. It is always on.|" && offer(users).find("takes its place.|") != std::string::npos && offer(away) == "Cinder has its own Ours.|");
+    }
+
+    {
+        // Plugins that were made for BetterDiscord.
+        const std::string head = "/**\n * @name MothLamp\n * @author Alice\n * @version 1.0.0\n */\n", body = "module.exports = class { start() { BdApi.DOM.addStyle('a', 'b{}'); } stop() {} };\n";
+        auto is = [](const std::string& file, const std::string& src) { const betterdiscord::Found f = betterdiscord::look(file, src); return f.is ? f.name : std::string("no"); };
+        check("the comment at its top, and what it starts from", is("a.js", head + body) == "MothLamp");
+        check("... after a byte order mark, with other line ends", is("a.js", "\xEF\xBB\xBF\r\n/**\r\n * @name  Moth Lamp \r\n */\r\nmodule.exports = {}") == "Moth Lamp", is("a.js", "\xEF\xBB\xBF\r\n/**\r\n * @name  Moth Lamp \r\n */\r\nmodule.exports = {}"));
+        check("... or only BdApi", is("a.js", head + "const { Data } = new BdApi('MothLamp');") == "MothLamp");
+        check("... or by its file's name", is("dir/MothLamp.plugin.js", "//META{\"name\":\"x\"}*//\nclass MothLamp { start() { BdApi.a(); } }") == "MothLamp" && is("MothLamp.PLUGIN.js", body) == "MothLamp");
+        for (const char* other : {"definePlugin({ name: \"MothLamp\" })", "export default definePlugin({})", "const x = module.exports; definePlugin({ name: \"MothLamp\" }); BdApi.a()"})
+            check("a plugin for Cinder or Vencord is none", is("a.js", head + other) == "no" && is("MothLamp.plugin.js", head + other) == "no");
+        check("... nor is any other file", is("a.js", body) == "no" && is("a.js", "// @name x\n" + body) == "no" && is("a.js", head + "start()") == "no" && is("a.js", head + "myBdApi(); BdApis()") == "no" && is(".plugin.js", body) == "no" && is("a.plugin.ts", body) == "no" && is("a.js", "") == "no" && is("a.js", "/*") == "no" && is("a.js", "/* @name") == "no" && is("a.js", "/* @name\n*/" + body) == "no" && is("a.js", "/* @names x */" + body) == "no");
+        check("a word in the comment says nothing about the code", is("a.js", "/**\n * @name MothLamp\n * Not for BdApi, module.exports\n */\nstart()") == "no" && is("a.js", "/**\n * @name MothLamp\n * as definePlugin\n */\n" + body) == "MothLamp");
+        check("a name isn't longer than 100 letters", is("a.js", "/* @name " + std::string(5000, 'x') + "\n*/" + body).size() == 100);
+        auto why = [&](const std::string& code) { return betterdiscord::look("a.js", head + "module.exports = 1;" + code).why; };
+        check("what it needs", why("BDFDB_Global.a; BdApi.Patcher") == "It needs a library that only BetterDiscord has." && why("BdApi.Patcher.after()").rfind("It changes Discord's web app.", 0) == 0 &&
+              why("document.body").rfind("It changes the web page", 0) == 0 && why("BdApi.DOM.addStyle()").rfind("It only has styles", 0) == 0 && why("BdApi.Data.load()") == "It needs functions that only BetterDiscord has.");
+
+        const json have = json::parse(R"({"same": {"MothLamp": ["Ours", "Gone"], "Moth Two": ["Ours", "Plain"]}, "part": {"HalfMoth": ["Ours"]}, "x": 1})");
+        const std::set<std::string> cinders = {"Ours", "Plain", "SpotIt"};
+        auto own = [&](const json& list, const std::string& name) { const betterdiscord::Own o = betterdiscord::own(list, name, cinders); std::string s = o.part ? "part" : "same"; for (const std::string& n : o.names) s += " " + n; return s; };
+        check("what Cinder has: only its own, in any letters, without spaces", own(have, "mothlamp") == "same Ours" && own(have, "MothTwo") == "same Ours Plain" && own(have, "Half Moth") == "part Ours" && own(have, "spot it") == "same SpotIt" && own(have, "Other") == "same" && own(have, "") == "same");
+        for (const char* odd : {"[]", "1", "{\"same\": []}", "{\"same\": {\"Other\": 1}}", "{\"same\": {\"Other\": [1, {}]}}"}) check("... from any list", own(json::parse(odd), "Other") == "same");
+        check("... nor from none", own(json(json::value_t::discarded), "Ours") == "same Ours");
+        check("in one sentence", betterdiscord::also(have, "MothLamp") == " Cinder has something for the same thing: Ours, Gone. Look under Plugins." && betterdiscord::also(have, "HalfMoth").rfind(" Cinder has something for a part of it: Ours.", 0) == 0 && betterdiscord::also(have, "Ours").empty());
+
+        auto none = [](const std::string&) { return std::string(); };
+        auto prepare = [&](Machine& t, const std::string& src) {
+            t.own = {"Ours", "Plain"};
+            t.files = {{"/u/MothLamp.plugin.js", src}};
+            t.defines = {{"MothLamp.plugin.js", {"MothLamp"}}};
+            t.have = have.dump();
+            t.start();
+        };
+        for (const bool dev : {false, true}) {
+            Machine t;
+            t.dev = dev;
+            prepare(t, head + body);
+            const json all = t.l.questions();
+            check("never run and never asked about", !t.ran("MothLamp.plugin.js") && all.size() == 1 && all[0]["other"] == true && all[0]["ours"] == json::array({"Ours"}) && !t.say("MothLamp.plugin.js", true) && !t.l.can_live("MothLamp.plugin.js"));
+            check("... its page says it", t.stub("MothLamp.plugin.js")["off"] == betterdiscord::kIs && t.l.ours_for("MothLamp.plugin.js").names == std::vector<std::string>{"Ours"} && !t.l.read_for("MothLamp.plugin.js"));
+            Questions q;
+            q.set(all, none);
+            const Shown s = draw(q, 1)[0];
+            check("... and a card, with no question", s.card && !s.question && s.title == "This is a BetterDiscord plugin. Cinder can't run those." && s.how == own_instead::How::Alike && s.ours == std::vector<std::string>{"Ours"} && s.intro == std::vector<std::string>{"MothLamp.plugin.js is in your plugins folder. It doesn't run."});
+            check("... the notice says it once", q.news() == "Cinder can't run MothLamp.plugin.js, a BetterDiscord plugin. See Plugins in Cinder's settings." && q.news().empty());
+            t.flip("MothLamp.plugin.js", true); t.flip("MothLamp", true); t.l.step(); t.end(); t.start();
+            check("... a switch in the settings file doesn't run it", !t.ran("MothLamp.plugin.js"));
+            check("... OK, and it isn't said again", t.l.told("MothLamp.plugin.js", s.hash) && t.l.questions().empty() && (t.end(), t.start(), t.l.questions().empty()) && !t.ran("MothLamp.plugin.js"));
+            check("it is one for Cinder now: asked", t.change({{"/u/MothLamp.plugin.js", "definePlugin({ name: \"MothLamp\" })"}}) && t.asks("MothLamp.plugin.js") && !t.l.questions()[0].contains("other") && t.say("MothLamp.plugin.js", true) && t.l.step().any && t.ran("MothLamp.plugin.js"));
+            t.end(); t.files["/u/MothLamp.plugin.js"] = head + body; t.start();
+            check("... and allowed once, one for BetterDiscord again: it doesn't run", !t.ran("MothLamp.plugin.js") && t.stub("MothLamp.plugin.js")["off"] == betterdiscord::kIs);
+        }
+        {
+            Machine t;
+            prepare(t, "/* @name Nobody\n*/ module.exports = () => BdApi.Patcher.after();");
+            Questions q;
+            q.set(t.l.questions(), none);
+            check("nothing of Cinder's for it: what it needs", draw(q, 1)[0].ours.empty() && draw(q, 1)[0].intro.back() == "It changes Discord's web app. The new app has none." && t.stub("MothLamp.plugin.js")["off"] == std::string(betterdiscord::kIs) + " It changes Discord's web app. The new app has none.");
+            Machine h;
+            prepare(h, "/* @name HalfMoth\n*/ module.exports = () => BdApi.Patcher.after();");
+            q.set(h.l.questions(), none);
+            check("something for a part of it", draw(q, 1)[0].how == own_instead::How::Partly && draw(q, 1)[0].intro.size() == 1);
+            Machine f;
+            f.own = {"Ours"};
+            f.files = {{"/u/moth/index.js", head + body}};
+            f.start();
+            check("in a folder too, and with no list at all", f.l.questions().size() == 1 && f.stub("moth/index.js")["off"].get<std::string>().find("It only has styles") != std::string::npos);
+            Machine n;
+            prepare(n, head + "definePlugin({ name: \"Ours\" }); BdApi.a();");
+            check("one that calls definePlugin is not", n.l.questions().size() == 1 && n.l.questions()[0]["other"] == false && n.asked_have == 0);
+        }
     }
 
     {

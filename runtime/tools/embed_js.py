@@ -22,6 +22,9 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
 for name in ("translator.js", "plugin_report.js"):
     files.append((name, open(os.path.join(root, "out", "gen", name), "rb").read()))
 
+# What Cinder has itself for plugins of BetterDiscord (core/betterdiscord.h).
+files.append(("have.json", open(os.path.join(root, "tools", "plugin-report", "have.json"), "rb").read().replace(b"\r\n", b"\n")))
+
 # What Cinder writes for the editor of a plugin's author (core/dev_files.h): the types of all that a plugin can import, a
 # tsconfig.json and a first plugin. Not under js/ either.
 types = os.path.join(root, "types")
