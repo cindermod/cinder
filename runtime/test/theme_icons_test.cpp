@@ -174,6 +174,16 @@ int main() {
         CHECK(soon([&] { return window_icon(bare, ICON_BIG) == kClass && window_icon(bare, ICON_SMALL) == kClass && window_icon(first, ICON_BIG) == kOwn; }));
     }
     DestroyWindow(bare);
+    // A new window that doesn't answer for a while, as Discord's when it starts: the icon comes as soon as it does.
+    g_listener(m);
+    HWND busy = window(L"Zed::Window");
+    ShowWindow(busy, SW_SHOWNOACTIVATE);
+    Sleep(2500);
+    CHECK(soon([&] { return window_icon(busy, ICON_BIG) == kTheme && window_icon(busy, ICON_SMALL) == kTheme; }));
+    g_listener({});
+    Sleep(2500);
+    CHECK(soon([&] { return window_icon(busy, ICON_BIG) == kClass && window_icon(busy, ICON_SMALL) == kClass; }));
+    DestroyWindow(busy);
     // An icon that Discord sets while a theme is on is the one that comes back.
     g_listener(m);
     CHECK(soon([&] { return window_icon(first, ICON_BIG) == kTheme; }));
