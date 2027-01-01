@@ -67,6 +67,7 @@ export const mapMangledModuleLazy = mapMangledModule;
 export const proxyLazyWebpack = factory => { try { return factory(); } catch { return stub("proxyLazyWebpack"); } };
 export const extractAndLoadChunksLazy = () => () => Promise.resolve();
 export const extractAndLoadChunks = () => Promise.resolve();
+export const DefaultExtractAndLoadChunksRegex = /(?!)/;   // (plugins put its text into the expression for these two)
 export const waitFor = () => { };
 export const onceReady = Promise.resolve();
 export const search = () => ({});

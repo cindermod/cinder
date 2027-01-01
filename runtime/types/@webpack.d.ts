@@ -50,6 +50,8 @@ export const findCssClassesLazy: typeof findCssClasses;
 export function extractAndLoadChunksLazy(...args: unknown[]): () => Promise<void>;
 /** @deprecated Not on Cinder: does nothing. */
 export function extractAndLoadChunks(...args: unknown[]): Promise<void>;
+/** @deprecated Not on Cinder: matches nothing. */
+export const DefaultExtractAndLoadChunksRegex: RegExp;
 /** @deprecated Not on Cinder: never calls you back. */
 export function waitFor(...args: unknown[]): void;
 /** Done from the start. */
