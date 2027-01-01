@@ -135,9 +135,9 @@ export function ownFile(from, spec, own, has) {
         const last = spec.slice(spec.lastIndexOf("/") + 1);
         return resolve(collapse(from.slice(0, from.lastIndexOf("/") + 1) + spec + (["", ".", ".."].includes(last) ? "/index" : "")), has);
     }
-    // ("@plugins/pet/ui" in pet's own folder is its own file)
-    const [, folder, , rest] = /^@\w*plugins\/([^/]+)(\/(.*))?$/.exec(spec) ?? [];
-    const path = own && collapse(own + "/" + (folder && folder === own.slice(own.lastIndexOf("/") + 1) ? rest || "index" : spec));
+    // ("@plugins/pet/ui" in pet's own folder is its own file: own_name())
+    const [, folder, , rest] = /^@\w*plugins\/([^/]+)(\/(.*))?$/.exec(spec) ?? [], plain = s => s.split(".")[0].toLowerCase();
+    const path = own && collapse(own + "/" + (folder && plain(folder) && plain(folder) === plain(own.slice(own.lastIndexOf("/") + 1)) ? rest || "index" : spec));
     return path && path.startsWith(own + "/") ? resolve(path, has) : "";
 }
 
@@ -495,6 +495,7 @@ export function reader(given) {
             for (const [spec, names] of files[path]?.imports ?? []) {
                 if (!Object.hasOwn(names, name)) continue;
                 const to = target(path, spec), what = names[name] === "*" ? member : names[name];
+                if (to.miss === "plugin" && what === "default" && member === "name") return "";   // (isPluginEnabled(Other.name): a stand-in has that)
                 if (to.api) return what && !members[to.api].has(what) && !facts.empty.includes(`${to.api}/${what}`) ? to.node ? `node:${to.node}` : `export:${what === "default" ? to.api : what}` : "";
                 return ["module", "plugin", "node"].includes(to.miss) ? `${to.miss}:${shownSpec(to.miss, spec)}` : "";
             }
@@ -537,7 +538,7 @@ export function reader(given) {
                     let to = meaning(where, name);
                     if (to?.all) to = member ? exported(to.all, member) : undefined;
                     if (!to) {
-                        if (isDeed(name, member) && files[where].imports.some(([, names]) => Object.hasOwn(names, name))) see("gone:");
+                        if (isDeed(name, member) && (member !== "name" || goneIn(where, name, member)) && files[where].imports.some(([, names]) => Object.hasOwn(names, name))) see("gone:");
                         continue;
                     }
                     if (to.api) { see("api", to.api, to.name === "*" ? member ?? "*" : to.name, to.name === "*" ? undefined : member); continue; }

@@ -18,6 +18,9 @@ const DEEP = 12;   // `while (node.parent) node = node.parent` has to end
 const MOST = 5000;
 const isComponent = name => /^[A-Z]\w*[a-z]/.test(name);
 
+// What another plugin is called, by its folder: isPluginEnabled(OtherPlugin.name) has an answer, whether Cinder has that plugin or not.
+const nameOf = folder => C.plugins.find(p => p.name.toLowerCase() === folder.toLowerCase())?.name ?? folder;
+
 // it: { file, name, words, top }. name: for the plugin's page, words: what the sentence calls it, top: "" or "<module> <name>".
 function make(it, all, depth = 0) {
     const refuse = () => { throw C.refusal(it); };
@@ -27,11 +30,12 @@ function make(it, all, depth = 0) {
         if (all.has(id)) return all.get(id);
         if (depth >= DEEP || all.size >= MOST) return refuse();
         const long = !/^[\w$]+$/.test(key) || name.length > 48 || plain;
-        return make({ ...it, id, ...(long ? {} : { name, words: `${it.words}.${key}` }) }, all, depth + 1);
+        return make({ ...it, folder: undefined, id, ...(long ? {} : { name, words: `${it.words}.${key}` }) }, all, depth + 1);
     };
     const made = new Proxy(function () { }, {
         get(_, key) {
             if (typeof key === "symbol") return ASKS.has(key) ? refuse : undefined;
+            if (key === "name" && it.folder) return nameOf(it.folder);
             if (NOT.has(key)) return undefined;
             if (QUIET.has(key)) return quiet;
             if (key === "toJSON") return refuse;
@@ -63,7 +67,7 @@ export function missingPart(file, from) {
         if (all.has(id)) return all.get(id);
         const own = name === "default" ? tail : name;
         return make({
-            file, id, name: plugin ? `${plugin}/${own}` : own,
+            file, id, folder: plugin && name === "default" && from.split("/").length === 2 ? plugin.split(".")[0] : undefined, name: plugin ? `${plugin}/${own}` : own,
             words: from === "~plugins" ? "Vencord's list of its plugins" : plugin ? `code of another plugin (${plugin}: ${own})` : `Vencord's ${own}`,
         }, all);
     };

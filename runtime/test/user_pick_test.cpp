@@ -203,6 +203,17 @@ static void packs() {
         "import type from \"./kind\"; import typed from \"./typed\"; import type, { c } from \"./both\"; import { paw } from \"./Paw\"; import up from \"./sub\";\n"
         "import { D } from \"./shapes\"; let x = null as typeof import(\"./shape\");")}, {"shapes.d.ts", ""}, {"Paw.ts", "import \"./deeper\""}, {"sub/index.ts", ""}, {"data.json", "{}"}, {"l.ts", "Paw.ts", 0, -1, 0, 0120777}})).got;
     same("imports that lead to nothing that is saved", list(fish.missing), "./both ./data.json ./deeper ./gone ./kind ./l ./late ./old.js ./typed");
+    {   // files that import each other under Vencord's name for the plugin's folder
+        auto at = [&](const char* folder, const char* name) {
+            const std::string f = folder;
+            return asked("github.com/alice/pets", repository({{f + "/index.tsx", plugin(name, "import \"@plugins/" + f + "/ui/Bowl\"; import \"@plugins/other/x\";")}, {f + "/ui/Bowl.tsx", "import '@equicordplugins/" + f + "/milk';"}, {f + "/milk.ts", ""}, {f + "/other/x.ts", ""}, {"other/x.ts", ""}})).got;
+        };
+        const Got cat_bowl = at("catBowl", "CatBowl"), dog = at("dogBowl.desktop", "DogBowl"), fish_bowl = at("fishBowl", "Fish & Chips");
+        same("its own files by the name of its folder", cat_bowl.problem + cat_bowl.name + ": " + names(cat_bowl), "CatBowl.zip: index.tsx milk.ts ui/Bowl.tsx");
+        same("... of a folder with more to its name", dog.problem + dog.name + ": " + names(dog), "DogBowl.zip: index.tsx milk.ts ui/Bowl.tsx");
+        same("... the file has the folder's name when the plugin's is another", fish_bowl.problem + fish_bowl.name + ": " + names(fish_bowl), "fishBowl.zip: index.tsx milk.ts ui/Bowl.tsx");
+        check("... and the plugins folder finds all three", as_installed(cat_bowl, cat_bowl.bytes).files.size() == 3 && as_installed(fish_bowl, fish_bowl.bytes).files.size() == 3);
+    }
     same("... of a file from anywhere", list(asked("https://example.com/cat.ts", "import \"./a\";\nimport \"purr\";").got.missing), "./a");
     same("... of a zip that is kept as it came: only of what the plugin runs", list(asked("https://example.com/cat.zip", zip({{"cat/index.ts", plugin("Cat", "import \"./Paw\"; import \"./gone\";")}, {"cat/Paw.ts", "import { D } from \"./Shapes\";"}, {"cat/shapes.d.ts", ""}, {"cat/test/a.ts", "import \"./other\";"}})).got.missing), "./gone");
     const auto t0 = std::chrono::steady_clock::now();

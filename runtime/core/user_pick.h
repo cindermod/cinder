@@ -233,7 +233,13 @@ public:
             bytes += out.files[name].size();
         }
         if (p.hash.empty() || bytes > kSaved) return no("This plugin's files are bigger than 5 MB.");
-        const std::string stem = stem_of(one);
+        // Files that import each other as "@plugins/pet/ui" only find each other in a folder of that name (userplugins::own_name).
+        const std::string own = one.folder ? entry.substr(0, entry.rfind('/')) : "";
+        const bool by_folder = !own.empty() && std::any_of(p.files.begin(), p.files.end(), [&](const auto& file) {
+            for (const std::string& n : userplugins::library_names(file.second)) if (userplugins::own_name(own, n) != n) return true;
+            return false;
+        });
+        const std::string folder = by_folder ? file_stem(last_of(one.at())) : "", stem = folder.empty() || userplugins::own_name("/" + stem_of(one), "@plugins/" + folder) == "index" ? stem_of(one) : folder;
         if (alone) {
             out.name = installed.empty() ? stem + ending : installed;
             if (userplugins::ending_of(out.name) != ending) return no(kOtherShape);
@@ -248,8 +254,9 @@ public:
             out.bytes = userplugins::stored_zip(out.files);
             // What Cinder will find in it is what was in the repository.
             userplugins::Zip made(out.bytes, kLooked);
-            const userplugins::Plugin again = userplugins::collect("/u", "x/" + made.index(), [&](const std::string& path, std::string& src) {
-                return path.compare(0, 5, "/u/x/") == 0 && made.read(path.substr(5), src);
+            const std::string at = userplugins::lower_name(out.name.substr(0, out.name.size() - 4)) + "/", in = "/u/" + at;
+            const userplugins::Plugin again = userplugins::collect("/u", at + made.index(), [&](const std::string& path, std::string& src) {
+                return path.compare(0, in.size(), in) == 0 && made.read(path.substr(in.size()), src);
             });
             std::set<std::string> read;
             for (const auto& [path, src] : again.files) read.insert(userplugins::lower_name(path));

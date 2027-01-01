@@ -146,7 +146,7 @@ int main() {
             std::string got;
             for (const auto& x : collect("/u", "w/index.tsx", [&](const std::string& p, std::string& s) { return has(p) && (s = f[p], true); }).files) got += x.first + " ";
             check("its own files under Vencord's name for them come with it", got == "/u/w/b.ts /u/w/index.tsx /u/w/ui/a.tsx ");
-            check("... and are found", library("/u/w", "@plugins/w/ui/a", has) == "/u/w/ui/a.tsx" && library("/u/w", "@equicordplugins/w/b", has) == "/u/w/b.ts" && library("/u/w", "@plugins/w", has) == "/u/w/index.tsx" && library("/u/w", "@plugins/w/", has) == "/u/w/index.tsx");
+            check("... and are found", library("/u/w", "@plugins/w/ui/a", has) == "/u/w/ui/a.tsx" && library("/u/w", "@equicordplugins/w/b", has) == "/u/w/b.ts" && library("/u/w", "@plugins/w", has) == "/u/w/index.tsx" && library("/u/w", "@plugins/w/", has) == "/u/w/index.tsx" && library("/u/w", "@plugins/W.desktop/b", has) == "/u/w/b.ts");
             check("... never another's, nor anything above", library("/u/w", "@plugins/other/c", has).empty() && library("/u/w", "@plugins/w/../other/c", has) == "" && library("/u/w", "@plugins/w2/b", has).empty() && library("/u/w", "@pluginsx/w/b", has).empty() && library("/u/w", "@plugins", has).empty() && library("", "@plugins/w/b", has).empty());
         }
         check("style sheets", style_sheet("./styles.css") && style_sheet("../a/b.css?managed") && style_sheet("x.css"));

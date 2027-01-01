@@ -160,12 +160,18 @@ inline std::string own_folder(const std::string& folder, const std::string& entr
     return "index" + ending_of(file) == file && file != "index" ? entry.substr(0, slash) : "";
 }
 // "@plugins/pet/ui/list" in pet's own folder, as many of Vencord's plugins write it: "ui/list". Any other name stays as it is.
+// (Cinder names the folder after the plugin: "Pet" is pet's, and pet.desktop's)
 inline std::string own_name(const std::string& own, const std::string& name) {
     const size_t slash = name.find('/');
     if (name.empty() || name[0] != '@' || slash == std::string::npos || slash < 8 || name.compare(slash - 7, 7, "plugins") != 0) return name;
-    const std::string folder = own.substr(own.rfind('/') + 1);
-    const size_t end = slash + 1 + folder.size();
-    if (folder.empty() || name.compare(slash + 1, folder.size(), folder) != 0 || (end < name.size() && name[end] != '/')) return name;
+    auto plain = [](std::string s) {
+        s.resize(std::min(s.size(), s.find('.')));
+        for (char& c : s) c = c >= 'A' && c <= 'Z' ? char(c + 32) : c;
+        return s;
+    };
+    const std::string folder = plain(own.substr(own.rfind('/') + 1));
+    const size_t end = std::min(name.find('/', slash + 1), name.size());
+    if (folder.empty() || plain(name.substr(slash + 1, end - slash - 1)) != folder) return name;
     return end + 1 < name.size() ? name.substr(end + 1) : "index";
 }
 // The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
