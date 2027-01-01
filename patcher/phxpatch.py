@@ -8604,6 +8604,88 @@ def _voice_sounds(img):
     return cache
 
 
+_REG64 = {**{r: r for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")},
+          **{"e" + r: "r" + r for r in ("ax", "bx", "cx", "dx", "si", "di")}, **{f"r{n}d": f"r{n}" for n in range(8, 16)}}
+
+
+def _voice_sound_bytes(img):
+    """The field voice_sound_bytes: how voice_sound_play gets a sound's bytes, for a theme's own sounds (ui/theme_sounds.cpp).
+    1: one argument, a Cow<[u8]>* (2.0.101989 to 2.0.102170), 2: a pointer and a length (canary 2.0.102335).
+
+    Read from what the function does, not from its number of arguments: up to the call that passes the volume on, it runs in
+    one line, and that call gets (out, self, .., name, name len, bytes, bytes len, volume). So the two are either
+    arguments 8 and 9 themselves, or what a call made of argument 8; that one is then a Cow: at the end its first word is
+    compared with -1 (borrowed: nothing to free). Besides that, what the runtime counts on: the name goes on as it came and may be
+    null (a caller passes null for a sound that isn't Discord's own), and the loop has an Option<Cow>* as its last argument (-2:
+    none, else pointer and length behind the first word)."""
+    try:
+        sounds = _voice_sounds(img)
+    except PatchError as e:
+        raise FieldDefault(str(e))   # (Linux: neither function is found)
+    play, loop = ((f, list(img.disasm(*img.func_of(f)))) for f in (sounds["play"], sounds["loop"]))
+
+    def no(why):
+        return PatchError(f"voice_sound_bytes: {why}")
+
+    def slot(ins, head, x):
+        return next(iter(_stack_arg_slots(ins[:head] + [x]) or ()), None)
+
+    f, ins = play
+    head = next(k for k, x in enumerate(ins) if x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + ")) + 1
+    regs: dict = {"rcx": "out", "rdx": "self", "r9": "name"}
+    passed, got = {}, None
+    for x in ins[head:]:
+        if x.mnemonic.startswith("j") or x.mnemonic == "ret":
+            break
+        if x.mnemonic == "call":
+            if 0x38 in passed:
+                got = (regs.get("rdx"), regs.get("r9"), *(passed.get(a) for a in (0x20, 0x28, 0x30, 0x38)))
+                break
+            made = regs.get("rcx")
+            regs = {r: v for r, v in regs.items() if r in ("rbx", "rsi", "rdi", "r12", "r13", "r14", "r15")}
+            regs["rax"], regs["rdx"], passed = ("made", 0, made), ("made", 1, made), {}
+            continue
+        dst, _, src = x.op_str.partition(", ")
+        out = re.fullmatch(r"(?:qword|dword) ptr \[rsp \+ (0x[0-9a-f]+)\]", dst)
+        if out:
+            passed[int(out.group(1), 16)] = regs.get(src) if x.mnemonic in ("mov", "movss") else None
+        elif x.mnemonic in ("mov", "movss") and re.fullmatch(r"[qd]word ptr \[rbp \+ 0x[0-9a-f]+\]", src):
+            regs[_REG64.get(dst, dst)] = slot(ins, head, x)
+        elif x.mnemonic == "mov" and dst in regs.keys() | _REG64.keys():
+            regs[_REG64.get(dst, dst)] = regs.get(src)
+        elif x.mnemonic not in ("cmp", "test"):
+            regs.pop(_REG64.get(dst, dst), None)
+    if got is None:
+        raise no("no call that passes the volume on")
+    if got[:3] != ("self", "name", 5):
+        raise no(f"the name isn't passed on as it came: {got}")
+    if got[3:] == (8, 9, 10):
+        form = 2
+    elif got[3:] == (("made", 0, 8), ("made", 1, 8), 9):
+        form = 1
+        if not any(a.mnemonic == "mov" and slot(ins, head, a) == 8 and b.mnemonic == "cmp"
+                   and b.op_str == f"qword ptr [{a.op_str.partition(', ')[0]}], -1" for a, b in zip(ins[head:], ins[head + 1:])):
+            raise no("argument 8 isn't a Cow")
+    else:
+        raise no(f"the bytes come in another way: {got}")
+    if not any(re.match(r"cmov\w+$", x.mnemonic) and x.op_str.startswith("r9, ") for s in _call_sites(img, f) for x in _last_run(img, s)):
+        raise no("no caller passes a name that may be null")
+
+    _, ins = loop
+    head = next(k for k, x in enumerate(ins) if x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + ")) + 1
+    for k in range(head, len(ins) - 2):
+        a, b, c = ins[k:k + 3]
+        r = a.op_str.partition(", ")[0]
+        if a.mnemonic == "mov" and slot(ins, head, a) == 6 and (b.mnemonic, b.op_str) == ("mov", f"rax, qword ptr [{r}]") \
+                and (c.mnemonic, c.op_str) == ("cmp", "rax, -2") \
+                and any(x.mnemonic == "movups" and x.op_str.endswith(f", xmmword ptr [{r} + 8]") for x in ins[k + 3:]):
+            return form
+    raise no("the loop's last argument isn't an Option<Cow>")
+
+
+DERIVED_FIELDS["voice_sound_bytes"] = _voice_sound_bytes
+
+
 def _reads_float_slot(ins, slot):
     """Whether every read of the stack argument `slot` is a movss load."""
     start = next((k for k, x in enumerate(ins[:16]) if x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + ")), None)

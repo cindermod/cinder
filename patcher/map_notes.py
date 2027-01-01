@@ -97,6 +97,7 @@ FIELDS = {
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
+    "voice_sound_bytes": "call sounds: how voice_sound_play gets a sound's bytes, 1 a Cow<[u8]>*, 2 pointer and length (a theme's sounds)",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
