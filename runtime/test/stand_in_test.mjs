@@ -22,7 +22,7 @@ const [{ missingPart }, page, ui, common, { addMessagePreSendListener, removeMes
     ["cinder/standin", "cinder/page", "cinder/ui", "@webpack/common", "@api/MessageEvents", "@utils/Logger", "@components/ErrorBoundary", "@api/ContextMenu", "@api/ChatButtons", "@api/Settings", "@webpack"], { imports: BOOT_IMPORTS });
 const { document, window, addEventListener } = globalThis;   // (Cinder's, since they are loaded)
 const { h } = C;
-const MAIN = "user plugin 1 of 2", lacks = what => `This plugin uses ${what}, which Cinder doesn't have.`;
+const MAIN = "user plugin 1 of 2", short = what => `Cinder doesn't have ${what}.`, lacks = what => `This plugin uses ${what}, which Cinder doesn't have.`;
 const why = fn => { try { return ["no error", typeof fn()]; } catch (e) { return e.message; } };
 const turn = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(setImmediate); };
 // A plugin whose file is run between beginUser and endUser, as core/js.cpp does it.
@@ -123,11 +123,18 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     const mine = (_, m) => { m.content = pic; }, next = (_, m) => { m.content += "!"; };
     C.runAs("User", addMessagePreSendListener, undefined, mine);
     check("a message that it is put into goes as it was typed", send(), ["", "as typed"]);
+    check("... and whoever sent it is told, in words that fit a toast", toasts.splice(0), [`Sent without User: ${short("Clickable")}`]);
     C.runAs("After", addMessagePreSendListener, undefined, next);
     check("... and the next plugin has its turn", send(), ["", "as typed!"]);
     removeMessagePreSendListener(mine);
     C.runAs("User", addMessagePreSendListener, undefined, (_, m) => { m.content = `${m.content} ${pic}`; });
     check("... also as a part of the text", send(), ["", "as typed!"]);
+    check("... once for the same part", toasts.splice(0), []);
+    const other = missingPart(MAIN, "@webpack/common")("MaskedStore");
+    C.runAs("User", addMessagePreSendListener, undefined, () => { other.isMasked("1"); });
+    check("... and again for another one (after an await: later_test.mjs)", [send()[1], toasts.splice(0)], ["as typed!", [`Sent without User: ${short("MaskedStore")}`]]);
+    C.runAs("User", addMessagePreSendListener, undefined, () => { throw new TypeError("its own mistake"); });
+    check("a mistake of the plugin's own is for the log", [send()[1], toasts.splice(0)], ["as typed!", []]);
 
     const { RestAPI, showToast } = common;
     check("a request that has it isn't sent", [[{ url: `/users/${""}`, body: { a: pic } }, { url: "/x", body: pic }, { url: pic }, { url: "/x", query: { a: pic } }].map(o => why(() => RestAPI.post(o))), requests], [Array(4).fill(sentence), []]);
@@ -136,16 +143,16 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     const items = JSON.parse(C.navMenu("user-context", JSON.stringify({ user: { id: "1" } })));
     check("a menu: the items that can be read stay", items.map(i => [i.id, i.label, i.icon]), [["b", "Open", ""]]);
     C.menuAction("User", `user-context|${items[0].id}`);
-    check("... and a click says what is missing", toasts, [sentence]);
+    check("... and a click says what is missing", toasts, [short("Clickable")]);
     toasts.length = 0;
     const tree = ui.describe([h("b", null, "a"), { type: pic, props: {} }, pic, h("i", { title: pic, onClick: () => pic() }, "c")]);
     check("a tree with it", tree.c.map(x => x.s ?? x.c[0].s), ["a", "c"]);
     C.uiClick(tree.c[1].click, 0);
-    check("a click on a plugin's own button says it too", toasts, [sentence]);
+    check("a click on a plugin's own button says it too", toasts, [short("Clickable")]);
     toasts.length = opened.length = 0;
     common.openModal(props => h(pic, props));
     common.openModal(() => h(pic.Root, null));
-    check("a window that would be empty doesn't open, and says why", [opened, toasts], [[], [sentence, lacks("Vencord's Clickable.Root")]]);
+    check("a window that would be empty doesn't open, and says why", [opened, toasts], [[], [short("Clickable"), short("Clickable.Root")]]);
     common.openModal(() => h("div", null, h(pic, null), "a text"));
     check("... one with more in it does", opened.length, 1);
     toasts.length = 0;

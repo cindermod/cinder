@@ -21,11 +21,11 @@ const PHONE = { "message.send": "yes", "http.request": "yes", "http.response": "
 let now = 1000;
 // Translate and GifProviderSwitcher are switched on for their own parts only: Translate's listener is
 // async (a promise even when Auto Translate is off), so it makes every message an answer that comes later.
-const answers = [], enabled = new Map([["Translate", false], ["GifProviderSwitcher", false]]), stored = new Map();
+const toasts = [], answers = [], enabled = new Map([["Translate", false], ["GifProviderSwitcher", false]]), stored = new Map();
 const C = bootCinder({
     now: () => now, log: () => { },
     hostInfo: () => JSON.stringify({ contract: 1, platform: "ios", client: "react-native", arch: "arm64", features: PHONE }),
-    httpDone: (n, answer) => { answers.push([n, answer]); return true; },
+    httpDone: (n, answer) => { answers.push([n, answer]); return true; }, toast: text => { toasts.push(text); return true; },
     pluginEnabled: name => enabled.get(name) ?? true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 }, { without: ["runJobs", "waitIO"], allowErrors: /listener failed/ });
@@ -45,7 +45,7 @@ const [{ Slow, Fast }, { default: Translate }, { default: Gifs }] = await bundle
         onBeforeMessageSend(_, m) {
             globalThis.later.asked.push("Slow");
             if (!m.content.startsWith("slow")) return;
-            return globalThis.later.gate().then(v => { if (v === "cancel") return { cancel: true }; m.content += " [slow]"; });
+            return globalThis.later.gate().then(v => { if (v === "cancel") return { cancel: true }; if (v === "odd") { m.content = 10n; return; } m.content += " [slow]"; });
         },
         onBeforeMessageEdit(_, __, m) { if (m.content.startsWith("slow")) return globalThis.later.gate().then(() => { m.content += " [slow edit]"; }); } });
     export const Fast = definePlugin({ name: "Fast", description: "d", authors: [],
@@ -107,6 +107,17 @@ answers.length = 0; newGate();
 const p7 = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow fail")));
 fail(new Error("no network")); await settled();
 check("a failed listener: left out, the others go on", answers.map(([n, a]) => [n, said(a)]), [[p7.pending, "slow fail [fast]"]]);
+check("... and no toast: it is a mistake of its own, for the log", toasts, []);
+// (a user's plugin that asked for a part of Vencord's that Cinder doesn't have: js/cinder/standin.js)
+answers.length = 0; newGate();
+const lacking = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow lacks")));
+fail(C.refusal({ name: "ColorPicker", words: "Vencord's ColorPicker" })); await settled();
+check("one that asked for a part that isn't there: the same", answers.map(([n, a]) => [n, said(a)]), [[lacking.pending, "slow lacks [fast]"]]);
+check("... and whoever sent the message is told", toasts, ["Sent without Slow: Cinder doesn't have ColorPicker."]);
+answers.length = 0; newGate();
+const odd = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow odd")));
+open("odd"); await settled();
+check("one that left something that no request can have: the same", answers.map(([n, a]) => [n, said(a)]), [[odd.pending, "slow odd [fast]"]]);
 
 // Slow was switched off and on above, so it now runs after Fast.
 // ---- never before the host has the number ----------------------------------------------------------

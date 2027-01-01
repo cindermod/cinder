@@ -51,7 +51,7 @@ Your own plugin loads even if it imports something from Vencord that Cinder does
 - The finders in [@webpack](/docs-imports#webpack) give one for what they don't find.
 - `if (Missing)` is true, and `===` with it is false. Cinder can't change that.
 
-These errors don't count towards [switching the plugin off](/docs-files#cinder-switched-my-plugin-off). The log has one line for each part, and the plugin's page says what it asked for. If you click something that needs a missing part, a short note says so.
+These errors don't count towards [switching the plugin off](/docs-files#cinder-switched-my-plugin-off). The log has one line for each part, and the plugin's page says what it asked for. If you click something that needs a missing part, a short note says so. If it was about to change your message, the message goes out as you typed it, and the note says that too.
 
 `document` works the same way. You can add and remove listeners, which never run, and put a `style` element into `document.head`, which changes nothing. `getElementById` finds only such a style element. Everything else throws an error that names it.
 

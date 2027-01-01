@@ -41,7 +41,7 @@ function settle(v, o) {
     if (!v || typeof v.then !== "function") return { value: v, ok: true, done: true };
     const got = C.waitHere(v, 5000, [o]);
     const e = got.error;   // (e: the log has where it was, never its text)
-    if (got.done && !got.ok) console.error("[MessageEvents] listener failed", e);
+    if (got.done && !got.ok) { console.error("[MessageEvents] listener failed", e); leftOut(o, e); }
     if (!got.done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
     return { value: got.value, ok: got.ok, done: got.done };
 }
@@ -64,7 +64,11 @@ const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 // a BigInt. This throws then, before any of it counts, and the listener is left out like one that failed.
 const sendable = (m, o) => { JSON.stringify([m, o?.allowedMentions, o?.flags]); };
 
-const isSendable = c => { try { sendable(c.m, c.o); return true; } catch (e) { console.error("[MessageEvents] listener failed", e); return false; } };
+const isSendable = (c, by) => { try { sendable(c.m, c.o); return true; } catch (e) { console.error("[MessageEvents] listener failed", e); leftOut(by, e); return false; } };
+
+// The message goes out without what this plugin does to it, because it asked for a part that isn't there. Whoever counts on the
+// plugin has to see that. (a protecting one's message doesn't go out, and another toast says so)
+const leftOut = (by, e) => { if (!C.protects(by)) C.saySentWithout(by, e); };
 
 // Runs the listeners in order. True when one cancelled the message: that is final, the ones after it
 // aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
@@ -144,12 +148,14 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
                         if (!live(l, st)) return from(once(i) ? i : i + 1);   // switched off meanwhile: left out (on again: once more)
                         if (pre && !pre.fits()) return from(i);
                         if (cancelled(v)) { cancelledBy?.(owner(l)); return true; }
+                        if (!isSendable(c, owner(l))) return lost(l, st, "failed") || from(i + 1);
                         keep(c); finished?.(owner(l)); done();
                         return from(i + 1);
                     };
                     return Promise.resolve(r).then(after, e => {
                         console.error("[MessageEvents] listener failed", e);
                         if (over()) return false;
+                        leftOut(owner(l), e);
                         if (!live(l, st)) return from(once(i) ? i : i + 1);
                         if (lost(l, st, "failed")) return true;
                         return from(i + 1);
@@ -159,6 +165,7 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
                 keep(c); finished?.(owner(l)); done();
             } catch (e) {
                 console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
+                leftOut(owner(l), e);
                 if (lost(l, st, "failed")) return true;
             }
         }
@@ -439,6 +446,7 @@ function step(run, i, atEnter) {
             }
             console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
             if (guard) return notSent(o, "failed");
+            leftOut(o, e);
             run.ran.set(l, st);   // its changes dropped, done with
             continue;
         }
@@ -459,7 +467,7 @@ function step(run, i, atEnter) {
             run.busy = { o, at: nowMs() };   // (the wait isn't time it was busy)
             if (!got.done) { later(run, i, r, c, o, st, before); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
-            if (!got.ok || !isSendable(c)) return notSent(o, "failed");
+            if (!got.ok || !isSendable(c, o)) return notSent(o, "failed");
             r = got.value;
         }
         if (r?.cancel) return cancelledAtEnter(o);
@@ -521,7 +529,7 @@ function later(run, i, r, c, o, st, before) {
         if (over || !end()) return;
         if (!liveAt(l, st)) return left();
         if (v?.cancel) { drop(run); cancelledAtEnter(o); return; }
-        if (!isSendable(c)) { drop(run); notSent(o, "failed"); return; }
+        if (!isSendable(c, o)) { drop(run); notSent(o, "failed"); return; }
         ended(run, l, st, c, v, before);
         goOn(i + 1);
     }, e => {

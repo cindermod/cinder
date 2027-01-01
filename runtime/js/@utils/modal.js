@@ -66,7 +66,7 @@ const noWindows = () => console.warn("[Cinder] openModal: modals are not availab
 function tryOpen(key, render, options, owner) {
     const props = { transitionState: ModalTransitionState.ENTERED, onClose: () => closeModal(key) };
     let lacks = "";
-    const renderer = () => C.refusedIn(() => render(props), words => { lacks = words; });
+    const renderer = () => C.refusedIn(() => render(props), (_, short) => { lacks = short; });
     // The modal renders (and its onCloseCallback runs) under the owner that opened it.
     open.set(key, { renderer, onCloseCallback: options?.onCloseCallback, onDrawn: options?.onDrawn, onDropped: options?.onDropped, runs: options?.runs, owner });
     addSlotRenderer("modal:" + key, renderer);
