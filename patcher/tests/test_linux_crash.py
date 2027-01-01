@@ -153,12 +153,12 @@ def test_a_second_click_does_not_end_a_row_of_crashes():
 
 
 @contextlib.contextmanager
-def open_discord(h, lock="app.lock"):
-    """A stand-in Discord that is open and holds this file."""
-    exe = os.path.join(h.home, "discord")
+def open_discord(h, lock="app.lock", ours=True):
+    """A stand-in Discord that is open and holds this file. Not ours: another one than Cinder's install has."""
+    exe = os.path.join(h.home, "discord" if ours else "discord-ptb")
     if not os.path.exists(exe):
         shutil.copy2(os.path.realpath("/bin/sh"), exe)
-    linux.save_conf(h.root, {"phoenix": exe})
+    linux.save_conf(h.root, {"phoenix": os.path.join(h.home, "discord")})
     with open(os.path.join(h.home, lock), "w") as f, subprocess.Popen([exe, "-c", "read line"], stdin=subprocess.PIPE, stdout=f) as p:
         try:
             yield p
@@ -181,6 +181,21 @@ def test_a_slow_second_start_is_told_from_a_quick_quit():
         with open_discord(h, lock="another"):   # a helper program of Discord's that is still there
             time.sleep(2.5)
             assert not after(h, 3)
+        with open_discord(h, ours=False):   # Discord PTB, or a Discord without Cinder from somewhere else
+            time.sleep(2.5)
+            assert not after(h, 3)
+
+
+@unittest.skipUnless(sys.platform == "linux", "it looks in /proc")
+def test_a_slow_second_start_changes_nothing_with_plugins_off_or_on_trial():
+    with temp_root() as h, open_discord(h):
+        time.sleep(2.5)
+        for safe, count in ((False, 1), (True, 2)):
+            on_trial(h.root)
+            linux.save_state(h.root, {**state(h.root), "crashes": {KEY: {"count": count}}})
+            before = state(h.root)
+            assert linux.exited(h.root, KEY, 0, 3, told()[1], safe=safe) == 0
+            assert state(h.root) == before, (safe, state(h.root))
 
 
 def test_after_a_start_with_plugins_off_one_crash_is_enough():
