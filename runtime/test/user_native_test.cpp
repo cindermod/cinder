@@ -11,6 +11,10 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 #include "core/dev_files.h"
 #include "core/features.h"
@@ -162,6 +166,15 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     const Sources newer = sources_in(mine);
     check("... and of all of it, also what else the library is made of", newer.hash != s.hash && input(newer, headers) != input(s, headers));
 
+    std::error_code no_link;
+    fs::create_directory_symlink("My Plugin", plugins / "Linked", no_link);   // (not everybody may make one on Windows)
+    if (!no_link) {
+        const Sources linked = sources_in(plugins / "Linked");
+        check("a folder that is a link: said, and never built", linked.any() && linked.files.empty() && linked.hash.empty() && linked.problem.find("is a link") != std::string::npos, linked.problem);
+        fs::create_directory_symlink("Js", plugins / "Linked Js", no_link);
+        check("... and nothing about one without C++", !sources_in(plugins / "Linked Js").any());
+    }
+
     // what the compiler says
     const std::string said = short_errors(
         "u0.cpp\r\nplugins\\X\\native.cpp(12): error C2065: 'x': undeclared identifier\r\nplugins\\X\\native.cpp(13): warning C4244: possible error\r\nplugins/X/a.cpp:3:5: error: 'y' was not declared\n"
@@ -261,8 +274,51 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     t.seconds = 1;
     r = run_tool(t);
     check("run_tool: it is ended in time", r.started && r.too_long && r.code == -1);
+#ifndef _WIN32
+    // Discord ends while the compiler works, also with a crash: nothing of the compiler goes on.
+    const std::string started = (dir / "started").string();
+    t.args = {"-c", "sleep 30 & echo $! $$ > '" + started + ".new'; mv '" + started + ".new' '" + started + "'; wait"}, t.seconds = 60;
+    const pid_t discord = fork();
+    if (discord == 0) { run_tool(t); _exit(0); }
+    auto soon = [](auto what) { for (int i = 0; i < 500; i++, usleep(20000)) if (what()) return true; return false; };
+    check("run_tool: a program that has started another", soon([&] { return fs::exists(started); }));
+    pid_t other = 0, program = 0;
+    std::ifstream(started) >> other >> program;
+    // (a number that is still there without a program: whoever has it now hasn't asked how it ended)
+    auto runs = [](pid_t p) {
+        if (kill(p, 0) != 0) return false;
+        std::ifstream f("/proc/" + std::to_string(p) + "/stat");
+        std::string line;
+        std::getline(f, line);
+        const size_t end = line.rfind(')');
+        return end == std::string::npos || end + 2 >= line.size() || line[end + 2] != 'Z';
+    };
+    check("... both run", other > 0 && program > 0 && runs(other) && runs(program));
+    kill(discord, SIGKILL);
+    waitpid(discord, nullptr, 0);
+    check("... and end when Discord is gone", soon([&] { return !runs(other) && !runs(program); }));
+    for (pid_t p : {other, program}) if (p > 0 && runs(p)) kill(p, SIGKILL);
+#endif
     t.program = dir / "nothing.exe";
     check("run_tool: none there", run_tool(t).code != 0);
+
+#ifndef _WIN32
+    // What a compiler gets from Cinder: none of Discord's libraries, and a temporary folder that goes with the build's own.
+    if (!kUnavailable) {
+        Tools odd;
+        odd.compiler = odd.sdk = odd.headers = true, odd.path = dir / "odd g++";
+        save(odd.path, "#!/bin/sh\necho \"error: libraries [$LD_LIBRARY_PATH$LD_PRELOAD] temporary [$TMPDIR]\"\n: > \"$TMPDIR/left.s\"\nexit 1\n");
+        fs::permissions(odd.path, fs::perms::owner_all);
+        const char* was = getenv("LD_LIBRARY_PATH");
+        const std::string before_it = was ? was : "";
+        setenv("LD_LIBRARY_PATH", "/nowhere", 1);
+        const size_t there = count_in(builds);
+        const Built none = build(builds, headers, odd, "My Plugin", s);
+        if (was) setenv("LD_LIBRARY_PATH", before_it.c_str(), 1); else unsetenv("LD_LIBRARY_PATH");
+        check("the compiler gets none of Discord's libraries", !none.ok && none.errors.find("libraries []") != std::string::npos, none.errors);
+        check("... and what it leaves in its temporary folder goes with the build", none.errors.find("/work-") != std::string::npos && count_in(builds) == there, none.errors);
+    }
+#endif
 
     // the compiler of this computer, then the whole way
     const Tools tools = find_tools(builds, headers);
@@ -271,6 +327,37 @@ static NativeHelper guarded{"Mine", "fault", [](const nlohmann::json&) { return 
     if (every && !kUnavailable) check("the full native test needs a compiler", tools.compiler, tools.why);
     if (kUnavailable || !tools.compiler) { printf("%d/%d checks passed, nothing built\n", all - bad, all); return bad ? 1 : 0; }
     check("it can build and load a small file", tools.ready(), tools.why);
+#ifndef _WIN32
+    {
+        const std::string path = getenv("PATH") ? getenv("PATH") : "";
+        const fs::path bin = dir / "bin";
+        auto program = [&](const char* name, const char* what) { save(bin / name, what); fs::permissions(bin / name, fs::perms::owner_all); };
+        // An old or broken g++ is no reason to leave another compiler out.
+        if (fs::path other; tools.name == "g++" && (on_path("clang++", &other) || on_path("c++", &other))) {
+            program("g++", "#!/bin/sh\necho 'error: too old'\nexit 1\n");
+            setenv("PATH", (bin.string() + ":" + path).c_str(), 1);
+            const Tools second = find_tools(builds, headers);
+            check("the first compiler doesn't work: the next one", second.ready() && second.name != "g++", second.name + second.why);
+            for (const char* name : {"clang++", "c++"}) fs::create_symlink("g++", bin / name);
+            const Tools none = find_tools(builds, headers);
+            check("none works: why the first of them does not", none.compiler && !none.ready() && none.name == "g++" && none.why.find("too old") != std::string::npos, none.name + none.why);
+        }
+        program("g++", "#!/bin/sh\nexit 3\n");
+        Tools silent;
+        silent.compiler = silent.sdk = silent.headers = true, silent.path = bin / "g++";
+        const std::string end = build(builds, headers, silent, "Silent", s).errors;
+        check("one that fails without a word", end == "The compiler stopped (3) and said nothing.", end);
+        fs::remove_all(bin);
+        setenv("PATH", bin.c_str(), 1);
+        check("no compiler, and a system that Cinder doesn't know", !find_tools(builds, headers).compiler && compiler_package().empty());
+        program("dnf", "");
+        check("the package to install", compiler_package() == "gcc-c++");
+        program("apt-get", "");
+        check("... on another system", compiler_package() == "g++");
+        setenv("PATH", path.c_str(), 1);
+        check("why a library isn't loaded", not_loaded(builds / "x.so", "/home/you/x.so: undefined symbol: other") == "The system says: undefined symbol: other." && not_loaded(builds / "x.so", "").empty());
+    }
+#endif
     const size_t before = count_in(builds);
     Built b = build(builds, headers, tools, "My Plugin", s);
     check("built, and the folder of the build is gone", b.ok && b.sha.size() == 64 && count_in(builds) == before + 1, b.errors);

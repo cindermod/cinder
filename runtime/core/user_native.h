@@ -26,6 +26,7 @@ struct Sources {
     std::vector<std::pair<std::string, std::string>> files;   // "native.cpp", "parts/list.h" -> its text, in order of the names
     std::string problem;                                      // why they can't be built, in a sentence, or ""
     std::string hash;                                         // of the names and the texts, "" without C++
+    bool link = false;                                        // the folder is a link: a problem, and nothing built before is loaded
     bool any() const { return !hash.empty() || !problem.empty(); }
 };
 // The C++ of a plugin's folder. (a zip has none: it would have to be unpacked first)
@@ -58,6 +59,14 @@ using Write = std::function<bool(const fs::path&, const std::string&)>;
 
 // Looks for a compiler and builds and loads a small file with it: seconds. dir: Cinder/plugin-builds.
 Tools find_tools(const fs::path& dir, const std::vector<Header>& headers);
+#ifndef _WIN32
+// Whether PATH has the program. at: where.
+bool on_path(const char* program, std::filesystem::path* at = nullptr);
+// What the package with a compiler is called on this system: "g++", "gcc-c++", or "" when Cinder doesn't know its package manager.
+std::string compiler_package();
+// Why a library that Cinder built can't be loaded, for the user. said: dlerror().
+std::string not_loaded(const fs::path& file, const std::string& said);
+#endif
 // name: the plugin's folder, for #include "plugins/<name>/x.h". Half a minute.
 Built build(const fs::path& dir, const std::vector<Header>& headers, const Tools& tools, const std::string& name, const Sources& s);
 // What the compiler said, for the user: the errors only, without the paths of the build's folder.

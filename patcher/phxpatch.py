@@ -3050,6 +3050,40 @@ def sym_dm_row_render(img):
     return hits[0]
 
 
+def sym_dm_row_render_view(img):
+    """dm_row_render since canary 2.0.102307: (out, &view, window, app), where the view is the row and the DM in one and is
+    only borrowed. A name of its own: the older hook takes the third argument, the window now, for the row. ui/dm_row.cpp
+    has the places in the view, so each has to be read here as what it is: the name's Arc<str> at +0x80, cloned; the channel
+    at +0x90 and the Option<user> at +0x38, by what is made of them, {tag, user, .., channel}."""
+    import re
+    f = sym_dm_row_render(img)
+    if (n := _stack_args(img, f)) != 4:
+        raise Absent(f"dm_row_render_view: it takes {n} arguments: see dm_row_render")
+    text = "; ".join(f"{x.mnemonic} {x.op_str}" for x in img.disasm(*img.func_of(f)))
+    view = re.search(r"; mov (rbx|rsi|rdi|r1[2-5]), rdx; ", text[:1500])
+    if not view:
+        raise PatchError("dm_row_render_view: it does not keep its second argument")
+    v = view[1]
+    name = re.search(rf"mov (r\w+), qword ptr \[{v} \+ 0x80\]; lock inc qword ptr \[\1\]; jle \w+; mov (r\w+), qword ptr \[{v} \+ 0x88\]; "
+                     r"(?:[^;]*; ){0,4}lea rdx, \[\1 \+ 0x10\]; (?:[^;]*; ){0,4}mov r8, \2; call ", text)
+    kept = [re.escape(m[1]) for at in ("0x90", "0x38", "0x40") if
+            (m := re.search(rf"mov rax, qword ptr \[{v} \+ {at}\]; mov (qword ptr \[rbp \+ 0x[0-9a-f]+\]), rax; ", text))]
+    if not name or len(kept) != 3:
+        raise PatchError("dm_row_render_view: the name, the channel or the user is not where it was")
+    channel, some, user = kept
+    if not re.search(rf"mov (r\w+), {channel}; mov qword ptr \[(r\w+) \+ 0x18\], \1; mov (r\w+), {some}; mov qword ptr \[\2\], \3; "
+                     rf"mov (r\w+), {user}; mov qword ptr \[\2 \+ 8\], \4; ", text) or not re.search(rf"cmp {some}, 0; ", text):
+        raise PatchError("dm_row_render_view: the channel and the user are not used as such")
+    return f
+
+
+def _check_dm_row_render(img, f):
+    """The older form has the row as its third argument and a context as its fifth: with fewer the window is the third."""
+    _takes_at_most("dm_row_render", HOOK_ARGS["dm_row_render"])(img, f)
+    if (_stack_args(img, f) or 0) < 5:
+        raise PatchError(f"dm_row_render: {f:#x} takes fewer than 5 arguments: see dm_row_render_view")
+
+
 # The DM list's rows have heights it declares, not measures (2.0.101989, checked live: a taller row
 # overlaps the next). Its builder (dms.rs) makes each item's key, then each item's entry
 # {u64 key, u64 0, u32 height in quarter units, ..} (0x18 bytes) from the key list and the item's
@@ -10292,6 +10326,7 @@ def sym_rail_render_direct(img):
     return r["render"]
 
 
+SYMBOLS.append(("dm_row_render_view", sym_dm_row_render_view, "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
@@ -13361,7 +13396,7 @@ def _takes_at_most(name, n):
 
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
-    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
+    "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
     "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
     "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
@@ -13373,6 +13408,7 @@ LAYOUT_CHECKS = {"paint_image": _check_paint_image,
                  "settings_page_dispatch": _check_settings_dispatch,
                  "settings_page_dispatch_closure": _check_settings_dispatch_closure,
                  **{name: _takes_at_most(name, n) for name, n in HOOK_ARGS.items()},
+                 "dm_row_render": _check_dm_row_render,
                  **{f"member_row_{kind}": _check_member_row(kind) for kind in "abc"},
                  **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 

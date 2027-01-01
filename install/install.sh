@@ -5301,7 +5301,7 @@ gui_note() {
    if [ "$os" = macos ] && need osascript && [ -z "$dry_run" ]; then
       osascript -e "display notification \"$1\" with title \"Cinder\"" >/dev/null 2>&1
    elif need notify-send && [ -z "$dry_run" ]; then
-      notify-send -a Cinder "Cinder" "$(printf '%s' "$1" | win_esc)" >/dev/null 2>&1   # (many desktops read markup in it)
+      notify-send -a Cinder -i dev.inimi.Cinder "Cinder" "$(printf '%s' "$1" | win_esc)" >/dev/null 2>&1   # (many desktops read markup in it)
    fi
    return 0
 }

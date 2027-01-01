@@ -123,21 +123,35 @@ RanTool run_tool(const RunTool& t) {
     auto pointers = [](std::vector<std::string>& v) { std::vector<char*> p; for (std::string& s : v) p.push_back(s.data()); p.push_back(nullptr); return p; };
     std::vector<char*> argv = pointers(args), envp = pointers(env);
     const std::string folder = t.folder.string();
-    int out[2];
+    // Ends the process group once Discord is gone, also after a crash: "alive" ends then, as only Discord can write into it.
+    // (PR_SET_PDEATHSIG reaches the program and nothing that it started: g++ has a cc1plus.)
+    char sh[] = "/bin/sh", c[] = "-c", wait_and_end[] = "read x; kill -KILL 0";
+    char* const watcher[] = {sh, c, wait_and_end, nullptr};
+    int out[2], alive[2];
     if (pipe(out) != 0) return r;
-    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    if (pipe(alive) != 0) { close(out[0]); close(out[1]); return r; }
+    for (int fd : {out[0], out[1], alive[0], alive[1]}) fcntl(fd, F_SETFD, FD_CLOEXEC);
     const int nothing = open("/dev/null", O_RDONLY | O_CLOEXEC);
     const rlimit memory{(rlim_t)t.memory_mb << 20, (rlim_t)t.memory_mb << 20}, cpu{(rlim_t)t.seconds, (rlim_t)t.seconds};
     const int most = (int)std::min<long>(sysconf(_SC_OPEN_MAX) > 0 ? sysconf(_SC_OPEN_MAX) : 1024, 65536);
     const pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
-        dup2(nothing, 0); dup2(out[1], 1); dup2(out[1], 2);
-        for (int fd = 3; fd < most; fd++) close(fd);
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
         for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGPIPE, SIGINT, SIGTERM, SIGCHLD}) signal(s, SIG_DFL);
+        const pid_t between = fork();   // (it ends at once, so the program has no child that it doesn't know)
+        if (between == 0) {
+            if (fork() != 0) _exit(0);
+            dup2(alive[0], 0); dup2(nothing, 1); dup2(nothing, 2);
+            for (int fd = 3; fd < most; fd++) close(fd);
+            execve(watcher[0], watcher, envp.data());
+            _exit(127);
+        }
+        while (between > 0 && waitpid(between, nullptr, 0) < 0 && errno == EINTR) { }
+        dup2(nothing, 0); dup2(out[1], 1); dup2(out[1], 2);
+        for (int fd = 3; fd < most; fd++) close(fd);
         setpriority(PRIO_PROCESS, 0, 10);
 #ifdef __linux__
         setrlimit(RLIMIT_AS, &memory);
@@ -149,7 +163,8 @@ RanTool run_tool(const RunTool& t) {
     }
     close(out[1]);
     if (nothing >= 0) close(nothing);
-    if (pid < 0) { close(out[0]); return r; }
+    close(alive[0]);
+    if (pid < 0) { close(out[0]); close(alive[1]); return r; }
     (void)memory;
     setpgid(pid, pid);   // (also here: whoever comes first)
     r.started = true;
@@ -184,6 +199,7 @@ RanTool run_tool(const RunTool& t) {
     kill(-pid, SIGKILL);   // whatever it left behind, too
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
     close(out[0]);
+    close(alive[1]);
     if (!r.too_long && WIFEXITED(status)) r.code = WEXITSTATUS(status);
     return r;
 }

@@ -71,6 +71,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
 #ifdef _WIN32
@@ -88,6 +89,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
 #include "core/features.h"
@@ -1853,41 +1855,9 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    std::vector<std::string> files, zips;
-    bool folder = std::filesystem::exists(dir, ec) || ec;
-    ec.clear();
-    if (folder) {
-        std::filesystem::directory_iterator it(dir, ec), end;
-        for (; !ec && it != end; it.increment(ec)) try {
-            std::error_code ec2;
-            const std::filesystem::path& p = it->path();
-            const bool folder_of_one = it->is_directory(ec2);
-            if (ec2) { d.listed = false; continue; }
-            const std::string name = ustr(p.filename());
-            std::string index;
-            if (folder_of_one) {
-                for (const char* e : userplugins::kEndings) {
-                    const bool found = std::filesystem::exists(p / (std::string("index") + e), ec2);
-                    // An inaccessible entry may take precedence over a later one.
-                    if (ec2) { d.listed = false; break; }
-                    if (found) { index = std::string("/index") + e; break; }
-                }
-                if (index.empty()) continue;
-            } else if (!userplugins::plugin_file(name) && !userplugins::zip_file(name)) continue;
-            if (!userplugins::good_name(name)) {
-                failed++;
-                vp_log("js: a user plugin was left out, its file's name has a control character");
-                continue;
-            }
-            if (!folder_of_one && userplugins::zip_file(name)) zips.push_back(name);
-            else files.push_back(d.folder + "/" + name + index);
-        } catch (const std::exception&) {   // a name that can't be written as UTF-8 (never what(): it has the whole path)
-            failed++;
-            d.listed = false;
-            vp_log("js: a user plugin was left out");
-        }
-        if (ec) d.listed = false;
-    }
+    userplugins::Folder in = userplugins::look_into(dir, d.folder);
+    std::vector<std::string>&files = in.files, &zips = in.zips;
+    d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
     if (!zips.empty()) {
         std::sort(zips.begin(), zips.end());
@@ -2161,7 +2131,8 @@ void list_plugins(bool start) {
         d.file_name = p.value("fileName", false);
         if (p.contains("off") && p["off"].is_string()) {   // also a plugin that only works through a feature that is off
             d.off = keep(p["off"].get<std::string>());
-            cinder_plugin_block(d.name);
+            // (A name stays blocked until Discord is closed. A file can be put right before that.)
+            if (!user || !d.file_name) cinder_plugin_block(d.name);
         }
         if (user) std::tie(d.part, d.note) = user_plugin_note(p.value("name", ""));
         for (const json& o : p["options"]) {
@@ -2632,12 +2603,12 @@ void cinder_user_plugin_remove(const std::string& name, const std::string& expec
                 g_user_plugins.refreshed = true;
                 user_plugins_work();
                 if (!saved) return tell_user("Folder left in place. Cinder couldn't clear C++ approval. Check free space and permissions before retrying.");
-                return tell_user("Folder left in place. Any C++ approval was cleared. Close programs using the folder and try again.");
+                return tell_user(std::string("Folder left in place. Any C++ approval was cleared. ") + user_remove::stuck("Close programs using the folder and try again."));
             }
-            return tell_user("The files couldn't be moved. Close programs using them and try again.");
+            return tell_user(std::string("The files couldn't be moved. ") + user_remove::stuck("Close programs using them and try again."));
         }
         folder_changed();
-        tell_user("Moved the files to userplugins-removed. Your settings are unchanged.");
+        tell_user("Moved to userplugins-removed. Your settings stay.", 1);
     });
 }
 // The question and its answer are on Cinder's own page (ui/native_page.cpp).
@@ -2681,15 +2652,14 @@ static void tell_added(const user_add::Added& a, const std::string& name) {
     if (a.ok) folder_changed();
     const std::string text = !a.replaced ? a.text : plugin_notes::short_name(name) + " was saved. The previous file is in userplugins-removed. Check Plugins for its status.";
     if (text.empty()) return;   // (the question comes by itself)
-    if (toast_available()) toast_show(text, a.ok ? 1 : 2);
-    else cinder_notify("Cinder", text, nullptr);
+    tell_user(text, a.ok ? 1 : 2);
 }
 void cinder_add_plugin() {
     if (g_user_dir.empty()) return;
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
-            const auto added = !error.empty() ? user_add::Added{false, false, "The file couldn't be opened."} : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
+            const auto added = !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
             post([added, name] {
                 if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
                 tell_added(added, name);
@@ -3887,6 +3857,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
+constexpr char kPartsAnswer[] = "PARTS";   // cinder.js interceptParts: a list for json_parts::put follows
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
@@ -3940,8 +3912,23 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-        res = call_cinder("intercept", {type, text});
+        bool cut = false;
+        auto ask = [&](const char* fn) {
+            res = call_cinder(fn, {type, text}, &cut);
+            if (res.rfind(kPartsAnswer, 0) != 0) return;
+            std::string whole;   // only what changed in a big one: put into its text, or all of it anew when that has no place for it
+            const bool put = json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole);
+            res = call_cinder("partsDone", {put ? "1" : ""}, &cut);
+            if (put) res = std::move(whole);
+        };
+        {
+            JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
+            ask("interceptParts");
+        }
+        if (cut && ready && res.empty() && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
+            JsScope js(kGatewayReadyAgainMs);
+            ask("interceptAgain");
+        }
     }
     res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};
