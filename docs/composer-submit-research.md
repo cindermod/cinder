@@ -337,6 +337,9 @@ pane is the same pointer `pane_send` gets as `self` (checked live), and `*(App**
 - **Read:** `Entity::read` `0x6d5b72a(&pane+0x1830, App*)` returns the `RichTextState`; its text is the
   `String {cap, ptr, len}` at `+0x30`. The chat bar is rebuilt as the text changes, so the copy kept
   there is current; a change between empty and not empty triggers a redraw so `isEmpty` follows.
+  From canary 2.0.102318 on it is at `+0x50`, so Cinder takes the place from `set_text`, which
+  compares the new text with the old one first (`state_text_at`). On a later build where that code
+  isn't recognized, the message box stays off and the log's list of missing features names `composer.text`.
 - **Write:** `App::update_entity` `0x9b8cef0(App*, &pane+0x1830, "mana_gpui::components::rich_text::state::RichTextState",
   0x36, env, vtable)` with Cinder's own FnMut vtable. Its `call_mut(env, state, any_entity, App*)` does what
   Phoenix's clear closure `0x6c2c380` (vtable `0x142f3718`, from `reset_composer`) does: build
