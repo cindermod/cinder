@@ -7,7 +7,7 @@
 /*
  * Cinder port of Vencord's ViewRaw (Devs.KingFish, Devs.Ven, Devs.rad, Devs.ImLvna).
  * "View Raw" opens Vencord's modal (content and data, each with a Copy button) from the button over a message
- * and the server, channel, thread, group DM, user and role (dev menu) menus. Where the bar over a message takes no
+ * and the server, channel, thread, group DM, user and role (dev menu) menus, and a profile's "..." menu. Where the bar over a message takes no
  * plugin buttons (@api/MessagePopover), the message menu always has "View Raw" and also "Copy Raw", the button's
  * other click, and the two settings for them aren't shown.
  */
@@ -21,7 +21,7 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { copyWithToast } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
-import { getCurrentGuild } from "@utils/discord";
+import { fetchUserProfile, getCurrentGuild } from "@utils/discord";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildRoleStore, Menu, Modal, openModal, showToast } from "@webpack/common";
@@ -187,6 +187,17 @@ const devContextCallback = (children: any[], { id }: { id: string; }) => {
     );
 };
 
+// Vencord shows the profile Discord has loaded. Phoenix keeps that one to itself, so it is asked for once more.
+async function viewProfile(user: any, guildId?: string) {
+    const profile = await fetchUserProfile(user.id, guildId ? { guild_id: guildId } : undefined);
+    if (profile) openViewRawModal(cloneObject(profile), "Profile");
+    else showToast({ text: "Couldn't load this profile.", variant: "critical" });
+}
+
+const profileCallback = (children: any[], { user, guildId }: any) => {
+    if (user?.id) children.push(<Menu.MenuItem id="vc-view-profile-raw" label="View Raw" freshNavAction action={() => viewProfile(user, guildId)} icon="AngleBrackets" />);
+};
+
 export default definePlugin({
     name: "ViewRaw",
     description: "Copy and view the raw content/data of any message, channel or guild",
@@ -203,6 +214,7 @@ export default definePlugin({
         "gdm-context": MakeContextCallback("Channel"),
         "user-context": MakeContextCallback("User"),
         "dev-context": devContextCallback,
+        "user-profile-actions": profileCallback,
         "message": MakeContextCallback("Message"),
     },
 
