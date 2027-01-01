@@ -15,7 +15,8 @@ const ONLY_TYPES = new Set(["cinder/version", "@vencord/discord-types", "@vencor
 
 const names = (folder, ending) => fs.readdirSync(path.join(R, folder), { recursive: true }).map(f => f.replaceAll("\\", "/"))
     .filter(f => f.endsWith(ending) && f.includes("/") || f === `@webpack${ending}`).map(f => f.slice(0, -ending.length)).sort();
-const modules = names("js", ".js"), typed = names("types", ".d.ts").map(n => n.replace(/\/index$/, ""));
+const modules = names("js", ".js");
+const typed = names("types", ".d.ts").map(n => modules.includes(n) ? n : n.replace(/\/index$/, ""));
 
 // What a .d.ts exports, by reading our own way of writing it. A line that begins with "export" and isn't understood is an error.
 function exportsOf(file) {
@@ -27,7 +28,9 @@ function exportsOf(file) {
         let m;
         // "export type { … }" and "export namespace" (the parts of a component, like TabBar.Item) add no name of their own
         if (/^export (type|interface|namespace) /.test(part) || /^export \* from "\.\/(enums|fluxEvents)";/.test(part)) continue;
-        if (/^export default\b/.test(part)) values.set("default", null);
+        if ((m = /^export \* from "\.\/([\w/]+)";/.exec(part))) for (const [n, v] of exportsOf(path.join(path.dirname(file), `${m[1]}.d.ts`)).values) { if (n !== "default") values.set(n, v); }
+        else if ((m = /^export \* as (\w+) from "[^"]+";/.exec(part))) values.set(m[1], null);
+        else if (/^export default\b/.test(part)) values.set("default", null);
         else if ((m = /^export (?:declare )?enum (\w+) \{([^}]*)\}/.exec(part)))
             values.set(m[1], Object.fromEntries([...m[2].matchAll(/^\s*(?:(\w+)|"([^"]+)") = ("[^"]*"|-?\d+),?/gm), ...m[2].matchAll(/(?<=[{,] )(\w+)() = ("[^"]*"|-?\d+)/g)].map(e => [e[1] ?? e[2], JSON.parse(e[3])])));
         else if ((m = /^export (?:declare )?(?:const|let|function|class) (\w+)/.exec(part))) values.set(m[1], null);
