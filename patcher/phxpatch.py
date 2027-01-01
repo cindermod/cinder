@@ -1753,7 +1753,8 @@ def _small_callees(img, func, limit):
 def sym_settings_page_visible(img):
     """page_visible(page: u8, gates: u64) -> bool: the sidebar's visibility filter (a leaf with no
     unwind info). Compares the page with 0x19 (Phoenix Dev) and reads a gate byte with
-    `shr rdx, 0x30` (0x38 on 2.0.101652), all within its first 0x90 bytes."""
+    `shr rdx, 0x30` (0x38 on 2.0.101652), all within its first 0x90 bytes. The page is in ecx, or in the
+    register `movzx <register>, cl` moved it to (r9d on Canary 2.0.102347)."""
     hits = set()
     for x in img.disasm(*img.func_of(_settings(img)["sidebar"])):
         if x.mnemonic != "call" or not x.op_str.startswith("0x"):
@@ -1763,8 +1764,9 @@ def sym_settings_page_visible(img):
             ops = [(y.mnemonic, y.op_str) for y in img.disasm(t, t + 0x90)]
         except Exception:
             continue
-        if ("cmp", "ecx, 0x19") in ops and (("shr", "rdx, 0x30") in ops or ("shr", "rdx, 0x38") in ops) \
-                and ops[0][0] == "movabs":
+        page = {"ecx"} | {o.removesuffix(", cl") for m, o in ops if m == "movzx" and o.endswith(", cl")}
+        if any(("cmp", f"{r}, 0x19") in ops for r in page) and ops[0][0] == "movabs" \
+                and (("shr", "rdx, 0x30") in ops or ("shr", "rdx, 0x38") in ops):
             hits.add(t)
     return _one(hits, "settings page_visible")
 
