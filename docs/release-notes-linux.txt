@@ -2,13 +2,14 @@
 
 This is the first release for Linux, and it is early. Plugins, themes, Cinder's settings pages, buttons in the chat bar and plugin items in right-click menus work.
 
-Of the 137 plugins that come with Cinder, 64 have all they need on Linux, 26 work in part and 47 can't do anything yet. Those 47 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
+Of the 137 plugins that come with Cinder, 70 have all they need on Linux, 26 work in part and 41 can't do anything yet. Those 41 have no switch, and each plugin's page says what is missing. The whole list: https://github.com/cindermod/cinder/blob/main/docs/linux-plugins.md
 
 A Discord update can turn more off until Cinder catches up.
 
 What is still missing:
 - Slash commands and keyboard shortcuts of plugins.
 - Icons and text that plugins put next to names and times.
+- On Discord Canary: NoPendingCount, NotificationVolume, RevealAllSpoilers, OverrideForumDefaults, SecretRingToneEnabler and DisableCallIdle stay off. A theme's own backgrounds for channels, direct messages and the Friends page don't show there either.
 
 # Good to know
 
@@ -17,7 +18,6 @@ What is still missing:
 - Cinder updates itself: it downloads a new version in the background and puts it in the next time Discord starts. To be asked first, run this in a terminal: ~/.local/bin/cinder --updates notify
 - Discord stops each version of its new app 14 days after it was made. If Cinder downloaded your Discord, it also gets a new one before that by itself, about 340 MB each time, usually every one to two weeks. On a metered connection, choose to be asked first, as above: that counts for Discord too. Discord's own package updates itself.
 - In its last 7 days Discord shows a red banner about that. The banner comes from Discord. If Cinder downloaded your Discord and you didn't change Cinder's updates, Cinder gets the new one by itself in that time and puts it in when you quit Discord and open it again.
-- Discord opens its new app to some accounts only. Cinder doesn't change that on Linux.
 - Client mods are against Discord's Terms of Service and can put your account at risk.
 
 # Back to plain Discord

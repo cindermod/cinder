@@ -95,6 +95,7 @@ bool clipboard_set(const std::string& text) {
 
 // NSRunningApplication may be asked on any thread, NSApp only on the main one.
 bool app_focused() { return [NSRunningApplication currentApplication].active; }
+bool reduced_motion() { return [NSWorkspace sharedWorkspace].accessibilityDisplayShouldReduceMotion; }
 
 // The debug command `pointer 1|0` (debug_mac.mm) pins the answer: synthetic moves leave the real
 // pointer wherever it is. -1: ask the window server.

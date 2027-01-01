@@ -1978,10 +1978,16 @@ def test_tell_falls_back_to_a_window():
 
 
 def test_a_window_goes_when_what_it_says_is_over():
-    """Stand-ins that stay open like the real windows, by the arguments that tell() gives them."""
-    def opened(t, count):
+    """Stand-ins that stay open like the real windows, by the arguments that tell() gives them.
+    Cinder looks for its windows among all processes of the user, and another test file can install or uninstall at the same time.
+    So the titles here are this run's own: nobody else closes these windows."""
+    ready, ended = (f"{title} ({os.getpid()})" for title in (LD.READY_TITLE, LD.ENDED_TITLE))
+
+    def opened(t, count, started):
         end, found = time.monotonic() + 20, []
         while time.monotonic() < end:
+            for p in started:   # (their parent is this test: one that ended stays in /proc until it is looked at)
+                p.poll()
             found = [n for n in os.listdir(t) if n.startswith("up.") and os.path.isdir("/proc/" + n[3:])]
             if len(found) == count:
                 break
@@ -1999,16 +2005,15 @@ def test_a_window_goes_when_what_it_says_is_over():
                 started.append(real(*a, **kw))
                 return started[-1]
 
-            def left_open(count):   # (their parent is this test: it has to look at those that ended)
-                for p in started:
-                    p.poll()
-                return opened(t, count) == count
+            def left_open(count):
+                return opened(t, count, started) == count
             try:
-                with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}), mock.patch.object(LD.subprocess, "Popen", popen):
-                    LD.tell("A new Discord is ready", "Quit Discord.", True)
+                with mock.patch.dict(os.environ, {"PATH": t, "DISPLAY": ":9"}), mock.patch.object(LD.subprocess, "Popen", popen), \
+                        mock.patch.multiple(LD, READY_TITLE=ready, ENDED_TITLE=ended):
+                    LD.tell(ready, "Quit Discord.", True)
                     LD.tell("No room for a new Discord", "It needs more.")
-                    assert opened(t, 2) == 2
-                    LD.tell("A new Discord is ready", "Quit Discord.", True)    # again: one window, not two
+                    assert left_open(2)
+                    LD.tell(ready, "Quit Discord.", True)    # again: one window, not two
                     time.sleep(0.5)
                     assert left_open(2)
                     h.server.offer(NEW, fresh(NEW))
@@ -2017,8 +2022,8 @@ def test_a_window_goes_when_what_it_says_is_over():
                         assert h.start() == linux.EXIT_RELAUNCH
                     time.sleep(0.5)
                     assert left_open(1)                                         # what is about something else stays
-                    LD.tell("This Discord no longer connects", "Yours ended.", True)
-                    assert opened(t, 2) == 2
+                    LD.tell(ended, "Yours ended.", True)
+                    assert left_open(2)
                     linux.close_discords_windows()                              # (an uninstall, and an install)
                     time.sleep(0.5)
                     assert left_open(1)

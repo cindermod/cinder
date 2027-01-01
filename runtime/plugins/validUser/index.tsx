@@ -22,7 +22,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { accountCertain, currentLogin } from "cinder/stores";
-import { ChannelStore, FluxDispatcher, Menu, MessageStore, UserStore, UserUtils } from "@webpack/common";
+import { ChannelStore, FluxDispatcher, Menu, MessageStore, RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("ValidUser");
 const MENTION = /<@!?(\d+)>/g;
@@ -44,6 +44,21 @@ function unknownMentions(msg: any) {
     return mentionedIds(msg).filter(id => !known.has(id) && !UserStore.getUser(id));
 }
 
+// What Discord said about somebody, until the next start: nobody is asked for twice, and a no stays a no.
+const told = new Map<string, { user?: any; status?: number; }>();
+let toldTo: string | undefined;
+
+// Discord refuses /users/:id to Phoenix (403, code 40001). The profile is what Phoenix itself asks for, and it has the user too.
+// Only ever after a click: many profile requests look like a scraper to Discord.
+async function lookUp(id: string) {
+    const { body } = await RestAPI.get({
+        url: `/users/${id}/profile`,
+        query: { with_mutual_guilds: false, with_mutual_friends_count: false },
+        clicked: true,
+    });
+    return body?.user;
+}
+
 type Login = ReturnType<typeof currentLogin>;
 const inFlight = new Map<string, { login: Login; }>();
 let revision = 0;
@@ -60,21 +75,32 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[], l
     inFlight.set(key, request);
     const current = () => inFlight.get(key) === request && login === currentLogin() && accountCertain();
     try {
-        const users = new Map<string, any>(), missingIds = new Set<string>(), failedIds = new Set<string>();
+        const me = UserStore.getCurrentUser()?.id;
+        if (toldTo !== me) { told.clear(); toldTo = me; }
+        let stopped = false;
+        const users = new Map<string, any>(), missingIds = new Set<string>(), hiddenIds = new Set<string>(), failedIds = new Set<string>();
         for (const id of ids) {
             if (!current()) return;
             const msg = MessageStore.getMessage(channelId, messageId);
             if (!msg || msg.deleted) return;
             if (!unknownMentions(msg).includes(id)) continue;
-            try {
-                const user = await UserUtils.getUser(id);
-                if (user?.id === id) users.set(id, user);
-                else missingIds.add(id);
-            } catch (error: any) {
+            let answer = told.get(id);
+            if (!answer && !stopped) {
+                try {
+                    const user = await lookUp(id);
+                    answer = user?.id === id ? { user } : { status: 404 };
+                } catch (error: any) {
+                    if (!current()) return;
+                    logger.warn("Could not load a user:", error);
+                    if (error?.status === 403 || error?.status === 404) answer = { status: error.status };
+                    // "Missing Access" (50001) is about this one person. After any other refusal nobody else is asked for.
+                    stopped = error?.status !== 404 && error?.body?.code !== 50001;
+                }
                 if (!current()) return;
-                logger.warn("Could not load a user:", error);
-                (error?.status === 404 ? missingIds : failedIds).add(id);
+                if (answer) told.set(id, answer);
             }
+            if (answer?.user) users.set(id, answer.user);
+            else (answer?.status === 404 ? missingIds : answer?.status === 403 ? hiddenIds : failedIds).add(id);
         }
 
         // An edit may have removed some mentions or added the real user. Only
@@ -84,8 +110,9 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[], l
         const wanted = unknownMentions(raw);
         const found = wanted.filter(id => users.has(id)).map(id => users.get(id));
         const missing = wanted.filter(id => missingIds.has(id));
+        const hidden = wanted.filter(id => hiddenIds.has(id));
         const failed = wanted.filter(id => failedIds.has(id));
-        if (!found.length && !missing.length && !failed.length) return;
+        if (!found.length && !missing.length && !hidden.length && !failed.length) return;
 
         // Hand Phoenix the message again with the loaded users in its mentions.
         if (found.length) {
@@ -103,6 +130,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[], l
 
         const lines = found.map(u => `@${u.username} (${u.global_name ?? u.globalName ?? u.username}) · ${u.id}`);
         if (missing.length) lines.push(`Unknown user: ${missing.join(", ")}`);
+        if (hidden.length) lines.push(`Discord doesn't tell your account who this is: ${hidden.join(", ")}`);
         if (failed.length) lines.push(`Could not load (try again later): ${failed.join(", ")}`);
         showNotification({ title: "Mentioned users", body: lines.join("\n") });
     } finally {
