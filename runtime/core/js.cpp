@@ -72,6 +72,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/js_bytes.h"
 #include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
@@ -90,6 +91,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_zips.h"
 #include "core/user_remove.h"
 #include "core/user_add.h"
+#include "core/plugin_sources.h"
 #include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
@@ -1043,21 +1045,10 @@ JSValue n_notify(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 // fetch(id, method, url, headersJson, body): runs on a worker thread, then calls
 // __cinder.fetchDone(id, status, error, headers, body) on the JS thread.
-// Bytes of an ArrayBuffer or typed array (a Uint8Array, a DataView...), else the value as UTF-8 text.
+// Bytes of an ArrayBuffer or typed array (a Uint8Array...), else the value as UTF-8 text.
 std::string arg_bytes(JSContext* ctx, JSValueConst v) {
-    size_t n = 0;
-    if (uint8_t* p = JS_GetArrayBuffer(ctx, &n, v)) return std::string((const char*)p, n);
-    JS_FreeValue(ctx, JS_GetException(ctx));   // not an ArrayBuffer: clear the TypeError
-    size_t off = 0, len = 0, per = 0;
-    JSValue buf = JS_GetTypedArrayBuffer(ctx, v, &off, &len, &per);
-    if (!JS_IsException(buf)) {
-        uint8_t* p = JS_GetArrayBuffer(ctx, &n, buf);
-        std::string out = p && off + len <= n ? std::string((const char*)p + off, len) : std::string();
-        JS_FreeValue(ctx, buf);
-        return out;
-    }
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return arg_str(ctx, v);
+    std::string out;
+    return js_with_bytes(ctx, v, [&](const char* p, size_t n) { out.assign(p, n); }) ? out : arg_str(ctx, v);
 }
 
 JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -1419,7 +1410,7 @@ void install_native() {
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue n = JS_NewObject(g_ctx);
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
-        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
+        {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"largeText", n_large_text, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0}, {"utf8Text", n_utf8_text, 1},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"channelNamesChanged", n_channel_names_changed, 0}, {"revealSpoilers", n_reveal_spoilers, 1}, {"guildOpen", n_guild_open, 1}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
@@ -1755,6 +1746,11 @@ std::unique_ptr<translate::Translator> new_translator() {
 }
 // Files translated ahead of their plugin's turn (translate_ahead), by path: the source and what came of it.
 std::map<std::string, std::pair<std::string, translate::Result>> g_translated;
+// Cinder's own plugins as files, for whoever replaces one of them in whole or in part.
+userplugins::PluginSources& plugin_sources() {
+    static userplugins::PluginSources& all = *new userplugins::PluginSources(cinder_js_files);
+    return all;
+}
 // The plugin's files into g_user_files. Only what the user allowed gets here (userplugins::Loader).
 bool take_user_files(const userplugins::Plugin& p, std::string& problem) {
     std::unique_ptr<translate::Translator> own;
@@ -1846,6 +1842,11 @@ userplugins::Host user_plugin_host() {
     h.dev = cinder_dev_mode;
     h.safe = cinder_safe_start();
     h.saved_on = [](const std::string& name) { return cinder_setting_bool(name.c_str(), "enabled", false); };
+    h.ours = [](const std::string& name) { return plugin_sources().named(name); };
+    h.helper = [](const std::string& name, const std::string& fn) {
+        const auto all = cinder_native_helper_names(name);
+        return std::find(all.begin(), all.end(), fn) != all.end();
+    };
     return h;
 }
 userplugins::Loader g_user_plugins{user_plugin_host()};   // on the JS thread or, before it starts, at startup
@@ -1884,7 +1885,9 @@ userplugins::Disk look_at_folder(const std::filesystem::path& dir, int& failed, 
     userplugins::Disk d;
     std::error_code ec;
     d.folder = ustr(dir);
-    userplugins::Folder in = userplugins::look_into(dir, d.folder);
+    d.ours = [](const std::string& folder) { return plugin_sources().in(folder); };
+    userplugins::Folder in = userplugins::look_into(dir, d.folder, d.ours);
+    d.parts = std::move(in.parts);
     std::vector<std::string>&files = in.files, &zips = in.zips;
     d.listed = in.listed, d.unseen = std::move(in.unseen), d.away = std::move(in.away), d.broken = std::move(in.shut), failed += in.left_out;
     userplugins::Zips all;
@@ -1942,6 +1945,15 @@ void user_questions_changed() {
             return it == g_own_protects.end() ? std::string() : it->second;
         })) refresh_plugin_pages();
 }
+// An update of Cinder's changed a plugin that the user changed too. Said once, and there is nothing to answer.
+void updated_notice() {
+    const auto names = std::exchange(g_user_plugins.updated, {});
+    if (names.empty()) return;
+    std::string title;
+    for (size_t i = 0; i < names.size() && i < 3; i++) title += (i ? ", " : "") + plugin_notes::short_name(names[i]);
+    if (names.size() > 3) title += " and " + std::to_string(names.size() - 3) + " more";
+    cinder_notify(title, names.size() == 1 ? "A plugin you changed was updated. Yours is still used." : "Plugins you changed were updated. Yours are still used.", nullptr);
+}
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
 constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
@@ -1951,6 +1963,7 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    updated_notice();
     bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
@@ -2136,12 +2149,13 @@ void list_plugins(bool start) {
         // A placeholder for a file that never defined a plugin is not a plugin name.
         if (p.value("user", false) && !p.value("loaded", true) && !p.value("fileName", false)) saved_options.push_back(name);
         const int live = !p.value("user", true) || !g_user_plugins.can_live(name) ? -1 : g_user_plugins.live(name);
-        const std::string file = p.value("user", true) ? g_user_plugins.item_of(name) : "";
+        const userplugins::Loader::Swap swap = g_user_plugins.swap_of(name);   // (also Cinder's own, while it is used and the user's is there)
+        const std::string file = p.value("user", true) || !swap.says.empty() ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
-        const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
+        const native_plugins::View cpp = file.empty() || !p.value("user", true) ? native_plugins::View{} : native_plugins::view(file);
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
-        all += char(10) + removal;
+        all += char(10) + removal + "\n" + swap.says + "\n" + swap.button + "\n" + swap.details;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
@@ -2157,6 +2171,8 @@ void list_plugins(bool start) {
             }
             if (!siblings.empty()) d.siblings = keep(siblings);
         }
+        if (!swap.says.empty()) d.swap = keep(swap.says), d.swap_details = keep(plugin_notes::short_text(swap.details, 4000, 40)), d.swap_mine = swap.mine;
+        if (!swap.button.empty()) d.swap_button = keep(swap.button);
         if (!cpp.text.empty()) d.cpp = keep(plugin_notes::short_text(cpp.text, 4000, 24)), d.cpp_bad = cpp.bad, d.cpp_ask = cpp.asking;
         if (!cpp.button.empty()) d.cpp_button = keep(cpp.button);
         d.description = keep(plugin_notes::short_text(p.value("description", ""), 300, 4));   // (Cinder's longest has 265)
@@ -2668,6 +2684,12 @@ void cinder_user_plugin_native(const std::string& name, NativeClick what) {
         else native_plugins::answer(item, what == NativeClick::yes);
     });
 }
+void cinder_user_plugin_swap(const std::string& name, bool mine) {
+    post([name, mine] {
+        if (!g_user_plugins.use(name, mine)) tell_user("Your choice could not be saved. Check if your disk is full.");
+        user_plugins_work();
+    });
+}
 void cinder_user_native_start() {
     if (!g_plugins_loaded) return;
     native_plugins::init(g_user_dir, cinder_safe_start(), [] { post([] { g_user_plugins.refreshed = true; user_plugins_work(); }); }, prepare_native_editor);
@@ -2930,7 +2952,7 @@ void cinder_user_answer(uint64_t id, bool yes) {
         userplugins::Shown q;
         using Click = userplugins::Questions::Click;
         const Click c = g_user_questions.answer(id, yes, clicked, q);
-        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
+        if (c == Click::Soon) return tell_user("That was quick. Read it first, then click again.");
         if (c != Click::Ok) return;
         const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
         user_questions_changed();
@@ -3068,7 +3090,7 @@ static void js_message_menu(MessageMenu& m) {
         m.hide.insert(m.hide.end(), p.hide.begin(), p.hide.end());
         for (const MenuJsonItem& got : p.add) {
             MenuItem item;
-            item.id = got.id;
+            item.id = got.shown;   // (got.id, for the click, can be a new one each time)
             item.label = got.label;
             item.icon = got.icon;
             item.danger = got.danger;
@@ -3088,9 +3110,9 @@ void cinder_js_start() {
         return;
     }
     // The open chat pane's channel (SelectedChannelStore; js/cinder/stores.js).
-    ui_inject_set_channel_listener([](uint64_t id) {
+    ui_inject_set_channel_listener([](uint64_t id, bool pointed) {
         std::string s = std::to_string(id);
-        post([s] { call_cinder("paneChannel", {s}); });
+        post([s, pointed] { call_cinder("paneChannel", {s, pointed ? "1" : ""}); });
     });
 #ifdef _WIN32
     // The window's title says what is open also when that has no chat (core/page_title.cpp). After the pane's listener.
@@ -3631,6 +3653,16 @@ std::string cinder_js_open_link(const std::string& url) {
     return call_cinder("openLink", {url});
 }
 
+// What was left out of a page of messages when its time was up (js/cinder.js restOfPage): on the JS thread, each part with
+// the limit of a request and a turn of its own, so Discord's threads get the JS lock in between.
+static void rest_of_page(int parts = 0) {
+    if (parts < 200) post([parts] {
+        JsScope js(kJsRequestBudgetMs, JsWork::task);
+        bool cut = false;
+        if (call_cinder("httpRest", {}, &cut) == "more" || cut) rest_of_page(parts + 1);
+    });
+}
+
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
 // httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
 // it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
@@ -3684,7 +3716,12 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     bool threw = false;
     std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked, request_id}, &threw);
     g_http_fallback = outer;
-    if (threw && !fallback.empty()) {
+    if (threw && key == "res:GET /channels/:id/messages") rest_of_page();
+    if (threw && !fallback.empty() && key.rfind("res:", 0) == 0) {
+        const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+        vp_log("http %s: cut off or failed; goes on with what the plugins had finished", route.c_str());
+        out = std::move(fallback);
+    } else if (threw && !fallback.empty()) {
         const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)

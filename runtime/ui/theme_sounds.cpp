@@ -76,9 +76,13 @@ Loop g_loop = nullptr;
 
 // Which of the two it is, the map says (voice_sound_bytes: 1 a Cow, 2 pointer and length; phxpatch._voice_sound_bytes). Maps
 // from before that don't: there, only the builds on which both functions, their callers and what they call were read.
+// Those were read on Windows only, and a Linux map can carry the same build's name: there, only what the map says counts
+// (its finder, scanner/src/finders/theme_media.rs, looks for the same order of arguments).
+#if defined(_WIN32) || defined(CINDER_TEST_WINDOWS_MAPS)
 constexpr struct { const char* build; bool apart; } kBuilds[] = {
     {"phoenix-2.0.101989", false}, {"phoenix-2.0.102154", false}, {"phoenix-2.0.102170", false}, {"phoenix-2.0.102335", true},
     {"phoenix-2.0.102344", true}};
+#endif
 
 // Discord rings without a pause between two times: its own file has the pause in it. A shorter one of a theme gets it too.
 constexpr double kRing = 5.33;
@@ -140,13 +144,15 @@ int form() {
 #else
     if (!cinder_symbol_opt("voice_sound_play") || !cinder_symbol_opt("voice_sound_loop")) return 0;
     if (const int64_t says = cinder_field_opt("voice_sound_bytes", 0)) return says == 1 || says == 2 ? (int)says : 0;
+#if defined(_WIN32) || defined(CINDER_TEST_WINDOWS_MAPS)
     for (const auto& b : kBuilds) if (strcmp(cinder_build(), b.build) == 0) return b.apart ? 2 : 1;
+#endif
     return 0;
 #endif
 }
 
 // Under g_mu. Once the hooks are in, the map isn't asked any more: a hooked function isn't as the map has it.
-[[maybe_unused]] bool can() { return g_hooks == ON || (g_hooks == NOT_YET && form()); }
+bool can() { return g_hooks == ON || (g_hooks == NOT_YET && form()); }
 
 bool hook(const char* symbol, void* fn, void** orig) {
     uint8_t* at = cinder_symbol_opt(symbol);
@@ -179,10 +185,6 @@ void media_changed(const Media& m) {
 void theme_sounds_install() { themes_on_media(&media_changed); }
 
 const char* theme_sounds_note() {
-#ifdef _WIN32
     std::lock_guard<std::mutex> lk(g_mu);
     return !can() ? "sounds can't be changed on this version of Discord" : "";
-#else
-    return "sounds are only changed on Windows for now";
-#endif
 }

@@ -43,7 +43,7 @@ static Pic one(uint32_t argb) {
     for (int i = 0; i < 32 * 32; i++) for (int s : {16, 8, 0, 24}) p->rgba.push_back((uint8_t)(argb >> s));
     return p;
 }
-constexpr uint32_t kOwn = 0xff00ff00, kTheme = 0xffff0000, kOther = 0xff0000ff;
+constexpr uint32_t kOwn = 0xff00ff00, kClass = 0xffffff00, kTheme = 0xffff0000, kOther = 0xff0000ff;
 
 static std::mutex g_seen_mu;
 struct Seen { DWORD message; UINT id; uint32_t color; int side; };
@@ -76,8 +76,9 @@ template <class F> static bool soon(F&& f) {
     }
     return false;
 }
-static HWND window(const wchar_t* cls) {
+static HWND window(const wchar_t* cls, HICON icon = nullptr) {
     WNDCLASSW c{};
+    c.hIcon = icon;
     c.lpfnWndProc = DefWindowProcW;
     c.hInstance = GetModuleHandleW(nullptr);
     c.lpszClassName = cls;
@@ -87,9 +88,10 @@ static HWND window(const wchar_t* cls) {
 
 int main() {
     g_notify_orig = &fake_notify;
-    CHECK(*theme_icons_note(true, true) && !*theme_icons_note(true, false));
-    HWND first = window(L"Zed::Window"), other = window(L"Something else");
-    const Icon own = make_icon(*one(kOwn), 32), own_small = make_icon(*one(kOwn), 20);
+    CHECK(*theme_icons_note(true, true, false) && !*theme_icons_note(true, false, true));
+    // Discord's window has no icon of its own, only its class has one
+    const Icon own = make_icon(*one(kOwn), 32), own_small = make_icon(*one(kOwn), 20), of_class = make_icon(*one(kClass), 32);
+    HWND first = window(L"Zed::Window", of_class.h), other = window(L"Something else");
     CHECK(middle(own.h) == kOwn);
     SendMessageW(first, WM_SETICON, ICON_BIG, (LPARAM)own.h);
     SendMessageW(other, WM_SETICON, ICON_BIG, (LPARAM)own.h);
@@ -139,6 +141,13 @@ int main() {
     CHECK(tray_now() == kOwn);                              // Cinder's own notification
     discord_tray(NIM_MODIFY, 7, 0);
     CHECK(tray_now() == kTheme);
+    discord_tray(NIM_DELETE, 7, -1);                        // Explorer was restarted: the same icon again, no picture loaded
+    discord_tray(NIM_ADD, 7, -1);
+    CHECK(tray_now() == kTheme);
+    discord_tray(NIM_ADD, 99, -1);
+    CHECK(tray_now() == kOwn);                              // still not another icon of this process
+    discord_tray(NIM_MODIFY, 7, -1);
+    CHECK(tray_now() == kTheme);
 
     // NoSystemBadge hides the badge: the theme's doesn't come either, and a change of theme doesn't bring one.
     theme_icons_overlay(nullptr, first, own_small.h, L"4", true, &fake_overlay);
@@ -153,8 +162,28 @@ int main() {
     CHECK(!g_home);
     { theme_assets::Media home; home.icons[theme_assets::HOME] = one(kTheme); const DWORD before = g_thread; g_listener(home); CHECK(g_home == home.icons[theme_assets::HOME] && g_thread == before); }
     g_listener({});
-    CHECK(soon([&] { return window_icon(first, ICON_BIG) == kOwn && !SendMessageW(first, WM_GETICON, ICON_SMALL, 0) && tray_now() == kOwn && badge_now() == kOwn; }));
+    CHECK(soon([&] { return window_icon(first, ICON_BIG) == kOwn && window_icon(first, ICON_SMALL) == kClass && tray_now() == kOwn && badge_now() == kOwn; }));
     CHECK(window_icon(other, ICON_BIG) == kOwn);
+    // A window without an icon: never none at all, which the taskbar wouldn't show. Off and on again, and with two windows.
+    HWND bare = window(L"Zed::Window");
+    ShowWindow(bare, SW_SHOWNOACTIVATE);
+    for (int i = 0; i < 3; i++) {
+        g_listener(m);
+        CHECK(soon([&] { return window_icon(bare, ICON_BIG) == kTheme && window_icon(bare, ICON_SMALL) == kTheme && window_icon(first, ICON_BIG) == kTheme; }));
+        g_listener({});
+        CHECK(soon([&] { return window_icon(bare, ICON_BIG) == kClass && window_icon(bare, ICON_SMALL) == kClass && window_icon(first, ICON_BIG) == kOwn; }));
+    }
+    DestroyWindow(bare);
+    // A new window that doesn't answer for a while, as Discord's when it starts: the icon comes as soon as it does.
+    g_listener(m);
+    HWND busy = window(L"Zed::Window");
+    ShowWindow(busy, SW_SHOWNOACTIVATE);
+    Sleep(2500);
+    CHECK(soon([&] { return window_icon(busy, ICON_BIG) == kTheme && window_icon(busy, ICON_SMALL) == kTheme; }));
+    g_listener({});
+    Sleep(2500);
+    CHECK(soon([&] { return window_icon(busy, ICON_BIG) == kClass && window_icon(busy, ICON_SMALL) == kClass; }));
+    DestroyWindow(busy);
     // An icon that Discord sets while a theme is on is the one that comes back.
     g_listener(m);
     CHECK(soon([&] { return window_icon(first, ICON_BIG) == kTheme; }));

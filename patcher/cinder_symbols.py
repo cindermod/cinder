@@ -59,8 +59,8 @@ GROUPS = [
     ]),
     ("Assets: other files in place of Phoenix's embedded icons and animations (core/asset_overrides.cpp)", [
         ("asset_embedded_get", "wl", ""),
-        ("boost_peek_lottie", "w", ""),                # ui/theme_boost.cpp, as the next one
-        ("boost_row_lottie", "w", ""),
+        ("boost_peek_lottie", "wl", ""),               # ui/theme_boost.cpp, as the next one
+        ("boost_row_lottie", "wl", ""),
     ]),
     ("Text paint: the Vencord-look recolouring and MessageLogger's rendering (core/vpcore.cpp)", [
         ("text_paint", "wm", "w"),
@@ -246,6 +246,7 @@ GROUPS = [
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
+        ("paint_svg_inner", "wl", ""),                # what Discord's own icons call; paint_svg is the small wrapper around it
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wlm", ""),
@@ -370,8 +371,8 @@ GROUPS = [
         ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
-        ("voice_sound_play", "w", ""),
-        ("voice_sound_loop", "w", ""),
+        ("voice_sound_play", "wl", ""),
+        ("voice_sound_loop", "wl", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
@@ -383,7 +384,7 @@ GROUPS = [
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
-        ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("tray_icon_load", "wl", ""),                  # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
@@ -402,6 +403,9 @@ GROUPS = [
     ]),
     ("Stopped panics: Phoenix's own way to end one of its panics (core/seh.h, platform/linux/win32.cpp)", [
         ("rust_panic_cleanup", "l", ""),               # without it the panic's memory stays behind
+    ]),
+    ("Access gate: the answer behind Discord's No Access page (core/app_access.h); Windows changes it in the program instead", [
+        ("app_access_answer", "l", ""),                # without it Discord's page stays
     ]),
 ]
 
@@ -468,10 +472,17 @@ LINUX_RUST_ONLY = (
     "friends_page",
     "asset_embedded_get",
     "paint_quad",
+    "voice_sound_play",
+    "voice_sound_loop",
+    "boost_peek_lottie",
+    "boost_row_lottie",
+    "tray_icon_load",
+    "paint_svg_inner",
+    "app_access_answer",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
-LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "window_view_stack")
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
@@ -490,6 +501,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "ws_message_tag",
+    "voice_sound_bytes",
     "window_view_stack",
 )
 

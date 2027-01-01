@@ -115,6 +115,10 @@ lacks linux-no-phoenix "privacy notes"   # nobody is there to ask
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
+has linux-no-phoenix "Cinder lets you in there where it can. To keep that page: cinder --app-access off"
+lacks linux-no-phoenix "Cinder can't grant access"
+has macos-no-phoenix "Cinder can't grant access. Your regular Discord keeps working either way."
+lacks macos-no-phoenix "--app-access"
 has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu."
@@ -764,6 +768,10 @@ case $nr_out in
 esac
 if [ -n "$nr_ok" ]; then printf 'ok    %-26s a real run stops\n' linux-no-room-real
 else printf 'FAIL  %-26s %s\n' linux-no-room-real "$nr_out"; fail=$((fail + 1)); fi
+nr_out=$(sh -c '. "$1"; room_said 1660000 1621000; echo; room_said 1660000 1000000' sh "$out/install-lib.sh")
+if [ "$nr_out" = "it needs about 1.7 GB, and 39.9 MB of that is missing
+it needs about 1.7 GB, 1.0 GB is free" ]; then printf 'ok    %-26s never the same number twice\n' linux-no-room-numbers
+else printf 'FAIL  %-26s %s\n' linux-no-room-numbers "$nr_out"; fail=$((fail + 1)); fi
 
 # The swap of a downloaded Phoenix (install_phoenix, sourced; the unpack is a stand-in that copies a
 # tree). A first rename that fails (the folder is a mount point: EBUSY) fails the step and leaves the

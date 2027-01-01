@@ -45,6 +45,9 @@ int main() {
     menu();
     check(asked == 5, "an old answer is asked for again");
     JsMenuCache broken;
+    const auto twins = js_menu_plugins(R"([{"plugin":"A","add":[{"id":"c-1","shown":"same"},{"id":"c-2","shown":"same"}]},{"plugin":"B","add":[{"id":"same"},{"id":"c-3","shown":"a-name-of-23-letters-abc"}]}])");
+    check(twins.size() == 2 && twins[0].add[0].shown == "same" && twins[0].add[1].shown == "~2same" && twins[1].add[0].shown == "~3same" &&
+          twins[0].add[1].id == "c-2" && twins[1].add[0].id == "same", "entries with the same id: each has its own for Discord, and its click's stays");
     check(broken.get("{}", 1, 1, 0, [](const std::string&, uint64_t&) { return std::string("not JSON"); }).empty() &&
               broken.get("{}", 1, 1, 1, [](const std::string&, uint64_t&) -> std::string { throw 1; }).empty(), "no answer: no items, and not asked again at once");
     printf(g_failed ? "%d failed\n" : "js_message_menu_test: ok\n", g_failed);

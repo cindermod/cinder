@@ -293,7 +293,7 @@ function Set-Log([string]$Path, [string[]]$Lines) {
 }
 # The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
 # again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py).
-$script:LogNote = "Cinder's log (2). "
+$script:LogNote = "Cinder's log (3). "
 $script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
 # "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign". As log_start in
 # patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
@@ -3987,7 +3987,7 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
 $CinderLeft = 'phoenix', 'takeover', 'kept-files', 'ptb', 'canary', 'app.new', 'app.setup'
 $CinderData = '.cinder-save-<guid>.tmp', 'settings.json', 'settings.json.tmp', 'settings.json.damaged-<ms>-0', 'settings.json.damaged-<ms>-<nn>',
     'settings.json.last-good.json', 'settings.json.last-good.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
-    'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
+    'msglog.jsonl', 'msglog.jsonl.old', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'login-picture.bin', 'login-picture.bin.tmp', 'errors.json',
     'user-plugins.json', 'user-plugins.json.tmp', 'user-plugins-running.json', 'import-vencord.json', 'import-vencord.imported.json', 'import-vencord.read.json',
     'cinder-settings-before-import-<seconds>.json', 'cinder-settings-before-import-<seconds>-<nn>.json',
     'cinder-settings-before-import-<seconds>.json.tmp', 'cinder-settings-before-import-<seconds>-<nn>.json.tmp', 'cindercore.log', 'cindercore.log.1', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',

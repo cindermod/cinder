@@ -561,6 +561,7 @@ function renderProvider(fn, had) {
 
 // onlyDue: without the providers nothing has happened for.
 export function renderAll(onlyDue) {
+    typed = false;
     for (const [name, s] of slots) renderSlot(name, s);
     for (const [fn, p] of providers) {
         if (onlyDue === true && !p.due) continue;
@@ -580,12 +581,31 @@ function schedule(soon, type, d) {
     timer = setTimeout(() => { timer = null; renderAll(true); }, soon ? 16 : 250);
 }
 
+// Text typed since the last render: a click's handler still has the state from before it (React renders in between). So
+// the trees are made anew first, and the handler is the new one, if the element is still the same one in the same
+// place: a list that the text filters can have another row there by now, and the one that was clicked is meant.
+let typed = false;
+function afterTyping(id) {
+    const seen = clickFns.get(id);
+    if (!typed) return seen;
+    const all = () => [...slots.values(), ...[...providers.values()].flatMap(p => [...p.had.values()])];
+    const slot = all().find(s => s.clicks.includes(id));
+    if (!slot) return seen;
+    const find = n => n?.click === id ? n : (n?.c ?? []).reduce((got, kid) => got ?? find(kid), undefined);
+    const look = () => slot.last && JSON.stringify([slot.clicks, find(JSON.parse(slot.last))]);
+    const before = look();
+    clearTimeout(timer);
+    timer = null;
+    renderAll(true);
+    return look() === before ? clickFns.get(id) : seen;
+}
+
 // From the native side: an element with onClick was clicked.
 // button: 0 left, 2 any other (right), 3 the pointer came in, 4 it left. As in the browser, onClick
 // is the left button only and a right-click goes to onContextMenu.
 // mods: the keys held during a press (1 ctrl, 2 shift, 4 alt, 8 the Windows key), none on macOS.
 C.uiClick = (id, button, mods = 0) => {
-    const h = clickFns.get(+id);
+    const h = +button === 0 || +button === 2 ? afterTyping(+id) : clickFns.get(+id);
     if ((+button === 3 || +button === 4) && h?.hkey) {
         if ((+button === 3) === hovered.has(h.hkey)) return;   // no change
         if (+button === 3) { hovered.add(h.hkey); watchLeave(); } else hovered.delete(h.hkey);
@@ -612,6 +632,7 @@ C.uiInput = (id, text) => {
     const input = inputFns.get(id);
     if (!input) return;
     const target = { value: text };
+    typed = true;
     try {
         C.runAs(input.owner, input.fn, undefined, { target, currentTarget: target, type: "change", preventDefault() {}, stopPropagation() {} });
     } catch (e) { C.report?.("ui input", e); }

@@ -130,6 +130,7 @@ struct State {
     std::wstring phoenix_version;        // "2.0.7"
     std::wstring newer;                  // Discord's own version, when Cinder uses an older copy of its own; else empty
     bool unfinished = false;             // the last setup of Cinder didn't get to its end (kUnfinished)
+    bool paused = false;                 // Cinder waits for a release that supports the Discord it would use: that one opens without it
     std::wstring sign_in;                // that Discord will ask for that (sign_in.h), empty: nothing to say
     bool status_error = false, status_ok = false;
     bool access = true;       // let the user in where Discord shows "No Access" (launcher.json app_access)
@@ -1822,7 +1823,7 @@ constexpr const wchar_t* kOurFiles[] = {
 constexpr const wchar_t* kOurData[] = {
     L".cinder-save-<guid>.tmp", L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
     L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
-    L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
+    L"msglog.jsonl", L"msglog.jsonl.old", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"login-picture.bin", L"login-picture.bin.tmp", L"errors.json",
     L"user-plugins.json", L"user-plugins.json.tmp", L"user-plugins-running.json", L"import-vencord.json", L"import-vencord.imported.json", L"import-vencord.read.json",
     L"cinder-settings-before-import-<seconds>.json", L"cinder-settings-before-import-<seconds>-<nn>.json",
     L"cinder-settings-before-import-<seconds>.json.tmp", L"cinder-settings-before-import-<seconds>-<nn>.json.tmp", L"cindercore.log", L"cindercore.log.1", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
@@ -2752,6 +2753,7 @@ void refresh() {
     S.newer = newer_discord(S.channel, p);
     S.installed = installed_version(S.channel);
     S.unfinished = exists(app_dir() + L"\\" + kUnfinished);
+    S.paused = !S.installed.empty() && !p.version.empty() && json_string(settings(S.channel), "paused") == p.version;   // (as launcher/cinder.py is_paused)
     // (only whether these are there: nothing in them is looked at)
     const std::wstring copy = std::wstring(L"\\") + kCopyData[S.channel], own = local_app() + L"\\" + kDiscordDir[S.channel];
     S.sign_in = p.version.empty() || !home_known() ? L"" : sign_in::note(!S.installed.empty(), exists(local_app() + copy) || exists(env(L"APPDATA") + copy),
@@ -2916,6 +2918,7 @@ std::wstring cinder_row() {
 std::wstring state_note() {
     std::wstring s;
     if (S.unfinished) s = L"Setup isn't finished. Select " + install_label() + L" to finish it. ";
+    else if (S.paused) s = L"Cinder is paused for Discord " + S.phoenix_version + L", so Discord opens without it until an update supports that version. ";
     if (!S.newer.empty()) s += L"Discord has a newer version, " + S.newer + L". Cinder keeps using its own copy, " + S.phoenix_version + L". ";
     return s;
 }

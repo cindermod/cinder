@@ -57,6 +57,7 @@ bool native_page_layers();
 // Inputs in element trees: the App and Window of the render that builds them (set before
 // native_tree_build), and who hears typing (id, text).
 void native_tree_set_context(void* app, void* window);
+void native_tree_report_typing();   // before a click: text typed since the last frame goes to the input listener
 // The key of the plugin's window that is built next (null: none is), for the scrollbars of its scrolling boxes.
 void native_tree_set_window(const std::string* key);
 // Whether an input with "rows" is a box of several lines on this build; else it has one line and keeps no line breaks.
@@ -78,3 +79,6 @@ bool native_page_hover(uint64_t id, bool on);
 // JSON), keeping the newest `limit`; the log as JSON, newest first.
 void cinder_notif_log_add(const std::string& json, int limit);
 std::string cinder_notif_log_json();
+// The size of a window of Discord in logical pixels, as it is drawn now: gpui's Window on Linux, on Windows always the largest one.
+// False when it isn't known. UI thread.
+bool native_page_window_size(const void* window, float& w, float& h);

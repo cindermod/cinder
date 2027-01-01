@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "ui/login_first.h"
 #include "ui/theme_pages.h"
 
 // Themes: colour overrides for Phoenix's theme tokens, loaded from %LOCALAPPDATA%\Cinder\themes.
@@ -16,6 +17,7 @@ struct ThemeInfo {
     int colours = 0;           // overrides this theme sets
     int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
     bool tray = false;         // one of them is for the tray
+    bool taskbar = false;      // one of them is for the taskbar or its badge
     bool home = false;         // one of them is for the Home button
     int sounds = 0;            // sounds in it that can be used
     bool peek = false;         // it has a character that looks out of a boost message (ui/theme_lottie.h)
@@ -33,6 +35,8 @@ inline const ThemeInfo* theme_for_switch(const std::vector<ThemeInfo>& list, uin
 // theme resolver. Call once at startup, before Phoenix builds its first theme.
 bool themes_init(uint8_t* exe_base);
 bool themes_ready();
+// Where the login page's background is from, of the themes that are on. Any thread.
+LoginFrom themes_login_from();
 // The pages' own backgrounds of the themes that are on, for each page the one turned on last. fn is called with them now and after
 // every change, on any thread and with no lock of this file held. One listener.
 void themes_on_pages(void (*fn)(const theme_pages::Pages&));

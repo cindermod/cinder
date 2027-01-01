@@ -122,7 +122,7 @@ static bool takes_presses() { return true; }   // platform/mac/ui_inject_mac.cpp
 bool click_actions_takes_presses();                                               // ui/click_actions.cpp
 static bool takes_presses() { return click_actions_takes_presses(); }
 #endif
-bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
+bool ui_inject_hovered(uint64_t id);                                              // ui/ui_inject.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -284,7 +284,7 @@ struct Capture {
     uint64_t action, revision;
     constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
 };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_PLAY_GIFS, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_PLAY_GIFS, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -1147,6 +1147,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
         return;
     }
+    if (kind_of(a) == K_SWAP) {   // opt 1: the user's. Only what the button said when it was drawn
+        if (!p || p->gone || !p->swap_button || self->revision != p->revision || p->swap_mine == (opt_of(a) == 1)) return;
+        cinder_user_plugin_swap(p->name, opt_of(a) == 1);
+        return;
+    }
     if (kind_of(a) == K_REMOVE) {
         if (!p || !p->removal || p->gone) return;
         if (opt_of(a) == 0) {
@@ -1286,6 +1291,17 @@ BOOL CALLBACK tallest_zed(HWND h, LPARAM lp) {
     HWND* out = (HWND*)lp;
     if (GetClientRect(h, &r) && (!*out || (GetClientRect(*out, &best) && r.bottom > best.bottom))) *out = h;
     return TRUE;
+}
+// The largest window of Phoenix in logical pixels.
+bool client_size_win(float& w, float& h) {
+    HWND at = nullptr;
+    EnumWindows(tallest_zed, (LPARAM)&at);
+    RECT r;
+    if (!at || !GetClientRect(at, &r)) return false;
+    const UINT dpi = GetDpiForWindow(at);
+    w = (float)(r.right - r.left) * 96.0f / (float)(dpi ? dpi : 96);
+    h = (float)(r.bottom - r.top) * 96.0f / (float)(dpi ? dpi : 96);
+    return true;
 }
 float client_height_win() {
     HWND h = GetForegroundWindow();
@@ -2913,6 +2929,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    if (p.swap) add_label(c, p.swap, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2976,6 +2993,20 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
+    if (p.swap) {
+        DivBuf box;
+        stack(box, 8);
+        add_label(box, p.swap, 14, 600, g_look.text);
+        if (p.swap_button) {
+            DivBuf row;
+            hrow(row, 8);
+            add_button(row, pooled(std::string("cinder-swap-") + p.name), p.swap_button, {action(K_SWAP, i, p.swap_mine ? 0 : 1), p.revision}, {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        std::istringstream lines(p.swap_details ? p.swap_details : "");
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 13, 0, g_look.muted);
+        add_div(c, box);
     }
     if (p.live >= 0)
         add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
@@ -3163,8 +3194,8 @@ void user_questions(DivBuf& root) {
         add_label(c, pooled(q.trust), 14, 0, g_look.text);
         DivBuf row;
         hrow(row, 8);
-        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
-        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
+        add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
+        add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
         add_div(c, row);
         add_div(root, c);
         space(root, 12);
@@ -3295,7 +3326,7 @@ void build_themes(DivBuf& root) {
                 if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
             if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
-            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray, t.taskbar); *n) info += std::string(", ") + n;
             if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             const char* no_sounds = t.sounds ? theme_sounds_note() : "";
             if (*no_sounds) info += std::string(", ") + no_sounds;
@@ -3451,6 +3482,18 @@ const void* find_set_value_vtable(uint8_t* exe) {
 #endif
 }
 }  // namespace
+
+bool native_page_window_size(const void* window, float& w, float& h) {
+#ifdef _WIN32
+    if (!kViewport) return client_size_win(w, h);
+#endif
+    if (!kViewport || !window) return false;
+    SEH_TRY {
+        memcpy(&w, (const uint8_t*)window + kViewport, 4);
+        memcpy(&h, (const uint8_t*)window + kViewport + 4, 4);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return true;
+}
 
 // Switch::label/description where the build inlined them into each caller (2.0.101652): the same
 // steps with the inner part's setter (ui_switch_inner_*), which the patcher checked works on the
@@ -4393,11 +4436,23 @@ void tree_style(DivBuf& d, const nlohmann::json& st);   // below
 // is drawn as text. "rows": the fewest lines of a box of several lines (native_tree_large_text; else one line).
 // "sent" holds the last texts reported to JS: a "v" found there is JS catching up with typing that
 // has gone further since, not a new value, and must not overwrite the field.
-struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener; std::deque<std::string> sent; };
+// "id" is the one it was drawn with last.
+struct alignas(16) TreeInput { uint8_t entity[0x20]; std::string synced, pushed, listener, id; std::deque<std::string> sent; };
 std::unordered_map<std::string, TreeInput*> g_tree_inputs;   // id -> field (leaked)
 void* g_tree_app = nullptr;
 void* g_tree_window = nullptr;
+void* g_tree_app_last = nullptr;   // the App of the last render; it stays where it is
 void (*g_tree_input_cb)(const std::string& id, const std::string& text) = nullptr;
+
+// The field has this text now: the listener is told if that is new to it.
+bool tree_input_report(TreeInput& f, const std::string& cur) {
+    if (cur == f.synced) return false;
+    f.synced = cur;
+    f.sent.push_back(cur);
+    if (f.sent.size() > 8) f.sent.pop_front();
+    if (g_tree_input_cb) g_tree_input_cb(f.id, cur);
+    return true;
+}
 
 void tree_input(DivBuf& out, const nlohmann::json& n) {
     static const nlohmann::json kEmpty = nlohmann::json::object();
@@ -4434,17 +4489,15 @@ void tree_input(DivBuf& out, const nlohmann::json& n) {
             return;
         }
         if (!field.empty()) f->listener = id;
+        f->id = id;
         f->synced = f->pushed = v;
     } else {
         std::string cur;
         if (entity_field_text(app, f->entity, cur)) {
             bool echo = has_v && std::find(f->sent.begin(), f->sent.end(), v) != f->sent.end();
             if (has_v && !f->sent.empty() && v == f->sent.back()) f->sent.clear();   // JS caught up
-            if (cur != f->synced) {
-                f->synced = cur;
-                f->sent.push_back(cur);
-                if (f->sent.size() > 8) f->sent.pop_front();
-                if (g_tree_input_cb) g_tree_input_cb(id, cur);
+            f->id = id;
+            if (tree_input_report(*f, cur)) {
                 if (has_v) f->pushed = v;
             } else if (has_v && v != f->pushed && v != cur && !echo) {
                 entity_field_set(app, f->entity, v);
@@ -4571,7 +4624,7 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
         if (hv) ui_inject_add_hover(out.b, id);
 #ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
         // "hbg": the background while the mouse is over it (ui/hover_colors.h).
-        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id)) {
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && ui_inject_hovered(id)) {
             if (scroll) outer["bg"] = *h;
             else tree_style(out, nlohmann::json{{"bg", *h}});
         }
@@ -4736,7 +4789,20 @@ bool native_page_debug_expand(const std::string& plugin, bool open) {
     }
     return false;
 }
-void native_tree_set_context(void* app, void* window) { g_tree_app = app; g_tree_window = window; }
+void native_tree_set_context(void* app, void* window) {
+    g_tree_app = app;
+    g_tree_window = window;
+    if (app) g_tree_app_last = app;
+}
+// A window of Cinder's isn't built again for every key (modal.cpp), and fields are read when it is. So a click on Save
+// right after typing came before the last letters: what is clicked asks for them first. UI thread, in an event.
+void native_tree_report_typing() {
+    if (!g_tree_app_last) return;
+    for (auto& [key, f] : g_tree_inputs) {
+        std::string cur;
+        if (f && !f->id.empty() && entity_field_text(g_tree_app_last, f->entity, cur)) tree_input_report(*f, cur);
+    }
+}
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text)) { g_tree_input_cb = fn; }
 
 bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(uint8_t* div, uint64_t id)) {

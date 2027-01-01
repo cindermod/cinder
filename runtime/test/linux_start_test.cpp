@@ -1,6 +1,6 @@
 // A stand-in for Phoenix, started with a finished libcinder.so in LD_PRELOAD (linux_start_test.sh). It has
 // nothing of Discord in it: a crash report gate where the symbol map says it is, no network, and a normal end.
-//   phoenix map                     prints a symbol map for this program: the gate and nothing else
+//   phoenix map                     prints a symbol map for this program: the gate, the question and nothing else
 //   phoenix run on|off SECOND LOG TEXT   waits until LOG has TEXT, looks at what Cinder did and ends. on|off: whether crash
 //                                   reports are still on. SECOND: "" or the LD_PRELOAD of a second start in between
 //   phoenix second on|off           Cinder isn't in this one: nothing but its constructor ran
@@ -48,6 +48,32 @@ gate_branch:
 1:  xor %eax, %eax
     ret
     .size gate, . - gate
+)");
+
+// question(1): "does this user have access?", as Discord's ends: what it asks says no (2: nobody is signed in yet). Cinder
+// changes the sete into a yes (core/app_access.h).
+extern "C" int question(int signed_in);
+extern "C" const unsigned char question_answer[];
+asm(R"(
+    .text
+    .globl question, question_answer
+    .type question, @function
+question:
+    mov $2, %al
+    test %edi, %edi
+    je 1f
+    push %rax
+    call evaluator
+    cmp $1, %al
+question_answer:
+    sete %al
+    add $8, %rsp
+1:  movzbl %al, %eax
+    ret
+    .size question, . - question
+evaluator:
+    xor %eax, %eax
+    ret
 )");
 
 // No library in this process reaches anybody: Cinder's plugins ask here before they ask libc.
@@ -108,6 +134,8 @@ int main(int argc, char** argv) {
         dl_iterate_phdr([](dl_phdr_info* i, size_t, void* out) { *(uintptr_t*)out = i->dlpi_addr; return 1; }, &base);   // the first is this program
         printf(R"({"version": "phoenix-0.0.1", "symbols": {"crash_reports_gate_branch": {"rva": %lu, "head": ")", (unsigned long)((uintptr_t)gate_branch - base));
         for (int i = 0; i < 6; i++) printf("%02x", gate_branch[i]);
+        printf(R"("}, "app_access_answer": {"rva": %lu, "head": ")", (unsigned long)((uintptr_t)question_answer - base));
+        for (int i = 0; i < 8; i++) printf("%02x", question_answer[i]);
         printf("\"}}, \"fields\": {}}\n");
         return 0;
     }
@@ -154,6 +182,10 @@ int main(int argc, char** argv) {
     check("libcinder.so is out of LD_PRELOAD, another library stays in it", pre && !strstr(pre, "libcinder") && strstr(pre, "/other.so"));
     check("CINDER_TARGET is gone", !getenv("CINDER_TARGET"));
     check(strcmp(argv[2], "on") == 0 ? "crash reports are as they were" : "crash reports are off", gate(1) == (strcmp(argv[2], "on") == 0));
+    const char* access = getenv("TEST_ACCESS");
+    const bool open = access && strcmp(access, "open") == 0;
+    check(open ? "the question about access says yes" : "the question about access says what Discord says", question(1) == (open ? 1 : 0));
+    check("with nobody signed in it still says so", question(0) == 2);
     check("the program it starts next ends well", again({"child"}) == 0);
     if (*argv[3]) {
         unsetenv("LD_PRELOAD");

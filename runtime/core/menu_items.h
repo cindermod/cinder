@@ -53,6 +53,7 @@ inline bool menu_phoenix_action_wellformed(const nlohmann::json& j) {
 // phoenixAction is there but not well-formed is disabled.
 struct MenuJsonItem {
     std::string plugin, id, label, icon, after;
+    std::string shown;     // the id Phoenix gets: the same each time the menu is built, where `id` is new (a message action)
     bool danger = false, disabled = false;
     std::string phoenix;   // the phoenixAction as JSON, "" when there is none
 };
@@ -61,6 +62,8 @@ inline MenuJsonItem menu_json_item(const nlohmann::json& it) {
     if (!it.is_object()) return item;
     item.plugin = menu_json_str(it, "plugin");
     item.id = menu_json_str(it, "id");
+    item.shown = menu_json_str(it, "shown");
+    if (item.shown.empty()) item.shown = item.id;
     item.label = menu_json_str(it, "label");
     item.icon = menu_json_str(it, "icon");
     item.after = menu_json_str(it, "after");
