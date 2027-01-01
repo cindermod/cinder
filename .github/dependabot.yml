@@ -1,8 +1,8 @@
 # Dependabot version updates: monthly, one grouped PR per area, at most 2 open at a time.
 # Every Dependabot PR still needs a review and a live check before it is merged (see SECURITY.md
 # and CONTRIBUTING.md). QuickJS bumps change the engine every plugin runs on: test them well.
-# Python is not listed: the requirements files have no version pins, so there is nothing to bump
-# (Dependabot alerts still cover them).
+# Python is not listed: only installer/requirements-build.txt has versions, and they are looked at before each release
+# (docs/maintaining.md; Dependabot alerts cover them).
 version: 2
 updates:
   - package-ecosystem: npm

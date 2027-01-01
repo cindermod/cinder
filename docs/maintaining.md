@@ -242,8 +242,8 @@ Before the day, merge `main` into `develop` in a pull request and let the checks
    `python install/make_manifest.py --collect dist/` then gathers the outputs under their asset names. The Linux bundle's files have the commit's
    time and fixed modes, so the same built programs and the same commit give the same bytes.
    - Windows (here): `runtime\build.cmd`, then `python installer\build.py` (needs
-     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or
-     brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from
+     `pip install -r installer/requirements-build.txt`; it stops when a package of it is missing or has another
+     version ([a newer one](#the-packages-of-the-windows-build)), or brotli is not frozen into Cinder.exe). The program that starts Cinder.exe is compiled here too, from
      PyInstaller's source (`installer/starter.py`): the first build downloads that archive and checks its hash;
      without a connection, put it into `installer/out/starter`. Gives `cinder-windows-x86_64.zip`, `cindercore-windows-x86_64.dll` and
      `CinderInstaller-windows-x86_64.exe`.
@@ -535,9 +535,23 @@ GitHub has a workflow for it, beside those in [building.md](building.md#tests):
   Windows and on the Linux distributions of `install/tests/distros`, with stand-ins for Discord, and scans the files with Windows Defender.
 
 Nothing that GitHub builds is signed today. Before that ever changes, everything the build downloads has to be pinned by its
-hash: the packages in `installer/requirements-build.txt`, and the packages that the Linux build installs in its containers. The
+hash. The packages of the Windows build are (below). The packages that the Linux build installs in its containers are not yet. The
 images themselves, and with them Rust, are pinned in `runtime/tools/build_linux_release.sh` and `scanner/build_release.sh`, which
 say how to get a newer one.
+
+### The packages of the Windows build
+
+`installer/requirements-build.txt` names every Python package of the build with its exact version and the hashes of its files for
+Windows x64 and Python 3.12 to 3.14. pip refuses any other file, and `installer/build.py` any other version. Look at it before a
+release: a package with a fix for a security problem should go in. For a newer version, change the number and the hashes:
+
+```
+pip download --no-deps --only-binary :all: --platform win_amd64 --python-version 3.12 -d new numpy==<version>
+pip hash new/*.whl
+```
+
+(once for each Python version when the files differ). When pip then says that a package is missing, PyInstaller needs a new one: add
+it to the second part. PyInstaller's version is in `installer/starter.py` too. Build, and run a scan and an install with the result.
 
 ## Milestones and the version
 

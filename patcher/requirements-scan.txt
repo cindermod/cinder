@@ -1,5 +1,5 @@
 # The Python scanner's packages (phxpatch.py and the modules it imports: the Windows and macOS scans),
-# the one list every place reads: installer/requirements-build.txt takes them into Cinder.exe,
+# the list every place follows: installer/requirements-build.txt has them with versions for Cinder.exe (a test compares them),
 # patcher/requirements-test.txt into the CI's tests. Linux needs none of them: its scanner is
 # cinder-scan (../scanner, Rust), and linux.py only the standard library.
 numpy

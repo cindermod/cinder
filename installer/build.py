@@ -67,28 +67,25 @@ def draw_icon(path):
 
 
 def requirements(path):
-    """The package names in a pip requirements file, with the files it includes (-r)."""
-    names = []
-    for line in open(path):
-        line = line.split("#", 1)[0].strip()
-        if line.startswith("-r"):
-            names += requirements(os.path.join(os.path.dirname(path), line[2:].strip()))
-        elif line:
-            names.append(re.split(r"[<>=!~;\[ ]", line, maxsplit=1)[0])
-    return names
+    """{package: version} of a pip requirements file in which every version is given."""
+    with open(path, encoding="utf-8") as f:
+        return dict(re.findall(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", f.read(), re.M))
 
 
 def need_requirements():
-    """Every package of requirements-build.txt (the scanner's, frozen into Cinder.exe, and the build's)."""
+    """Every package of requirements-build.txt (the scanner's, frozen into Cinder.exe, and the build's), in exactly that version."""
     from importlib import metadata
-    missing = []
-    for name in requirements(os.path.join(HERE, "requirements-build.txt")):
+    wrong = []
+    for name, version in requirements(os.path.join(HERE, "requirements-build.txt")).items():
         try:
-            metadata.version(name)
+            there = metadata.version(name)
         except metadata.PackageNotFoundError:
-            missing.append(name)
-    if missing:
-        sys.exit(f"missing {', '.join(missing)}: pip install -r installer/requirements-build.txt")
+            wrong.append(f"{name} {version} is missing")
+        else:
+            if there != version:
+                wrong.append(f"{name} is {there} instead of {version}")
+    if wrong:
+        sys.exit(f"{', '.join(wrong)}: pip install -r installer/requirements-build.txt")
 
 
 def need_brotli():
