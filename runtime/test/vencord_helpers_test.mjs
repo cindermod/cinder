@@ -3,7 +3,7 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 delete globalThis.Blob; delete globalThis.File;   // QuickJS has none: cinder.js brings its own
-let now = 1000, dialog = {}, saves = [], toasts = [];
+let now = 1000, running = true, dialog = {}, saves = [], toasts = [];
 const slots = new Map(), saved = {}, warned = [];
 const C = bootCinder({
     now: () => now, log: (level, text) => { if (level !== "debug" && level !== "info") warned.push(text); },
@@ -11,13 +11,13 @@ const C = bootCinder({
     settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : saved[p]?.[k] == null ? undefined : JSON.stringify(saved[p][k]),
     settingSet: (p, k, v) => { (saved[p] ??= {})[k] = JSON.parse(v); return true; },
     toast: text => { toasts.push(text); return true; },
-    openFile: id => queueMicrotask(() => globalThis.__cinderFileDone(id, dialog.name, dialog.error, new TextEncoder().encode(dialog.text ?? "").buffer)),
+    pluginEnabled: () => running, openFile: id => queueMicrotask(() => dialog.before?.() ?? globalThis.__cinderFileDone(id, dialog.name, dialog.error, new TextEncoder().encode(dialog.text ?? "").buffer)),
     saveFile: (id, title, name, bytes) => { saves.push([name, new TextDecoder().decode(bytes)]); queueMicrotask(() => globalThis.__cinderFileSaved(id, !dialog.error, dialog.error)); },
     uiSet: (name, json) => { slots.set(name, json); },
 }, { allowErrors: /^(The file couldn't be|Lazy factory failed|a settings listener)/ });
-const [api, components, text, lazy, lazyReact, { Queue }, { onlyOnce }, { mergeDefaults }, guards, { Margins }, web, { debounce }, misc, react, settings, bar, ui, common] = await bundle([
+const [api, components, text, lazy, lazyReact, { Queue }, { onlyOnce }, { mergeDefaults }, guards, { Margins }, web, { debounce }, misc, react, settings, bar, ui, common, upload] = await bundle([
     "@api/index", "@components/index", "@utils/text", "@utils/lazy", "@utils/lazyReact", "@utils/Queue", "@utils/onlyOnce", "@utils/mergeDefaults", "@utils/guards", "@utils/margins", "@utils/web",
-    "@shared/debounce", "@utils/misc", "@utils/react", "@api/Settings", "@api/HeaderBar", "cinder/ui", "@webpack/common",
+    "@shared/debounce", "@utils/misc", "@utils/react", "@api/Settings", "@api/HeaderBar", "cinder/ui", "@webpack/common", "@api/Upload",
 ], { imports: BOOT_IMPORTS });
 const { h } = C;
 const later = async (ms = 0) => { for (let left = ms; ; left -= 50) { now += Math.min(50, left); C.tick(); for (let i = 0; i < 10; i++) await Promise.resolve(); if (left <= 50) return; } };
@@ -53,8 +53,12 @@ check("a promise that fails", await misc.tryOrElse(() => Promise.reject(new Erro
 const list = [1, 2, 3, 2];
 misc.removeFromArray(list, x => x === 2); misc.removeFromArray(list, x => x === 9);
 check("one taken out of a list", list, [1, 3, 2]);
+// Before anybody is logged in.
+dialog = { name: "early.json", text: "{}" };
+check("a file for the plugin itself needs no login", [(await web.chooseFile("*/*"))?.name, (await upload.openFile({ forUpload: false }))?.name, await upload.openFile()], ["early.json", "early.json", null]);
 const alice = { id: "100000000000000001", avatar: "abc", discriminator: "0" };
-C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, session_id: "s", private_channels: [], guilds: [{ id: "10", owner_id: "1", roles: [], channels: [], members: [{ user: alice, roles: [], avatar: "a_own" }] }] } }));
+const ready = () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, session_id: "s", private_channels: [], guilds: [{ id: "10", owner_id: "1", roles: [], channels: [], members: [{ user: alice, roles: [], avatar: "a_own" }] }] } }));
+ready();
 await later();
 check("the picture of somebody in a server and elsewhere", [misc.getUserAvatarUrl(alice, "10", true, 80), misc.getUserAvatarUrl(alice, "11", false, 80), misc.getUserAvatarUrl(alice)].map(u => u.replace("https://cdn.discordapp.com", "")),
     ["/guilds/10/users/100000000000000001/avatars/a_own.webp?size=80&animated=true", "/avatars/100000000000000001/abc.webp?size=80", "/avatars/100000000000000001/abc.webp?size=128"]);
@@ -66,12 +70,26 @@ queue.push(() => order.push("b")); queue.push(() => order.push("c")); queue.push
 check("two wait at most", queue.size, 2);
 await later();
 check("one after the other", order, ["a", "a done", "first", "c"]);
+// (as in Vencord, nobody catches the error of the job that failed)
+const uncaught = [];
+process.once("unhandledRejection", e => uncaught.push(e.message));
+queue.push(() => { throw new Error("no"); }); queue.push(() => order.push("next"));
+await later();
+await new Promise(done => setImmediate(done));
+check("a job that fails doesn't stop the next one", [order.at(-1), uncaught, queue.size], ["next", ["no"], 0]);
 const typed = [];
 const say = debounce(t => typed.push(t), 100);
 say("a"); await later(60); say("b"); await later(60);
 check("not yet", typed, []);
 await later(60);
 check("only the last", typed, ["b"]);
+
+// The timers are the plugin's: what it began before it was switched off doesn't come later.
+C.definePlugin({ name: "Typist", description: "", authors: [], start() { say("from Typist"); } });
+C.sync();
+running = false; C.sync(); running = true;
+await later(200);
+check("nothing comes from a plugin that is off", typed, ["b"]);
 
 // ---- things that are made late
 let made = 0;
@@ -138,10 +156,21 @@ common.FluxDispatcher.dispatch({ type: "TEST_EVENT", n: 1 });
 await draw(() => h("div", null, "gone"));
 common.FluxDispatcher.dispatch({ type: "TEST_EVENT", n: 2 });
 check("an event only while it is there, and the end is told", [events, left], [[1], 1]);
-await draw(() => h("div", null, h(Clock, { interval: 0 })));
-const before = times.length;
-await later(1000);
-ok("0 is no reason to draw all the time", times.length - before <= 45, times.length - before);   // (two timers of 50 ms)
+let asks = 0;   // how often a timer asks for a new picture, with time in steps of 10 ms
+const Fast = () => { const [, again] = [react.useTimer({ interval: 0 }), react.useFixedTimer({ interval: 0, initialTime: 0 })]; asks++; return h("div", null, `${again}`); };
+await draw(() => h("div", null, h(Fast)));
+asks = 0;
+for (let i = 0; i < 100; i++) await later(10);
+ok("0 is no reason to draw all the time", asks > 0 && asks <= 21, asks);
+// (a plugin that forgets to take away in stop() what it draws)
+C.definePlugin({ name: "Watch", description: "", authors: [], start() { ui.addSlotRenderer("watch", () => h("div", null, h(Fast))); } });
+await draw(null);
+asks = 0; C.sync(); await later(1000);
+ok("the timer of a plugin's own picture runs", asks > 5, asks);
+running = false; C.sync(); running = true;
+await later(500);
+asks = 0; await later(1000);
+ok("... until the plugin is switched off", asks <= 1, asks);   // (Cinder looks at everything once a second)
 await draw(null);
 check("compared", [react.areArraysTheSame([1, NaN], [1, NaN]), react.areArraysTheSame([1], [1, 2]), react.isPrimitiveReactNode("a"), react.isPrimitiveReactNode(null), react.NoopComponent()], [true, false, true, false, null]);
 
@@ -151,6 +180,9 @@ const file = await web.chooseFile("application/json");
 check("a file that somebody chose", [file instanceof File, file.name, file.type, await file.text()], [true, "list.json", "application/json", "[1]"]);
 dialog = {};
 check("none", await web.chooseFile("*/*"), null);
+dialog = { name: "list.json", text: "[2]", before: ready };
+const during = [await web.chooseFile("*/*"), await upload.openFile()];
+check("Discord logs in again while the window is open: the plugin still gets its file, an upload doesn't", [await during[0]?.text(), during[1]], ["[2]", null]);
 check("saving gives nothing back", web.saveFile(new File(["hello"], "a.txt", { type: "text/plain" })), undefined);
 await later();
 check("saved", [saves, toasts], [[["a.txt", "hello"]], []]);
@@ -166,6 +198,10 @@ await draw(() => h("div", null, h(bar.HeaderBarButton, { icon: InfoIcon, tooltip
 const button = tree().find(n => n.click);
 click(button);
 check("Equicord's button", [button.al, pressed], ["Logs", 1]);
+
+const sizes = [], Seen = props => { sizes.push(props.width, props.height); return null; };
+await draw(() => h("div", null, h(bar.ChannelToolbarButton, { icon: Seen, tooltip: "a" }), h(bar.HeaderBarButton, { icon: Seen, tooltip: "b" }), h(bar.HeaderBarButton, { icon: Seen, tooltip: "c", iconSize: 12 })));
+check("the size of the icon", sizes.slice(0, 6), [20, 20, 18, 18, 12, 12]);
 
 // ---- settings
 const { PlainSettings, SettingsStore, Settings } = settings;

@@ -13,8 +13,11 @@ export interface UploadFile {
 
 /** Returns a check for the same uninterrupted login. Call it after waiting and before sending a file. */
 export function uploadSession(): () => boolean;
-/** Lets the person at this computer choose a file. `null` if they don't. */
-export function openFile(options?: { title?: string }): Promise<{ name: string; data: ArrayBuffer } | null>;
+/**
+ * Lets the person at this computer choose a file. `null` if they don't, or if the login changes meanwhile.
+ * Say `forUpload: false` for a file that you don't send to Discord: then the login doesn't matter.
+ */
+export function openFile(options?: { title?: string; forUpload?: boolean }): Promise<{ name: string; data: ArrayBuffer } | null>;
 /**
  * Lets the person at this computer choose where to save a file. `false` if they don't.
  * @example await saveFile({ name: "notes.txt", data: "Hello!" });
