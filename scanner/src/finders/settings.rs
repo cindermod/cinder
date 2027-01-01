@@ -256,7 +256,8 @@ fn page_has_view(s: &Scan, t: &Settings) -> R<u64> {
 }
 
 /// The functions `ins` asks `f(&self.views, &page)` and, if they say yes, the settings `[vtable + 0x38](page)`;
-/// further on it passes the struct with the views in it (at + 0x48, or + 0x50 on Canary 2.0.102347) to the function that makes the page's view.
+/// further on it passes the struct with the views in it (at + 0x48, or + 0x50 on Canary 2.0.102347) to the function
+/// that makes the page's view.
 fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
     let mut out = Vec::new();
     for (k, x) in ins.iter().enumerate() {
