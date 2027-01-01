@@ -94,6 +94,19 @@ def test_the_shape_message_top_cpp_relies_on():
     refused(swapped("call 0x30000", "jmp 0x10200"))
 
 
+def test_an_argument_picked_before_the_call():
+    """Canary 2.0.102318: forward jumps between the id and the call, all landing at or before it."""
+    def picked(first, second, after=()):
+        return {TEXT: code(rest=REST[:-2] + [f"je {first:#x}", "xor ecx, ecx", f"jmp {second:#x}", "mov ecx, 2", "call 0x30000", *after, "ret"])}
+    at = TEXT + len(code(rest=REST[:-2]))   # the je; the call is 4 on
+    assert P._message_text(Image(picked(at + 3, at + 4))) == {"fn": TEXT, "id": 0x1f8}
+    refused(picked(at + 3, at + 5))            # past the call
+    refused(picked(at + 9, at + 4))
+    refused(picked(at - 2, at + 4))            # back
+    refused({TEXT: code(rest=REST[:-2] + [f"je {at + 2:#x}", "mov rdx, rcx", "call 0x30000", "ret"])})
+    refused({TEXT: code(rest=REST[:-2] + ["jmp rax", "call 0x30000", "ret"])})
+
+
 def test_a_fifth_argument():
     """START's frame has its return address at rbp + 0xf0, so the fifth argument is at rbp + 0x118."""
     at = "mov rax, qword ptr [rbp + {:#x}]"
