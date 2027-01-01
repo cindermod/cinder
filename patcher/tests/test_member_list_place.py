@@ -163,7 +163,7 @@ def test_another_panel_is_refused():
     at = last(PANELS, "mov rcx, qword ptr [rbp + 0x40]")
     assert "card next" in no(but(PANELS, at, "mov rcx, qword ptr [rbp + 0x48]")[:-3])       # another node
     assert "card next" in no(but(PANELS, at + 1, "lea rdx, [rbp + 0x180]"))                 # another element first
-    assert "card next" in no(but(PANELS, at, f"mov rcx, qword ptr [rbp + 0x40]", f"call {CHAIN:#x}", "mov rcx, rax"))
+    assert "card next" in no(but(PANELS, at, "mov rcx, qword ptr [rbp + 0x40]", f"call {CHAIN:#x}", "mov rcx, rax"))
     assert "host ids" in no(but(PANELS, 3, "nop ") + ["lea rcx, [host]"])                   # the host comes after the card
     assert "host ids" in no(PANELS + ["lea rdx, [card]"])
     assert "0 functions" in no([x for x in PANELS if "[host]" not in x])
