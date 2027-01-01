@@ -212,6 +212,12 @@ await click("Import these settings");
 check("then the copy first, and the whole file", [[...backups.at(-1)], imports], [[...old], [mine]]);
 ok("the page names the copy", page().includes("Settings imported") && !page().includes("Vencord settings imported") && page().includes("C:/made up/Cinder/before.json"), page());
 await click("Close");
+for (const [what, values, says] of [["Development mode", { developmentMode: true }, true], ["Native code", { nativeCode: false }, true], ["neither", { toasts: true }, false]]) {
+    C.previewVencordImport(backup({ Cinder: values }), "page");
+    check(`a file with ${what}: whether the page says that the two switches stay`, page().includes("stay as they are"), says);
+}
+C.previewVencordImport(backup({ Alpha: { ["made\nup".padEnd(200, "x")]: 1 } }), "page");
+ok("a long name of an option is cut, on one line", page().includes(`made up${"x".repeat(53)}...: nothing → 1`), page());
 C.previewVencordImport("\ufeff" + mine, "page");
 ok("saved with Notepad", page().includes("replaces all"), page());
 C.previewVencordImport(mine, "file");

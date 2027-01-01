@@ -145,6 +145,8 @@ export function planRestore(text) {
     }
     for (const [name, values] of Object.entries(theirs))
         if (!have.has(name) && !C.renamedPlugins?.has(name) && own(values, "enabled") === true) plan.unknownOn.push(name);
+    // (core/settings.cpp keep_switches)
+    plan.switches = ["developmentMode", "nativeCode"].some(key => own(own(theirs, "Cinder") ?? {}, key) !== undefined);
     return plan;
 }
 
@@ -236,7 +238,7 @@ function optionWords({ plugin, key, from, to }) {
     const def = own(C.plugins.find(p => p.name === plugin)?.settings?.def ?? {}, key);
     const say = v => def?.type === OptionType.SELECT ? def.options.find(o => o.value === v)?.label ?? words(key, v) : words(key, v);
     const a = say(from), b = say(to);
-    return a === b ? `${key}: changed` : `${key}: ${a} → ${b}`;
+    return `${clip(key)}: ${a === b ? "changed" : `${a} → ${b}`}`;
 }
 
 const MUTED = { color: "var(--text-muted)" };
@@ -286,6 +288,7 @@ function ImportPage() {
         group("What this file would change",
             plan.cinder ? line("Nothing is changed yet. Importing replaces all of Cinder's settings with the ones in this file, also those that aren't plugins' (notifications, themes).", MUTED)
             : line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED),
+            plan.switches ? line("Development mode and \"Native code (C++)\" stay as they are.", MUTED) : null,
             from === "file" ? line("To see this again after a restart, choose import-vencord.read.json in Cinder's folder with Import Settings.", MUTED) : null),
         stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
         plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", ")), ...noteLines(plan.on).map(t => line(t, MUTED))) : null,
