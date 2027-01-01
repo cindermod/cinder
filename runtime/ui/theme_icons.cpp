@@ -2,7 +2,8 @@
 //
 // Everything here is Windows' own, so it needs no function of Discord's from the map:
 //   taskbar  WM_SETICON on Discord's windows (gpui's "Zed::Window"), the ones that are there and, by a window event of this
-//            process, each new one. The icons a window had are given back when the theme goes off.
+//            process, each new one. The icons a window had are given back when the theme goes off; for a window that had
+//            none of its own, its class's: with none at all the taskbar keeps showing the theme's.
 //   badge    ITaskbarList3::SetOverlayIcon, through NoSystemBadge's hook.
 //   tray     Shell_NotifyIconW. Discord's NIM_ADD or NIM_MODIFY goes on with the theme's icon in it. Which state it stands
 //            for (unread, muted, ...) says the loader of the tray's pictures, through NoSystemBadge's hook there; where a
@@ -219,6 +220,12 @@ bool send(HWND h, UINT m, WPARAM w, LPARAM l, HICON* answer) {
     return true;
 }
 
+// The icon that stands for a window's own where it has none
+HICON class_icon(HWND h, int big) {
+    const HICON own = (HICON)GetClassLongPtrW(h, big ? GCLP_HICON : GCLP_HICONSM);
+    return own ? own : (HICON)GetClassLongPtrW(h, big ? GCLP_HICONSM : GCLP_HICON);
+}
+
 void apply_window(HWND h, const Pic& pic) {
     auto it = g_windows.find(h);
     if (!pic && it == g_windows.end()) return;
@@ -231,7 +238,7 @@ void apply_window(HWND h, const Pic& pic) {
             if (!w.on || now != w.set[i].h) w.before[i] = now;      // Discord's own, also one that it set meanwhile
             w.set[i] = std::move(icon);     // (the one before goes with `icon`, when the window no longer has it)
         } else if (w.set[i].h && send(h, WM_GETICON, i, 0, &now) && now == w.set[i].h) {
-            send(h, WM_SETICON, i, (LPARAM)w.before[i], &now);
+            send(h, WM_SETICON, i, (LPARAM)(w.before[i] ? w.before[i] : class_icon(h, i)), &now);
         }
     }
     w.on = pic != nullptr;

@@ -39,10 +39,11 @@ def flame(x, y):
 
 
 def ember(top, bottom, mark=None):
-    """A flame from one colour at the tip to another at the foot, with a dot of the colour `mark` at the lower right."""
+    """A flame from one colour at the tip to another at the foot, with a dot of the colour `mark` at the lower right. The
+    dot has a dark edge, 1/16 of the picture wide: a white one alone looks like a hole in the flame on a light taskbar."""
     def pixel(x, y):
-        if mark and (d := math.hypot(x - 0.55, y - 0.55)) < 0.42:
-            return (*mark, 255) if d < 0.34 else (0, 0, 0, 0)
+        if mark and (d := math.hypot(x - 0.55, y - 0.55)) < 0.44:
+            return (*mark, 255) if d < 0.315 else (0, 0, 0, 178)
         inside = flame(x, y)
         if inside <= 0:
             return (0, 0, 0, 0)
