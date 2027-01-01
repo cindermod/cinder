@@ -1037,6 +1037,12 @@ fn takes_name(ins: &[Ins], at: usize) -> Option<usize> {
     (call - at < 6 && ins[at].op_str.starts_with("r9, ") && args.iter().any(|x| x.op_str == "ecx, 0x22")).then_some(call)
 }
 
+/// The targets that are functions. Code read from a fixed distance before a call can begin in the middle of an instruction:
+/// what looks like a call there leads anywhere, also out of every function (2.0.102344).
+fn functions_of(targets: &[u64], func: impl Fn(u64) -> Option<(u64, u64)>) -> Vec<u64> {
+    targets.iter().copied().filter(|&t| func(t).is_some_and(|(b, _)| b == t)).collect()
+}
+
 /// Whether f is TextInput::placeholder(out, self, s): it puts s at +0x1d8 of self and moves the whole input.
 fn sets_placeholder(s: &Scan, f: u64, size: i64) -> R<bool> {
     Ok(s.lx_body(f, Some(0x60))?.iter().take(10).any(|x| x.mnemonic == "lea" && rmatch(r"^r\w+, \[rsi \+ 0x1d8\]$", &x.op_str).is_some())
@@ -1078,7 +1084,7 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     let sites: Vec<u64> = s.lx_callers(child).into_iter().take(400).collect();
     for calls in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x100, site).map(|ins| s.lx_direct(&ins))) {
         let calls = calls?;
-        for &t in &calls[calls.len().saturating_sub(6)..] { near.add(t); }
+        for t in functions_of(&calls[calls.len().saturating_sub(6)..], |t| s.lx_fn(t)) { near.add(t); }
     }
     let (mut new, mut ph) = (None, None);
     for (t, _) in near.most_common().into_iter().take(40) {
@@ -1250,6 +1256,12 @@ mod tests {
             let address = u64::from_str_radix(p.next().unwrap(), 16).unwrap();
             Ins { address, size: 4, mnemonic: p.next().unwrap().into(), op_str: p.next().unwrap_or("").into() }
         }).collect()
+    }
+
+    #[test]
+    fn only_the_start_of_a_function_is_a_call_target() {
+        let func = |t: u64| [(0x1000, 0x1080), (0x1080, 0x10c0)].into_iter().find(|&(b, e)| b <= t && t < e);
+        assert_eq!(functions_of(&[0x1080, 0x7ad14bc6, 0x1000, 0x1010, 0x1080], func), [0x1080, 0x1000, 0x1080]);   // outside of all, and in the middle of one
     }
 
     #[test]
