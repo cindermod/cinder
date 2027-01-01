@@ -117,13 +117,18 @@ fn sounds(s: &Scan) -> R<Arc<(u64, u64)>> {
         let mut sends = BTreeSet::new();
         let by_ring = called(BTreeSet::from([ring]))?;
         for f in s.lx_direct(&small(play)).into_iter().filter(|f| by_ring.contains(f)) {
-            let (mut rings, mut others) = (0, false);
+            // Half the program may call it (one that frees memory): the ring's own calls first, then until one says no.
+            let (mut rings, mut others) = (0, BTreeSet::new());
             for site in s.lx_callers(f) {
                 let from = s.func_of(site)?.0;
-                if from == ring { rings += usize::from(makes_ring(&run_to(site)?)); }
-                else { others |= s.lx_body(from, None)?.iter().any(|x| x.mnemonic == "movabs" && x.op_str.ends_with(&format!(", {RING}"))); }
+                if from == ring { rings += usize::from(makes_ring(&run_to(site)?)); } else { others.insert(from); }
             }
-            if rings == 1 && !others { sends.insert(f); }
+            if rings != 1 { continue; }
+            let mut alone = true;
+            for from in others {
+                if s.lx_body(from, None)?.iter().any(|x| x.mnemonic == "movabs" && x.op_str.ends_with(&format!(", {RING}"))) { alone = false; break; }
+            }
+            if alone { sends.insert(f); }
         }
         Ok((play, one(sends, "sound_send (the ring alone sends its command with it)")?))
     })
