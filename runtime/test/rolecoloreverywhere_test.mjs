@@ -2,7 +2,7 @@
 // them and has a few ms, so it only looks names up. Run: node runtime/test/rolecoloreverywhere_test.mjs
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-let now = 1_000_000, step = 0;
+let now = 1_000_000, step = 0, editing = true;
 // Cinder's clock and timers, by hand. Every look at the clock takes `step` ms, so slices end.
 const timers = new Map();
 let nextTimer = 1, redraws = 0;
@@ -20,10 +20,10 @@ function runTimers(limit = 1e6) {
 
 const stored = new Map();
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, requestRedraw: () => { redraws++; }, guildOpen: id => { opened.push(id); },
+    now: () => now, pluginEnabled: name => name !== "EditUsers" || editing, requestRedraw: () => { redraws++; }, guildOpen: id => { opened.push(id); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-const [{ default: P }, { GuildMemberStore, GuildStore }] = await bundle(["plugins/roleColorEverywhere/index.ts", "@webpack/common"]);
+const [{ default: P }, { GuildMemberStore, GuildStore }] = await bundle(["plugins/roleColorEverywhere/index.ts", "@webpack/common", "plugins/editUsers/index.tsx"]);
 C.sync();
 // (after the start: cinder.js brings timers of its own)
 globalThis.setTimeout = (fn, ms = 0) => { timers.set(nextTimer, { fn, at: now + ms }); return nextTimer++; };
@@ -70,6 +70,19 @@ check("a mention of a role keeps Discord's colour, as in Vencord", [color("Helpe
 for (let i = 0; i < 300; i++) { header("Helpers"); color("u" + i); }
 check("300 more names: still one look at the roles", roleLists, 1);
 check("an unknown name has none", color("nobody"), undefined);
+
+// Colors picked in EditUsers: without a role's color, and over one only when that is ticked.
+stored.set("EditUsers.users", JSON.stringify({ [id(3)]: { usernameColor: "ff8800" }, [id(4)]: { usernameColor: "ff8800", flags: 64 } }));
+const voice = i => P.userColor("voice", { guildId: "g1", userId: id(i) });
+check("edited: the voice list at once", [voice(3), voice(4), voice(5)], [0xabcdef, 0xff8800, 0xabcdef]);
+now += 10 * 60 * 1000;
+color("u3"); runTimers();
+check("... mentions with the next list", [color("u3"), color("u4"), color("u5")], ["#abcdef", "#ff8800", "#abcdef"]);
+editing = false; C.sync();
+check("EditUsers off: the role's color", voice(4), 0xabcdef);
+now += 10 * 60 * 1000;
+color("u4"); runTimers();
+check("... in mentions too", color("u4"), "#abcdef");
 
 // A new list, while the old one is still used.
 gateway("GUILD_MEMBER_UPDATE", { guild_id: "g1", user: { id: id(7), username: "u7" }, roles: ["r2"] });

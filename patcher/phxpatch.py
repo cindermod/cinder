@@ -3127,7 +3127,7 @@ def _dm_list_parts(img):
         body = body_of(f, 0x140)
         if not body:
             return False
-        two = any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rsp \+ 0x[0-9a-f]+\], 2", x.op_str) for x in body)
+        two = any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[r[sb]p [+-] 0x[0-9a-f]+\], 2", x.op_str) for x in body)
         store = any(x.mnemonic == "mov" and re.search(r"\[r\w+ \+ r\w+\*8\], rax$", x.op_str) for x in body)
         return two and store and sum(x.mnemonic == "call" for x in body) == 2
 
@@ -3493,7 +3493,8 @@ def _props_of_env(ins):
 
 def _handed_on(ins, props):
     """{offset}: the qwords far into the props that go to a call as its second argument, `mov rdx, qword
-    ptr [props + N]` with nothing writing rdx or the props' register before the call."""
+    ptr [props + N]` with nothing writing rdx or the props' register before the call. Jumps on the way
+    only skip ahead, to the call at the latest (2.0.102307 sets the third argument in two branches)."""
     out = set()
     for start, reg in props:
         for k in range(start + 1, len(ins)):
@@ -3503,11 +3504,17 @@ def _handed_on(ins, props):
             m = re.match(rf"qword ptr \[{reg} \+ (0x[0-9a-f]{{3}})\]$", src)
             if ins[k].mnemonic != "mov" or dst != "rdx" or not m:
                 continue
+            joined = 0   # how far the jumps on the way lead
             for y in ins[k + 1:k + 40]:
-                if y.mnemonic == "call":
+                if y.mnemonic == "call" and joined <= y.address:
                     out.add(int(m[1], 16))
-                if y.mnemonic in ("call", "ret") or y.mnemonic.startswith("j") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
+                if y.mnemonic in ("call", "ret") or y.op_str.partition(", ")[0] in ("rdx", "edx", "dl"):
                     break
+                if y.mnemonic.startswith("j"):
+                    to = int(y.op_str, 16) if y.op_str.startswith("0x") else 0
+                    if to <= y.address:
+                        break
+                    joined = max(joined, to)
     return out
 
 
@@ -4231,10 +4238,60 @@ def sym_ui_site_rail_item(img):
         first = e
     locs, text = _UI_SITES["ui_site_rail_item"]
     parts = [_crate_location_funcs(img, crate, path) for crate, path in locs]
-    hits = _string_funcs(img, text) & parts[0] & parts[1]
-    if len(hits) != 1 or not parts[2] or _stack_args(img, min(hits)) != 8:
-        raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}")
+    named = _string_funcs(img, text) & parts[1]
+    hits = named & parts[0]
+    if len(hits) == 1 and parts[2] and _stack_args(img, min(hits)) == 8:
+        return hits.pop()
+    # Canary 2.0.102307: only rail/items.rs is left in it. There it has to begin with the item's bounds check too,
+    # on a slice whose length is 8 after its pointer.
+    if len(named) != 1 or _stack_args(img, min(named)) != 8 or not _reads_rail_item(img, min(named)):
+        raise PatchError(f"{first}; without rail/pending.rs: {[hex(f) for f in sorted(hits)]}; with rail/items.rs alone: "
+                         f"{[hex(f) for f in sorted(named)]}")
+    return named.pop()
+
+
+def _reads_rail_item(img, f):
+    """True if f(out, &RailView, index, ..) first looks up its item: index < the length, then the 16 bytes at pointer + index * 16."""
+    ins = img.disasm(*img.func_of(f))
+    text = "; ".join(f"{x.mnemonic} {x.op_str}" for x in ins[:next((k for k, x in enumerate(ins) if x.mnemonic == "call"), len(ins))])
+    n = re.search(r"cmp r8, qword ptr \[rdx \+ (0x[0-9a-f]+)\]; jae ", text)
+    if not n or not _kept_out(ins):
+        return False
+    at = re.search(rf"mov (r\w+), qword ptr \[rdx \+ {int(n[1], 16) - 8:#x}\]; mov (r\w+), r8; shl \2, 4; mov e\w+, dword ptr \[\1 \+ \2\]; ", text[n.end():])
+    return at is not None
+
+
+def sym_ui_site_chatbar_send(img):
+    """The chat bar's send button. On canary 2.0.102307 its builder has no Location left. It is the one function with
+    its label's key that writes a hidden button (None, 0 in its out's first word) and otherwise gives its out to a call that
+    writes an AnyElement to it. Nothing calls it: like the other buttons it is in the composer's table."""
+    try:
+        return _ui_site("ui_site_chatbar_send")(img)
+    except PatchError as e:
+        first = e
+    hits = {f for f in _string_funcs(img, _UI_SITES["ui_site_chatbar_send"][1]) if _is_send_button(img, f)}
+    if len(hits) != 1:
+        raise PatchError(f"{first}; by what it hands back: {[hex(f) for f in sorted(hits)]}")
     return hits.pop()
+
+
+def _is_send_button(img, f):
+    if _stack_args(img, f) != 5 or _call_sites(img, f):
+        return False
+    ins = img.disasm(*img.func_of(f))
+    out = _kept_out(ins)
+    if not out or not any(x.mnemonic == "mov" and x.op_str == f"qword ptr [{out}], 0" for x in ins):
+        return False
+    given = [next((x for x in ins[k + 1:k + 4] if x.mnemonic == "call"), None) for k, x in enumerate(ins) if x.op_str == f"rcx, {out}" and x.mnemonic == "mov"]
+    if len(given) != 1 or given[0] is None or not given[0].op_str.startswith("0x"):
+        return False
+    t = int(given[0].op_str, 16)
+    for _ in range(3):   # a jmp or two on the way
+        t = _thunk_target(img, t)
+    try:
+        return _makes_any(img, t)
+    except PatchError:
+        return False
 
 
 def sym_composer_render(img):
@@ -4471,8 +4528,7 @@ def _picker(img):
       state                     Option of the picker's state, dword 2 = closed
       index                     the highlighted row, state + 0xa8
       kind                      state + 0xb0: the character that opened it, '/' for a command's name
-    They are entries 6 and 5 of the static table chat/autocomplete.rs gives the workspace, through
-    thunks. `state` is read in pane_send, the one function that calls both autocomplete_enter and
+    They are neighbours in the static table chat/autocomplete.rs gives the workspace, through thunks. `state` is read in pane_send, the one function that calls both autocomplete_enter and
     submit_classify; every offset has to be the same in enter, move and pane_send. Cinder writes `index`
     past the rows so that enter takes its own "no row" way: that way is checked here."""
     cache = img.__dict__.setdefault("_picker_cache", {})
@@ -4488,27 +4544,28 @@ def _picker(img):
     if not any(op == "cmp" and re.match(rf"byte ptr \[\w+ \+ {chosen:#x}\], 0$", o) for op, o in ops):
         raise PatchError(f"picker: pane_send does not ask for a highlighted row at {chosen:#x}")
     hits = set()
-    needle = struct.pack("<II", state, 2)       # mov qword ptr [pane + state], 2: closes the picker
+    needle = struct.pack("<IB", state, 2)       # cmp dword ptr [pane + state], 2: closed?
     for m in re.finditer(re.escape(needle), _text_bytes(img)):
         try:
             b, e = img.func_of(img.text_rva + m.start())
         except PatchError:
             continue
-        if e - b <= 0x400 and _picker_enter(img, b, e, state):
+        if e - b <= 0x400 and (_picker_enter(img, b, e, state) or _picker_enter_by_calls(img, b, e, state)):
             hits.add(b)
     enter = _one(hits, "picker_enter")
-    tables = [slot - 6 * 8 for slot in _pointers_to(img, {enter} | _jumps_to(img, enter)) if img.refs(slot - 6 * 8)]
-    table = _one(tables, "picker: the table with picker_enter as entry 6")
+    # The table starts 6 entries before enter, on 2.0.102307 4. Its neighbours are the same.
+    slots = [slot for slot in _pointers_to(img, {enter} | _jumps_to(img, enter)) if any(img.refs(slot - n * 8) for n in (6, 4))]
+    slot = _one(slots, "picker: the table with picker_enter as entry 6 or 4")
 
     def entry(i):
-        o = img.rva_to_off(table + 8 * i)
+        o = img.rva_to_off(slot + 8 * i)
         return _through_jump(img, struct.unpack("<Q", bytes(img.data[o:o + 8]))[0] - img.base)
-    # Entry 8 is for a picker opened by "@" alone: `kind` holds a character.
-    mention = entry(8)
+    # Two after it: for a picker opened by "@" alone. `kind` holds a character.
+    mention = entry(2)
     if not any(x.mnemonic == "cmp" and x.op_str == f"dword ptr [rcx + {kind:#x}], 0x40"
                for x in img.disasm(*img.func_of(mention))[:40]):
         raise PatchError(f"picker_kind: {mention:#x} does not compare {kind:#x} with '@'")
-    move = entry(5)
+    move = entry(-1)
     b, e = img.func_of(move)
     ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
     cmps = [o for op, o in ops if op == "cmp"]
@@ -4552,6 +4609,52 @@ def _picker_enter(img, beg, end, state):
         return False
     closes = [j for j in range(c, len(ops)) if ops[j][0] == "mov" and re.match(rf"qword ptr \[\w+ \+ {state:#x}\], 2$", ops[j][1])]
     return len(closes) == 1 and sum(op == "call" for op, _ in ops[closes[0]:]) >= 2
+
+
+def _picker_enter_by_calls(img, beg, end, state):
+    """The same function on 2.0.102307, where the row comes from calls that get the state's address S:
+         if closed: return commit(pane, window, cx)
+         row = clone(highlighted(S))
+         ...
+         if *S != closed && !usable(S): old = *S; *S = closed; ..; pane_send(pane, window, cx)
+    Both have to answer 0 for an index past the rows."""
+    ops = [(x.mnemonic, x.op_str) for x in img.disasm(beg, end)]
+    first = next((o for op, o in ops if op == "cmp"), "")
+    lea = next((k for k, (op, o) in enumerate(ops) if op == "lea" and re.match(rf"r\w+, \[\w+ \+ {state:#x}\]$", o)), None)
+    if first != f"dword ptr [rcx + {state:#x}], 2" or lea is None:
+        return False
+    s = ops[lea][1].partition(",")[0]
+
+    def asks(k):
+        """The function that `mov rcx, S; call` at k calls."""
+        return k + 1 < len(ops) and ops[k] == ("mov", f"rcx, {s}") and ops[k + 1][0] == "call" \
+            and ops[k + 1][1].startswith("0x") and int(ops[k + 1][1], 16)
+    row = asks(lea + 1)
+    k = next((k for k, o in enumerate(ops) if k > lea and o == ("cmp", f"qword ptr [{s}], 2")), None)
+    if not row or k is None or ops[k + 1:k + 2] != [("je", ops[k + 1][1])]:
+        return False
+    usable = asks(k + 2)
+    if not usable or ops[k + 4] != ("test", "rax, rax") or ops[k + 5][0] != "je" \
+            or not _no_row_past_the_end(img, row) or not _no_row_past_the_end(img, usable):
+        return False
+    closes = [j for j in range(k, len(ops)) if ops[j] == ("mov", f"qword ptr [{s}], 2")]
+    return len(closes) == 1 and sum(op == "call" for op, _ in ops[closes[0]:]) >= 2
+
+
+def _no_row_past_the_end(img, fn):
+    """Whether this leaf, given the picker's state, answers 0 when the index (+0xa8) is not below the row
+    count (+0x48), before it reads the rows (+0x40)."""
+    ins = img.disasm(fn, fn + 0x60)
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    end = next((k for k, (_, o) in enumerate(ops) if o.endswith("qword ptr [rcx + 0x40]")), None)
+    m = re.match(r"(\w+), qword ptr \[rcx \+ 0xa8\]$", ops[0][1]) if ops and ops[0][0] == "mov" else None
+    if not m or end is None:
+        return False
+    k = next((k for k in range(1, end) if ops[k] == ("cmp", f"{m[1]}, qword ptr [rcx + 0x48]")), None)
+    if k is None or ops[k + 1][0] != "jae" or any(o.partition(",")[0] == m[1] for _, o in ops[1:k] if "," in o):
+        return False
+    to = [o for x, o in zip(ins, ops) if x.address >= int(ops[k + 1][1], 16)][:2]
+    return to == [("xor", "eax, eax"), ("ret", "")] or (to[:1] == [("ret", "")] and ("xor", "eax, eax") in ops[1:k])
 
 
 def _picker_usable(img, fn):
@@ -4738,7 +4841,9 @@ def _voice_names(img):
     builders text_color, bg and border_color are the same code but for the field they set, so the
     pattern fits all of them (on 2.0.101989 only the last two): here the colour says which it is.
     Between loading that colour and text_color nothing else is called and r8 stays (canary 2.0.102220
-    copies the Div and asks for the theme before that)."""
+    copies the Div and asks for the theme before that).
+    Since canary 2.0.102307 both change the Div in its place ("in_place", _voice_leaf_in_place): the
+    hook of the form before would take the env for the Div, so there they have names of their own."""
     cache = img.__dict__.setdefault("_voice_names", {})
     if cache:
         return cache
@@ -4764,12 +4869,18 @@ def _voice_names(img):
         if (speaks and load is not None and after is not None and calls[0] < load and ops[calls[0]][1].startswith("0x") and ops[after] == ops[calls[0]]
                 and not any(_reg64(o.split(", ")[0]) == "r8" for _, o in ops[load + 1:after])):
             found.add((b, int(ops[after][1], 16)))
+    in_place = not found
+    if in_place:
+        found = _voice_leaf_in_place(img, at)
     leaf, text_color = _one(found, "voice_name_leaf: the function colouring a voice user's name")
     row = _one(_callers(img, leaf), "voice_user_row: the caller of voice_name_leaf")
     # text_color(out, in, rgba): moves a whole Div (0x88 bytes) in and out again.
     b, e = img.func_of(text_color)
     ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)] if b == text_color else []
-    if e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
+    if in_place:
+        if e - b > 0x100 or not _colours_in_place(ops):
+            raise PatchError(f"role_text_color_in_place: {text_color:#x} does not take (Div, colour)")
+    elif e - b > 0x100 or ("mov", "r8d, 0x88") not in ops or not any(m == "mov" and re.match(r"e\w\w, r8d$", o) for m, o in ops):
         raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
     if not _reads_user_of_arg5(img, row):
         raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
@@ -4777,8 +4888,61 @@ def _voice_names(img):
     args = _stack_args(img, row)
     if args is None or args > 12:
         raise PatchError(f"voice_user_row: {row:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
-    cache.update(row=row, leaf=leaf, text_color=text_color)
+    cache.update(row=row, leaf=leaf, text_color=text_color, in_place=in_place)
     return cache
+
+
+def _voice_leaf_in_place(img, at):
+    """{(leaf, text_color)} of canary 2.0.102307: leaf(Div*, env) and text_color(Div*, rgba), which hand the Div back in rax.
+    at: where the theme's "channels-default" is in its colours."""
+    found = set()
+    for m in re.finditer(rb"\x8b[\x90-\x93\x95-\x97]" + re.escape(struct.pack("<I", at)), _text_bytes(img)):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b > 0x100:
+            continue
+        ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
+        calls = [k for k, o in enumerate(ops) if o[0] == "call"]
+        k = next((k for k, o in enumerate(ops) if o == ("mov", "rax, qword ptr [rdx]")), None)
+        div = next((r[1] for mn, o in ops[:k] if mn == "mov" and (r := re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), rcx", o))), None) if k else None
+        load = next((k for k, (mn, o) in enumerate(ops) if mn == "mov" and (r := re.fullmatch(r"edx, dword ptr \[\w+ \+ (\w+)\]", o)) and int(r[1], 0) == at), None)
+        after = next((c for c in calls if c > load), None) if load is not None else None
+        if not k or k > 12 or not div or after is None or load is None or ops[k + 1] != ("cmp", "byte ptr [rax], 0") or ops[k + 2][0] != "je":
+            continue
+        speaks, first = ops[k + 3:calls[0]], ops[calls[0]]
+        if (calls[0] < load and first[1].startswith("0x") and ops[after] == first and ("mov", f"rcx, {div}") in speaks
+                and any(mn == "mov" and re.fullmatch(r"edx, dword ptr \[\w+\]", o) for mn, o in speaks)
+                and ("mov", f"rcx, {div}") in ops[calls[calls.index(after) - 1] + 1:after]
+                and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[load + 1:after])):
+            found.add((b, int(first[1], 16)))
+    return found
+
+
+def _colours_in_place(ops):
+    """Whether this is text_color(Div*, rgba): it makes a colour of its second argument, untouched until then, and hands the Div
+    and that colour on. What that call returns is what it returns: the Div."""
+    calls = [k for k, o in enumerate(ops) if o[0] == "call"]
+    end = next((k for k, o in enumerate(ops) if o[0] == "ret"), None)
+    if end is None or len([k for k in calls if k < end]) != 2:
+        return False
+    first, second = calls[:2]
+    div = next((r[1] for mn, o in ops[:first] if mn == "mov" and (r := re.fullmatch(r"(rbx|rsi|rdi|r1[2-5]), rcx", o))), None)
+    made = [o[5:] for mn, o in ops[:first] if mn == "lea" and o.startswith("rcx, ")]
+    return bool(div and made and ("mov", f"rcx, {div}") in ops[first:second] and ("lea", "rdx, " + made[-1]) in ops[first:second]
+                and not any(_reg64(o.split(", ")[0]) == "rdx" for _, o in ops[:first])
+                and not any(_reg64(o.split(", ")[0]) == "rax" for _, o in ops[second + 1:end]))
+
+
+def _voice_name_form(what, in_place):
+    """The finder of voice_name_leaf or role_text_color, in one of their two forms."""
+    def find(img):
+        r = _voice_names(img)
+        if r["in_place"] != in_place:
+            raise Absent(f"{what}: this build has the other form, see _voice_names")
+        return r[{"voice_name_leaf": "leaf", "role_text_color": "text_color"}[what]]
+    return find
 
 
 def _reads_user_of_arg5(img, fn):
@@ -4803,20 +4967,28 @@ def sym_channel_list_label(img):
     channel's and a category's name. Each caller fills the id {u8 5, u64 at +8, the key as a static SmolStr at
     +0x10} and takes a reference on the name for the call:
         mov byte [K + 0x10], 0x18; lea r, "ch-name"; mov [K + 0x18], r; mov [K + 0x20], 7; mov [K + 8], id;
-        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label"""
-    def called(key):
+        mov byte [K], 5; mov r8, name; lock inc [r8]; jle abort; mov r9, len; ...; call label
+    On 2.0.102307 (0x1473e991) no category has such a key any more: there it is the one that the voice row calls so."""
+    def called(key, rows=None):
         out = set()
         for at in img.strings(key):
             for site in img.refs(at):
                 try:
-                    _, end = img.func_of(site)
+                    b, end = img.func_of(site)
                 except PatchError:
+                    continue
+                if rows is not None and b not in rows:
                     continue
                 f = _label_call(img, site, min(end, site + 0x90), len(key))
                 if f is not None:
                     out.add(f)
         return out
-    hits = called("ch-name") & called("cat-name")
+    channels = called("ch-name")
+    hits = channels & called("cat-name")
+    if not any(img.refs(at) for at in img.strings("cat-name")):
+        hits = called("ch-name", {b for b in _sidebar_rows(img) if _stack_args(img, b) == 4})
+        if hits != channels:
+            hits = set()
     if len(hits) != 1:
         raise Refused(f"channel_list_label: {len(hits)} functions get both a channel's and a category's name")
     f = hits.pop()
@@ -4847,12 +5019,15 @@ def _label_call(img, site, end, key_len):
     return int(ins[call].op_str, 16)
 
 
+def _sidebar_rows(img):
+    """The two functions that build the channel list's rows: a text channel's and a voice channel's."""
+    return {b for b, _ in funcs_referencing(img, "sidebar-channel")} & {f for f, _ in funcs_referencing(img, "APP_CHANNEL_APP_RUNNING")}
+
+
 def sym_channel_list_item(img):
     """The channel list's text row builder (&item, ...): of the two functions with the sidebar
     channel row strings, the one taking 7 arguments (the other, the voice row, takes 4)."""
-    a = {b for b, _ in funcs_referencing(img, "sidebar-channel")}
-    b = {f for f, _ in funcs_referencing(img, "APP_CHANNEL_APP_RUNNING")}
-    hits = [f for f in a & b if _stack_args(img, f) == 7]
+    hits = [f for f in _sidebar_rows(img) if _stack_args(img, f) == 7]
     if len(hits) != 1:
         raise PatchError(f"expected 1 channel list item builder, found {len(hits)}")
     return hits[0]
@@ -5150,6 +5325,42 @@ def _funcs_naming(img, text):
             except PatchError:
                 pass
     return out
+
+
+def _reply_quotes(img):
+    """What builds a message's reply preview (plugins/replyTimestamp/native.cpp): out(props), the one kind of function with all
+    four texts for a message that isn't shown. [address], one, or two since canary 2.0.102307: the crate that draws the
+    timeline has a copy of its own, and prepared rows, pins and the rest use the other. Two only count when they write the
+    same fields in the same order: the places in out are read from the first."""
+    if "_reply_quotes" not in img.__dict__:
+        texts = ("Original message was deleted", "Blocked message", "Ignored message", "Message could not be loaded")
+        hits = sorted(set.intersection(*(_funcs_naming(img, t) for t in texts)))
+        if not hits or len(hits) > 2:
+            raise PatchError(f"reply_quote: expected one or two functions with the texts of a reply preview, found {len(hits)}")
+        if len(hits) == 2:
+            wrote = [_writes_of_reply_quote(img, f) for f in hits]
+            if len(wrote[0]) < 15 or wrote[0] != wrote[1]:
+                raise PatchError(f"reply_quote: {hits[0]:#x} and {hits[1]:#x} do not write the same")
+        img._reply_quotes = hits
+    return img._reply_quotes
+
+
+def _writes_of_reply_quote(img, f):
+    """What it stores through registers that calls keep: [(how, the place without its register)], in order."""
+    at = r"(\w+ ptr) \[(?:rbx|rsi|rdi|r1[2-5])( \+ 0x[0-9a-f]+)?\], "
+    return [(x.mnemonic, m[1], m[2]) for x in img.disasm(*img.func_of(f)) if x.mnemonic.startswith("mov") and (m := re.match(at, x.op_str))]
+
+
+def sym_reply_quote(img):
+    return _reply_quotes(img)[0]
+
+
+def sym_reply_quote_b(img):
+    """The second copy of reply_quote. An older Cinder hooks the first alone, which is right for the previews it builds."""
+    hits = _reply_quotes(img)
+    if len(hits) == 1:
+        raise Absent("reply_quote_b: one function builds every reply preview")
+    return hits[1]
 
 
 def _helps(img, g, f, here):
@@ -6987,11 +7198,10 @@ def _dm_order(img):
         for i, x in enumerate(ins):
             if x.mnemonic != "call" or not x.op_str.startswith("0x") or i < 3:
                 continue
-            if (ins[i - 1].mnemonic, ins[i - 1].op_str) != ("mov", "r8, rax") or ins[i - 2].mnemonic != "mov" or \
-                    not ins[i - 2].op_str.startswith("rdx, ") or ins[i - 3].mnemonic != "lea" or \
-                    not ins[i - 3].op_str.startswith("rcx, [rbp "):
+            args = _dm_key_args(ins[i - 3:i])
+            if args is None:
                 continue
-            m = re.fullmatch(r"rcx, \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", ins[i - 3].op_str)
+            m = re.fullmatch(r"rcx, \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", args)
             k = (int(m.group(2), 16) * (-1 if m.group(1) == "-" else 1) if m.group(2) else 0) + 0x10
             want = f"byte ptr [rbp {'-' if k < 0 else '+'} {abs(k):#x}], 2" if k else "byte ptr [rbp], 2"
             if any(y.mnemonic == "mov" and y.op_str == want for y in ins[i + 1:i + 8]):
@@ -7000,6 +7210,19 @@ def _dm_order(img):
         raise PatchError(f"dm_sort_key: expected 1 key builder in the dm_order.rs helper, found {[hex(k) for k in sorted(keys)]}")
     cache.update(rebuild=rebuild, key=keys.pop())
     return cache
+
+
+def _dm_key_args(ins):
+    """The `lea` of dm_sort_key's first argument, `rcx, [rbp + K]`, from the three instructions before a
+    call that set its arguments: lea rcx; mov rdx, state; mov r8, rax. On 2.0.102307 it is
+    mov rdx, state; add r8, channels; lea rcx."""
+    got = {x.op_str.partition(",")[0]: x for x in ins}
+    if set(got) != {"rcx", "rdx", "r8"} or got["rcx"].mnemonic != "lea" or got["rdx"].mnemonic != "mov":
+        return None
+    r8 = got["r8"]
+    if (r8.mnemonic, r8.op_str) != ("mov", "r8, rax") and not (r8.mnemonic == "add" and r8.op_str.startswith("r8, qword ptr [")):
+        return None
+    return got["rcx"].op_str if got["rcx"].op_str.startswith("rcx, [rbp") else None
 
 
 def sym_dm_order_update(img):
@@ -7226,6 +7449,19 @@ def _forum_getter_pair(calls, is_layout, is_sort):
     return layout.pop(), sort.pop()
 
 
+def _forum_resolvers(img, is_layout):
+    """The callers of every function with the layout getter's shape, looked for by its `cmp word ptr [c + T], 0x10`."""
+    getters = set()
+    for m in re.finditer(rb"\x66\x41?\x83[\xb8-\xbf].{4}\x10", _text_bytes(img), re.S):
+        try:
+            b, e = img.func_of(img.text_rva + m.start())
+        except PatchError:
+            continue
+        if e - b <= 0x140 and b not in getters and is_layout(b):
+            getters.add(b)
+    return {c for g in getters for c in _callers(img, g)}
+
+
 def _forum_defaults(img):
     """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
     getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
@@ -7240,7 +7476,8 @@ def _forum_defaults(img):
     channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
     0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989. On 2.0.102180 layout (0xd1664c0) tests the flag
     as sort does, and an experiment can let a channel with the flag choose too (list only where its own
-    default says 1); arguments and answers are the same."""
+    default says 1); arguments and answers are the same. On 2.0.102307 (0xf2bd570, 0xf2bea00, resolver
+    0x140d4806) the resolver is found from the layout getter, by its shape, instead of from the body."""
     cache = img.__dict__.setdefault("_forum_defaults_cache", {})
     if cache:
         return cache
@@ -7281,6 +7518,12 @@ def _forum_defaults(img):
                 pair = _forum_getter_pair(calls, is_layout, is_sort)
                 if pair:
                     hits.add((f, *pair))
+    if not hits:      # 2.0.102307: no way of two calls from the forum's body
+        for f in _forum_resolvers(img, is_layout):
+            calls = [int(x.op_str, 16) for x in small(f) or () if x.mnemonic == "call" and x.op_str.startswith("0x")]
+            pair = _forum_getter_pair(calls, is_layout, is_sort) if len(calls) == 3 else None
+            if pair:
+                hits.add((f, *pair))
     if len(hits) != 1:
         raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
                          f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
@@ -8060,8 +8303,10 @@ def _channel_list_click(img):
     mouse, else the count at +0x08) is checked at the upload button's listener, which reads both."""
     import struct
     what = "channel_list_click"
-    builder = _one({b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")},
-                   f"{what}: the channel row's builder")
+    builders = {b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")}
+    if not builders and not any(img.refs(at) for key in ("ch-chat-ix", "ch-inv-ix") for at in img.strings(key)):
+        builders = {b for b in _sidebar_rows(img) if _stack_args(img, b) == 4}      # 2.0.102307 names its buttons otherwise
+    builder = _one(builders, f"{what}: the channel row's builder")
     rd = img.secs[".rdata"]
     lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize
 
@@ -8445,10 +8690,10 @@ def sym_jump_rejection_for_message(img):
     pane (a reply or message link); on a rejection they open the dialog (0xa109e06, whose builder
     references UNBLOCK_TO_JUMP_TITLE) instead of navigating. 0xcd73120 on 2.0.101989. Found as the
     one function with that shape (_jump_rejection_shape) called by a function with a panic Location
-    in discord-desktop-chat's nav/pins.rs."""
-    path = _DESKTOP + "discord-desktop-chat/src\\nav\\pins.rs"
+    in discord-desktop-chat's nav/pins.rs (nav/pins/pin_view.rs on 2.0.102307)."""
     hits, seen = set(), {}
-    for f in _location_funcs_any(img, path):
+    pins = _DESKTOP + "discord-desktop-chat/src\\nav\\pins"
+    for f in _location_funcs_any(img, pins + ".rs") | _location_funcs_any(img, pins + "\\pin_view.rs"):
         b, e = img.func_of(f)
         for i in img.disasm(b, e):
             if i.mnemonic != "call" or not i.op_str.startswith("0x"):
@@ -9917,15 +10162,16 @@ NATIVE_FALLBACKS = {
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
     "menu_emoji_build": sym_menu_emoji_build,
-    "voice_name_leaf": lambda img: _voice_names(img)["leaf"],
+    "voice_name_leaf": _voice_name_form("voice_name_leaf", False),
     "voice_user_row": lambda img: _voice_names(img)["row"],
-    "role_text_color": lambda img: _voice_names(img)["text_color"],
+    "role_text_color": _voice_name_form("role_text_color", False),
     "member_row_a": lambda img: _member_rows(img)["a"],
     "member_row_b": lambda img: _member_rows(img)["b"],
     "member_row_c": lambda img: _member_rows(img)["c"],
     "header_time_build": sym_header_time_build,
     "header_author_name": sym_header_author_name,
     "dm_row_render": sym_dm_row_render,
+    "reply_quote": sym_reply_quote,
     "smolstr_new": _dominant_copy("smolstr_new"),
     "smol_str_new": _dominant_copy("smol_str_new"),
     "ui_child_div": sym_ui_child_div,
@@ -10112,6 +10358,8 @@ def _native_symbols():
             if name in SCAN_ONLY:
                 try:
                     return NATIVE_FALLBACKS[name](img)
+                except Absent:
+                    raise
                 except PatchError as e:
                     raise Refused(str(e)) from None   # or symbols() would ask the anchor rules
             try:
@@ -10203,7 +10451,8 @@ for _name in ("new_node", "add_cached", "keyed_element"):
     SYMBOLS.append(("ui_node_" + _name, (lambda n: lambda img: _node_api(img)[n])(_name), "discord.exe"))
 # The settings footer's element site (ui_inject.cpp's "settings-footer" slot). Not in the pattern
 # set (gen_native_patterns FUNCS): found by its scan, like on Linux.
-SYMBOLS = [(name, sym_ui_site_rail_item if name == "ui_site_rail_item" else fn, file) for name, fn, file in SYMBOLS]
+_OWN_SITES = {"ui_site_rail_item": sym_ui_site_rail_item, "ui_site_chatbar_send": sym_ui_site_chatbar_send}
+SYMBOLS = [(name, _OWN_SITES.get(name, fn), file) for name, fn, file in SYMBOLS]
 SYMBOLS.append(("ui_site_settings_footer", sym_ui_site_settings_footer, "discord.exe"))
 SYMBOLS.append(("ui_site_channel_toolbar", sym_ui_site_channel_toolbar, "discord.exe"))
 
@@ -10327,6 +10576,9 @@ def sym_rail_render_direct(img):
 
 
 SYMBOLS.append(("dm_row_render_view", sym_dm_row_render_view, "discord.exe"))
+SYMBOLS.append(("reply_quote_b", sym_reply_quote_b, "discord.exe"))
+SYMBOLS.append(("voice_name_leaf_in_place", _voice_name_form("voice_name_leaf", True), "discord.exe"))
+SYMBOLS.append(("role_text_color_in_place", _voice_name_form("role_text_color", True), "discord.exe"))
 SYMBOLS.append(("header_time_build_21", sym_header_time_build_21, "discord.exe"))
 SYMBOLS.append(("rail_render", sym_rail_render, "discord.exe"))
 SYMBOLS.append(("rail_render_direct", sym_rail_render_direct, "discord.exe"))
@@ -13397,7 +13649,7 @@ def _takes_at_most(name, n):
 # {symbol: how many arguments its hook passes on}, for hooks whose finders don't count them themselves
 HOOK_ARGS = {
     "channel_list_item": 8, "channel_list_label": 8, "dm_row_render": 8, "dm_row_render_view": 4, "dm_order_update": 8, "hover_bar_render": 8, "hover_bar_quick": 4, "quick_reactions_list": 4, "quick_reactions_take": 4,
-    "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12,
+    "rtc_panel_text": 8, "rtc_status_label": 8, "char_counter_render": 8, "emoji_query": 12, "reply_quote": 12, "reply_quote_b": 12,
     "header_author_name": 16, "header_time_build": 20, "header_time_build_21": 21, "ui_site_rail_item": 12, "ui_site_typing": 12, "ui_site_channel_toolbar": 12,
     "profile_roles_section": 16, "gif_picker_new": 5,   # its start value (3rd) only passes through
     **{f"ui_site_chatbar_{kind}": 5 for kind in ("gift", "gif", "sticker", "emoji", "apps", "send")},

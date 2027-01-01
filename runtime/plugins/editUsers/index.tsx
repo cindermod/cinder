@@ -6,7 +6,7 @@
 
 /*
  * Cinder port of Vencord's EditUsers (Devs.Ven), in part: a name, its colour and pronouns of your own for a user,
- * seen only by you. "Edit User" is in the user's menu, as on Vencord.
+ * seen only by you. "Edit User" is in the user's menu and in a profile's "..." menu, as on Vencord.
  *
  * The name shows above the user's messages (messageAuthorName) and, where the host asks for it, above
  * replies, and in the member list and the list of private chats (listUserName, Windows only). Mentions and
@@ -40,6 +40,11 @@ function nameFor(author: any, shown: string): string | undefined {
         ?? (hasFlag(getUserOverride(author.id).flags, OverrideFlags.DisableNicks) ? ownName : undefined);
 }
 
+function addEditUser(children: any[], { user }: any) {
+    if (!user?.id) return;
+    children.push(<Menu.MenuItem id="vc-edit-user" label="Edit User" icon="Pencil" freshNavAction action={() => openUserEditModal(user)} />);
+}
+
 export default definePlugin({
     name: "EditUsers",
     description: "Customize how users appear in your Discord client.",
@@ -51,10 +56,8 @@ export default definePlugin({
     settings,
 
     contextMenus: {
-        "user-context"(children, { user }) {
-            if (!user?.id) return;
-            children.push(<Menu.MenuItem id="vc-edit-user" label="Edit User" icon="Pencil" freshNavAction action={() => openUserEditModal(user)} />);
-        },
+        "user-context": addEditUser,
+        "user-profile-actions": addEditUser,
     },
 
     messageAuthorName(message: any, name: string) {
@@ -70,6 +73,7 @@ export default definePlugin({
     userColor(kind: string, { userId, colored }: { userId?: string; colored?: boolean; }) {
         if (kind === "author" || kind === "memberList") return getNameColor(userId, colored);
     },
+    getNameColor,   // for RoleColorEverywhere and TypingTweaks, as on Vencord
     // Nothing else painted is asked about.
     roleHeaderNames: () => [],
 
