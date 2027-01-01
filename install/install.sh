@@ -3185,14 +3185,15 @@ install_phoenix() {
          remove_tree "$un"; fail_step; return 1
       fi
       [ -z "$ip_back" ] || swap_note "$ip_back" "$un" || { ip_back=; echo "could not write down that the new Discord is tried first"; }
+      # (before the renames, and not only in save_record: this run can stop at any point, and from then on Discord is there)
+      own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
       if [ -e "$target" ] && ! mv "$target" "$ip_to"; then
          echo "could not move $target aside to put the new app in its place"
+         conf_set phoenix_owned "$prev_owned"
          remove_tree "$un"; fail_step; return 1
       fi
-      # (before the rename, and not only in save_record: this run can stop at any point, and from then on Discord is there)
-      own_phoenix_record "$target" || echo "could not write down that Cinder downloaded $target"
       if [ -e "$target" ] || ! mv "$un" "$target"; then
          echo "could not move the new app to $target"
          conf_set phoenix_owned "$prev_owned"

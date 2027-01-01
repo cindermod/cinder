@@ -1167,6 +1167,15 @@ def test_the_first_crash_of_a_new_discord_says_what_comes_next():
             assert said == [("The new Discord closed right after its start", "Open Discord again. If that happens once more, " + after)]
             linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a))
             assert "The new Discord closed right after its start" not in [title for title, _ in said[1:]], said
+    for left, after in ((2, "Cinder puts the old one back."), (-1, "--update in a terminal to look for another one.")):
+        with home(mode="auto", left=left) as h, mock.patch.object(LD.time, "time", lambda: NOW):
+            swapped(h)                                              # it ends with an error, as without a library that it needs
+            said = []
+            assert linux.exited(h.root, "k", 127, 2, lambda *a: said.append(a)) == 0
+            assert len(said) == 1 and said[0][0] == "The new Discord closed right after its start" and said[0][1].endswith(after), said
+            for rc in (0, 142, 143):                                # said once
+                linux.exited(h.root, "k", rc, 2, lambda *a: said.append(a))
+            assert len(said) == 1, said
     # with a new Cinder too there is one notification, not two
     with home(mode="auto") as h, mock.patch.object(LD.time, "time", lambda: NOW):
         swapped(h)
@@ -1766,7 +1775,8 @@ def test_one_that_crashes_and_was_never_on_trial_gives_way_too():
     """The first Discord of an install, say: nothing could go back in for it, and `cinder --update` found nothing to do."""
     with home(mode="auto", left=10) as h, mock.patch.object(LD.time, "time", lambda: NOW):
         assert [linux.exited(h.root, "k", 139, 2, safe=s) for s in (False, False)] == [0, linux.EXIT_SAFE] and "crashed" not in h.state
-        assert linux.exited(h.root, "k", 139, 2, safe=True) == linux.EXIT_STOCK
+        said = []                                                    # (nor does it say that Discord started: the launcher sees that)
+        assert linux.exited(h.root, "k", 139, 2, lambda *a: said.append(a), safe=True) == linux.EXIT_STOCK and said == []
         assert h.state["crashed"] == OLD and due(h) and "closes right after its start" in said_by(linux.status, h.root)
         h.server.offer(NEW, fresh(NEW))
         h.look()

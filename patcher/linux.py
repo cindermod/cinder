@@ -1389,7 +1389,7 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         import linux_discord
         if linux_discord.ran(root, sys.modules[__name__], rc, secs):
             return EXIT_RELAUNCH
-        new_discord = linux_discord.first_crash(root, sys.modules[__name__])
+        new_discord = linux_discord.first_crash(root, sys.modules[__name__], rc)
         broken = linux_discord.closes_at_start(root, sys.modules[__name__])
     st = load_state(root)
     kind = "good" if secs >= CRASH_SECS else exit_kind(rc)
@@ -1419,6 +1419,8 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         if old:
             log(f"Discord with Cinder{' (plugins off)' if safe else ''} ran {secs} s (exit {rc}): "
                 + ("one more crash turns plugins off again" if n else "crash count cleared"))
+        if new_discord and kind == "exit":   # (an error, such as a library that is missing)
+            (tell or notify)(*new_discord)
         return 0
     log(f"Discord with Cinder{' (plugins off)' if safe else ''} crashed at start (exit {rc} after {secs} s, "
         f"{n} in a row); see cindercore.log")
@@ -1460,6 +1462,7 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         why += ", also with plugins off"
         import linux_discord
         linux_discord.crashes(root, sys.modules[__name__])
+        broken = linux_discord.closes_at_start(root, sys.modules[__name__])   # (also one that was never on trial)
     try:
         write_stock(root, key, why, said=not broken)
     except OSError as e:

@@ -1346,15 +1346,16 @@ def _way_back(lx, st, trial, folder, patcher, now):
     return _whole(lx, aside(folder)) and not 0 < trial.get("old_end", 0) <= now and not refused(st, trial.get("from"), patcher, False)
 
 
-def first_crash(root, lx, now=None):
-    """(title, text) once a new Discord has closed right after its start for the first time (linux.py exited), else None."""
+def first_crash(root, lx, rc, now=None):
+    """(title, text) once a new Discord has closed right after its start for the first time, with the code rc (linux.py exited), else None."""
     st = load(root)
     t, folder = st.get("trial") or {}, lx.install_conf(root).get("phoenix_owned")
-    if st.get("state") != TRIAL or t.get("crashes") != 1 or not folder:
+    if st.get("state") != TRIAL or t.get("crashes") != 1 or not folder or rc in (0, QUIT_HUNG):
         return None
     back = _way_back(lx, st, t, folder, lx.patcher_hash(), time.time() if now is None else now)
     return ("The new Discord closed right after its start", "Open Discord again. If that happens once more, "
-            + ("Cinder puts the old one back." if back else "Cinder tries it with your plugins and themes off."))
+            + ("Cinder puts the old one back." if back else "Cinder tries it with your plugins and themes off." if lx.exit_kind(rc) == "crash"
+               else f"run {LU.command(root, lx)} --update in a terminal to look for another one."))
 
 
 def _go_back(root, lx, st, folder, say):
