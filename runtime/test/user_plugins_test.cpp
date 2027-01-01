@@ -877,6 +877,23 @@ int main() {
         check("... one that the file asks for first", fits(native + "if (Native.go) Native.go(1);") == "asks" && fits(native + "Native?.go(1);") == "asks" && fits(native + "Native.go?.(1);") == "asks");
         check("... written in one piece", fits("VencordNative.pluginHelpers.Ours.go(1)").rfind("preview.tsx calls go()", 0) == 0 && fits("VencordNative.pluginHelpers[\"Ours\"].go(1)").rfind("preview.tsx calls go()", 0) == 0);
         check("... of another plugin: not looked at", fits("VencordNative.pluginHelpers.Plain.go(1)") == "asks");
+        {   // A long line with quotes that never end, and a plugin after it.
+            std::string odd = "x = ";
+            for (int i = 0; i < 200000; i++) odd += i % 2 ? "\"\\" : "'\\";
+            const auto found = written_plugins(odd + " \ndefinePlugin({ name: \"It's\", version: '1.0' })");
+            check("quotes without an end", found.size() == 1 && found[0].name == "It's" && found[0].version == "1.0");
+        }
+        {   // Many of them in one text, with one name or each with its own.
+            std::string same, own;
+            for (int i = 0; i < 20000; i++) {
+                const std::string n = std::to_string(i);
+                same += "a = x.pluginHelpers.Ours;\n";
+                own += "const N" + n + " = VencordNative.pluginHelpers.Ours as any;\nN" + n + ".go" + n + "(); x.N" + n + ".no();\n";
+            }
+            same += "a.last();";
+            const std::set<std::string> all_own = helper_calls(own, "Ours");
+            check("many of them", helper_calls(same, "Ours") == std::set<std::string>{"last"} && all_own.size() == 20000 && all_own.count("go19999") && !all_own.count("no"));
+        }
         for (const char* odd : {"pluginHelpers", "pluginHelpers.", "pluginHelpers[\"", "pluginHelpers[\"Ours\"", "=pluginHelpers.Ours", "x = y.pluginHelpers.Ours", "x = y.pluginHelpers.Ours.", "x=pluginHelpers.Ours; x"}) { helper_calls(odd, "Ours"); check("cut off anywhere: it ends", true); }
 
         // It stops with an error in the middle: Cinder's whole plugin, whatever of it had run.

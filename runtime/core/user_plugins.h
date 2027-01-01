@@ -276,11 +276,17 @@ inline std::vector<Written> written_plugins(const std::string& src) {
     };
     // The end of the text that starts at i. One in ' or " ends in its line: else it is an apostrophe between two JSX tags, and
     // only that one is skipped.
+    size_t open_to[2] = {0, 0};   // for ' and ": up to here none of them has an end, so a long line is looked through once
     auto quoted = [&](size_t i) {
         const size_t start = i;
         const char q = src[i++];
+        size_t* open = q == '`' ? nullptr : &open_to[q == '"'];
+        if (open && start < *open) return start + 1;
         while (i < n && src[i] != q && (q == '`' || src[i] != '\n')) i += src[i] == '\\' ? 2 : 1;
-        return i < n && src[i] == q ? i + 1 : q == '`' ? n : start + 1;
+        if (i < n && src[i] == q) return i + 1;
+        if (!open) return n;
+        *open = i;
+        return start + 1;
     };
     // At the start of an expression a slash can open a pattern. Skip its
     // quotes, brackets and commas without swallowing division after a value.
@@ -509,7 +515,7 @@ inline bool unchanged(const Plugin& p) {
 // `const Native = VencordNative.pluginHelpers.<plugin>`, of `Native.fn(`. One that the file asks for first (`Native?.fn`,
 // `Native.fn?.(`, `if (Native.fn)`) isn't one of them. A name that is put together while it runs can't be seen here.
 inline std::set<std::string> helper_calls(const std::string& src, const std::string& plugin) {
-    std::set<std::string> calls, tested;
+    std::set<std::string> calls, tested, objects;
     const size_t n = src.size();
     auto word = [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '$'; };
     auto skip = [&](size_t i) { while (i < n && isspace((unsigned char)src[i])) i++; return i; };
@@ -553,10 +559,13 @@ inline std::set<std::string> helper_calls(const std::string& src, const std::str
         b--, back();
         const size_t end = b;
         while (b && word(src[b - 1])) b--;
-        const std::string object = src.substr(b, end - b);
-        if (object.empty()) continue;
-        for (size_t o = 0; (o = src.find(object, o)) != std::string::npos; o += object.size())
-            if ((!o || (!word(src[o - 1]) && src[o - 1] != '.')) && o + object.size() < n && !word(src[o + object.size()])) member(o + object.size());
+        if (b < end) objects.insert(src.substr(b, end - b));
+    }
+    // Where each of those is used: one way through the text for all of them.
+    for (size_t o = 0; !objects.empty() && o < n;) {
+        if (!word(src[o])) { o++; continue; }
+        const size_t from = o;
+        if (const std::string name = name_at(o); (!from || src[from - 1] != '.') && objects.count(name)) member(o);
     }
     for (const std::string& t : tested) calls.erase(t);
     return calls;
