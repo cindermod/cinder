@@ -1293,7 +1293,11 @@ bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
 }
 
 bool ui_inject_chat_unsure() { return g_chat_unsure; }
-std::string ui_inject_draft(uint64_t channel) {
+std::string ui_inject_draft() {
+    std::lock_guard<std::mutex> lk(g_draft_mu);
+    return g_draft;
+}
+std::string ui_inject_draft_in(uint64_t channel) {
     std::lock_guard<std::mutex> lk(g_draft_mu);
     if (const int at = channel ? g_panes.find(channel) : -1; at >= 0 && at != g_panes.used) return g_panes.panes[at].text;
     return g_draft;
