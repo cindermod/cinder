@@ -226,10 +226,10 @@ GROUPS = [
         ("hover_bar_quick", "w", ""),                  # its field: hover_bar_quick_id
     ]),
     ("Above the message text: plugin elements over a message (ui/message_top.cpp)", [
-        ("msg_text_build", "wm", ""),
-        ("ui_node_new_node", "wm", ""),
-        ("ui_node_add_cached", "wm", ""),
-        ("ui_node_keyed_element", "wm", ""),
+        ("msg_text_build", "wlm", ""),
+        ("ui_node_new_node", "wlm", ""),
+        ("ui_node_add_cached", "wlm", ""),
+        ("ui_node_keyed_element", "wlm", ""),
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
@@ -468,6 +468,10 @@ LINUX_RUST_ONLY = (
     "friends_page",
     "asset_embedded_get",
     "paint_quad",
+    "msg_text_build",
+    "ui_node_new_node",
+    "ui_node_add_cached",
+    "ui_node_keyed_element",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -486,6 +490,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_time",
     "app_pending_updates",
     "ws_message_tag",
+    "content_props_message_id",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
