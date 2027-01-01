@@ -218,6 +218,7 @@ DESCRIPTIONS = {
     "dm_list_keys": "the DM list's row keys",
     "dm_list_heights": "the DM list's row heights",
     "paint_svg": "the icon painter",
+    "paint_svg_inner": "the icon painter",
     "paint_line": "the code that draws a text line",
     "text_align_x": "the text alignment",
     "paint_image": "the image painter",
@@ -363,6 +364,7 @@ DESCRIPTIONS = {
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
     "rust_panic_cleanup": "Discord's own error clean-up",
+    "app_access_answer": "Discord's No Access page",
     # Checks only
     "client_mods_false": "a request setting",
 }
@@ -412,7 +414,7 @@ def patching(name, file=None):
 
 # The parts of Discord a headline names, first match wins (prefixes of the symbol id).
 GROUPS = [
-    ("startup", ("crash_reports_", "client_mods", "loading_tip_", "rust_panic_")),
+    ("startup", ("crash_reports_", "client_mods", "loading_tip_", "rust_panic_", "app_access_")),
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",

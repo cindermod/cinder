@@ -10,6 +10,7 @@
 #include "core/log_queue.h"
 #include "core/no_throw.h"
 #include "core/wpath.h"
+#include "core/app_access.h"
 #include "core/asset_overrides.h"
 #include "ui/theme_boost.h"
 #include "ui/theme_home.h"
@@ -619,6 +620,33 @@ static bool hooks_allowed() {
     return g_mh_ready = st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED;
 }
 
+// Discord's "No Access" page (core/app_access.h): before Phoenix's main() runs, so before the first page is decided. Without
+// it Discord's page stays, and the log and `cinder --status` (health.json, kind "access") say why.
+static void app_access_open(const std::filesystem::path& dir) {
+    std::error_code ec;
+    const std::filesystem::path file = dir / "launcher.json";
+    const bool there = std::filesystem::symlink_status(file, ec).type() != std::filesystem::file_type::not_found;   // (ec is set for that too)
+    std::string text;
+    app_access::Choice choice = app_access::Choice::unknown;
+    if (!there || plat::read_file(file, text)) choice = app_access::choice(there ? &text : nullptr);
+    auto stays = [](const char* why) {
+        vp_log("access: Discord's \"No Access\" page stays as it is: %s", why);
+        cinder_health("access", "app_access", false, why);
+    };
+    if (choice == app_access::Choice::leave) {
+        vp_log("access: Discord's \"No Access\" page stays as it is, as the user chose");
+        return;
+    }
+    if (choice == app_access::Choice::unknown) return stays("launcher.json can't be read, so Cinder doesn't know what you chose");
+    if (!g_map_early) return stays("there is no symbol map");
+    if (!g_crash_off) return stays("Discord's crash reports could not be turned off");   // (the rule for every change, vp_main)
+    uint8_t* at = cinder_symbol_opt("app_access_answer");
+    if (!at || !app_access::asks(at)) return stays("Cinder can't find the place on this version of Discord");
+    if (!patch_code(at, app_access::kYes, sizeof app_access::kYes)) return stays("the system didn't let Cinder change it");
+    vp_log("access: open: Discord lets this account in where it would show \"No Access\"");
+    cinder_health("access", "app_access", true);
+}
+
 // What Discord's session passes through, both ways, before Phoenix's main() runs: from the library's last constructor, on
 // Phoenix's own thread. On a thread of Cinder's this was a race: a READY that Phoenix read first was lost to the plugins
 // until the next session, and an IDENTIFY sent first asked for less. Only what the hooks need to be right is read before
@@ -643,6 +671,7 @@ static void session_hooks(const std::filesystem::path& dir) {
     crashlog_install();   // before the hooks: a crash in one leaves its trace
     vp_log("vpcore: crash log on");
     cinder_broken_apply(dir);   // (load_map_early read the map)
+    step("access", [&] { app_access_open(dir); });
     if (!hooks_allowed()) return;
     bool in = false;
     int out = 0;

@@ -110,6 +110,7 @@ Commands:
   cinder --update-now          download the newest Cinder; it goes in at the next start
   cinder --updates MODE        new versions: auto (the default: install), notify (only say) or off
   cinder --links on            open discord:// links with Cinder (off: no longer)
+  cinder --app-access off      leave Discord's "No Access" page as it is (on: Cinder lets you in)
   cinder --uninstall           remove Cinder and keep your settings
   cinder --uninstall --purge   remove Cinder, your settings, themes and own plugins
 
@@ -1571,7 +1572,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe | --stock) shift ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
@@ -1588,7 +1589,7 @@ not_open() {{   # (linux.json can be damaged: this script still knows which Disc
 }}
 without=
 case "${{1:-}}" in
-   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
@@ -2876,7 +2877,7 @@ APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "patc
             "patcher/linux_official.py", "patcher/linux_start.py", "libcinder.so", MODULE_LIST)   # (what linux.py starts with; the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
 MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
-    linux_crash linux_desktop linux_discord linux_features linux_maps linux_needs linux_official linux_report linux_start linux_update look_elements mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    linux_access linux_crash linux_desktop linux_discord linux_features linux_maps linux_needs linux_official linux_report linux_start linux_update look_elements mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
     net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "map-refused", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "open-without", "start.lock", "start.stock", "start.ready", "check-failed", "discord-end", "discord-end.new", "patch-source.txt", "vp-symbols.json", "libcinder.so")
@@ -3450,6 +3451,8 @@ def status(root):
         print(f"  running    {yes}, still Discord {linux_official.version(runs)}: close Discord to go to {linux_official.version(ph)}")
     else:
         print(f"  running    {yes if runs else 'no'}")
+    import linux_access
+    print(f"  no access  {linux_access.status_line(root)}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'cindercore.log')}, {os.path.join(root, 'launcher.log')}")
     print(share_hint(conf))
@@ -3464,6 +3467,7 @@ def print_health(root):
     """What the last start of Discord set up: health.json (written by the runtime, core/health.cpp) for hooks, failed
     lookups and the plugins that can't do all of their work. From a runtime that doesn't say that, or when its hooks
     stayed out: the lines of the last start's log that turn a part off."""
+    import linux_access
     when = ""
     try:
         h = json.load(open(os.path.join(root, "health.json")))
@@ -3472,7 +3476,7 @@ def print_health(root):
         h = None
     if h:
         hooks = [e for e in h.get("entries", []) if e.get("kind") == "hook"]
-        bad = [e for e in h.get("entries", []) if not e.get("ok")]
+        bad = [e for e in h.get("entries", []) if not e.get("ok") and e.get("kind") != linux_access.KIND]   # (it has a line of its own)
         print(f"  health     last start with Cinder {when} on {h.get('release') or h.get('build') or '?'}: "
               f"{sum(1 for e in hooks if e.get('ok'))} of {len(hooks)} hooks on, {len(bad)} lookups or hooks failed")
         for e in bad[:30]:
@@ -3660,6 +3664,7 @@ def main():
         ap.add_argument(option, action="store_true", help=hidden)
     ap.add_argument("--phoenix", help=hidden)
     ap.add_argument("--links", choices=("on", "off"), help=hidden)
+    ap.add_argument("--app-access", choices=("on", "off"), help=hidden)
     ap.add_argument("--updates", nargs="?", const=True, choices=("auto", "notify", "off"), help=hidden)
     ap.add_argument("args", nargs="*", help=hidden)   # passed to Phoenix (after --)
 
@@ -3722,6 +3727,9 @@ def main():
     private_root(root)
     if a.links:
         return set_links(root, a.links == "on")
+    if a.app_access:
+        import linux_access
+        return linux_access.choose(root, a.app_access == "on", sys.modules[__name__])
     if a.update:
         return update(root)
     if a.exited:
