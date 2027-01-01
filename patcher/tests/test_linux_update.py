@@ -2270,7 +2270,7 @@ def test_the_launcher_comes_back_soon_after_a_check_that_was_cut_short():
             if at in url:
                 seen.append((h.state()["state"] == state, _due(h, 10), _due(h, 30)))
                 raise Gone
-            return web(url, timeout)
+            return web.open(url, timeout)
         with contextlib.suppress(Gone):
             LU.tick(h.root, h.lx(), opener=cut, now=None, tell=lambda *a: None)
         assert seen == [(True, False, True)], (at, seen)
@@ -2293,6 +2293,16 @@ def test_a_release_that_waits_goes_in_after_a_check_cut_short():
     with contextlib.suppress(SystemExit):
         LU.tick(h.root, h.lx(), opener=cut, now=1000 + LU.CHECK_EVERY, tell=lambda *a: None)
     assert h.apply(now=1000 + LU.CHECK_EVERY + 60) == LU.EXIT_RELAUNCH and "looking" not in h.state()
+
+
+def test_a_start_that_installs_is_not_taken_for_the_check_before_it():
+    """That one was cut short and left its mark. Another start has to wait from the first moment (installing_elsewhere)."""
+    h = staged_home()
+    U.update_state(h.paths, lambda st: st.update(looking=True))
+    seen, recover = [], LU._recover
+    with mock.patch.object(LU, "_recover", lambda *a: (seen.append("looking" in h.state()), recover(*a))[1]):
+        assert h.apply(now=2000) == LU.EXIT_RELAUNCH
+    assert seen[0] is False
 
 
 def test_interrupted_check_keeps_only_the_complete_current_build():
