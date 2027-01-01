@@ -225,10 +225,13 @@ static void page_pictures() {
     for (auto [w, h, want_w, want_h] : {std::array{1920, 1080, 1920, 1080}, {1620, 1080, 1620, 1080}, {3840, 2160, 1920, 1080}, {1080, 1920, 608, 1080}, {4096, 1, 1920, 1}, {1, 1, 1, 1}}) {
         g_file_w = (uint32_t)w, g_file_h = (uint32_t)h;
         std::string why = "not asked";
-        auto source = page_source_still(std::make_shared<const std::string>(std::to_string(w) + "x" + std::to_string(h)), [&](const std::string& s) { why = s; });
+        auto source = page_source_still(std::make_shared<const std::string>(std::to_string(w) + "x" + std::to_string(h)), w, h, [&](const std::string& s) { why = s; });
         PageFrame now;
         CHECK(why.empty() && source->now(g_exe, now) && now.image && now.w == want_w && now.h == want_h);
         if (!now.image) continue;
+        // One that is another size than its file says isn't used; the first frame of a GIF may be smaller.
+        const std::string name = std::to_string(w) + "x" + std::to_string(h);
+        CHECK(page_picture_whole(name, w, h).empty() && !page_picture_whole(name, w + 1, h).empty() && !page_picture_whole("GIF8" + name, w, h - 1).empty() && page_picture_whole("GIF8" + name, w + 1, h).empty());
         CHECK(at<uint32_t>(now.image, 0x130) == (uint32_t)want_w && at<uint32_t>(now.image, 0x134) == (uint32_t)want_h);
     }
 }
