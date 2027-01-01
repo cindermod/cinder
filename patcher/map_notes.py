@@ -205,7 +205,8 @@ HELPER = "only helps the scanner check other functions, Cinder itself never uses
 GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has
 FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 # cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
-EXTRAS = {"render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
+EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
+          "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
           "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still"}
 MAX_REASON = 200
 
