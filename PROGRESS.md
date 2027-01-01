@@ -183,7 +183,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ServerListAPI | 🧩 | Api required for plugins that modify the server list | `@api/ServerList` slots below the Home button |
 | ServerListIndicators | ✅ | Add online friend count or server count in the server list | Ported |
 | Settings | 🧩 | Adds Settings UI and debug info | Cinder's own settings pages, plus the Cinder version row in the footer |
-| ShikiCodeblocks | ⚠️ | Apply VS Code theme colours to Discord's built-in code highlighting. | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too, a preview in the settings; no language icons |
+| ShikiCodeblocks | ⚠️ | Apply VS Code theme colours to Discord's built-in code highlighting. | Theme colours on Phoenix's tokens in every Discord theme, theme background at bgOpacity, a preview in the settings; inline code changes too; no language name, icons or line numbers. Checked live on Windows. |
 | ShowAllMessageButtons | ✅ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras; unlike Vencord, the quick reactions and "…" stay (Vencord: Delete in place of "…") |
 | ShowConnections | ✅ | Choose Connections in a message menu to see the author's public linked accounts. | Ported |
 | ShowHiddenChannels | ✅ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
