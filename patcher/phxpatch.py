@@ -8706,6 +8706,79 @@ def sym_boost_row_lottie(img):
     return _lottie_new(img, "lottie/server_boost_highlight.json", "boost_row_lottie")
 
 
+def _quad_reads(ins):
+    """The offsets that a function of (window, &quad) reads from its second argument near its start: rdx, or the register
+    that keeps it."""
+    import re
+    kept = {"rdx"} | {x.op_str[:-5] for x in ins if x.mnemonic == "mov" and re.fullmatch(r"r\w+, rdx", x.op_str)}
+    return {int(m[2], 16) for x in ins if (m := re.search(r", \w+ ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", x.op_str)) and m[1] in kept}
+
+
+def _reads_past_its_frame(ins):
+    """Whether a function without a frame register (pushes, `sub rsp, N`) uses arguments on its caller's stack. True as well
+    when it begins in another way: then nobody knows."""
+    import re
+    pushes = next((k for k, x in enumerate(ins) if x.mnemonic != "push"), 0)
+    frame = re.fullmatch(r"rsp, (0x[0-9a-f]+)", ins[pushes].op_str) if ins and ins[pushes].mnemonic == "sub" else None
+    if not frame or any(x.mnemonic in ("lea", "mov") and re.match(r"rbp, (?:rsp$|\[rsp)", x.op_str) for x in ins[:16]):
+        return True
+    args = int(frame[1], 16) + 8 * pushes + 8 + 0x20
+    return any(int(m[1], 16) >= args for x in ins for m in re.finditer(r"\[rsp \+ (0x[0-9a-f]+)", x.op_str))
+
+
+def _hands_over_a_quad(img, site):
+    """Whether the caller at site builds the quad itself on its stack: lea rdx, [it], and it wrote to the background's
+    kind (+0), the bounds (+0x4c), the corners (+0x5c) and the borders (+0x6c) before."""
+    import re
+    b, _ = img.func_of(site)
+    ins = [x for x in img.disasm(b, site) if x.address >= site - 0x260]
+    place = r"\[(r\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\]"
+
+    def at(m):
+        return int(m[3] or "0", 0) * (-1 if m[2] == "-" else 1)
+    last = next((x for x in reversed(ins[-14:]) if x.op_str.startswith("rdx, ")), None)
+    given = re.fullmatch("rdx, " + place, last.op_str) if last is not None and last.mnemonic == "lea" else None
+    if not given or given[1] not in ("rsp", "rbp"):
+        return False
+    wrote = {at(m) - at(given) for x in ins if (m := re.match(r"\w+ ptr " + place + ", ", x.op_str)) and m[1] == given[1]}
+    return {0, 0x4c, 0x5c, 0x6c} <= wrote
+
+
+def sym_paint_quad(img):
+    """gpui's Window::paint_quad(window, &quad): paints one rectangle, with every background of Discord among them. For
+    pictures behind a page (not used yet). The quad begins with the background (kind, then the colour at +8 or the
+    gradient); its bounds are at +0x4c (x, y, width, height), the corners at +0x5c, the borders' widths at +0x6c.
+
+    Two signs that don't depend on each other. What it does: it calls one of the few-times-used helpers that the painters
+    of pictures call too ("the atlas built no tile": paint_image), and begins with reading the bounds and the four borders from its second argument. And what it is given:
+    at least five callers build exactly such a quad on their stack (15 on 2.0.102170, 16 on canary 2.0.102344)."""
+    pictures = {b for b, _ in funcs_referencing(img, "the atlas built no tile")}
+    near = set()
+    for helper in set().union(*(_callees(img, f) for f in pictures)):
+        sites = _call_sites(img, helper)
+        if 8 <= len(sites) <= 60:
+            near |= {f[0] for s in sites if (f := _func_or_none(img, s))}
+    hits = []
+    for f in sorted(near - pictures):
+        b, e = img.func_of(f)
+        ins = list(img.disasm(b, e)) if e - b >= 0x800 else []
+        if not {0x4c, 0x54, 0x6c, 0x70, 0x74, 0x78} <= _quad_reads([x for x in ins if x.address < b + 0x200]) or _reads_past_its_frame(ins):
+            continue
+        if sum(_hands_over_a_quad(img, s) for s in _call_sites(img, f) if _func_or_none(img, s)) >= 5:
+            hits.append(f)
+    return _one(hits, "paint_quad")
+
+
+SYMBOLS.append(("paint_quad", sym_paint_quad, "discord.exe"))
+
+
+def _func_or_none(img, rva):
+    try:
+        return img.func_of(rva)
+    except PatchError:
+        return None
+
+
 _REG64 = {**{r: r for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")},
           **{"e" + r: "r" + r for r in ("ax", "bx", "cx", "dx", "si", "di")}, **{f"r{n}d": f"r{n}" for n in range(8, 16)}}
 
