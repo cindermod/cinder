@@ -18,6 +18,7 @@
 #include "core/native_plugins.h"
 #include "core/plugin_start_notes.h"
 #include "core/notice_id.h"
+#include "core/notice_turns.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/account_check.h"
@@ -692,8 +693,7 @@ static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
     double d = 0;
     return JS_IsNumber(v) && JS_ToFloat64(ctx, &d, v) == 0 && notice_id(true, d, id);
 }
-bool ask_notice_first(uint64_t id, const std::function<void()>& show);   // below: Cinder's own notice is up, this one comes after it
-void ask_notice_drop(uint64_t id);
+NoticeTurns g_ask_notice;   // Cinder's own notice about a question (ask_notice_turn): a plugin's comes after it
 JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
     if (argc < 4 || !notice_available() || !notice_id_arg(ctx, argv[0], &id)) return JS_FALSE;
@@ -704,7 +704,7 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
                                   account = own ? strtoull(arg_str(ctx, argv[4]).c_str(), nullptr, 10) : 0] {
         notice_show(id, text, button, colour, own ? NoticeStay::this_account : NoticeStay::any_account, account);
     };
-    if (!ask_notice_first(id, show)) show();
+    if (!g_ask_notice.wait(id, show)) show();
     return JS_TRUE;
 }
 // optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
@@ -858,7 +858,7 @@ JSValue n_server_menus(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     uint64_t id = 0;
-    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) ask_notice_drop(id), notice_clear(id);   // (never 0, "the one that is up")
+    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) g_ask_notice.drop(id), notice_clear(id);   // (never 0, "the one that is up")
     return JS_UNDEFINED;
 }
 // notifLogAdd(json, limit) / notifLogGet(): the Notification Log on Cinder's settings tab
@@ -1957,57 +1957,28 @@ void updated_notice() {
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
 constexpr uint64_t kAskNotice = UINT64_MAX - 1;   // (a plugin's ids end at 2^53-1)
-std::mutex g_ask_mu;
-bool g_ask_up = false;
-std::function<void()> g_ask_next;   // the plugins' notice that waits
-uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
     updated_notice();
-    bool over = false;
-    {
-        std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up && !(over = g_user_questions.settled())) return;
-    }
+    if (g_ask_notice.up() && !notice_available()) g_ask_notice.end();   // (Discord's bar went off with it: nothing closes it)
+    const bool over = g_ask_notice.up() && g_user_questions.settled();
+    if (g_ask_notice.up() && !over) return;
     const std::string text = g_user_questions.news();
     if (text.empty()) {
         if (!over) return;
         notice_clear(kAskNotice);   // each question has its answer, or its file is gone
-        std::function<void()> next;
-        {
-            std::lock_guard<std::mutex> lk(g_ask_mu);
-            g_ask_up = false;
-            next = std::exchange(g_ask_next, nullptr);
-        }
-        if (next) next();
-        return;
+        return g_ask_notice.end();
     }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
-    { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
+    g_ask_notice.begin();
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
-}
-bool ask_notice_first(uint64_t id, const std::function<void()>& show) {
-    std::lock_guard<std::mutex> lk(g_ask_mu);
-    if (!g_ask_up) return false;
-    g_ask_next = show, g_ask_next_id = id;
-    return true;
-}
-void ask_notice_drop(uint64_t id) {
-    std::lock_guard<std::mutex> lk(g_ask_mu);
-    if (g_ask_next_id == id) g_ask_next = nullptr;
 }
 // UI thread: the user closed it, or the bar can't be used after all.
 bool ask_notice_event(uint64_t id, const std::string& what) {
     if (id != kAskNotice) return false;
     if (what == "hidden") return true;
-    std::function<void()> next;
-    {
-        std::lock_guard<std::mutex> lk(g_ask_mu);
-        g_ask_up = false;
-        next = std::exchange(g_ask_next, nullptr);
-    }
     if (what == "off") cinder_notify("Cinder", "A plugin in your plugins folder waits for your answer. Decide under Plugins in Cinder's settings.", nullptr);
-    if (next) next();
+    g_ask_notice.end();
     return true;
 }
 
