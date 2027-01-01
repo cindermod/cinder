@@ -8,6 +8,8 @@ import { onAccountsChange, twoAccounts } from "cinder/accounts";
 import { RestAPI } from "cinder/rest";
 import { currentLogin } from "cinder/stores";
 
+const N = globalThis.__native;
+
 // ---- Discord's fetchAssetIds (ApplicationAssetUtils) ------------------------------------------------
 export const isLink = key => key.startsWith("http:") || key.startsWith("https:");
 // A link with a host and a path: a half-typed one is not sent to Discord.
@@ -136,7 +138,22 @@ export function showCurrentGameOf(base64) {
     } catch { return null; }
 }
 
+// For what may only count for one account: null while it isn't the only one that was connected since Discord started, or
+// may not be, while somebody signs in, and where the native part doesn't say. Else [accounts, client]: the first is
+// another number each time the accounts change. With both the same, requests go out with the same REST client.
+function soleAccount() {
+    return twoAccounts() ? null : N.soleAccount?.() ?? null;
+}
+
+// Whether the gateway event that runs now arrived while the same one account was connected: it may have waited, and
+// doesn't say whose it is.
+function eventIsOurs() {
+    const arrived = N.eventAccounts?.(), now = soleAccount();
+    return !!arrived && !!now && arrived[0] === now[0];
+}
+
 const ANSWER_MS = 10_000;   // so long an answer to this client's own change is waited for
+const LATE_MS = 120_000;    // after that none comes any more
 
 // "Share your detected activities" (status.showCurrentGame) of the account that is logged in. An
 // activity may only be added while allowed() is true; whatever isn't certain counts as off.
@@ -150,15 +167,21 @@ const ANSWER_MS = 10_000;   // so long an answer to this client's own change is 
 //   resumed                                    | no, until Discord has answered: the session may be
 //                                              |   another account's, and changes may have been missed
 //   the plugin was turned on while logged in   | no, until Discord has answered
-//   two accounts are connected, or one of them | no: a setting, a question and its answer may be the
-//   just left (twoAccounts)                    |   other one's. Discord is asked once that is over
+//   two accounts are connected, one just left, | no: a setting, a question and its answer may be the
+//   or one signs in (soleAccount)              |   other one's. All is forgotten, and Discord is asked
+//                                              |   once that is over, also whose the answer is
+//   there was another account since Discord    | no, until Discord is started again
+//   started, or may have been (soleAccount)    |
+//   a setting that arrived while the accounts  | no, until Discord has answered
+//   were others (eventIsOurs)                  |
 //
 // While logged in, an update that has the setting decides. A broken one, or a full one that leaves it
 // out while it isn't on, makes it unknown, and Discord is asked. When this client itself turns it off,
 // that counts from the moment it is sent; after that "on" is only taken from Discord's own answer to a
 // question. It is asked once that change is answered, or 10 s after it was sent last: a change that failed
 // gets no answer here, and one that Phoenix sent twice gets a single one. Every login, resume and logout
-// forgets all of it. runtime/test/activity_sharing_table.mjs goes through every event in every state.
+// forgets all of it; an answer to a change from before doesn't count for a later one.
+// runtime/test/activity_sharing_table.mjs goes through every event in every state.
 //
 // The plugin passes on what it gets: { flux, httpRequest, httpResponse, gatewaySend } are handlers for
 // its fields of the same names, start() and stop() belong into its own. changed(allowed) runs after
@@ -172,30 +195,50 @@ export function activitySharing(changed = () => { }) {
     let turnedOff = false;   // one of them turns it off, or can't be read
     let wasOff = false;      // so an update that says on may be older than that: Discord is asked
     let waiting = 0;         // the timer that gives up on those answers
-    let gaveUp = false;      // it did: an answer that still comes means to ask again
+    let late = 0;            // changes given up on, or from before this login: as many answers may still come
+    let lateUntil = 0;
+    let askLate = false;     // one of them turned it off: its answer means to ask again
     let unwatch = null;
 
     // Looked at where it counts: a value from before a login never passes, whoever set it.
     const loggedIn = () => session !== null && session === currentLogin();
-    const certain = () => loggedIn() && !twoAccounts();
-    const allowed = () => certain() && !turnedOff && known?.session === session && known.on === true;
+    const certain = () => loggedIn() ? soleAccount() : null;
+    // What is known, unless the accounts changed since.
+    const shares = () => known && known.session === session && known.accounts === certain()?.[0] ? known.on : null;
+    const allowed = () => !turnedOff && shares() === true;
 
     function set(on) {
-        known = typeof on === "boolean" && certain() ? { session, on } : null;
+        const sole = certain();
+        known = typeof on === "boolean" && sole ? { session, accounts: sole[0], on } : null;
         changes++;
         changed(allowed());
     }
     // Asks Discord if it isn't known. A question that failed is asked again with the next call.
     function ask() {
-        if (!certain() || known || turnedOff || asking === changes) return;
+        const sole = certain();
+        if (!sole || shares() !== null || turnedOff || asking === changes || !session.id) return;
         const mine = asking = changes;
         const over = () => { if (asking === mine) asking = -1; };
-        RestAPI.get({ url: "/users/@me/settings-proto/1" }).then(r => {
+        const settings = () => RestAPI.get({ url: "/users/@me/settings-proto/1" });
+        const same = () => { const now = certain(); return now?.[0] === sole[0] && now[1] === sole[1]; };
+        // Phoenix's REST client may still be another account's, also right after READY: it is asked whose it is.
+        // Without an id (its READY wasn't seen) that can't be told, and nobody is asked.
+        const answer = RestAPI.get({ url: "/users/@me" }).then(r => {
+            if (mine === changes && same() && r?.body?.id === session.id) return settings();
+        });
+        answer.then(r => {
             over();
-            if (mine !== changes || !certain()) return;
+            if (mine !== changes) return;
+            if (!same()) return ask();   // another client now
             const on = showCurrentGameOf(r?.body?.settings);
             if (on !== null) set(on ?? true);   // all of the settings, without it: Discord's default
         }, over);
+    }
+    // Changes whose answer doesn't count any more.
+    function outdated() {
+        if (saving) { late += saving; lateUntil = N.now() + LATE_MS; }
+        saving = 0;
+        askLate ||= turnedOff;
     }
     // This client's own changes are through, or nobody will say so any more.
     function settled() {
@@ -206,13 +249,13 @@ export function activitySharing(changed = () => { }) {
     }
     function accountsChanged() {
         changes++;   // the answer on its way may be another account's
-        if (known && !certain()) set(null);
+        if (known && shares() === null) set(null);
         ask();
     }
     function follow(next, on = null) {
         session = next;
-        saving = 0;
-        turnedOff = wasOff = gaveUp = false;
+        outdated();
+        turnedOff = wasOff = false;
         clearTimeout(waiting);
         set(null);
         if (session === null) return;
@@ -224,7 +267,7 @@ export function activitySharing(changed = () => { }) {
 
     return {
         allowed, ask,
-        isKnown: () => known !== null,
+        isKnown: () => shares() !== null,
         start() {
             unwatch ??= onAccountsChange(accountsChanged);
             follow(currentLogin());
@@ -237,7 +280,7 @@ export function activitySharing(changed = () => { }) {
         flux: {
             READY(e) {
                 const on = showCurrentGameOf(e?.userSettingsProto);
-                follow(currentLogin(), on === undefined ? true : on);
+                follow(currentLogin(), !eventIsOurs() ? null : on === undefined ? true : on);
             },
             RESUMED() { follow(currentLogin()); },
             LOGOUT: leave,
@@ -245,7 +288,7 @@ export function activitySharing(changed = () => { }) {
                 if (!loggedIn() || turnedOff) return;   // turnedOff: asked for once Discord has answered
                 const type = e?.settings?.type;
                 if (typeof type === "number" && type !== 1) return;   // other settings
-                if (!certain()) return set(null);
+                if (!eventIsOurs()) { set(null); ask(); return; }
                 const on = showCurrentGameOf(e?.settings?.proto);
                 if (on === false || on && !wasOff) set(on);
                 else if (on || on === null || e.partial !== true && !allowed()) { set(null); ask(); }
@@ -254,8 +297,13 @@ export function activitySharing(changed = () => { }) {
         httpRequest: {
             "POST /auth/logout": () => leave(),
             "PATCH /users/@me/settings-proto/:id"(body, req) {
-                if (!loggedIn() || !mainSettings(req)) return;
+                if (!mainSettings(req)) return;
                 saving++;
+                if (!loggedIn()) {   // (what it says isn't looked at: its answer means to ask again)
+                    outdated();
+                    askLate = true;
+                    return;
+                }
                 const on = showCurrentGameOf(body?.settings);
                 if (on === false || on === null) {   // on counts once Discord says so
                     turnedOff = wasOff = true;
@@ -263,15 +311,21 @@ export function activitySharing(changed = () => { }) {
                 }
                 if (!turnedOff) return;
                 clearTimeout(waiting);
-                waiting = setTimeout(() => { saving = 0; gaveUp = true; settled(); }, ANSWER_MS);
+                waiting = setTimeout(() => { outdated(); settled(); }, ANSWER_MS);
             },
         },
         httpResponse: {
             "PATCH /users/@me/settings-proto/:id"(_body, req) {
                 if (!mainSettings(req)) return;
-                if (saving) saving--;
-                if (saving || !turnedOff && !gaveUp) return;
-                gaveUp = false;
+                if (N.now() >= lateUntil) { late = 0; askLate = false; }
+                if (late) {   // (which one was answered isn't known)
+                    const ask = askLate;
+                    if (!--late) askLate = false;
+                    if (turnedOff || !ask) return;
+                } else {
+                    if (saving) saving--;
+                    if (saving || !turnedOff) return;
+                }
                 settled();
             },
         },
