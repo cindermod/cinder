@@ -32,6 +32,9 @@ export const addChatBarButton = (id, render, icon) => {
 };
 export const removeChatBarButton = id => { ChatBarButtonMap.delete(id); sync(); };
 
+// Phoenix's own buttons beside these: 32 px cells, 8 px apart, with the icon in the middle. An icon is
+// drawn in a line of text and is at most as big as that text (core/inline_icons.cpp), so its size is set here.
+const CELL = { width: 32, height: 32, fontSize: 24, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8 };
 // Vencord's ChatBarButton: an icon button with a tooltip. Right-click calls onContextMenu.
 export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAuxClick, buttonProps }) {
     return C.h(Tooltip, { text: tooltip }, tp => ({
@@ -40,7 +43,7 @@ export function ChatBarButton({ children, tooltip, onClick, onContextMenu, onAux
             hoverBackground: "var(--background-modifier-hover, #3f4147)",
             ...buttonProps,
             "aria-label": tooltip,
-            style: { padding: 4, borderRadius: 4, color: "var(--interactive-normal, #b5bac1)", ...buttonProps?.style },
+            style: { ...CELL, color: "var(--interactive-normal, #b5bac1)", ...buttonProps?.style },
             onMouseEnter: tp.onMouseEnter,
             onMouseLeave: tp.onMouseLeave,
             onClick: e => { tp.onClick(); onClick?.(e); },
@@ -114,7 +117,7 @@ const render = C.unowned(function render() {
         } catch (e) { C.report?.(`${id} chat bar button`, e); }
     }
     if (!buttons.length) return null;
-    return { type: "div", props: { style: { display: "flex", gap: 8, marginRight: 10 }, children: buttons } };
+    return { type: "div", props: { style: { display: "flex", gap: 8, marginRight: 8 }, children: buttons } };
 });
 
 let on = false;

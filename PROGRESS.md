@@ -213,7 +213,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | UnlockedAvatarZoom | ❌ | Allows you to zoom in further in the image crop tool when changing your avatar | Triage: avatar crop tool UI |
 | UnsuppressEmbeds | ✅ | Allows you to unsuppress embeds in messages | Ported |
 | UpsideDownText | ✅ | Flips your messages upside down before they are sent | Not in Vencord: a third-party plugin (see THIRD_PARTY_NOTICES.md). Not checked live yet |
-| UserMessagesPronouns | ✅ | Adds pronouns to chat user messages | Pronouns after the header time; not checked live yet |
+| UserMessagesPronouns | ✅ | Adds pronouns to chat user messages | Pronouns after the header time, once Discord has fetched the profile (seen live on Windows, 2.0.102170) |
 | UserSettingsAPI | 🚫 | Patches Discord's UserSettings to expose their group and name. | Discord's web settings proto |
 | UserVoiceShow | ✅ | Shows an indicator when a user is in a Voice Channel | Ported |
 | USRBG | ❌ | Displays user banners from USRBG, allowing anyone to get a banner without Nitro | Triage: external banner URLs; Phoenix loads CDN hashes only |
@@ -222,7 +222,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VcNarrator | ✅ | Announces when users join, leave, or move voice channels via narrator | Windows narrator voices (SAPI), speech-dispatcher on Linux (one SSIP connection, spd-say if its socket is missing); own mute/deafen from what Phoenix sends; no macOS yet; not checked live yet |
 | VencordToolbox | 🚫 | Adds a button to the titlebar that houses Vencord quick actions | Vencord's own titlebar menu |
 | VesktopPatches | 🚫 | Contains patches for Vesktop | Vesktop only |
-| ViewIcons | ⚠️ | Open avatars, decorations, banners and icons from user, server and group DM menus. | Menu items open icons, also in a profile's "..." menu, with the profile's banner and server banner; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
+| ViewIcons | ⚠️ | Open avatars, decorations, banners and icons from user, server and group DM menus. | Menu items open icons, also in a profile's "..." menu, with the profile's banner and server banner; View Avatar seen live on Windows (2.0.102170), the others not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
 | ViewRaw | ✅ | Copy and view the raw content/data of any message, channel or guild | Vencord's modal from the server, channel, thread, group DM, user, role and message menus and a profile's "..." menu, and Vencord's button over a message (Windows; elsewhere the message menu always has View Raw and Copy Raw) |
 | VoiceChatDoubleClick | ⚠️ | Join voice chats via double click instead of single click | A second click joins a voice or stage channel, invites still join by themselves; Windows only, passed in the Windows sandbox, Narrator not tested |
 | VoiceDownload | ✅ | Open a voice message's audio file in your browser from the message menu. | Ported |

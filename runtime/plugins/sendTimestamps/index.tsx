@@ -90,7 +90,7 @@ function relative(time: number) {
 // What Discord shows for <t:time:format>: moment's en-US formats (t LT, T LTS, d L, D LL, f LLL, F LLLL, s "L LT", S "L LTS").
 function preview(time: number, format: Format) {
     const d = new Date(time * 1000);
-    const L = `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${d.getFullYear()}`;
+    const L = `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; // Phoenix writes 1/1/2027, without zeros
     const LL = `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
     switch (format) {
         case "R": return relative(time);
@@ -216,7 +216,7 @@ function PickerModal({ current, ...props }: { current(): boolean; onClose(): voi
                 <div style={{ display: "flex", flexDirection: "row" }}>
                     <Button label="Now" onClick={() => choose(Math.round(Date.now() / 1000))} />
                 </div>
-                <span style={{ color: "var(--header-secondary, #b5bac1)", fontSize: 12, fontWeight: 700, marginTop: 8 }}>FORMAT</span>
+                <span style={{ fontSize: 16, fontWeight: 500, marginTop: 8 }}>Format</span>
                 {rows.map(([row, width]) => (
                     <div style={{ display: "flex", flexDirection: "row", gap: 8 }}>
                         {row.map(m => <Button label={m === "R" ? ago : preview(time, m)} primary={format === m} width={width} onClick={() => selectFormat(m)} />)}
