@@ -17,7 +17,7 @@ Themes can now change much more, and making your own plugins is easier. If you h
 - Before you import a backup, Cinder shows what would change.
 
 # Fixed
-- Now and then Discord closed by itself while it was starting. Cinder now tries to open it once more.
+- Now and then Discord closed by itself while it was starting. Cinder now opens it again by itself.
 - The member list shows at once what a plugin changes.
 - Plugins' buttons over a message no longer jump or keep the processor busy.
 - ServerListIndicators: the number of servers or online friends at the top of the server list stays on one line.
