@@ -53,4 +53,18 @@ struct RowPanes {
             if (auto it = rows->find(message); it != rows->end()) { memcpy(handle, it->second.data(), PaneList::kHandle); return true; }
         return false;
     }
+    void forget(uint64_t message) { now.erase(message); before.erase(message); }
 };
+
+// Runs a command on a message in its own pane (`own`, nullptr when that isn't known), else in the one drawn last (`last`,
+// nullptr for none). run(pane) gives 0 for done and kPaneGone when that pane is closed: then forget() is called, and the
+// one drawn last gets one try, unless it is the same. kNoPane: there is none to try.
+constexpr uintptr_t kPaneGone = 1, kNoPane = (uintptr_t)-3;
+template <class Run, class Forget>
+uintptr_t run_in_pane(const uint8_t* own, const uint8_t* last, Run&& run, Forget&& forget) {
+    if (!own) return last ? run(last) : kNoPane;
+    const uintptr_t rc = run(own);
+    if (rc != kPaneGone) return rc;
+    forget();
+    return last && memcmp(own, last, PaneList::kHandle) != 0 ? run(last) : rc;
+}
