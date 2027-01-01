@@ -1863,7 +1863,7 @@ def test_launcher_text():
     assert f"$age -lt {LU.CHECK_EVERY} ]" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
-    assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index("--scan-only")
+    assert text.index("--apply-staged") < text.index('"$data/paused"') < text.index('"$cli" --scan-only')
 
 
 def test_the_bundle_carries_the_shared_updater():
