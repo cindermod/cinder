@@ -18,7 +18,7 @@ PATCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
 pytestmark = pytest.mark.skipif(sys.platform != "linux" or not shutil.which("cc"), reason="needs Linux and cc")
 STOP = "Discord is open. Quit Discord completely (also in the tray), then run this again. Nothing was changed."
 ASKS = "Discord is open. Close it, and open it again when this is done? If you are in a call, it ends. [y/N]"
-CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "was installed by Cinder", "no longer uses it"
+CLOSE, FORCE, OURS, UNUSED = "Discord is open. Close it", "End it by force?", "Cinder downloaded Discord's new app (", "no longer uses it"
 
 # Its main program saves at a SIGTERM and ends. The helper program it starts ends with it, and writes down when it was told to.
 PROGRAM = r"""
@@ -224,7 +224,7 @@ def test_in_a_window(h, answer):
     tools = h.home / "tools"
     tools.mkdir()
     (tools / "zenity").write_text('#!/bin/sh\nprintf "%s\\n" "$@" >>"$HOME/zenity"\nexit ' + str(int(answer != "yes")) + "\n")
-    (tools / "notify-send").write_text('#!/bin/sh\necho "$4" >>"$HOME/note"\n')
+    (tools / "notify-send").write_text('#!/bin/sh\necho "$6" >>"$HOME/note"\n')
     for f in tools.iterdir():
         f.chmod(0o755)
     p = h.open()
@@ -294,6 +294,7 @@ def test_an_uninstall_and_discord_is_opened_again(h):
 def test_another_program_beside_discord(h):
     """--phoenix can name a program that lies among others. Those are no Discord, and nobody closes them."""
     shutil.rmtree(h.data)
+    shutil.rmtree(h.own)
     tools = h.home / "tools"
     tools.mkdir()
     for name in ("discord-phoenix", "other"):

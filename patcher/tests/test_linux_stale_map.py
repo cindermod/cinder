@@ -269,6 +269,24 @@ def test_a_newer_map_takes_what_it_calls_wrong_out_of_a_saved_scan(folder):
             assert d.refresh() == "none newer" and d.symbols() == {"a"}                       # Cinder can't do without it
 
 
+def test_a_map_that_comes_after_the_scan_ends_the_word_that_there_is_none(folder):
+    """The scan stays in use, with or without something that the map takes out of it."""
+    for removed, left in ((["b"], {"a"}), ([], SCAN)):
+        with tempfile.TemporaryDirectory(dir=folder) as t, tempfile.TemporaryDirectory() as srv:
+            d = Discord(t)
+            for name in os.listdir(d.path("maps")):
+                os.remove(d.path("maps", name))
+            assert d.start() == SCAN and linux.NO_MAP in d.status()
+            with serve(srv) as (base, _):
+                os.environ["CINDER_MAP_URL"] = base
+                tree(srv, [linux_map(d.phoenix, made=2000, removed=removed)])
+                assert d.refresh() == ("removed" if removed else "none newer") and d.symbols() == left
+            assert linux.NO_MAP not in d.status() and f"{SCAN_SOURCE} ({linux.LATE_MAP}; saved earlier)" in d.status()
+            os.remove(d.path("runtime", "stamp"))
+            os.environ["CINDER_MAP_URL"] = "off"
+            assert d.start() == left and linux.LATE_MAP in source(d.root)      # the same after the next start
+
+
 def test_a_map_that_comes_in_stale_is_not_on_trial_when_a_scan_takes_its_place(folder):
     """The scan is what Discord starts with then, so a crash is not that map's doing."""
     with tempfile.TemporaryDirectory() as srv:

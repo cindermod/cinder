@@ -10,6 +10,8 @@
 // The row pre-hook records whose row is being built; the leaf post-hook applies the plugin colour
 // the way the leaf itself does (a later text_color replaces the earlier one). Speaking keeps
 // Phoenix's colour.
+// Since canary 2.0.102307 the leaf and text_color change the Div in its place and hand it back: leaf(Div*, Env*) and
+// text_color(Div*, rgba), in the map as voice_name_leaf_in_place and role_text_color_in_place.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -44,6 +46,10 @@ using text_color_t = void* (__fastcall*)(void* out, void* in, uint32_t rgba);
 row_t g_row = nullptr;
 leaf_t g_leaf = nullptr;
 text_color_t g_text_color = nullptr;
+using leaf_in_place_t = void* (__fastcall*)(void* div, void** env);
+using text_color_in_place_t = void* (__fastcall*)(void* div, uint32_t rgba);
+leaf_in_place_t g_leaf_in_place = nullptr;
+text_color_in_place_t g_text_color_in_place = nullptr;
 
 thread_local u64 t_guild = 0, t_user = 0;
 
@@ -86,20 +92,33 @@ u64 __fastcall row_hook(ARGS12) {
     return r;
 }
 
-void* __fastcall leaf_hook(void* out, void* in, void** env) {
-    void* r = g_leaf(out, in, env);
-    if (!t_user || !t_guild || !out) return r;
+// The plugins' colour for the name in the row that is being built, as text_color takes it, or 0 to leave it.
+uint32_t name_rgba(void** env) {
+    if (!t_user || !t_guild) return 0;
     u64 speaking_ptr = 0;
     uint8_t speaking = 0;
-    if (!env || !read_u64((u64)env, &speaking_ptr) || !read_u8(speaking_ptr, &speaking) || speaking) return r;
+    if (!env || !read_u64((u64)env, &speaking_ptr) || !read_u8(speaking_ptr, &speaking) || speaking) return 0;
     int32_t rgb = color_for("voice", t_guild, t_user);
-    if (rgb <= 0) return r;
-    alignas(16) uint8_t tmp[kDivSize];
-    memcpy(tmp, out, kDivSize);   // moved into text_color, which builds `out` again
-    g_text_color(out, tmp, ((uint32_t)rgb << 8) | 0xff);
+    if (rgb <= 0) return 0;
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 3) vp_log("colors: voice user name coloured (%06x)", rgb);
+    return ((uint32_t)rgb << 8) | 0xff;
+}
+
+void* __fastcall leaf_hook(void* out, void* in, void** env) {
+    void* r = g_leaf(out, in, env);
+    const uint32_t rgba = out ? name_rgba(env) : 0;
+    if (!rgba) return r;
+    alignas(16) uint8_t tmp[kDivSize];
+    memcpy(tmp, out, kDivSize);   // moved into text_color, which builds `out` again
+    g_text_color(out, tmp, rgba);
     return r;
+}
+
+void* __fastcall leaf_in_place_hook(void* div, void** env) {
+    void* r = g_leaf_in_place(div, env);
+    const uint32_t rgba = r ? name_rgba(env) : 0;
+    return rgba ? g_text_color_in_place(r, rgba) : r;
 }
 
 bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
@@ -168,9 +187,12 @@ bool role_colors_install() {
     if (!exe) return false;
     // Div::text_color(u32) has two identical copies; it is only called, so either will do.
     uint8_t* tc = cinder_symbol_opt("role_text_color");
-    if (!tc) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
+    uint8_t* in_place = tc ? nullptr : cinder_symbol_opt("role_text_color_in_place");
+    if (!tc && !in_place) { vp_log("colors: Div::text_color not found, voice colours off"); return false; }
     g_text_color = (text_color_t)tc;
+    g_text_color_in_place = (text_color_in_place_t)in_place;
     // The leaf first, so the row hook never sets state that nothing reads.
-    if (!hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf)) return false;
+    if (!(in_place ? hook_at(exe, "voice_name_leaf_in_place", (void*)&leaf_in_place_hook, (void**)&g_leaf_in_place)
+                   : hook_at(exe, "voice_name_leaf", (void*)&leaf_hook, (void**)&g_leaf))) return false;
     return hook_at(exe, "voice_user_row", (void*)&row_hook, (void**)&g_row);
 }

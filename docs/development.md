@@ -173,7 +173,9 @@ Cinder loads its shared library with `LD_PRELOAD` in the main process only. The 
 uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
 `~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
 
-What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. The
+What Discord's session passes through is hooked before Discord's `main()` runs, so no sign-in can come first. (Discord
+that is opened again while the last one still ends gets Cinder a moment later, when Discord takes its own `app.lock`:
+`runtime/platform/linux/first.cpp`.) The
 plugins are loaded and started after that, on a thread of Cinder's. The events that carry the account's data (`READY`,
 `INITIAL_GUILD`) wait 10 seconds for them, and on a very busy computer some more until the plugin that is starting then is
 done; others that come earlier are kept (up to 64 MB) and handed on in order. When these hooks can't go in, `cindercore.log`

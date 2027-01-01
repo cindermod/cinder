@@ -35,6 +35,27 @@ def test_a_missing_or_doubled_getter_is_refused():
     assert pair([LAYOUT, LAYOUT2, SORT]) is None
 
 
+def test_the_resolvers_by_the_layout_getter():
+    text = bytearray(0x600)
+    for f in (LAYOUT, SORT, LAYOUT2):                       # cmp word ptr [rax + 0xbc], 0x10
+        text[f + 9:f + 17] = bytes.fromhex("6683b8bc00000010")
+
+    class Image:
+        text_rva = 0
+
+        def __init__(self):
+            self._text_bytes = bytes(text)
+
+        def func_of(self, rva):
+            return rva & ~0xff, (rva & ~0xff) + (0x200 if rva & ~0xff == LAYOUT2 else 0x100)
+    saved = phxpatch._callers
+    phxpatch._callers = lambda img, f: {LAYOUT: {0x900, 0xa00}, LAYOUT2: {0xb00}, SORT: {0xc00}}[f]
+    try:
+        assert phxpatch._forum_resolvers(Image(), is_layout) == {0x900, 0xa00}      # not of another shape, nor a large one
+    finally:
+        phxpatch._callers = saved
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

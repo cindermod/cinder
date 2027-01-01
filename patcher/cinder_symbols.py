@@ -230,6 +230,7 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_row_render_view", "w", ""),             # 2.0.102307: in its place, with the row and the DM in one
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -247,6 +248,8 @@ GROUPS = [
         ("voice_user_row", "wm", ""),
         ("voice_name_leaf", "wm", ""),
         ("role_text_color", "wm", ""),
+        ("voice_name_leaf_in_place", "w", ""),       # 2.0.102307: these two change the element in its place
+        ("role_text_color_in_place", "w", ""),
     ]),
     ("Notices: Cinder's notice bar (core/notice.cpp, mac notice_mac.cpp)", [
         ("shown_notice_get", "wm", ""),
@@ -331,6 +334,7 @@ GROUPS = [
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
         ("dm_sort_key", "w", ""),                      # pinDms
