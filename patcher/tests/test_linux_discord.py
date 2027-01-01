@@ -1837,7 +1837,7 @@ def test_tell_falls_back_to_a_window():
             while "zenity" not in open(os.path.join(t, "log")).read() and time.monotonic() < end:
                 time.sleep(0.05)
             log = open(os.path.join(t, "log")).read()
-            assert "notify-send -a Cinder Title Body" in log and "zenity --info" in log
+            assert "notify-send -a Cinder -i dev.inimi.Cinder Title Body" in log and "zenity --info" in log
             assert LD.ask("Title", "Body", "Download") is True
         with mock.patch.dict(os.environ, {"PATH": t}), mock.patch.object(LD, "_screen", return_value=False):
             assert LD.ask("Title", "Body", "Download") is None

@@ -230,6 +230,7 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_row_render_view", "w", ""),             # 2.0.102307: in its place, with the row and the DM in one
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),

@@ -349,6 +349,7 @@ constexpr uint32_t kReadyLateLockMs = 7500;
 constexpr uint32_t kReadyLateLockMs = 3500;
 #endif
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
+constexpr uint32_t kGatewayReadyAgainMs = 1000;     // a second go without the plugin that used all of that up
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
 constexpr uint32_t kJsRequestBudgetMs = 150;        // a request's handlers (js.cpp cinder_js_http)

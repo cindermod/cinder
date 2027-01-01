@@ -160,6 +160,8 @@ INSTEAD = {("win", "x64"): {
     "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
     "header_time_build": [("header_time_build_21",)],                                   # message_header.cpp
     "header_time_build_21": [("header_time_build",)],
+    "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
+    "dm_row_render_view": [("dm_row_render",)],
     "gif_tab_new": [("gif_tab_new_cx6",)],                                              # betterGifPicker
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation

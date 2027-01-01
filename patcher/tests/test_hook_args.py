@@ -93,6 +93,11 @@ def test_the_channel_row():
         assert not in_the_map("channel_list_item", None, scan_finds)
 
 
+def test_the_dm_row():
+    assert in_the_map("dm_row_render", 5)
+    assert not in_the_map("dm_row_render", 4)          # canary 2.0.102307: its third argument is the window
+
+
 def test_every_hook_of_the_list():
     for name, n in P.HOOK_ARGS.items():
         assert in_the_map(name, n) and not in_the_map(name, n + 1), name
@@ -101,7 +106,7 @@ def test_every_hook_of_the_list():
 # {symbols: (the file with their hook, the hook)}
 HOOKS = {
     "channel_list_item": ("ui/channel_list.cpp", "item_hook"), "channel_list_label": ("ui/channel_list.cpp", "label_hook"),
-    "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
+    "dm_row_render": ("ui/dm_row.cpp", "row_hook"), "dm_row_render_view": ("ui/dm_row.cpp", "view_hook"), "dm_order_update": ("plugins/pinDms/native.cpp", "update_hook"),
     "hover_bar_render": ("plugins/showAllMessageButtons/native.cpp", "render_hook"),
     "hover_bar_quick": ("ui/message_popover.cpp", "quick_hook"),
     "quick_reactions_list": ("plugins/moreQuickReactions/native.cpp", "list_hook"),

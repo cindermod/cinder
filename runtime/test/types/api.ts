@@ -1,7 +1,7 @@
 // The modules of @api.
 import { addProfileBadge, BadgePosition } from "@api/Badges";
 import * as DataStore from "@api/DataStore";
-import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewayInterceptor, addGatewaySendInterceptor, onlyChanged } from "@api/Gateway";
 import { addHttpInterceptor } from "@api/Http";
 import { addMessagePreSendListener, removeMessagePreSendListener } from "@api/MessageEvents";
 import { NoticeColors, showNotice } from "@api/Notices";
@@ -24,6 +24,7 @@ export async function test() {
 const listener = addMessagePreSendListener((_, message) => { message.content += "!"; });
 removeMessagePreSendListener(listener);
 const end = addGatewayInterceptor("TYPING_START", () => null);
+addGatewayInterceptor("READY", () => onlyChanged([["user"], ["guilds", 3, "name"]]));
 end();
 addGatewaySendInterceptor("PRESENCE_UPDATE", data => data);
 addHttpInterceptor("block", "POST /science", () => true);
