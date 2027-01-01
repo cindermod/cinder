@@ -350,6 +350,8 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 
 In Vencord, these search Discord's web code. Discord's native app has none, so they can't find anything. They only exist so Vencord plugins can load.
 
+From version 1.2.0, a user plugin that uses what one of them didn't find gets [an error that names it](/docs-vencord#missing-parts). Before, nothing happened.
+
 ### Two that find something
 
 - `findStore(name)`: gives you one of [Cinder's stores](#webpack-common-stores) by name. Importing it is easier.
