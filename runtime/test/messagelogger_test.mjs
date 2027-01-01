@@ -97,7 +97,7 @@ const modal = () => [...slots.keys()].filter(k => k.startsWith("modal:") && slot
 const view = () => text(tree(modal()));
 const controls = () => nodes(tree(modal())).filter(n => n.click);
 const button = label => controls().find(n => text(n) === label);
-const tab = i => controls().filter(n => /\d{4}/.test(text(n)))[i];
+const tab = i => controls().filter(n => /\d [AP]M/.test(text(n)))[i];
 ok("strip masks across lines", text(strip()).includes("before [spoiler] after") && !/hidden|second line/.test(text(strip())));
 ok("strip keeps literal code", text(strip()).includes("||code||"));
 press(marker());
