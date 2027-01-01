@@ -222,7 +222,7 @@ Vencord finds these inside Discord's web client. Cinder provides its own version
 
 ### Moving around and messages
 
-- `NavigationRouter`: opens a server, a channel or a message. `back` and `forward` do nothing.
+- `NavigationRouter`: opens a server, a channel or a message. Message `0` is the channel's first one. `back` and `forward` do nothing.
 - `ChannelRouter` {since: 1.2.0}: `transitionToChannel(id)` opens a channel, `transitionToThread(thread)` a thread.
 - `ChannelActionCreators` {since: 1.2.0}: `openPrivateChannel(userId)` opens your DM with someone, and `getOrEnsurePrivateChannel(userId)` only gives you its ID. If you have none yet, Discord makes one. They don't make groups.
 - `MessageActions`: sends a message without files, deletes one, jumps to one or starts an edit. You can only start an edit when a message is clicked or in `onKeyDown`.

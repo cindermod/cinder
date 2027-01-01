@@ -109,11 +109,13 @@ export const Clipboard = {
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
 // (__native.navigate, core/js.cpp: only /channels/... paths with numeric ids). No history here,
-// so back and forward do nothing.
+// so back and forward do nothing. Message 0 is a channel's first one in Discord; Phoenix goes there for
+// the channel's own id, which is smaller than any message's.
+const toPlace = path => N.navigate(String(path).replace(/^(\/channels\/[^/]+\/(\d+))\/0$/, "$1/$2"));
 export const NavigationRouter = {
-    transitionTo: path => N.navigate(String(path)),
+    transitionTo: toPlace,
     transitionToGuild: (guildId, channelId, messageId) =>
-        N.navigate(`/channels/${guildId ?? "@me"}${channelId ? `/${channelId}` : ""}${messageId ? `/${messageId}` : ""}`),
+        toPlace(`/channels/${guildId ?? "@me"}${channelId ? `/${channelId}` : ""}${messageId ? `/${messageId}` : ""}`),
     back() { },
     forward() { },
     getHistory: () => ({ location: { pathname: "" } }),

@@ -241,6 +241,11 @@ check("sends", [method, url, body.content, body.sticker_ids], ["POST", "/channel
 await answer({ id: "500" });
 check("... and gives the answer", (await sent).body, { id: "500" });
 
+// ---- message 0: a channel's first one
+went.length = 0;
+common.NavigationRouter.transitionTo("/channels/10/21/0"); common.NavigationRouter.transitionToGuild(null, "50", "0"); common.NavigationRouter.transitionTo("/channels/10/21/900"); common.NavigationRouter.transitionTo("/channels/10/0");
+check("message 0 is the channel's first", went, ["/channels/10/21/21", "/channels/@me/50/50", "/channels/10/21/900", "/channels/10/0"]);
+
 // ---- a menu's groups, found by the entries that Vencord's menus have there
 const places = [];
 C.beginUser();
