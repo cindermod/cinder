@@ -193,6 +193,43 @@ inline std::string library_missing(const std::string& own, const std::string& na
                      : "Put the library's file into the plugin's folder as ") + name + ".js";
 }
 
+// The user's plugins get more under these names than Cinder's own, which load at every start: what only people's plugins ask for
+// is compiled when one of them is there. (tools/core_facts.mjs reads the two lines)
+inline std::string for_plugins(const std::string& module) {
+    if (module == "js/@webpack/common.js") return "js/cinder/commonForPlugins.js";
+    if (module == "js/@webpack.js") return "js/cinder/webpackForPlugins.js";
+    return module;
+}
+// The module of Cinder's that a name like "@api/Badges" or "cinder/rest" means, else "".
+inline std::string module_name(const std::string& name) {
+    if (name.compare(0, 1, "@") != 0 && name.compare(0, 6, "cinder") != 0) return "";
+    return "js/" + name + (name.size() >= 3 && name.compare(name.size() - 3, 3, ".js") == 0 ? "" : ".js");
+}
+// What an import in one of Cinder's own modules and plugins means. from: that module.
+inline std::string our_import(const std::string& from, const std::string& name) {
+    if (const std::string module = module_name(name); !module.empty()) return module;
+    if (!relative(name)) return name;
+    const std::string path = from.substr(0, from.rfind('/') + 1) + name;
+    return collapse(ending_of(path) == ".js" ? path : path + ".js");
+}
+// What an import in a file of the user's plugins means: a file of theirs, or else one of Cinder's modules, or else why there is
+// none. own: own_folder(); from: that file. core/js.cpp asks for every import, and test/translate_test.cpp runs the same.
+struct Import { std::string file, module, problem; };
+inline Import find_import(const std::string& own, const std::string& from, const std::string& name, const std::function<bool(const std::string&)>& is_file, const std::function<bool(const std::string&)>& is_module) {
+    static constexpr const char* kStyleSheet = "js/cinder/styleSheet.js";
+    if (relative(name)) {
+        const std::string path = neighbour(from.substr(0, from.rfind('/') + 1), name), file = resolve(path, is_file);
+        if (file.empty() && style_sheet(name)) return {"", kStyleSheet, ""};
+        return {file.empty() ? path : file, "", ""};
+    }
+    const std::string module = module_name(name);
+    if (!module.empty() && is_module(module)) return {"", for_plugins(module), ""};
+    if (const std::string file = library(own, name, is_file); !file.empty()) return {file, "", ""};
+    if (name == "electron") return {"", "js/cinder/electron.js", ""};
+    if (style_sheet(name)) return {"", kStyleSheet, ""};
+    return {"", "", module.empty() ? library_missing(own, name) : "Cinder has no module '" + name + "'"};
+}
+
 using Reader = std::function<bool(const std::string& path, std::string& out)>;
 
 struct Plugin {

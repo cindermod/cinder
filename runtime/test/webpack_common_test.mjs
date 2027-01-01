@@ -1,6 +1,8 @@
 // What of @webpack/common is made from what Cinder knows, and only when a plugin asks: a server's channels in order, folders,
 // language and theme, a store of one's own, an activity of one's own in the presence that Discord sends, and small helpers.
-import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { BOOT_IMPORTS, FOR_PLUGINS, R, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 let now = 1000, current = "midnight", running = true, draft = "hello", held = false;
 const went = [], asked = [], wants = new Map(), warned = [];
@@ -13,7 +15,7 @@ const C = bootCinder({
     fluxWant: type => count(type, 1), fluxUnwant: type => count(type, -1), gatewayWant: type => count(type, 1), gatewayUnwant: type => count(type, -1),
     draftText: () => draft, appendDraftText: text => { draft += text; return true; }, replaceDraftText: (old, text) => { if (old === draft) draft = text; return true; },
 });
-const [common, { findStore }, { PermissionsBits }, { findGroupChildrenByChildId }] = await bundle(["@webpack/common", "@webpack", "cinder/stores", "@api/ContextMenu"], { imports: BOOT_IMPORTS });
+const [common, { findStore }, { PermissionsBits }, { findGroupChildrenByChildId }] = await bundle(["@webpack/common", "@webpack", "cinder/stores", "@api/ContextMenu"], { imports: BOOT_IMPORTS, user: true });
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
 const later = async (ms = 0) => { now += ms; C.tick(); for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const answer = async (body, status = 200) => { const r = asked.shift(); globalThis.__cinderRestDone(r.id, status, JSON.stringify(body)); await later(); return `${r.method} ${r.url}`; };
@@ -47,6 +49,12 @@ const ready = (proto, more = {}) => flux("READY", {
     ], ...more,
 });
 const { SortedGuildStore, LocaleStore, ThemeStore, GuildChannelStore, PrivateChannelSortStore, ChannelStore, StickersStore } = common;
+
+// ---- who pays for it: only who has a plugin of their early
+const early = new Set([...BOOT_IMPORTS, "@webpack", "@webpack/common"]);
+for (const id of early) for (const [, next] of (fs.existsSync(path.join(R, "js", `${id}.js`)) ? fs.readFileSync(path.join(R, "js", `${id}.js`), "utf8") : "").matchAll(/^(?:import|export|\}) ?(?:[^"\n]* from )?"([^"]+)";/gm)) early.add(next);
+ok("the modules that load at every start are found", early.size > 30 && early.has("cinder/rest"), [...early].join());
+check("... and none of them is for people's plugins only", [...Object.values(FOR_PLUGINS), "cinder/moreStores", "cinder/commonHelpers"].filter(id => early.has(id)), []);
 
 // ---- before anybody signed in
 check("nothing is known yet, and nothing is asked", [SortedGuildStore.getGuildFolders(), LocaleStore.locale, GuildChannelStore.getChannels("10").SELECTABLE, PrivateChannelSortStore.getPrivateChannelIds(), asked.length], [[], "en-US", [], [], 0]);
@@ -181,6 +189,13 @@ check("days compared", [DateUtils.isSameDay(at(0, 1), at(0, 23)), DateUtils.isSa
 const { lodash: _ } = common;
 check("lists", [_.chunk([1, 2, 3], 2), _.xor([1, 2], [2, 3]), _.partition([1, 2, 3], n => n > 1), _.sortBy([{ a: 2, b: 1 }, { a: 1, b: 2 }, { a: 1, b: 1 }], ["a", "b"]), _.findLastIndex([1, 2, 1], n => n === 1), _.mapValues({ a: { n: 1 } }, "n"), _.clamp(9, 1, 5), _.clamp(-1, 0, 5)],
     [[[1, 2], [3]], [1, 3], [[2, 3], [1]], [{ a: 1, b: 1 }, { a: 1, b: 2 }, { a: 2, b: 1 }], 2, { a: 1 }, 5, 0]);
+// (the answers of lodash 4.17.21)
+const names = ["x", null, "b", undefined, NaN, "a"].map(a => ({ a }));
+check("what has no name comes last", [_.sortBy(names, "a").map(n => String(n.a)), _.sortBy([3, undefined, 1, null, 2]), _.sortBy(names.slice(0, 4), ["a"]).map(n => String(n.a))], [["a", "b", "x", "null", "undefined", "NaN"], [1, 2, 3, null, undefined], ["b", "x", "null", "undefined"]]);
+const people = [{ id: 1, at: { name: "a", tags: [1, 2] } }, { id: 2, at: { name: "b", tags: [] } }];
+check("the short ways to ask", [_.partition(people, ["at.name", "b"])[0][0].id, _.findLastIndex(people, ["id", 1]), _.partition(people, { at: { tags: [2] } })[0].length, _.partition(people, "at.tags[1]")[0].length, _.partition(people, ["at", {}])[0].length, _.sortBy(people, [["at", "tags", "length"]])[0].id, _.partition(people, ["no", undefined])[0].length], [2, 0, 1, 1, 2, 2, 0]);
+check("the same? what isn't a plain object", [_.isEqual(new ArrayBuffer(1), new ArrayBuffer(2)), _.isEqual(new Uint8Array([1, 2]).buffer, new Uint8Array([1, 2]).buffer), _.isEqual(new Uint8Array([1, 2]).buffer, new Uint8Array([1, 3]).buffer), _.isEqual(new Error("a"), new Error("b")), _.isEqual(new Error("a"), new Error("a")), _.isEqual(new Error("a"), new TypeError("a")), _.isEqual(Object(1), Object(2)), _.isEqual(Object.create(null), {}), _.isEqual(Promise.resolve(1), Promise.resolve(1)), _.isEqual(/a/g, /a/i)],
+    [false, true, false, false, true, false, false, true, false, false]);
 const ring = { a: [1] }; ring.self = ring; const ring2 = { a: [1] }; ring2.self = ring2;
 check("the same?", [_.isEqual({ a: [1, { b: NaN }] }, { a: [1, { b: NaN }] }), _.isEqual({ a: 1 }, { a: 1, b: undefined }), _.isEqual([1], { 0: 1 }), _.isEqual(new Map([[1, { a: 1 }]]), new Map([[1, { a: 1 }]])), _.isEqual(new Set([1]), new Set([2])), _.isEqual(new Date(5), new Date(5)), _.isEqual(ring, ring2), _.isEqual(null, {}), _.isEqual([1, 2], [1])],
     [true, false, false, true, false, true, true, false, false]);
@@ -189,6 +204,9 @@ Date.now = () => now;
 const thrown = _.throttle(v => calls.push(v), 100), wait = async ms => { for (; ms > 0; ms -= 10) await later(10); };
 thrown(1); thrown(2); thrown(3); const first = [...calls]; await wait(150); thrown(4); await wait(250);
 check("throttle: at once, then the last one at the end of each time", [first, calls.splice(0)], [[1], [1, 3, 4]]);
+const often = _.throttle(v => calls.push([now, v]), 100), began = now;
+often(1); await wait(40); often(2); await wait(90); often(3); await wait(80); often(4); await wait(400);
+check("... never two waits long", calls.splice(0).map(([at, v]) => [at - began, v]), [[0, 1], [100, 2], [210, 4]]);
 const slowly = _.debounce(v => calls.push(v), 50);
 slowly(1); await wait(30); slowly(2); await wait(30); const quiet = calls.length; await wait(40); slowly(3); slowly.cancel(); await wait(100); slowly(4); slowly.flush();
 check("debounce: once it is quiet", [quiet, calls], [0, [2, 4]]);
@@ -244,7 +262,8 @@ check("... and gives the answer", (await sent).body, { id: "500" });
 // ---- message 0: a channel's first one
 went.length = 0;
 common.NavigationRouter.transitionTo("/channels/10/21/0"); common.NavigationRouter.transitionToGuild(null, "50", "0"); common.NavigationRouter.transitionTo("/channels/10/21/900"); common.NavigationRouter.transitionTo("/channels/10/0");
-check("message 0 is the channel's first", went, ["/channels/10/21/21", "/channels/@me/50/50", "/channels/10/21/900", "/channels/10/0"]);
+common.ChannelRouter.transitionToThread("21", "0"); common.MessageActions.jumpToMessage({ channelId: "21", messageId: "0" }); common.MessageActions.jumpToMessage({ channelId: "21", messageId: "900" });
+check("message 0 is the channel's first", went, ["/channels/10/21/21", "/channels/@me/50/50", "/channels/10/21/900", "/channels/10/0", "/channels/10/21/21", "/channels/10/21/21", "/channels/10/21/900"]);
 
 // ---- a menu's groups, found by the entries that Vencord's menus have there
 const places = [];
@@ -258,5 +277,10 @@ C.endUser(); C.sync();
 const shown = (menu, id) => JSON.parse(C.navMenu(menu, id, "10")).filter(i => i.plugin === "MenuPlaces").map(i => i.label);
 check("an item beside an entry of a category, a channel and a server", [shown("channel-context", "28"), shown("channel-context", "29"), shown("guild-context", "10")], [["Ours"], ["Ours"], ["Ours"]]);
 check("... and a category has its own", places, [["28", true], ["29", false], ["10", false]]);
+
+// ---- what Cinder's own plugins get under the same name (last: it is a second copy of everything)
+const ours = await bundle("@webpack/common");
+check("all of Cinder's @webpack/common is in theirs", Object.keys(ours).filter(n => !(n in common)), []);
+ok("... which has more", !("lodash" in ours) && "lodash" in common);
 
 done();

@@ -3,11 +3,11 @@
 // (tools/lint.py: every plugin, and test/types/).
 import fs from "node:fs";
 import path from "node:path";
-import { BOOT_IMPORTS, R, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+import { BOOT_IMPORTS, FOR_PLUGINS, R, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 // Cinder's own inner parts, which are nothing for a plugin: they have no types on purpose.
 const WITHOUT = new Set(`
-cinder/collate cinder/commonHelpers cinder/credits cinder/fallbackNames cinder/localActivity cinder/lookups cinder/moreStores cinder/offNotice cinder/proto cinder/safeMode cinder/styleSheet cinder/url cinder/userplugins cinder/vencordGlobals cinder/vencordImport cinder/welcome
+cinder/collate cinder/commonForPlugins cinder/commonHelpers cinder/credits cinder/fallbackNames cinder/localActivity cinder/lookups cinder/moreStores cinder/offNotice cinder/proto cinder/safeMode cinder/styleSheet cinder/url cinder/userplugins cinder/vencordGlobals cinder/vencordImport cinder/webpackForPlugins cinder/welcome
 `.trim().split(/\s+/));
 // Types without a module in js/: the build makes cinder/version, and @vencord/discord-types is the enums and the shapes of
 // Discord's objects, which are no code.
@@ -52,7 +52,8 @@ bootCinder();
 const features = /export type HostFeature = ([^;]*);/.exec(fs.readFileSync(path.join(R, "types/@utils/types.d.ts"), "utf8"))[1];
 check("HostFeature names what js/cinder.js has", [...features.matchAll(/"([^"]+)"/g)].map(m => m[1]).sort(), globalThis.__cinder.host.features().sort());
 const both = modules.filter(m => typed.includes(m));
-const real = await bundle(both.map(m => `js/${m}.js`), { imports: BOOT_IMPORTS });
+// (the types are the same for everybody, so they have what the user's own plugins get)
+const real = await bundle(both.map(m => `js/${FOR_PLUGINS[m] ?? m}.js`), { imports: BOOT_IMPORTS });
 ok("there is something to compare", both.length > 20);
 for (const [i, name] of both.entries()) {
     const { values, strange, gone } = exportsOf(path.join(R, "types", `${name}.d.ts`));

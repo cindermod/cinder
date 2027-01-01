@@ -32,7 +32,9 @@ const known = [
     { selectPrivateChannel: id => { Common.NavigationRouter.transitionTo(`/channels/@me/${id}`); } },
 ];
 
-const lookup = name => Stores[name] ?? Common[name];
+// (what only the user's plugins have: cinder/commonForPlugins)
+const more = () => globalThis.__cinder.commonForPlugins;
+const lookup = name => Stores[name] ?? Common[name] ?? more()?.[name];
 
 export const filters = {
     byProps: (...props) => m => props.every(p => m?.[p] !== undefined),
@@ -43,7 +45,7 @@ export const filters = {
 export const find = (filter, opts) => undefined;
 export const findAll = () => [];
 export const findBulk = (...f) => f.map(() => undefined);
-export const findByProps = (...props) => [...Object.values({ ...Stores, ...Common }), ...known].find(m => m && typeof m === "object" && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
+export const findByProps = (...props) => [...Object.values({ ...Stores, ...Common, ...more() }), ...known].find(m => m && typeof m === "object" && props.every(p => m[p] !== undefined)) ?? stub(`findByProps(${props.join(",")})`);
 export const findByPropsLazy = findByProps;
 export const findByCode = (...code) => stub(`findByCode(${code.join(",")})`);
 export const findByCodeLazy = findByCode;
