@@ -341,8 +341,8 @@ GROUPS = [
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
-        ("msg_image_link_hide", "w", ""),              # imageLink
-        ("msg_image_link_reply", "w", ""),             # imageLink
+        ("msg_image_link_hide", "wl", ""),             # imageLink
+        ("msg_image_link_reply", "wl", ""),            # imageLink
         ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
@@ -434,6 +434,8 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "msg_image_link_hide",
+    "msg_image_link_reply",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

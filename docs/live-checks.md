@@ -233,6 +233,12 @@ write down what each one did.
 4. Keep a server selected and check a header from a different server or DM, then reverse the selection.
    Each header should keep the pronouns for its own conversation.
 
+## ImageLink on Linux
+
+Needs a message that is only a link to a picture.
+1. Plugin off: only the picture shows, also after switching channels and back.
+2. Plugin on: the link shows above the picture. A reply to that message quotes the link.
+
 ## ViewIcons
 Clicking avatars and banners is not ported; these are menu items.
 1. User menu: "View Avatar" opens the avatar at the size in settings (default 1024), in the format
