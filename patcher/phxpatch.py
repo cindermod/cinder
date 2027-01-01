@@ -6310,13 +6310,7 @@ def _hover_bar_quick(img):
             if f not in calls:
                 continue
             ins = [(x.mnemonic, x.op_str) for x in img.disasm(f, end)]
-            # what env (rdx) gives, by register, until rdx is written
-            env = {}
-            for n, o in ins[:60]:
-                if n == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx(?: \+ (0x[0-9a-f]+|\d))?\]$", o)):
-                    env[m[1]] = int(m[2] or "0", 0)
-                elif n == "call" or o.startswith(("rdx,", "edx,")):
-                    break
+            env = _from_env(ins[:60])
             # the arguments: [args] = the id's address, [args + 8] = its formatter; then format(out, key, args)
             for k, (n, o) in enumerate(ins):
                 if n != "lea" or not (m := re.match(r"r8, \[(rbp [+-] 0x[0-9a-f]+)\]$", o)) or not any(c == "call" for c, _ in ins[k + 1:k + 3]):
@@ -6328,6 +6322,32 @@ def _hover_bar_quick(img):
     if len(hits) != 1 or len(ids := next(iter(hits.values()))) != 1:
         raise PatchError(f"hover_bar_quick: expected 1 step with the quick reactions' keys, found { {hex(f): sorted(v) for f, v in hits.items()} }")
     return {"fn": next(iter(hits)), "id": next(iter(ids))}
+
+
+def _from_env(ins):
+    """{register: offset}: the qwords of env (rdx at the start) that the first instructions of a function leave in registers:
+    loaded through rdx or a copy of it (canary 2.0.102318 keeps one in rsi), and moved on to another register."""
+    env, bases = {}, {"rdx"}
+    for n, o in ins:
+        dst, _, src = o.partition(", ")
+        if n == "call":
+            for reg in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11"):
+                env.pop(reg, None)
+                bases.discard(reg)
+            continue
+        if n in ("cmp", "test", "push", "nop") or n.startswith("j") or "[" in dst:
+            continue
+        m = re.match(r"qword ptr \[(r\w+)(?: \+ (0x[0-9a-f]+|\d))?\]$", src) if n == "mov" else None
+        got = int(m[2] or "0", 0) if m and m[1] in bases else env.get(src) if n == "mov" else None
+        base = n == "mov" and src in bases
+        for reg in [x for x in {*env, *bases} if dst in _reg_family(x)]:
+            env.pop(reg, None)
+            bases.discard(reg)
+        if got is not None:
+            env[dst] = got
+        elif base:
+            bases.add(dst)
+    return env
 
 
 def sym_hover_bar_quick(img):
@@ -6342,7 +6362,8 @@ def _quick_reactions(img):
     with `.take(3)`: `mov qword ptr [iter + 0x20], 3; ..; call take`, where take(out, &iter) collects it. Two places call
     list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
     (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
-    whose vtable {drop, size, align, call} leads to the selector.
+    whose vtable {drop, size, align, call} leads to the selector. Canary 2.0.102318 calls the selector without a closure:
+    there it is one of the small functions up to four calls down from the one naming the type.
 
     list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
     cache = img.__dict__.setdefault("_quick_reactions", {})
@@ -6394,6 +6415,16 @@ def _quick_reactions(img):
                 take = limited(fn)
                 if take is not None:
                     hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
+    if not hits:
+        level, seen = named, set(named)
+        for _ in range(4):
+            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 120} - seen
+            seen |= level
+            for select in level:
+                for x, fn in targets(select):
+                    take = limited(fn)
+                    if take is not None:
+                        hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
     if len(hits) != 1 or len(ret := next(iter(hits.values()))) != 1:
         raise PatchError(f"quick_reactions: expected 1 list of 3 behind the hover bar's selector, found {[hex(f) for f, _ in hits]}")
     fn, take = next(iter(hits))

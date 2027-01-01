@@ -74,6 +74,18 @@ def test_found():
     assert find() == {"list": LIST, "take": TAKE, "ret": SELECT + 3}
 
 
+def test_a_selector_without_a_closure():
+    """Canary 2.0.102318: plain calls from the one naming the type down to the selector."""
+    plain = ["sub rsp, 0x28", f"call {SHIM:#x}", "ret"]
+    assert find(HAND=plain) == {"list": LIST, "take": TAKE, "ret": SELECT + 3}
+    assert "expected 1" in find(HAND=plain, SHIM=["ret"])
+    assert "expected 1" in find(HAND=plain, NAMED=[*CODE[NAMED], f"call {DIALOG:#x}"])        # the dialog's too
+    assert "expected 1" in find(HAND=plain, SELECT=["nop"] * 120 + CODE[SELECT])              # not a small one
+    deep = {"LEAF": [f"call {HAND:#x}", "ret"], "HAND": [f"call {SHIM:#x}", "ret"], "NAMED": [f"call {LEAF:#x}", "ret"]}
+    assert find(**deep)["ret"] == SELECT + 3
+    assert "expected 1" in find(**deep, SHIM=["call 0x90000", "ret"], DIALOG=["ret"])
+
+
 def swap(fn, old, new):
     assert old in CODE[fn]
     return [new if x == old else x for x in CODE[fn]]
