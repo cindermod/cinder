@@ -45,7 +45,7 @@ Declining changed code can leave the plugin off. To restore the old file, follow
 
 Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
 
-### Add a plugin from a link {since: 1.1.0}
+### Add a plugin from a link {since: 1.2.0}
 
 **Add from a Link** takes any of these. You can leave out `https://`.
 
