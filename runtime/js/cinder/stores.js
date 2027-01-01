@@ -87,6 +87,32 @@ const channelMethods = {
     getGuildId() { return this.guild_id; },
     getRecipientId() { return this.recipients?.[0]; },
 };
+// The rest of what Discord's channel objects have, asked for by plugins only: once for all channels (their prototype), so
+// that none of them grows by it. The fields are made from the raw ones when they are read.
+const channelRecord = Object.create(Object.prototype, Object.fromEntries(Object.entries({
+    parentId: c => c.parent_id, ownerId: c => c.owner_id, lastMessageId: c => lastMessageId(c.id) ?? c.last_message_id ?? null, lastPinTimestamp: c => c.last_pin_timestamp,
+    userLimit: c => c.user_limit, rtcRegion: c => c.rtc_region, rateLimitPerUser: c => c.rate_limit_per_user ?? 0,
+    messageCount: c => c.message_count, memberCount: c => c.member_count, appliedTags: c => c.applied_tags ?? [], availableTags: c => c.available_tags ?? [],
+    permissionOverwrites: c => Object.fromEntries((c.permission_overwrites ?? []).map(o => [o.id, { id: o.id, type: o.type === "role" ? 0 : o.type === "member" ? 1 : o.type, allow: big(o.allow), deny: big(o.deny) }])),
+    threadMetadata(c) {
+        const t = c.thread_metadata;
+        return t && { archived: !!t.archived, locked: !!t.locked, invitable: t.invitable ?? true, autoArchiveDuration: t.auto_archive_duration, archiveTimestamp: t.archive_timestamp, createTimestamp: t.create_timestamp };
+    },
+// (a plugin can give one of its own, as in the web client)
+}).map(([name, read]) => [name, {
+    get() { return read(this); }, set(value) { Object.defineProperty(this, name, { value, writable: true, enumerable: true, configurable: true }); }, configurable: true,
+}])));
+const kindIs = (...types) => function () { return types.includes(this.type); };
+for (const [name, value] of Object.entries({
+    isMultiUserDM: kindIs(3), isSystemDM() { return this.type === 1 && !!users.get(this.recipients?.[0])?.system; },
+    isCategory: kindIs(4), isGuildVoice: kindIs(2), isGuildStageVoice: kindIs(13), isGuildVocal: kindIs(2, 13), isDirectory: kindIs(14),
+    isForumChannel: kindIs(15), isMediaChannel: kindIs(16), isForumLikeChannel: kindIs(15, 16),
+    isArchivedThread() { return channelMethods.isThread.call(this) && !!this.thread_metadata?.archived; },
+    isActiveThread() { return channelMethods.isThread.call(this) && !this.thread_metadata?.archived; },
+    isLockedThread() { return channelMethods.isThread.call(this) && !!this.thread_metadata?.locked; },
+    isNSFW() { return !!(this.nsfw || channelMethods.isThread.call(this) && channels.get(this.parent_id)?.nsfw); },
+    isOwner(userId) { return !!userId && this.owner_id === userId; },
+})) Object.defineProperty(channelRecord, name, { value, writable: true, configurable: true });
 const guildMethods = {
     getRole(id) { return this.roles[id]; },
     isOwner(user) { return this.owner_id === (user?.id ?? user); },
@@ -131,7 +157,7 @@ function putChannel(c, guildId) {
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
     const oldGuild = old?.guild_id;
-    const ch = Object.assign(old ?? {}, c);
+    const ch = Object.assign(old ?? Object.create(channelRecord), c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     giveMethods(ch, channelMethods);
@@ -804,11 +830,15 @@ export const EmojiStore = {
     getGuildEmoji: guildId => guilds.get(guildId)?.emojis ?? [],
 };
 // Vencord's StickersStore, as far as the servers' stickers go.
+const withGuild = (s, guildId) => ({ ...s, guild_id: s.guild_id ?? guildId });
 export const StickersStore = {
     getStickerById: id => {
         const { item: s, guild } = stickers.get(id) ?? {};
-        return s && { ...s, guild_id: s.guild_id ?? guild.id };
+        return s && withGuild(s, guild.id);
     },
+    getStickersByGuildId: guildId => guilds.get(guildId)?.stickers?.map(s => withGuild(s, guildId)),
+    getAllGuildStickers: () => new Map([...guilds.values()].map(g => [g.id, (g.stickers ?? []).map(s => withGuild(s, g.id))])),
+    getName: () => "StickersStore",
 };
 
 function typingEarlyOn(on) {
@@ -968,6 +998,7 @@ function favorites() {
 const handlers = {
     USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); },
     USER_SETTINGS_PROTO_UPDATE(d) {
+        if (d?.settings?.type === 1 && accountCertain()) C.mainSettings?.(d.settings.proto, !d.partial);   // (cinder/moreStores)
         if (d?.settings?.type !== 2) return;
         if (!accountCertain()) {
             // An unconfirmed event can invalidate a list, never replace it.
@@ -1009,6 +1040,7 @@ const handlers = {
         login = d.user?.id ? { id: String(d.user.id) } : null;
         const session = login;
         resuming = null;
+        C.mainSettings?.(d.user_settings_proto, true);   // (cinder/moreStores)
         if (Array.isArray(d.guild_join_requests)) for (const r of d.guild_join_requests) noteJoinRequest(r, false, true);
         if (login && mySessionId) {
             if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);

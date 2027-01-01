@@ -370,6 +370,11 @@ export const EmojiStore: Omit<FluxStore, "emitChange"> & {
 /** The stickers of your servers. */
 export const StickersStore: {
     getStickerById(id: string): Sticker | undefined;
+    /** `undefined` for a server that Cinder doesn't know. */
+    getStickersByGuildId(guildId: string): Sticker[] | undefined;
+    /** By server. */
+    getAllGuildStickers(): Map<string, Sticker[]>;
+    getName(): string;
 };
 
 /** How often you have to do with somebody, as Discord counts it. */

@@ -1,4 +1,5 @@
-import type { Channel, FluxEvent, FluxEventName, FluxStore, Message, OnlineStatus, User } from "@vencord/discord-types";
+import type { Channel, FluxEvent, FluxEventName, FluxStore, Guild, Message, OnlineStatus, User } from "@vencord/discord-types";
+import type { ChannelType, UserFlags } from "@vencord/discord-types/enums";
 import type {
     CSSProperties, DependencyList, Dispatch, EffectCallback, HTMLProps, MouseEvent, ReactElement, ReactNode, Reducer, RefObject, SetStateAction,
 } from "react";
@@ -89,7 +90,13 @@ export const FluxDispatcher: {
     subscribe<Name extends FluxEventName>(type: Name, callback: (event: FluxEvent<Name>) => void): void;
     subscribe(type: string, callback: (event: any) => void): void;
     unsubscribe(type: string, callback: (event: any) => void): void;
-    /** Tells Discord that something happened. Only events that Discord's server sends work. */
+    /**
+     * Tells Discord that something happened. Only events that Discord's server sends work, and `LOCAL_ACTIVITY_UPDATE`:
+     * your plugin's own activity. It goes with the next presence that Discord sends (your status changes, a game starts
+     * or ends), and not while you are invisible or have activity sharing off. `activity: null` takes it away.
+     * @example
+     * FluxDispatcher.dispatch({ type: "LOCAL_ACTIVITY_UPDATE", socketId: "MyPlugin", activity: { application_id: "0", name: "A book", type: 3, flags: 1 } });
+     */
     dispatch(action: { type: string; [field: string]: any; }): Promise<void>;
 };
 
@@ -142,8 +149,144 @@ export {
     UserStore, ChannelStore, GuildStore, GuildAvailabilityStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
     VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore,
-    PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
+    PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore, StickersStore,
 } from "cinder/stores";
+
+/** A channel in `GuildChannelStore`, with its place in the list. */
+export interface ListedChannel { channel: Channel; comparator: number; }
+/** The channels of a server that you can see, in the order of Discord's list. */
+export interface ListedChannels {
+    id: string;
+    /** The categories. The first one is always there, for channels without one: its id is `"null"`. */
+    4: ListedChannel[];
+    SELECTABLE: ListedChannel[];
+    VOCAL: ListedChannel[];
+    /** All of them, with the first category. */
+    count: number;
+}
+/** The channels of a server that you can see, in order. Worked out each time you ask: keep the answer while you go through it. */
+export const GuildChannelStore: FluxStore & {
+    getChannels(guildId: string): ListedChannels;
+    /** By server. In many servers this takes a while. */
+    getAllGuilds(): Record<string, ListedChannels>;
+    getSelectableChannels(guildId: string): ListedChannel[];
+    getSelectableChannelIds(guildId: string): string[];
+    getVocalChannelIds(guildId: string): string[];
+    getDirectoryChannelIds(guildId: string): string[];
+    /** The first one that isn't a voice channel; `null` if you see none. */
+    getDefaultChannel(guildId: string): Channel | null;
+    getSFWDefaultChannel(guildId: string): Channel | null;
+    getFirstChannel(guildId: string, accepts?: (channel: Channel) => boolean, voiceToo?: boolean): Channel | null;
+    getFirstChannelOfType(guildId: string, type: ChannelType): Channel | null;
+    hasChannels(guildId: string): boolean;
+    hasCategories(guildId: string): boolean;
+    hasSelectableChannel(guildId: string, channelId: string): boolean;
+};
+/** A folder of the server list, or a server that is in none: then it has no id. */
+export interface GuildFolder { folderId: number | undefined; folderName: string | undefined; folderColor: number | undefined; guildIds: string[]; }
+/**
+ * Your servers and folders in the order of the bar on the left. Discord often leaves that order out at the start. Then the
+ * first time you ask you get the newest server first, and the store tells its listeners when Discord has answered.
+ */
+export const SortedGuildStore: FluxStore & {
+    getGuildFolders(): GuildFolder[];
+    getCompatibleGuildFolders(): GuildFolder[];
+    getGuildFolderById(folderId: string | number | undefined): GuildFolder | undefined;
+    getFlattenedGuildIds(): string[];
+    getFlattenedGuilds(): Guild[];
+};
+/** Your DMs and groups, the one with the newest message first. */
+export const PrivateChannelSortStore: FluxStore & { getPrivateChannelIds(): string[]; };
+/** The language that you chose in Discord. `"en-US"` until it is known, as for the order of your servers. */
+export const LocaleStore: FluxStore & { readonly locale: string; };
+/** The theme: light, or which of the dark ones. */
+export const ThemeStore: FluxStore & { readonly theme: "light" | "dark" | "darker" | "midnight"; getState(): { theme: string; }; };
+/** For a store of your own. */
+export const Flux: {
+    /**
+     * Your handlers get Discord's events, and after each one that doesn't return `false` the store's listeners are told.
+     * @example
+     * class CountStore extends Flux.Store {
+     *     count = 0;
+     * }
+     * const counter = new CountStore(FluxDispatcher, { MESSAGE_CREATE() { counter.count++; } });
+     */
+    Store: new (dispatcher?: typeof FluxDispatcher, handlers?: Record<string, (event: any) => unknown>) => FluxStore & {
+        initialize(): void;
+        initializeIfNeeded(): void;
+        addReactChangeListener(callback: () => void): void;
+        removeReactChangeListener(callback: () => void): void;
+        /** Gone after the first time that it returns `false`. */
+        addConditionalChangeListener(callback: () => boolean | void): void;
+    };
+};
+/** Goes to a channel. */
+export const ChannelRouter: {
+    transitionToChannel(channelId: string): void;
+    transitionToThread(thread: Channel, messageId?: string): void;
+};
+/** DMs with somebody. */
+export const ChannelActionCreators: {
+    /** The id of your DM with somebody. If there is none yet Discord makes one, which the other person doesn't notice. */
+    getOrEnsurePrivateChannel(userId: string): Promise<string>;
+    /** The same, and goes there. Only for one person: it can't make groups. */
+    openPrivateChannel(who: string | string[] | { recipientIds: string | string[]; navigateToChannel?: boolean; [option: string]: any; }): Promise<string>;
+};
+/** The pictures of an activity (`LOCAL_ACTIVITY_UPDATE` in `FluxDispatcher.dispatch()`). */
+export const ApplicationAssetUtils: {
+    /** For links to pictures, or names of pictures that the application has: what goes into `assets.large_image`. `undefined` where there is none. */
+    fetchAssetIds(applicationId: string, keys: string[]): Promise<(string | undefined)[]>;
+    /** The address of a picture that `fetchAssetIds()` gave. */
+    getAssetImage(applicationId: string, asset: string | undefined, size?: number): string | undefined;
+};
+/**
+ * Signals to the message box: `INSERT_TEXT` (`{ rawText, plainText }`) puts a text at its end, `CLEAR_TEXT` empties it. Other
+ * names only reach listeners that plugins added.
+ */
+export const ComponentDispatch: {
+    dispatch(name: string, data?: any): void;
+    safeDispatch(name: string, data?: any): void;
+    dispatchToLastSubscribed(name: string, data?: any): void;
+    subscribe(name: string, callback: (data: any) => void): void;
+    unsubscribe(name: string, callback: (data: any) => void): void;
+    hasSubscribers(name: string): boolean;
+};
+/** Values of Discord's client. */
+export const Constants: {
+    /** Addresses for `RestAPI`, those that plugins use: a text, or a function of the ids. */
+    Endpoints: Record<"ME" | "USER_CHANNELS" | "AUTH_SESSIONS" | "ATTACHMENTS_REFRESH_URLS" | "UNFURL_EMBED_URLS" | "SEARCH_TABS_DMS", string>
+        & Record<"USER" | "CHANNEL" | "MESSAGES" | "TYPING" | "MESSAGE_CREATE_ATTACHMENT_UPLOAD" | "SEND_SOUNDBOARD_SOUND" | "GUILD" | "GUILD_CHANNELS" | "GUILD_ROLES" | "GUILD_EMOJIS"
+            | "STICKER" | "GUILD_STICKER_PACKS" | "SEARCH_GUILD" | "SEARCH_CHANNEL", (id: string) => string>
+        & Record<"MESSAGE" | "GUILD_MEMBER" | "GUILD_ROLE" | "GUILD_ROLE_MEMBER_IDS" | "GUILD_EMOJI" | "GUILD_STICKER", (id: string, second: string) => string>
+        & { REACTIONS(channelId: string, messageId: string, emoji: string): string; REACTION(channelId: string, messageId: string, emoji: string, userId: string): string; };
+    UserFlags: Record<keyof typeof UserFlags, number>;
+    FriendsSections: Record<"ALL" | "ONLINE" | "PENDING" | "SUGGESTIONS" | "BLOCKED" | "ADD_FRIEND", string>;
+};
+/** Dates as Discord writes them, in English. */
+export const DateUtils: {
+    isSameDay(a: Date | number | string, b: Date | number | string): boolean;
+    /** moment's letters: `"LT"` is 3:05 PM, `"LLLL"` Friday, December 4, 2026 3:05 PM, or `"YYYY-MM-DD HH:mm"`. */
+    dateFormat(date: Date | number | string, format: string): string;
+    /** "Today at 3:05 PM", "Yesterday at 3:05 PM", else "12/04/2026 3:05 PM". */
+    calendarFormat(date: Date | number | string): string;
+    diffAsUnits(start: Date | number, end: Date | number): { days: number; hours: number; minutes: number; seconds: number; };
+};
+type By<T> = keyof T | string | ((value: T) => unknown);
+/** Only these functions of lodash. */
+export const lodash: {
+    chunk<T>(list: readonly T[], size?: number): T[][];
+    clamp(n: number, low: number, high: number): number;
+    debounce<F extends (...args: any[]) => any>(fn: F, wait?: number, options?: { leading?: boolean; trailing?: boolean; maxWait?: number; }): F & { cancel(): void; flush(): ReturnType<F>; };
+    throttle<F extends (...args: any[]) => any>(fn: F, wait?: number, options?: { leading?: boolean; trailing?: boolean; }): F & { cancel(): void; flush(): ReturnType<F>; };
+    findLastIndex<T>(list: readonly T[], by: By<T> | Partial<T>): number;
+    isEqual(a: unknown, b: unknown): boolean;
+    mapValues<T, R = any>(object: Record<string, T>, by: string | ((value: T, key: string) => R)): Record<string, R>;
+    partition<T>(list: readonly T[], by: By<T> | Partial<T>): [T[], T[]];
+    sortBy<T>(list: readonly T[], ...by: (By<T> | By<T>[])[]): T[];
+    /** What is in only one of the lists. */
+    xor<T>(...lists: (readonly T[])[]): T[];
+};
+
 export { RestAPI } from "cinder/rest";
 export { fetchUserLook, UserProfileStore } from "cinder/userLook";
 export { IconUtils } from "cinder/iconUtils";
@@ -225,6 +368,8 @@ export const MessageActions: {
     sendGreetMessage(channelId: string, stickerId: string, options?: ReplyOptions): Promise<RestResponse>;
     /** Sends a message without files in your name. `sendMessage()` from @utils/discord is easier. */
     _sendMessage(channelId: string, message?: { content?: string; tts?: boolean; [field: string]: any; }, options?: ReplyOptions & { stickerIds?: string[]; flags?: number; poll?: unknown; [option: string]: any; }): Promise<RestResponse>;
+    /** The same with Vencord's order of arguments; the third one has no effect. */
+    sendMessage(channelId: string, message?: { content?: string; tts?: boolean; [field: string]: any; }, waitForChannelReady?: boolean, options?: ReplyOptions & { stickerIds?: string[]; flags?: number; poll?: unknown; [option: string]: any; }): Promise<RestResponse>;
     getSendMessageOptionsForReply(reply: { message: any; channel?: any; shouldMention?: boolean; showMentionToggle?: boolean; } | null | undefined): ReplyOptions;
 };
 /** @deprecated Not on Cinder: it never knows that you are answering. */
@@ -355,8 +500,6 @@ export const Alerts: never;
 /** @deprecated Not on Cinder. */
 export const Animations: never;
 /** @deprecated Not on Cinder. */
-export const ApplicationAssetUtils: never;
-/** @deprecated Not on Cinder. */
 export const ApplicationCommandIndexStore: never;
 /** @deprecated Not on Cinder. */
 export const ApplicationStore: never;
@@ -367,11 +510,7 @@ export const Avatar: never;
 /** @deprecated Not on Cinder. */
 export const CallStore: never;
 /** @deprecated Not on Cinder. */
-export const ChannelActionCreators: never;
-/** @deprecated Not on Cinder. */
 export const ChannelMemberStore: never;
-/** @deprecated Not on Cinder. */
-export const ChannelRouter: never;
 /** @deprecated Not on Cinder. */
 export const ChannelRTCStore: never;
 /** @deprecated Not on Cinder. */
@@ -384,22 +523,16 @@ export const ClientThemesBackgroundStore: never;
 export const CollapsedVoiceChannelStore: never;
 /** @deprecated Not on Cinder. */
 export const ColorPicker: never;
-/** @deprecated Not on Cinder. */
-export const ComponentDispatch: never;
 /** @deprecated Not on Cinder. It is in @components/ConfirmModal. */
 export const ConfirmModal: never;
 /** @deprecated Not on Cinder. */
 export const ConnectedAccountsStore: never;
-/** @deprecated Not on Cinder. */
-export const Constants: never;
 /** @deprecated Not on Cinder. */
 export const createListScroller: never;
 /** @deprecated Not on Cinder. */
 export const createRoot: never;
 /** @deprecated Not on Cinder. */
 export const createScroller: never;
-/** @deprecated Not on Cinder. */
-export const DateUtils: never;
 /** @deprecated Not on Cinder. */
 export const Dialog: never;
 /** @deprecated Not on Cinder. */
@@ -409,15 +542,11 @@ export const ExperimentStore: never;
 /** @deprecated Not on Cinder. */
 export const ExpressionPickerStore: never;
 /** @deprecated Not on Cinder. */
-export const Flux: never;
-/** @deprecated Not on Cinder. */
 export const FocusLock: never;
 /** @deprecated Not on Cinder. */
 export const FriendsStore: never;
 /** @deprecated Not on Cinder. */
 export const GIFPickerViewStore: never;
-/** @deprecated Not on Cinder. */
-export const GuildChannelStore: never;
 /** @deprecated Not on Cinder. */
 export const GuildReadStateStore: never;
 /** @deprecated Not on Cinder. */
@@ -438,10 +567,6 @@ export const ListScrollerAuto: never;
 export const listScrollerClasses: never;
 /** @deprecated Not on Cinder. */
 export const ListScrollerThin: never;
-/** @deprecated Not on Cinder. */
-export const LocaleStore: never;
-/** @deprecated Not on Cinder. */
-export const lodash: never;
 /** @deprecated Not on Cinder. Use `Link` from @components/Link. */
 export const MaskedLink: never;
 /** @deprecated Not on Cinder. */
@@ -466,8 +591,6 @@ export const Popout: never;
 export const PopoutActions: never;
 /** @deprecated Not on Cinder. */
 export const PopoutWindowStore: never;
-/** @deprecated Not on Cinder. */
-export const PrivateChannelSortStore: never;
 /** @deprecated Not on Cinder. */
 export const ReactDOM: never;
 /** @deprecated Not on Cinder. */
@@ -495,17 +618,11 @@ export const SettingsRouter: never;
 /** @deprecated Not on Cinder. */
 export const Slider: never;
 /** @deprecated Not on Cinder. */
-export const SortedGuildStore: never;
-/** @deprecated Not on Cinder. */
 export const SoundboardStore: never;
 /** @deprecated Not on Cinder. */
 export const SpellCheckStore: never;
-/** @deprecated Not on Cinder. It is in cinder/stores. */
-export const StickersStore: never;
 /** @deprecated Not on Cinder. */
 export const StreamerModeStore: never;
-/** @deprecated Not on Cinder. */
-export const ThemeStore: never;
 /** @deprecated Not on Cinder. */
 export const ThreadMemberListStore: never;
 /** @deprecated Not on Cinder. */

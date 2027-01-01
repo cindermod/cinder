@@ -24,9 +24,12 @@
     "@utils/discord/openPrivateChannel": "links", "@utils/discord/openUserProfile": "links", "@utils/discord/sendMessage": "rest",
     "@utils/misc/openUrl": "links", "@utils/modal/openMediaModal": "modal", "@utils/modal/openModal": "modal", "@utils/modal/openModalLazy": "modal",
     "@utils/modal/openModalWhenReady": "modal", "@utils/modal/ModalAPI": "modal",
+    "@webpack/common/ChannelActionCreators.getOrEnsurePrivateChannel": "rest", "@webpack/common/ChannelActionCreators.openPrivateChannel": "navigate",
+    "@webpack/common/ChannelRouter.transitionToChannel": "navigate", "@webpack/common/ChannelRouter.transitionToThread": "navigate",
+    "@webpack/common/ComponentDispatch.dispatch": "composer.text", "@webpack/common/ComponentDispatch.dispatchToLastSubscribed": "composer.text",
     "@webpack/common/Clipboard.copy": "clipboard", "@webpack/common/ClipboardUtils.copy": "clipboard", "@webpack/common/ContextMenuApi.openContextMenu": "menu.element",
     "@webpack/common/MessageActions._sendMessage": "rest", "@webpack/common/MessageActions.deleteMessage": "rest", "@webpack/common/MessageActions.jumpToMessage": "navigate",
-    "@webpack/common/MessageActions.sendGreetMessage": "rest", "@webpack/common/MessageActions.startEditMessage": "message.click",
+    "@webpack/common/MessageActions.sendGreetMessage": "rest", "@webpack/common/MessageActions.sendMessage": "rest", "@webpack/common/MessageActions.startEditMessage": "message.click",
     "@webpack/common/NavigationRouter.transitionTo": "navigate", "@webpack/common/NavigationRouter.transitionToGuild": "navigate",
     "@webpack/common/RestAPI.del": "rest", "@webpack/common/RestAPI.delete": "rest", "@webpack/common/RestAPI.patch": "rest", "@webpack/common/RestAPI.post": "rest", "@webpack/common/RestAPI.put": "rest",
     "@webpack/common/UploadManager.clearAll": "composer.text", "@webpack/common/openMediaModal": "modal", "@webpack/common/openModal": "modal", "@webpack/common/openModalLazy": "modal"

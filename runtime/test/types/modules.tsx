@@ -109,4 +109,4 @@ showToast("a", "good");
 // @ts-expect-error a window's content comes from a function
 openModal(<div />);
 // @ts-expect-error Vencord has it, Cinder doesn't
-lodash.debounce(() => { });
+lodash.chain([]);

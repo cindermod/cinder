@@ -631,7 +631,7 @@ export function reader(given) {
                 else if (kind === "sub") { if (rest !== "?" && !comes(rest)) noEvent(rest); }
                 else if (kind === "menu") { const f = facts.menus[rest]; if (!f) miss("menu", rest); else if (lacks(f)) miss("feature", f); else found.add(f); }
                 else if (kind === "act") {
-                    if (events.has(rest) || facts.actions.includes(rest)) effect("gateway.inject");
+                    if (events.has(rest) || facts.actions.includes(rest)) effect(rest === "LOCAL_ACTIVITY_UPDATE" ? "gateway.send" : "gateway.inject");   // (the plugin's own activity goes with Discord's presence)
                     else if (rest !== "?" && !subscribed.has(rest)) lack("action", rest);
                 } else if (kind === "find" && finder(text) === false) lack("finder", rest.slice(rest.indexOf(":") + 1).split("|")[0]);
             });

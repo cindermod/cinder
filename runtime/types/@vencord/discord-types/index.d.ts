@@ -180,20 +180,43 @@ export interface Channel {
     getGuildId(): string | undefined;
     /** The other person's id in a DM. */
     getRecipientId(): string | undefined;
-    /** @deprecated Not on Cinder. Use `last_message_id`. */
-    lastMessageId?: undefined;
-    /** @deprecated Not on Cinder. Use `owner_id`. */
-    ownerId?: undefined;
-    /** @deprecated Not on Cinder. Use `permission_overwrites`, a list. */
-    permissionOverwrites?: undefined;
-    /** @deprecated Not on Cinder. Use `thread_metadata`. */
-    threadMetadata?: undefined;
-    /** @deprecated Not on Cinder. Use `applied_tags`. */
-    appliedTags?: undefined;
-    /** @deprecated Not on Cinder. Use `available_tags`. */
-    availableTags?: undefined;
-    /** @deprecated Not on Cinder. Use `rate_limit_per_user`. */
-    rateLimitPerUser?: undefined;
+    /** A group (`isGroupDM()` is the same). */
+    isMultiUserDM(): boolean;
+    /** Discord's own messages to you. */
+    isSystemDM(): boolean;
+    isCategory(): boolean;
+    isGuildVoice(): boolean;
+    isGuildStageVoice(): boolean;
+    /** A voice or a stage channel. */
+    isGuildVocal(): boolean;
+    isDirectory(): boolean;
+    isForumChannel(): boolean;
+    isMediaChannel(): boolean;
+    /** A forum or a media channel. */
+    isForumLikeChannel(): boolean;
+    isArchivedThread(): boolean;
+    isActiveThread(): boolean;
+    isLockedThread(): boolean;
+    /** With an age limit; a thread is like its channel. */
+    isNSFW(): boolean;
+    isOwner(userId: string): boolean;
+    // The same as the raw fields above, under the names that the web client has. They aren't in a copy made with `{ ...channel }`.
+    parentId?: string | null;
+    ownerId?: string;
+    /** `null`: none that Cinder knows. */
+    lastMessageId: string | null;
+    lastPinTimestamp?: string | null;
+    userLimit?: number;
+    rtcRegion?: string | null;
+    rateLimitPerUser: number;
+    messageCount?: number;
+    memberCount?: number;
+    appliedTags: string[];
+    availableTags: ForumTag[];
+    /** Who may do what here, by the id of the role (0) or person (1). */
+    permissionOverwrites: Record<string, { id: string; type: 0 | 1; allow: bigint; deny: bigint; }>;
+    /** Threads only. */
+    threadMetadata?: { archived: boolean; locked: boolean; invitable: boolean; autoArchiveDuration?: number; archiveTimestamp?: string; createTimestamp?: string | null; };
 }
 
 /** A role of a server. */

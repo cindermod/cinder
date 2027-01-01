@@ -47,6 +47,11 @@ export const FluxDispatcher = {
             return Promise.resolve();
         }
         if (action.type === "DELETE_PENDING_REPLY") return Promise.resolve();   // Phoenix's reply bar is its own
+        if (action.type === "LOCAL_ACTIVITY_UPDATE") {
+            // An activity of the plugin's own: into the presence that Phoenix sends (cinder/localActivity).
+            C.dispatchFlux(action.type, action);
+            return localActivity(action);
+        }
         const d = action.d ?? toGateway(action);
         const frame = JSON.stringify({ t: action.type, op: 0, d });
         N.inject(frame);
@@ -117,8 +122,12 @@ export const NavigationRouter = {
 export {
     UserStore, ChannelStore, GuildStore, GuildAvailabilityStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
-    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
+    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore, StickersStore,
 } from "cinder/stores";
+
+export { Flux, GuildChannelStore, LocaleStore, PrivateChannelSortStore, SortedGuildStore, ThemeStore } from "cinder/moreStores";
+export { ApplicationAssetUtils, ChannelActionCreators, ChannelRouter, ComponentDispatch, Constants, DateUtils, lodash } from "cinder/commonHelpers";
+import { localActivity } from "cinder/commonHelpers";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (cinder/lookups.js says how often).
 import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
@@ -249,6 +258,11 @@ export const MessageActions = {
         if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
         if (options.poll) body.poll = options.poll;
         return RestAPI_.post({ url: `/channels/${channelId}/messages`, body });
+    },
+    // As above: nothing waits for the channel (Phoenix's composer isn't involved), so the third
+    // argument has no effect.
+    sendMessage(channelId, message, _waitForChannelReady, options) {
+        return MessageActions._sendMessage(channelId, message, options);
     },
     // Reply options for sendMessage from a PendingReplyStore entry (Vencord's shape).
     getSendMessageOptionsForReply(reply) {

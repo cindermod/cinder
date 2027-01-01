@@ -223,14 +223,39 @@ Vencord finds these inside Discord's web client. Cinder provides its own version
 ### Moving around and messages
 
 - `NavigationRouter`: opens a server, a channel or a message. `back` and `forward` do nothing.
-- `MessageActions`: deletes a message, jumps to one or starts an edit. You can only start an edit when a message is clicked or in `onKeyDown`.
+- `ChannelRouter` {since: 1.2.0}: `transitionToChannel(id)` opens a channel, `transitionToThread(thread)` a thread.
+- `ChannelActionCreators` {since: 1.2.0}: `openPrivateChannel(userId)` opens your DM with someone, and `getOrEnsurePrivateChannel(userId)` only gives you its ID. If you have none yet, Discord makes one. They don't make groups.
+- `MessageActions`: sends a message without files, deletes one, jumps to one or starts an edit. You can only start an edit when a message is clicked or in `onKeyDown`.
 - `ContextMenuApi`: `openContextMenu(event, render)` opens your own menu at the mouse pointer. Use it in an element's `onContextMenu`.
 - `Menu`: the parts of a [menu](/docs-interface#menus).
-- `FluxDispatcher`: listens to [events](/docs-data#listen-only-sometimes). `dispatch` shows Discord an event that never happened.
+- `FluxDispatcher`: listens to [events](/docs-data#listen-only-sometimes). `dispatch` shows Discord an event that never happened. With `LOCAL_ACTIVITY_UPDATE` it shows [your plugin's own activity](#webpack-common-an-activity-of-your-own).
+- `Flux` {since: 1.2.0}: `Flux.Store`, for a store of your own. Its handlers get events, and it tells its listeners after each one.
 - `RestAPI`: asks [Discord's server](/docs-data#ask-discord) for something.
+- `Constants` {since: 1.2.0}: `Constants.Endpoints` has the addresses for `RestAPI` that plugins use most, such as `Constants.Endpoints.MESSAGES(channelId)`. `UserFlags` and `FriendsSections` are there too, and nothing else.
+- `ComponentDispatch` {since: 1.2.0}: two signals to the message box. `INSERT_TEXT` puts text at its end and `CLEAR_TEXT` empties it. Other names only reach listeners that plugins added.
 - `UploadManager`: uploads files the way Vencord plugins do. In a new plugin, use [@api/Upload](/docs-data#api-upload).
 - `Parser`: turns Discord's formatting into elements.
 - `MessageTypeSets`: `REPLYABLE` has the message types you can reply to.
+
+### An activity of your own {since: 1.2.0}
+
+Shows others what your plugin says you are doing, as Vencord's plugins do it. `activity: null` takes it away.
+
+```ts
+import { ApplicationAssetUtils, FluxDispatcher } from "@webpack/common";
+
+const [picture] = await ApplicationAssetUtils.fetchAssetIds("100000000000000001", ["https://example.com/cover.png"]);
+
+FluxDispatcher.dispatch({
+    type: "LOCAL_ACTIVITY_UPDATE",
+    socketId: "MyPlugin",
+    activity: { application_id: "100000000000000001", name: "A good book", type: 3, flags: 1, assets: { large_image: picture } }
+});
+```
+
+- **It doesn't show at once.** It goes with the next status that Discord sends by itself, for example when a game starts or you change your status.
+- **It follows your settings.** Nobody sees it while you are invisible or "Share your detected activities" is off.
+- `ApplicationAssetUtils` {since: 1.2.0}: `fetchAssetIds(applicationId, links)` turns links to pictures, or the names of an application's pictures, into what an activity needs. It sends requests to Discord, one for each new link. Where there is no picture, you get `undefined`.
 
 ### Hooks
 
@@ -259,6 +284,9 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `UserStore`: people, including yourself.
 - `ChannelStore`: channels, threads and private chats.
 - `GuildStore`: servers.
+- `GuildChannelStore` {since: 1.2.0}: the channels of a server that you can see, in the order of Discord's list. Channels without a category come first. It's worked out anew each time, so ask once and keep the answer while you need it.
+- `SortedGuildStore` {since: 1.2.0}: your servers and folders in the order of the bar on the left.
+- `PrivateChannelSortStore` {since: 1.2.0}: the IDs of your DMs and groups, the one with the newest message first.
 - `GuildAvailabilityStore` {since: 1.1.0}: servers that Discord can't reach at the moment (an outage). You are still in them.
 - `GuildMemberStore`: members of servers, with their nicknames and roles.
 - `GuildRoleStore`: roles of a server.
@@ -281,11 +309,18 @@ const channel = ChannelStore.getChannel("100000000000000001");
 - `AuthenticationStore`: your own ID and the ID of this session. It has no token.
 - `SpotifyStore`: the song you are listening to.
 - `EmojiStore`: emojis of servers, and your favourites.
+- `StickersStore` {since: 1.2.0}: stickers of your servers.
+- `LocaleStore` {since: 1.2.0}: `locale` is the language you chose in Discord, for example `"en-US"`.
+- `ThemeStore` {since: 1.2.0}: `theme` is `"light"`, `"dark"`, `"darker"` or `"midnight"`.
 - `DraftStore`: the text in the message box of the open channel.
 - `UploadAttachmentStore`: files that a command asked for.
 - `PendingReplyStore` {stub}: always says that no reply was started.
 - `EditMessageStore` {stub}: always says that nothing is being edited.
 - `WindowStore` {stub}: always says that the window is active.
+
+Discord often doesn't send your server order and language when it starts. Cinder then asks for them the first time a plugin wants to know.
+
+Until the answer is there, the newest server comes first and the language is `"en-US"`. The change listeners of `SortedGuildStore` and `LocaleStore` tell you when it has come.
 
 ### `fetchUserLook(id, { profile, size })` {since: 1.0.1; guide: How a person looks}
 
@@ -312,6 +347,8 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 - `SnowflakeUtils`: turns an ID into the time it was created, and back.
 - `PermissionsBits`: the names of all permissions, for `PermissionStore.can`.
 - `DraftType`: which text box a draft belongs to.
+- `DateUtils` {since: 1.2.0}: writes dates as Discord does, always in English. `dateFormat(date, "LT")` is "3:05 PM", and `calendarFormat(date)` is "Today at 3:05 PM". `isSameDay` compares two dates.
+- `lodash` {since: 1.2.0}: only `chunk`, `clamp`, `debounce`, `findLastIndex`, `isEqual`, `mapValues`, `partition`, `sortBy`, `throttle` and `xor`.
 
 ### Elements
 
