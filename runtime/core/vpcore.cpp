@@ -11,6 +11,7 @@
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
+#include "ui/theme_icons.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
@@ -591,6 +592,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     cinder_hooks_begin("first frame");
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+    theme_icons_early();         // before Phoenix makes its tray icon
     cinder_hooks_apply();
 #endif
 }
@@ -876,6 +878,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
+    theme_icons_install();   // a theme's taskbar, badge and tray icons
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.

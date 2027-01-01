@@ -27,6 +27,7 @@
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
+#include "ui/theme_assets.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
@@ -83,7 +84,7 @@ std::atomic<int> g_start{S_LOOK};
 // What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
 // off happens on Discord's UI thread, which must not wait for the disk.
 struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
-struct ThemeFile { ThemeInfo info; Compiled c; };
+struct ThemeFile { ThemeInfo info; Compiled c; theme_assets::Media media; };
 std::vector<ThemeFile> g_files;
 
 // Every colour table we have written: its base and the values it had before.
@@ -368,7 +369,8 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
-void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false) {
+// read, media: for the pictures and sounds of a packaged theme (ui/theme_assets.h).
+void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false, const theme_assets::Read& read = nullptr, theme_assets::Media* media = nullptr) {
     nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (packaged) {
@@ -382,8 +384,17 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.notes.push_back("theme.json needs a name");
             return;
         }
-        if (j.contains("pages") || j.contains("icons") || j.contains("sounds"))
-            info.notes.push_back("only the shared colours of this theme are supported");
+        if (j.contains("pages")) info.notes.push_back("page backgrounds are not supported yet");
+        if (read && media) {
+            *media = theme_assets::load(j, read, info.notes);
+            if (media->icons[theme_assets::HOME]) {
+                media->icons[theme_assets::HOME] = nullptr;
+                info.notes.push_back("the home icon is not supported yet");
+            }
+            info.icons = media->icon_count();
+            info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
+            if (media->sound_count()) info.notes.push_back("sounds are not supported yet");
+        }
     }
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
@@ -548,6 +559,7 @@ void compose() {
 }
 
 constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+std::string without_bom(std::string s) { return s.size() >= 3 && (uint8_t)s[0] == 0xef ? s.substr(3) : s; }
 
 // A folder theme has one fixed manifest. Ignore links, nested folders and unrelated files.
 bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type type) {
@@ -558,6 +570,13 @@ bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type t
     if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 #endif
     return true;
+}
+
+// A file that a packaged theme names, from its zip or its folder.
+theme_assets::Read reader(userplugins::Zip* zip, const std::filesystem::path& folder) {
+    return [zip, folder](const std::string& path, size_t max, std::string& out) -> std::string {
+        return zip ? zip->read_one(path, max, out) : theme_assets::read_in_folder(folder, path, max, out);
+    };
 }
 
 // Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
@@ -584,9 +603,13 @@ bool read_theme(const std::wstring& path, const std::string& ext, ThemeFile& t) 
     if (ext == "ctheme") {
         userplugins::Zip zip(std::move(text), kMaxThemeBytes, userplugins::Zip::Kind::Theme);
         if (!zip.read("theme.json", text)) { t.info.notes.push_back(zip.problem()); return true; }
+        load_json(without_bom(std::move(text)), t.info, t.c, true, reader(&zip, {}), &t.media);
+        return true;
     }
-    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-    if (ext == "css") load_css(text, t.info, t.c); else load_json(text, t.info, t.c, ext == "ctheme" || ext == "folder");
+    text = without_bom(std::move(text));
+    if (ext == "css") load_css(text, t.info, t.c);
+    else if (ext == "folder") load_json(text, t.info, t.c, true, reader(nullptr, p.parent_path()), &t.media);
+    else load_json(text, t.info, t.c);
     return true;
 }
 
@@ -626,8 +649,20 @@ std::vector<ThemeFile> read_files() {
     return files;
 }
 
+void (*g_on_media)(const theme_assets::Media&) = nullptr;   // g_mu
+theme_assets::Media g_media;                                // of the themes that are on (g_mu)
+std::mutex g_media_mu;                                      // one listener's call at a time, each with the newest (taken before g_mu)
+void tell_media() {
+    std::lock_guard<std::mutex> one(g_media_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const theme_assets::Media m = g_media;
+    const auto fn = g_on_media;
+    lk.unlock();
+    if (fn) fn(m);
+}
+
 // Enabled themes in the order they were turned on; later ones win.
-void choose() {
+void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
     const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
     g_themes.clear();
@@ -641,7 +676,12 @@ void choose() {
             if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
     compose();
+    g_media = {};
+    for (const std::string& name : on)
+        for (const ThemeFile& f : g_files)
+            if (f.info.file == name && !cinder_safe_start()) g_media.add(f.media);
 }
+void choose() { choose_locked(); tell_media(); }
 
 void load_all() {
     static std::mutex one;   // (Reload Themes clicked twice)
@@ -867,6 +907,11 @@ bool themes_init(uint8_t* /*exe*/) {
 }
 
 bool themes_ready() { return g_ready; }
+
+void themes_on_media(void (*fn)(const theme_assets::Media&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_media = fn; }
+    tell_media();
+}
 
 // Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
 static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {

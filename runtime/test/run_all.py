@@ -30,7 +30,7 @@ RUN = {T + n for n in """
     identify_state_test inline_images_test js_lock_test memberrow_native_test mention_color_test menu_items_test noserveremojis_filter_test nounblocktojump_check_test
     oneko_test page_parts_test phoenix_version_test plugin_authors_test presence_guard_test qjs_smoke ready_watch_test request_opts_test rest_hold_test rest_sent_test rest_test
     js_timezone_test
-    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test native_plugins_test user_await_test user_native_test user_plugins_test user_zips_test watch_folder_test
+    sent_frames_test session_marker_test settings_visible_test symbols_reloc_test theme_colours_test theme_icons_test theme_table_test token_guard_test translate_test tree_window_test typing_runs_test native_plugins_test user_await_test user_native_test user_plugins_test user_zips_test watch_folder_test
 """.split()}
 # Only with --vm, and why.
 VM = {
@@ -90,7 +90,7 @@ ELSEWHERE = {T + n for n in """
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test replytimestamp_native_test
     open_channel_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
-    file_writer_test log_queue_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_cases_test theme_files_test
+    file_writer_test log_queue_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_assets_test theme_cases_test theme_files_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp",
