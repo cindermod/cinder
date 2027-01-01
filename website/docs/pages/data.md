@@ -148,6 +148,7 @@ The `gateway` and `gatewaySend` fields as functions, for when you only need them
 
 - `addGatewayInterceptor(type, fn)`: runs `fn` before Discord handles this event. It gives you a function that removes it.
 - `removeGatewayInterceptor(type, fn)`: removes it by hand.
+- `onlyChanged(places)` {since: 1.1.0}: what a handler gives back instead of `data` when it changed only some places of a big event, for example `onlyChanged([["user"]])` for `READY`. Discord then waits half as long.
 - `addGatewaySendInterceptor(op, fn)`: the same for what Discord sends. It also gives you a function that removes it.
 - `GatewayOpcodes`: the names of what Discord sends, for example `PRESENCE_UPDATE`.
 - `watchGatewayDispatch` {inner}: only reads an event. In a plugin, use `flux` for that.

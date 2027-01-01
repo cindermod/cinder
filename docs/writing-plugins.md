@@ -474,7 +474,7 @@ Imports use Vencord's paths. What exists:
 | `@api/ChatButtons` | `addChatBarButton(id, props => element, icon)` / `removeChatBarButton(id)`, or `chatBarButton: { icon, render }` in `definePlugin`, and the `ChatBarButton` component (`tooltip`, `onClick`, `onContextMenu` for a right-click, `children` = the icon): buttons in the chat bar, left of Phoenix's gift button, as in Vencord. Only the main message box has them (`isMainChat` and `isAnyChat` are always true; not the edit box), none when you can't send in the channel. `props` = `{ channel, disabled, isEmpty, type, isMainChat, isAnyChat }` (`isEmpty` follows the message box; the buttons are rebuilt when it becomes empty or not). A button can be hidden with `Settings.uiElements.chatBarButtons[id].enabled = false`. The `tooltip` shows above the button on hover; icons are one colour (see "Icons in text"). |
 | `@api/ServerList` | `addServerListElement(ServerListRenderPosition.Above, Component)` / `removeServerListElement`: elements below the Home button in the server list (see "Elements in Phoenix's UI"). `In` is drawn at the same place for now |
 | `@components/ErrorBoundary` | `ErrorBoundary` (`noop`, `fallback`, `onError`) and `ErrorBoundary.wrap(Component, opts)`: a render error is reported and nothing (or the fallback) is shown |
-| `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
+| `@api/Gateway` | `addGatewayInterceptor(type, fn)`, `removeGatewayInterceptor`, `onlyChanged(places)`, `addGatewaySendInterceptor(op, fn)`, `GatewayOpcodes` (Cinder only, see below) |
 | `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/Assets` | `addAssetOverride(path, replacement)` / `removeAssetOverride(path)` / `assetOverridesSupported()` / `assetOverridesPlatformSupported()` (Cinder only, Windows only): another file in place of one of Phoenix's embedded assets, by path (`"lottie/icons/Gif.json"`, `"rive/GlowButton.riv"`). `replacement` is another embedded path (`"lottie/icons/Gift.json"` or `{ path }`, in the same asset folder as `path`, else the asset loads as it is) or the file's contents as text (`{ data: "<svg ...>" }`: text assets such as SVG or lottie JSON only, not binary files; up to 8 MiB). An override belongs to the plugin that added it: another plugin's `removeAssetOverride` leaves it, and where two plugins override one path the later add wins. Phoenix keeps an icon it has drawn (per path and size), so an override reaches what is drawn after it is in: icons already on screen change after a restart. A native plugin that has to be in from the first frame registers in C++ instead: `static AssetOverride x{"PluginName", path, replacement};` (`core/asset_overrides.h`), in place when that plugin is on at Discord's start, so turning it on or off shows after a restart |
 | `@api/LoadingQuotes` | `setLoadingQuotes(id, quotes, { discord })` / `removeLoadingQuotes(id)` / `loadingQuotesSupported()` / `loadingQuotesPlatformSupported()` (Cinder only, Windows only: the last says whether this platform can show them at all): the quotes Phoenix's connecting screen shows in its "Did you know" tip. Every source's quotes go in one pool (plus Discord's own tips when a source passes `discord: true`); a pick stays the same for the whole screen. Use your plugin's name as `id`: the pool is saved in settings.json and shown at the next start before plugins run, then only for sources whose plugin is on. Plain text, up to 1000 quotes of 1000 bytes. `setLoadingQuotes` returns false on a build without the hook |
@@ -815,7 +815,16 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
-  event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task.
+  event, or nothing to leave it alone. Keep it fast: it runs on Phoenix's gateway task. All plugins
+  together have 0.1 s for an event and 2 s for `READY`, which is up to 15 MB on a big account. A
+  plugin that uses that up loses its change; in `READY` (and `INITIAL_GUILD`) the other plugins'
+  handlers then run once more without it, so theirs stay. Its `flux` handler for `READY` still runs:
+  there it can catch up from the stores (ShowHiddenChannels does).
+  Writing all of `READY` anew takes longer than anything else about it. So a handler that changes only
+  some places of `d` returns those: `onlyChanged([["user"], ["guilds", 3, "channels", 7]])` from
+  `@api/Gateway` instead of `d`. A change it doesn't name can get lost; when entries of a list go or
+  move, name the list. When a handler gives back the whole `d`, or names a place that Discord's `READY`
+  doesn't have, all of it is written anew, for everyone.
 - `gatewaySend: { PRESENCE_UPDATE(d) {...} }` (Cinder only): commands Phoenix sends to the
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be

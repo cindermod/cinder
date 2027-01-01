@@ -71,6 +71,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "platform/linux/phoenix_folder.h"
 #endif
 #include "core/js_budget.h"
+#include "core/json_parts.h"
 #include "core/js_lock.h"
 #include "core/js_memory.h"
 #ifdef _WIN32
@@ -3856,6 +3857,8 @@ static bool wanted_now(const std::string& type) {
     return wanted_locked(type, true);
 }
 
+constexpr char kPartsAnswer[] = "PARTS";   // cinder.js interceptParts: a list for json_parts::put follows
+
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len, std::string* shown) {
     shown->clear();
     bool ready = js_carries_session(type), held = ready && g_startup.running();
@@ -3909,8 +3912,23 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
     }
     {
         // runs on Phoenix's gateway task: keep it short
-        JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
-        res = call_cinder("intercept", {type, text});
+        bool cut = false;
+        auto ask = [&](const char* fn) {
+            res = call_cinder(fn, {type, text}, &cut);
+            if (res.rfind(kPartsAnswer, 0) != 0) return;
+            std::string whole;   // only what changed in a big one: put into its text, or all of it anew when that has no place for it
+            const bool put = json_parts::put(text, std::string_view(res).substr(sizeof kPartsAnswer - 1), &whole);
+            res = call_cinder("partsDone", {put ? "1" : ""}, &cut);
+            if (put) res = std::move(whole);
+        };
+        {
+            JsScope js(ready ? kGatewayReadyBudgetMs : kGatewayRewriteBudgetMs, ready ? JsWork::all : JsWork::task);
+            ask("interceptParts");
+        }
+        if (cut && ready && res.empty() && !g_mu.dead()) {   // once more without the plugin that took too long (cinder.js knows which)
+            JsScope js(kGatewayReadyAgainMs);
+            ask("interceptAgain");
+        }
     }
     res = json_for_phoenix(std::move(res));
     if (res.empty()) return {};
