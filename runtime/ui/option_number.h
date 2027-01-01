@@ -34,3 +34,19 @@ bool read_option_number(const std::basic_string<Char>& input, std::optional<doub
     value = parsed;
     return true;
 }
+
+// What a field says under a number it doesn't take: "Enter a number between 0 and 100.5". The numbers as settings.json has them.
+inline std::string option_number_hint(std::optional<double> minimum, std::optional<double> maximum) {
+    const auto text = [](double d) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out.precision(15);
+        out << d;
+        return out.str();
+    };
+    std::string hint = "Enter a number";
+    if (minimum && maximum) hint += " between " + text(*minimum) + " and " + text(*maximum);
+    else if (minimum) hint += " of " + text(*minimum) + " or more";
+    else if (maximum) hint += " of " + text(*maximum) + " or less";
+    return hint;
+}

@@ -24,6 +24,9 @@ public:
     // A file of the plugin, by its path in there. As on Windows and macOS, "Utils.ts" is "utils.ts" too. False: there is
     // none, or it can't be unpacked (problem()).
     bool read(const std::string& path, std::string& out);
+    // The same for a theme's picture or sound, of at most max bytes: "" or why not. One that is damaged leaves the rest
+    // of the zip readable.
+    std::string read_one(const std::string& path, size_t max, std::string& out);
 
 private:
     struct Entry { uint32_t crc, packed, size, at; uint16_t method, flags; };

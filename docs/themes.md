@@ -46,8 +46,15 @@ Five colours fill most of the window: `app-frame-background`, `background-base-l
 the colour of the nearest one. Otherwise they keep Discord's colour, which is black in midnight: that is how the page beside
 the settings menu (`background-base-low`) stayed black with many themes.
 
+Discord draws the chat with `background-base-lower` and, on the pages we looked at, nothing with `chat-background`. So a theme that
+sets `chat-background` and not `background-base-lower` gets its colour there, also when it is the only one of the five.
+
 Nothing that a theme or a plugin sets is changed, and a colour that can be seen through isn't copied. To keep one of the five in
 Discord's colour, set it to that colour. Which page uses which one: [the list](themes-research.md#7-the-large-background-of-each-page).
+
+With one of Nitro's colour themes on, Discord's gradient goes before the large areas: the server list, the channel list, the chat,
+Friends and Discover keep it. The theme still changes the settings, menus, cards and text. To see all of a theme, choose one of
+Discord's plain themes under Appearance.
 
 ## Sharing the colours of a theme
 
@@ -66,9 +73,48 @@ the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
 To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
 Use either the folder or the archive. Keeping both adds two switches with the same name.
 Cinder reads the shared colours in memory and leaves the files in place.
-Icons and sounds stay unchanged. A package needs a name, can have up
+Sounds stay unchanged. A package needs a name, can have up
 to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
 within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
+
+## Icons in a theme
+
+A theme folder or a `.ctheme` can also have pictures for Discord's icon in the taskbar, its badge and its icon in the tray. It
+needs no colours: one picture is a theme, too. They work on Windows, for now.
+
+```json
+{
+  "format": 1,
+  "name": "Embers",
+  "icons": {
+    "taskbar": "icons/taskbar.png",
+    "badge": "icons/badge.png",
+    "tray": "icons/tray.png",
+    "tray-unread": "icons/tray-unread.png"
+  }
+}
+```
+
+| Name | Where |
+| --- | --- |
+| `taskbar` | Discord's windows in the taskbar and in Alt+Tab |
+| `badge` | the small picture on the taskbar button while something is unread. It takes the place of the number |
+| `tray` | the icon next to the clock |
+| `tray-unread` | the same while something is unread |
+| `tray-call` | the same during a call |
+| `tray-muted` | the same while you are muted in a call |
+| `tray-speaking`, `tray-deafened` | the same while you speak, and while you are deafened. Without them, `tray-call` and `tray-muted` are used |
+
+- The files are `.png`, in the folder `icons` of the theme, at least 16 x 16 and at most 1024 x 1024 pixels, and at most 2 MiB
+  each. A square with 256 x 256 pixels is best. A picture can be used for several names.
+- For what a theme doesn't name, and for a picture that can't be used, Discord's own icon stays. The Themes page says what was
+  left out and why. If several themes that are on have the same icon, the one you turned on last wins.
+- Turning the theme off brings Discord's icons back at once. Icons only change while Discord runs: a shortcut, and a button
+  that is pinned to the taskbar while Discord is closed, keep theirs. A badge that Discord showed before the first theme with
+  one was turned on changes with the next unread message.
+- With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
+
+Cinder reads nothing outside the theme, follows no links and loads nothing from the internet.
 
 ## Phoenix theme files (.json)
 

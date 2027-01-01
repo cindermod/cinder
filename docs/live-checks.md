@@ -331,8 +331,8 @@ say so instead.
 Windows, 2.0.101989, 2.0.102170, 2.0.102335 or 2.0.102344 (the builds the getters were compared on). Needs a server with a forum
 channel whose own default layout is List and sort is Recently Active (the channel settings), and
 ideally a media channel.
-- Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
-  as a gallery, newest post first, and the "Sort & View" menu shows Gallery and Date Posted.
+Passed on 2.0.102170: with Gallery and Date Posted the forum opens as a gallery, newest post first,
+and the "Sort & View" menu shows both. Left:
 - In that menu pick List: the forum switches to a list (per-channel choice still works).
 - Open the forum's channel settings (as an admin): its default layout and sort order still show the
   server's values (List, Recently Active), and saving another setting does not change them.

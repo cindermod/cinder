@@ -1946,12 +1946,24 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up) return;
+        if (g_ask_up && !(over = g_user_questions.settled())) return;
     }
     const std::string text = g_user_questions.news();
-    if (text.empty()) return;
+    if (text.empty()) {
+        if (!over) return;
+        notice_clear(kAskNotice);   // each question has its answer, or its file is gone
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> lk(g_ask_mu);
+            g_ask_up = false;
+            next = std::exchange(g_ask_next, nullptr);
+        }
+        if (next) next();
+        return;
+    }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
     { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
@@ -3265,7 +3277,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // the listeners run on the request as on a core without this hook.
 // 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
 // while a protecting listener is still checking (preSend's "HOLD").
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files) {
     if (!g_ctx) return 0;
     if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -3274,7 +3287,7 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id), files < 0 ? "" : files ? "1" : "0"}, &threw);
         if (r == "CANCEL") return 1;
         if (r == "HOLD") return 2;
     }
