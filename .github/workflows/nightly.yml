@@ -157,7 +157,6 @@ jobs:
           node-version: 26
       - name: Build Linux's release files as for a release
         run: |
-          npm ci --no-audit --no-fund --prefix runtime/tools
           sh runtime/tools/build_linux_release.sh
           sh scanner/build_release.sh
           python3 install/make_manifest.py --collect dist

@@ -178,6 +178,9 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("deep_link_open", "clipboard", links::symbol),
+    ("gateway_ws_next", "gateway", gateway::symbol),
+    ("context_menu_open", "navmenus", modal::symbol),      // the role menu's opener names the slot
     ("settings_body", "pages", pages::symbol),
     ("settings_body_background", "pages", pages::symbol),
     ("chat_column", "pages", pages::symbol),
@@ -213,6 +216,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (gateway::fields, Some("gateway")),       // ws_message_tag
 ];
 
 pub struct Found {
@@ -560,11 +564,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_143() {
+    fn symbols_are_unique_and_146() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 143);
+        assert_eq!(n.len(), 146);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 143);
+        assert_eq!(n.len(), 146);
     }
 }

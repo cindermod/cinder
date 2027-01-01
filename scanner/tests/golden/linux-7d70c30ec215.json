@@ -533,6 +533,18 @@
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
     },
+    "deep_link_open": {
+      "rva": 299821214,
+      "head": "415741564154534883ec784889d34989"
+    },
+    "gateway_ws_next": {
+      "rva": 403353168,
+      "head": "554157415641554154534881eca80000"
+    },
+    "context_menu_open": {
+      "rva": 267185693,
+      "head": "4883ec484c8d442408f3410f1100f341"
+    },
     "settings_body": {
       "rva": 185573962,
       "head": "554157415641554154534881ecc80300"
@@ -609,6 +621,7 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "ws_message_tag": 27
   }
 }

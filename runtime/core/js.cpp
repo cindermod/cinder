@@ -125,10 +125,12 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 void native_page_request_page_redraw();   // ui/native_page.cpp
+void role_colors_guild_open();       // ui/role_colors.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 #elif defined(_WIN32)
 bool modal_refresh_views();          // ui/modal.cpp
+void member_rows_changed();          // ui/member_row.cpp
 bool channel_list_changed();         // ui/channel_list.cpp
 void message_popover_want(bool on);  // ui/message_popover.cpp
 bool message_popover_on();
@@ -635,10 +637,10 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 // toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
 // themeTokens(): Phoenix's theme token names and default colours, JSON {names, dark, light?,
-// current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
+// darker?, current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
 // are ready.
-// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...}}
-// (dark for dark, midnight and darker), "{}" to clear; returns how many tokens were known, -1 when
+// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...},
+// darker?: {...}} (dark for dark, midnight and, without its own, darker), "{}" to clear; returns how many tokens were known, -1 when
 // themes are off (ui/themes.cpp).
 JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
@@ -658,15 +660,15 @@ JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueCon
     std::string plugin = arg_str(ctx, argv[0]);
     json j = arg_json(ctx, argv[1]);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
-    std::vector<std::pair<std::string, uint32_t>> colours[2];
-    const char* keys[2] = {"dark", "light"};
-    for (int k = 0; k < 2; k++) {
+    std::vector<std::pair<std::string, uint32_t>> colours[3];
+    const char* keys[3] = {"dark", "light", "darker"};
+    for (int k = 0; k < 3; k++) {
         auto it = j.find(keys[k]);
         if (it == j.end() || !it->is_object()) continue;
         for (auto& [name, v] : it->items())
             if (v.is_number_unsigned() || v.is_number_integer()) colours[k].emplace_back(name, (uint32_t)v.get<int64_t>());
     }
-    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1]));
+    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1], colours[2]));
 }
 JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !toast_available()) return JS_FALSE;
@@ -795,8 +797,8 @@ JSValue n_drawn_messages(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 #ifdef _WIN32
 // messagePopoverWant(on?) -> whether the hover bar of messages takes plugins' buttons on this build
-// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) says which message
-// has the bar. Only where there is such a hook (Windows for now).
+// (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) and
+// messagePopoverGone(id) say which messages have the bar. Only where there is such a hook (Windows for now).
 JSValue n_message_popover_want(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0 && !JS_IsUndefined(argv[0])) message_popover_want(JS_ToBool(ctx, argv[0]) > 0);
     return message_popover_on() ? JS_TRUE : JS_FALSE;
@@ -1168,7 +1170,8 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 // paints while the JS runtime is busy (ui/name_colors.h).
 std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_open_guild = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    if (g_open_guild.exchange(id) != id) role_colors_guild_open();
     return JS_UNDEFINED;
 }
 
@@ -1946,12 +1949,24 @@ std::function<void()> g_ask_next;   // the plugins' notice that waits
 uint64_t g_ask_next_id = 0;
 void ask_notice_turn() {
     if (g_ctx && plat::now_ms() - g_loaded_ms < 5000) return;   // (Discord isn't on the screen yet)
+    bool over = false;
     {
         std::lock_guard<std::mutex> lk(g_ask_mu);
-        if (g_ask_up) return;
+        if (g_ask_up && !(over = g_user_questions.settled())) return;
     }
     const std::string text = g_user_questions.news();
-    if (text.empty()) return;
+    if (text.empty()) {
+        if (!over) return;
+        notice_clear(kAskNotice);   // each question has its answer, or its file is gone
+        std::function<void()> next;
+        {
+            std::lock_guard<std::mutex> lk(g_ask_mu);
+            g_ask_up = false;
+            next = std::exchange(g_ask_next, nullptr);
+        }
+        if (next) next();
+        return;
+    }
     if (!notice_available()) return cinder_notify("Cinder", text, nullptr);
     { std::lock_guard<std::mutex> lk(g_ask_mu); g_ask_up = true; }
     notice_show(kAskNotice, text, "", 2, NoticeStay::each_account);
@@ -2503,9 +2518,9 @@ void cinder_message_drawn(uint64_t id) {
     if (g_drawn_wanted.load(std::memory_order_relaxed) && g_drawn_messages.seen(id)) post([] { call_cinder("messagesDrawn", {}); });
 }
 
-// From ui/message_popover.cpp (Windows, UI thread): the hover bar is shown on another message now.
-void cinder_message_popover_shown(uint64_t id) {
-    post([id] { call_cinder("messagePopoverShown", {std::to_string(id)}); });
+// From ui/message_popover.cpp (Windows, UI thread): Phoenix draws the bar of another message now, or one's no more.
+void cinder_message_popover_shown(uint64_t id, bool shown) {
+    post([id, shown] { call_cinder(shown ? "messagePopoverShown" : "messagePopoverGone", {std::to_string(id)}); });
 }
 
 // From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
@@ -3152,7 +3167,10 @@ void cinder_refresh_decorations(bool can_wait) {
     if (can_wait) { modal_redraw_later(); return; }
 #elif defined(_WIN32)
     // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
-    if (!can_wait && modal_refresh_views()) return;
+    if (!can_wait) {
+        member_rows_changed();
+        if (modal_refresh_views()) return;
+    }
 #else
     (void)can_wait;
 #endif
@@ -3164,6 +3182,7 @@ void cinder_deco_missed(uint32_t had) {
     if (!g_deco_retry.missed(had)) return;
     vp_log("rows: plugins were busy when a row asked what to show, drawing again");
 #ifdef _WIN32
+    member_rows_changed();
     if (modal_refresh_views()) return;
 #endif
     native_page_request_redraw();
@@ -3265,7 +3284,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // the listeners run on the request as on a core without this hook.
 // 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
 // while a protecting listener is still checking (preSend's "HOLD").
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files) {
     if (!g_ctx) return 0;
     if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -3274,7 +3294,7 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id), files < 0 ? "" : files ? "1" : "0"}, &threw);
         if (r == "CANCEL") return 1;
         if (r == "HOLD") return 2;
     }

@@ -288,6 +288,20 @@ def test_a_menu_with_the_context_itself(monkeypatch):
         P.sym_message_menu_collect(img)
 
 
+ONCE = ["mov r14, qword ptr [rdx + 8]", "mov r15, qword ptr [rdx + 0x18]", "mov rdi, qword ptr [rdx + 0x20]", "add r14, 0x10",
+        "mov rdx, rdi", "call 0x1000", "mov qword ptr [rsi + 8], 8"]
+
+
+def test_a_walk_that_reads_the_context_once(monkeypatch):
+    """Canary 2.0.102344: before the first entry, into a register that goes to the builder each time."""
+    builder = HEAD + CASES + MESSAGE
+    assert P.sym_message_menu_collect_direct(menu(monkeypatch, builder, ONCE)) == 0x2000
+    for walk in (but(ONCE, "mov rdx, rdi", "mov rdx, rbx"), but(ONCE, "mov rdx, rdi", "mov r8, rdi"),
+                 but(ONCE, "mov rdi, qword ptr [rdx + 0x20]", "lea rdi, [rdx + 0x20]")):
+        with pytest.raises(P.PatchError, match="found 0"):
+            P.sym_message_menu_collect_direct(menu(monkeypatch, builder, walk))
+
+
 def test_a_menu_with_a_pointer_to_the_context(monkeypatch):
     old = but(HEAD, "mov rbx, rdx", "mov rbx, qword ptr [rdx]") + CASES + MESSAGE
     img = menu(monkeypatch, old, but(WALK, "mov rdx, qword ptr [rdx + 0x20]", "lea rbx, [rdx + 0x20]"))

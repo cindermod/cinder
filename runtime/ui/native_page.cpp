@@ -78,6 +78,10 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_boost.h"
+#include "ui/theme_home.h"
+#include "ui/theme_icons.h"
+#include "ui/theme_sounds.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
 #include "ui/ui_scale.h"
@@ -413,8 +417,10 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         std::vector<ThemeInfo> list = themes_list();
         size_t i = plugin_of(a);
         if (const auto* theme = theme_for_switch(list, self->revision, i)) {
-            themes_set_enabled(theme->file, checked != 0);
-            vp_log("native page: theme %zu of %zu -> %d", i + 1, list.size(), (int)checked);
+            const bool sounds = opt_of(a) == 1;
+            if (sounds) themes_set_sounds(theme->file, checked != 0);
+            else themes_set_enabled(theme->file, checked != 0);
+            vp_log("native page: theme %zu of %zu%s -> %d", i + 1, list.size(), sounds ? ", its sounds" : "", (int)checked);
             themes_apply(app);
         }
         native_page_request_redraw();
@@ -2224,11 +2230,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     }
     memcpy(root.b, t.b, kDiv);
     if (numeric && f->invalid) {
-        std::string hint = "Enter a number";
-        if (o.minimum && o.maximum) hint += " between " + nlohmann::json(*o.minimum).dump() + " and " + nlohmann::json(*o.maximum).dump();
-        else if (o.minimum) hint += " of " + nlohmann::json(*o.minimum).dump() + " or more";
-        else if (o.maximum) hint += " of " + nlohmann::json(*o.maximum).dump() + " or less";
-        add_label(root, pooled(hint + ". Current value " + f->stored + "."), 14, 0, g_look.text);
+        add_label(root, pooled(option_number_hint(o.minimum, o.maximum) + ". Current value " + f->stored + "."), 14, 0, g_look.text);
     }
     return true;
 }
@@ -3241,12 +3243,17 @@ void build_themes(DivBuf& root) {
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    std::vector<ThemeInfo> list = themes_list();
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
     space(root, 20);
     DivBuf sec;
     section(sec, "Local Themes");
     quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
                         {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    std::vector<ThemeInfo> list = themes_list();
     if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
     DivBuf grid;
     stack(grid, 12);
@@ -3268,9 +3275,33 @@ void build_themes(DivBuf& root) {
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
-            info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            bool first = true;
+            auto has = [&](int n, const char* one, const char* more) {
+                info += (first ? "" : ", ") + std::to_string(n) + (n == 1 ? one : more);
+                first = false;
+            };
+            if (t.colours || (!t.icons && !t.sounds && !t.peek && !t.boost_row)) has(t.colours, " colour", " colours");
+            if (t.icons) has(t.icons, " icon", " icons");
+            if (t.sounds) has(t.sounds, " sound", " sounds");
+            for (const auto& [there, what] : {std::pair{t.peek, "a boost character"}, {t.boost_row, "a boost row"}})
+                if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
+            const char* no_sounds = t.sounds ? theme_sounds_note() : "";
+            if (*no_sounds) info += std::string(", ") + no_sounds;
             add_label(c, pooled(info), 12, 0, g_look.muted);
+            if (t.sounds && !*no_sounds) {
+                DivBuf row, text;
+                hrow(row, 8);
+                stack(text, 0);
+                st_grow(text);
+                add_label(text, "Use this theme's sounds", 13, 0, g_look.text);
+                add_div(row, text);
+                add_switch_only(row, pooled("cinder-theme-sounds-" + t.file), t.sounds_on, {action(K_THEME, k + j, 1), t.revision});
+                add_div(c, row);
+            }
             add_div(r, c);
         }
         add_div(grid, r);

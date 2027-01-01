@@ -4,7 +4,7 @@
 // NotificationVolume: Discord's in-app sounds play at the plugin's volume, as Vencord's patch of
 // web's Sound.ensureAudio (the sound's volume times notificationVolume / 100).
 //
-// Phoenix (2.0.101989, 2.0.102170 and 2.0.102335) plays them all on one audio thread, which is sent commands.
+// Phoenix (2.0.101989, 2.0.102170, 2.0.102335 and 2.0.102344) plays them all on one audio thread, which is sent commands.
 // Every sound is scaled once, where its command is made and its kind is known:
 //   sound_play (0x9b7c214)(rcx, rdx, r8, volume: f32 in xmm3, play: u8, u64, u64, u8), found by
 //   phxpatch._sound_play, makes the Play command (tag 0x8000000000000001, volume at +0x48). The

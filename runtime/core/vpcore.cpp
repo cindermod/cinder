@@ -11,6 +11,10 @@
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
+#include "ui/theme_boost.h"
+#include "ui/theme_home.h"
+#include "ui/theme_icons.h"
+#include "ui/theme_sounds.h"
 #include "ui/theme_pages.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -535,7 +539,7 @@ static void gateway_hooks(uint8_t* exe) {
             {
                 g_exe_lo = exe; g_exe_hi = cinder_exe_end();
                 g_gw_poll = cinder_symbol("gateway_poll");
-                // Linux has no gateway_ws_next (inlined): ask for the tag only where it is hooked.
+                // A Linux map from before 1.2.0 has no gateway_ws_next: ask for the tag only where it is hooked.
                 int64_t tag = g_gw_poll && cinder_symbol_opt("gateway_ws_next") ? cinder_field("ws_message_tag", 26) : kNoField;
                 if (tag != kNoField) g_ws_message = tag;
                 if (tag == kNoField ||
@@ -592,6 +596,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     cinder_hooks_begin("first frame");
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+    theme_icons_early();         // before Phoenix makes its tray icon
     cinder_hooks_apply();
 #endif
 }
@@ -878,6 +883,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     theme_pages::install();   // first: a theme says on its card what this Discord can't show
     { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
+    theme_icons_install();   // a theme's taskbar, badge and tray icons
+    theme_sounds_install();  // and its sounds
+    theme_boost_install();   // and its boost character and boost row
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
@@ -934,6 +942,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+    theme_home_install();    // a theme's picture on the Home button, drawn as inline_icons.cpp draws pictures
 #ifdef __linux__
     // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
     { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);

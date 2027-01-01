@@ -105,20 +105,27 @@ public:
         size_t open = 0;
         bool fresh = false;
         for (const Shown& s : list_) {
-            if (!s.question) { if (!told_[s.id]) { told_[s.id] = true; return s.title; } continue; }
+            if (!s.question) { if (!told_[s.id]) { told_[s.id] = true; said_.clear(); return s.title; } continue; }
             open++;
             one = s.title;
             fresh = fresh || !told_[s.id];
         }
         if (!fresh) return "";
-        for (const Shown& s : list_) if (s.question) told_[s.id] = true;
+        said_.clear();
+        for (const Shown& s : list_) if (s.question) told_[s.id] = true, said_.push_back(s.id);
         // Each question covers one file or folder. Its previous version can still be running.
         return (open == 1 ? one + (one.back() == '?' ? "" : ".") : std::to_string(open) + " items in your plugins folder need review.") +
                " Decide under Plugins in Cinder's settings. The new code stays off until you allow it.";
     }
+    // The notice asks about nothing any more: each question it was for has its answer, or its file is gone. Never for a problem.
+    bool settled() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return !said_.empty() && std::none_of(list_.begin(), list_.end(), [&](const Shown& s) { return std::count(said_.begin(), said_.end(), s.id); });
+    }
 private:
     std::mutex mu_;
     std::vector<Shown> list_;
+    std::vector<uint64_t> said_;   // the questions the last notice was for
     std::map<std::string, uint64_t> ids_;
     std::map<uint64_t, int64_t> seen_;   // when each was drawn first
     std::map<uint64_t, bool> told_;

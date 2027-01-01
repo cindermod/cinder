@@ -268,7 +268,7 @@ def test_installer_build_step_uses_a_hosted_map(tmp_path, monkeypatch):
     with serve(str(tmp_path / "srv")) as (base, _):
         monkeypatch.setenv("CINDER_MAP_URL", base)
         found, where = update.try_map(str(source), str(out), f"phoenix-{BUILD}", str(src))
-    assert found == m and where.startswith(base)
+    assert found == m and where and where.startswith(base)
     assert (out / "maps" / mapapply.map_name(EXPECT)).is_file()
     (out / "maps" / mapapply.map_name(EXPECT)).unlink()
     monkeypatch.setenv("CINDER_MAP_URL", f"http://127.0.0.1:{free_port()}/maps")

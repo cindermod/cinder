@@ -262,7 +262,7 @@ function LeftOut({ plan }) {
 }
 
 function ImportPage() {
-    const { plan, withOff, result, stale, problem, busy } = shown;
+    const { plan, from, withOff, result, stale, problem, busy } = shown;
     const close = h(Button, { size: "small", variant: "secondary", onClick: hide }, result?.backup ? "Close" : "Cancel");
     const box = (...children) => h("div", { style: { display: "flex", flexDirection: "column", gap: 12, padding: 12, borderRadius: 8, background: "var(--background-secondary)" } }, ...children);
     if (problem) return box(line(problem), h("div", { style: { display: "flex", flexDirection: "row" } }, close));
@@ -285,7 +285,8 @@ function ImportPage() {
     return box(
         group("What this file would change",
             plan.cinder ? line("Nothing is changed yet. Importing replaces all of Cinder's settings with the ones in this file, also those that aren't plugins' (notifications, themes).", MUTED)
-            : line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED)),
+            : line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED),
+            from === "file" ? line("To see this again after a restart, choose import-vencord.read.json in Cinder's folder with Import Settings.", MUTED) : null),
         stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
         plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", ")), ...noteLines(plan.on).map(t => line(t, MUTED))) : null,
         plan.off.length && plan.cinder ? group(`Switch off (${plan.off.length})`, line(plan.off.join(", "))) : plan.off.length ? h(FormSwitch, {
@@ -337,11 +338,12 @@ C.previewVencordImport = (text, from, why) => {
     text = text.replace(/^\ufeff/, "");   // (Notepad)
     const problem = why ? `${from === "file" ? "import-vencord.json in Cinder's folder" : "That file"} ${PROBLEMS[why] ?? PROBLEMS.unreadable}. Nothing was changed.` : null;
     const read = t => (from === "file" ? null : planRestore(t)) ?? planImport(t);
-    shown = { text, read, plan: problem ? null : read(text), withOff: false, result: null, stale: false, problem };
+    shown = { text, read, from, plan: problem ? null : read(text), withOff: false, result: null, stale: false, problem };
     addSlotRenderer(SLOT, page);
     renderAll();
+    // (short: in a small window a second line makes Discord's bar too tight for its button)
     if (from === "file") showNotice({
-        message: problem ?? "Cinder found a Vencord settings file. See what it would change in User Settings → Cinder Settings, under Backup & Restore. Later, choose import-vencord.read.json there with Import Settings.",
+        message: problem ?? "Cinder found a Vencord settings file. See what it would change in Cinder Settings, under Backup & Restore.",
         color: NoticeColors.BRAND, buttonText: "OK", callback: ({ dismiss }) => dismiss(),
     });
 };

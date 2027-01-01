@@ -1035,11 +1035,17 @@ def sym_message_menu_entry_item(img):
 def _message_menu_collect_entries(img, direct=False):
     """2.0.101989's message_menu_collect: Vec::from_iter over the 16-byte entries, calling
     message_menu_entry_item directly. Checked as on 2.0.101652: the entries are at [iter + 8] up to
-    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20]), and the
-    empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
+    [iter + 0x18] (`add r, 0x10` per entry), &ctx is iter + 0x20 (`direct`: ctx is [iter + 0x20], read for each
+    entry or, on canary 2.0.102344, once before the first), and the empty case writes Vec { 0, dangling 8, 0 } (Vec::extend, the other caller, has no such store)."""
     import re
     item = sym_message_menu_entry_item(img)
     out = set()
+
+    def passes_ctx(ops):
+        """[iter + 0x20] goes to the builder as its second argument, straight or through a register."""
+        read = {m[1] for name, o in ops if name == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdx \+ 0x20\]$", o))}
+        return "rdx" in read or any(name == "mov" and o == f"rdx, {r}" for name, o in ops for r in read)
+
     for c in _call_sites(img, item):
         try:
             b, e = img.func_of(c)
@@ -1050,7 +1056,7 @@ def _message_menu_collect_entries(img, direct=False):
         ops = [(x.mnemonic, x.op_str) for x in img.disasm(b, e)]
         has = lambda m_, pat: any(m == m_ and re.match(pat, o) for m, o in ops)
         if (has("mov", r"^r\w+, qword ptr \[rdx \+ 8\]$") and has("mov", r"^r\w+, qword ptr \[rdx \+ 0x18\]$")
-                and (has("mov", r"^rdx, qword ptr \[rdx \+ 0x20\]$") if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
+                and (passes_ctx(ops) if direct else has("lea", r"^r\w+, \[rdx \+ 0x20\]$"))
                 and has("add", r"^r\w+, 0x10$")
                 and has("mov", r"^qword ptr \[r\w+ \+ 8\], 8$")):
             out.add(b)
@@ -6569,7 +6575,8 @@ def _quick_reactions(img):
     list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
     (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
     whose vtable {drop, size, align, call} leads to the selector. Canary 2.0.102318 calls the selector without a closure:
-    there it is one of the small functions up to four calls down from the one naming the type.
+    there it is one of the small functions up to four calls down from the one naming the type (the longest of them
+    has 90 instructions there, and 141 on 2.0.102344).
 
     list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
     cache = img.__dict__.setdefault("_quick_reactions", {})
@@ -6624,7 +6631,7 @@ def _quick_reactions(img):
     if not hits:
         level, seen = named, set(named)
         for _ in range(4):
-            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 120} - seen
+            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 160} - seen
             seen |= level
             for select in level:
                 for x, fn in targets(select):
@@ -8509,6 +8516,51 @@ def _composer_sticker_draft(img):
     if passed("S:autocomplete") != [("mov", "dl, 1")]:
         raise PatchError(f"{what}: the autocomplete does not pass 1")
     return fn
+
+
+def _staged_files(img):
+    """(list, drop), for the files of the message that is about to be sent (ui/composer.cpp).
+
+    pane_send, which calls submit_classify, asks a small function of ops-forums/src/forum_post_media.rs whether a
+    post in a media channel lacks its picture. That one starts with list(&vec, client, channel) (0xc29e1f0 on
+    2.0.102170): a copy of the files waiting in the message box, its length at +0x10 (the vec is
+    {capacity, pointer, length}). Its client is the one submit_classify gets.
+    drop(&vec) (0x2c8ccb0) is what the callers that only count them do next: `cmp [vec + 0x10], 0; setne; mov rcx, vec;
+    call drop`. Most callers of list call it."""
+    import re
+    what = "staged_files"
+
+    def size(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None      # a leaf
+        return e - b if b == f else None
+
+    senders = {img.func_of(s)[0] for s in _call_sites(img, pattern_copies(img, "submit_classify")[0])}
+    asks = {c for f in senders for c in _calls_in(img, *img.func_of(f)) if (size(c) or 0x1000) < 0x120
+            and any("forum_post_media.rs" in r for r in func_refs(img, c))}
+    ask = _one(asks, f"{what}: the media post check")
+    ins = list(img.disasm(*img.func_of(ask)))
+    k = next((i for i, x in enumerate(ins) if x.mnemonic == "call" and x.op_str.startswith("0x")), None)
+    if k is None:
+        raise PatchError(f"{what}: the media post check calls nothing")
+    ops = [(x.mnemonic, x.op_str) for x in ins[:k]]
+    kept = next((o.split(", ")[0] for m, o in ops if m == "mov" and o.endswith(", rcx")), None)
+    if ("mov", "r8, rdx") not in ops or ("mov", f"rdx, {kept}") not in ops:
+        raise PatchError(f"{what}: the media post check does not pass its client and channel on")
+    lists = int(ins[k].op_str, 16)
+    sites, drops = _call_sites(img, lists), set()
+    for s in sites:
+        after = [x for x in img.disasm(*img.func_of(s)) if x.address > s][:4]
+        m = len(after) == 4 and re.fullmatch(r"qword ptr \[(r\w+) \+ 0x10\], 0", after[0].op_str)
+        if m and [x.mnemonic for x in after] == ["cmp", "setne", "mov", "call"] and after[2].op_str == f"rcx, {m[1]}":
+            drops.add(int(after[3].op_str, 16))
+    drop = _one(drops, f"{what}: what lets go of the list")
+    users = {img.func_of(s)[0] for s in sites}
+    if 2 * sum(drop in _calls_in(img, *img.func_of(f)) for f in users) <= len(users):
+        raise PatchError(f"{what}: most users of the list let go of it some other way")
+    return lists, drop
 
 
 def _sound_send(img):
@@ -11175,6 +11227,32 @@ def sym_message_deleted_remove(img):
     return _one(hits, "message_deleted_remove")
 
 
+def sym_member_list_rows(img):
+    """What makes the list out of the server's member list's rows: (out, key, the key's length, count, heights), with the
+    key "member-list-rows". The list keeps the rows it has while its key stays the same, whatever draws it anew
+    (runtime/ui/member_row.cpp gives it another one). The first call copies the key, so Cinder's only has to last that long."""
+    import re
+    key = "member-list-rows"
+
+    def makes_list(f):
+        """Only the member list calls it (canary 2.0.102310 has the same text for an id as well, made by a function of
+        thousands of callers), with five arguments, and the key goes on to its first call untouched."""
+        if len(_call_sites(img, f)) != 1 or _stack_args(img, f) != 5:
+            return False
+        head = list(img.disasm(*img.func_of(f)))[:40]
+        n = next((n for n, x in enumerate(head) if x.mnemonic == "call"), 0)
+        return n > 0 and not any(re.match(r"(rdx|edx|r8|r8d),", x.op_str) for x in head[:n])
+
+    called = set()
+    for site in {site for at in img.strings(key) for site in img.refs(at)}:
+        ins = list(img.disasm(site, min(img.func_of(site)[1], site + 0x40)))
+        n = next((n for n, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        if n and ins[0].op_str.startswith("rdx, ") and ins[n].op_str.startswith("0x") and \
+                ("mov", f"r8d, {len(key):#x}") in {(x.mnemonic, x.op_str) for x in ins[:n]}:
+            called.add(int(ins[n].op_str, 16))
+    return _one({f for f in called if makes_list(f)}, "member_list_rows")
+
+
 def _channel_row(img):
     """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
     view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
@@ -11227,6 +11305,7 @@ DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
 
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
+SYMBOLS.append(("member_list_rows", sym_member_list_rows, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))
@@ -11294,6 +11373,8 @@ SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"
 SYMBOLS.append(("spoiler_is_open", _spoiler_is_open, "discord.exe"))
 SYMBOLS.append(("channel_list_click", _channel_list_click, "discord.exe"))
 SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
+SYMBOLS.append(("staged_files", lambda img: _staged_files(img)[0], "discord.exe"))
+SYMBOLS.append(("staged_files_drop", lambda img: _staged_files(img)[1], "discord.exe"))
 
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
