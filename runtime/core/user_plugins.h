@@ -159,11 +159,20 @@ inline std::string own_folder(const std::string& folder, const std::string& entr
     const std::string file = entry.substr(slash + 1);
     return "index" + ending_of(file) == file && file != "index" ? entry.substr(0, slash) : "";
 }
+// "@plugins/pet/ui/list" in pet's own folder, as many of Vencord's plugins write it: "ui/list". Any other name stays as it is.
+inline std::string own_name(const std::string& own, const std::string& name) {
+    const size_t slash = name.find('/');
+    if (name.empty() || name[0] != '@' || slash == std::string::npos || slash < 8 || name.compare(slash - 7, 7, "plugins") != 0) return name;
+    const std::string folder = own.substr(own.rfind('/') + 1);
+    const size_t end = slash + 1 + folder.size();
+    if (folder.empty() || name.compare(slash + 1, folder.size(), folder) != 0 || (end < name.size() && name[end] != '/')) return name;
+    return end + 1 < name.size() ? name.substr(end + 1) : "index";
+}
 // The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
 // gifenc/index.js. Cinder has none of its own for people's plugins. (tools/plugin_syntax.mjs does the same for the build)
 inline std::string library(const std::string& own, const std::string& name, const std::function<bool(const std::string&)>& is_file) {
     if (own.empty() || name.empty()) return "";
-    const std::string path = collapse(own + "/" + name);
+    const std::string path = collapse(own + "/" + own_name(own, name));
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
 }
 // "./styles.css", "./styles.css?managed": a style sheet. Discord has no web page here that could use one, so the import

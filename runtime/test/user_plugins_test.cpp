@@ -139,6 +139,16 @@ int main() {
             d.erase(std::string("/u/") + i);
         }
         check("... nor is anything outside of it one", library("/u/w", "x/../../gif", [](const std::string&) { return true; }).empty() && library("/u/w", "../gif", [](const std::string&) { return true; }).empty());
+        {   // "@plugins/w/ui": many of Vencord's plugins import their own files like that
+            std::map<std::string, std::string> f{{"/u/w/index.tsx", "import { a } from '@plugins/w/ui/a'; import b from \"@testcordplugins/w/b.ts\"; import '@plugins/other/c'; import '@plugins/w'"},
+                {"/u/w/ui/a.tsx", "import '@plugins/w/b'"}, {"/u/w/b.ts", ""}, {"/u/w/c.ts", ""}, {"/u/w/other/c.ts", ""}, {"/u/other/c.ts", ""}, {"/u/w.ts", ""}};
+            auto has = [&](const std::string& p) { return f.count(p) > 0; };
+            std::string got;
+            for (const auto& x : collect("/u", "w/index.tsx", [&](const std::string& p, std::string& s) { return has(p) && (s = f[p], true); }).files) got += x.first + " ";
+            check("its own files under Vencord's name for them come with it", got == "/u/w/b.ts /u/w/index.tsx /u/w/ui/a.tsx ");
+            check("... and are found", library("/u/w", "@plugins/w/ui/a", has) == "/u/w/ui/a.tsx" && library("/u/w", "@equicordplugins/w/b", has) == "/u/w/b.ts" && library("/u/w", "@plugins/w", has) == "/u/w/index.tsx" && library("/u/w", "@plugins/w/", has) == "/u/w/index.tsx");
+            check("... never another's, nor anything above", library("/u/w", "@plugins/other/c", has).empty() && library("/u/w", "@plugins/w/../other/c", has) == "" && library("/u/w", "@plugins/w2/b", has).empty() && library("/u/w", "@pluginsx/w/b", has).empty() && library("/u/w", "@plugins", has).empty() && library("", "@plugins/w/b", has).empty());
+        }
         check("style sheets", style_sheet("./styles.css") && style_sheet("../a/b.css?managed") && style_sheet("x.css"));
         check("no style sheets", !style_sheet("./style.css.ts") && !style_sheet("./css") && !style_sheet(".css") && !style_sheet("./a.scss") && !style_sheet("./a?b.css") && !style_sheet(""));
         d["/u/w/index.tsx"] = "import './utils'";

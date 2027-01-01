@@ -132,7 +132,9 @@ export function ownFile(from, spec, own, has) {
         const last = spec.slice(spec.lastIndexOf("/") + 1);
         return resolve(collapse(from.slice(0, from.lastIndexOf("/") + 1) + spec + (["", ".", ".."].includes(last) ? "/index" : "")), has);
     }
-    const path = own && collapse(own + "/" + spec);
+    // ("@plugins/pet/ui" in pet's own folder is its own file)
+    const [, folder, , rest] = /^@\w*plugins\/([^/]+)(\/(.*))?$/.exec(spec) ?? [];
+    const path = own && collapse(own + "/" + (folder && folder === own.slice(own.lastIndexOf("/") + 1) ? rest || "index" : spec));
     return path && path.startsWith(own + "/") ? resolve(path, has) : "";
 }
 
