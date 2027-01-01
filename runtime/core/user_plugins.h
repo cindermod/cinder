@@ -1663,7 +1663,7 @@ public:
             if (names.size() > 5) shown += " and " + std::to_string(names.size() - 5) + " more";
             nlohmann::json replaces = nlohmann::json::array();
             for (const auto& [n, version] : u.files.replaces) replaces.push_back(n);
-            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"file", file}, {"name", shown.empty() ? file : shown},
+            out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"replaces", std::move(replaces)}, {"names", names}, {"file", file}, {"name", shown.empty() ? file : shown},
                            {"multiple", names.size() > 1}, {"changed", ran && text_of(e, "sha256") != u.files.hash}, {"count", u.question.count},
                            {"aside", u.aside != Item::Aside::No}, {"problem", !u.question.open ? u.crashed : u.files.hash.empty() ? "big" : ""}});
             // Identical bytes can come from different items. Switching back must not revive an earlier click either.

@@ -719,6 +719,13 @@ int main() {
         t.say(key, false);
         check("... a no is Cinder's plugin, still on", t.logged() == "unload Ours" && t.l.is_own("Ours") && t.now["Ours"] && says(t) == back && t.l.swap_of("Ours").button == "Use Mine");
         check("... and \"Use Mine\" asks: nothing runs without a yes", t.l.use("Ours", true) && t.asks(key) && !t.l.waits() && t.l.is_own("Ours"));
+        {
+            // That page is open, in front of the Plugins page: the question has to be on it.
+            Questions q;
+            q.set(t.l.questions(), [](const std::string&) { return std::string(); });
+            const auto page = q.drawn(0, "Ours");
+            check("... on the page with that button, and on no other plugin's", page.size() == 1 && page[0].key == key && page[0].replaces && q.drawn(0, "Other").empty() && q.drawn(0).size() == 1);
+        }
         t.say(key, true);
         check("... which is given", t.l.step().ok && t.ran_with["preview.tsx"] == "mine 2");
         check("taken away: Cinder's", t.change({}) && t.logged() == "unload Ours" && t.l.is_own("Ours") && says(t).empty());
@@ -1583,6 +1590,22 @@ int main() {
         q.set(json::array({bar}), protects);
         check("question: nor for another question, which has its own", q.settled());
         check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar: This replaces a plugin that comes with Cinder. Use yours? Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
+        {
+            Questions p;
+            Shown a;
+            json mine = bar, other = foo;
+            mine["names"] = json::array({"Guard", "Other"}), other["names"] = json::array();
+            p.set(json::array({other, mine}), protects);
+            const auto on = p.drawn(1000, "Other");
+            check("question: a plugin's page has those about it", on.size() == 1 && on[0].title == "Bar" && p.drawn(1000, "Nobody").empty());
+            check("question: ... and only those count as seen", p.answer(on[0].id, true, 1000 + kReadMs, a) == Click::Ok && p.answer(on[0].id == 1 ? 2 : 1, true, 99999, a) == Click::Soon);
+            PageReads r;
+            using W = PageReads::What;
+            check("question: on a page that was just opened, a yes needs its own moment", !r.read(W::Question, 5, 9000) && r.drawn(W::Question, 5, 9000) && !r.drawn(W::Question, 5, 9100) &&
+                  !r.read(W::Question, 5, 9000 + kReadMs - 1) && r.read(W::Question, 5, 9000 + kReadMs) && !r.read(W::Download, 5, 99999));
+            r.opened();
+            check("question: ... each time it is opened", !r.read(W::Question, 5, 99999) && r.drawn(W::Question, 5, 99999));
+        }
         json pair = edited;
         pair["name"] = "One, Two", pair["multiple"] = true;
         const Shown both = shown_question(pair, protects);

@@ -143,6 +143,17 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
         ok("the buttons", /q\.replaces \? "Use Cinder's" : "Keep It Off"/.test(page) && /q\.replaces \? "Use Mine" : "Allow"/.test(page) && loader.includes('"Use Cinder\'s" : "Use Mine"'));
         ok("details are on the open page, not on the card", part("void plugin_body(", "\n}\n").includes("p.swap_details") && !part("void plugin_card(", "\n}\n").includes("swap_details"));
     }
+    {
+        // An open plugin's page covers the Plugins page. What a button on it asks has to stand on it.
+        const open = part("void plugin_body(", "\n}\n"), click = part("    if (kind_of(a) == K_DOWNLOAD) {", "    size_t pi = plugin_of(a);");
+        const asks = open.indexOf("cinder_user_questions(p.name)) question_card(c, q, kInPage), asked = true;");
+        ok("Use Mine: the question takes the button's place on the open page", asks > 0 && asks < open.indexOf("if (p.swap_button && !asked)"));
+        ok("Check for an Update: Save File is on the page of that plugin", /review\.update && review\.plugin == p\.name\) \{\s*download_card\(box, review, kInPage\);/.test(open));
+        ok("... which scrolls to it once", /g_review_reveal && scroll_to_end\(scroll\)\) g_review_reveal = false;/.test(open));
+        check("a yes on the open page needs its own moment there", [...click.matchAll(/kInPage\) && !g_page_reads\.read\(userplugins::PageReads::(\w+)/g)].map(m => m[1]), ["Download", "Question"]);
+        ok("... each time it is opened", page.includes("if (open) g_page_reads.opened();"));
+        ok("the Plugins page still has all of them", /download_card\(root, review, 0\)[^]*: cinder_user_questions\(\)\) \{\s*question_card\(root, q, 0\)/.test(part("void user_questions(", "\n}\n")));
+    }
     const details = part("void plugin_body(", "\n}\n"), choices = details.slice(details.indexOf("p.removal &&"));
     ok("only the dialog passes its scroll handle", part("void plugin_modal(", "\n}\n").includes("plugin_body(body, p, i, s.h)") &&
         part("void plugin_settings(", "\n}\n").includes("plugin_body(c, p, i)"));
