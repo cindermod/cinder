@@ -457,6 +457,14 @@
       "rva": 266250182,
       "head": "415653504989f64889fb488b3569c0b6"
     },
+    "menu_emoji_open": {
+      "rva": 284454752,
+      "head": "554157415641554154534881ec480e00"
+    },
+    "menu_emoji_click": {
+      "rva": 284574776,
+      "head": "415741564154534881ecd80000004889"
+    },
     "toast_show": {
       "rva": 334898426,
       "head": "415741564154534881ec9800000089cb"
@@ -617,9 +625,29 @@
       "rva": 290770121,
       "head": "4157415641554154534881ec60010000"
     },
+    "spoiler_is_open": {
+      "rva": 334216082,
+      "head": "48837f18000f84a60000004156535048"
+    },
     "channel_list_click": {
       "rva": 229610372,
       "head": "4157415641554154534883ec104989cf"
+    },
+    "pending_friends_row": {
+      "rva": 434998624,
+      "head": "534881ec800000004889fb4889e74889"
+    },
+    "pending_home_total": {
+      "rva": 436578528,
+      "head": "4156534881ec880000004889fb488d7c"
+    },
+    "message_requests_count": {
+      "rva": 435209568,
+      "head": "554157415641554154534881ece80000"
+    },
+    "message_requests_badge_ret": {
+      "rva": 199635851,
+      "head": "4889442450488dbc2470020000e856eb"
     },
     "forum_default_layout": {
       "rva": 437226496,
@@ -629,21 +657,9 @@
       "rva": 437230928,
       "head": "534883ec104889fb48897424084881c7"
     },
-    "message_requests_badge_ret": {
-      "rva": 199635851,
-      "head": "4889442450488dbc2470020000e856eb"
-    },
-    "message_requests_count": {
-      "rva": 435209568,
-      "head": "554157415641554154534881ece80000"
-    },
-    "pending_friends_row": {
-      "rva": 434998624,
-      "head": "534881ec800000004889fb4889e74889"
-    },
-    "pending_home_total": {
-      "rva": 436578528,
-      "head": "4156534881ec880000004889fb488d7c"
+    "voice_call_idle_check": {
+      "rva": 395994455,
+      "head": "4883f8010f85fe0400004989d6488d15"
     },
     "ringtone_secret_roll": {
       "rva": 323652016,
@@ -656,14 +672,6 @@
     "sound_send": {
       "rva": 323651069,
       "head": "41574156534883ec704889fbff15b964"
-    },
-    "spoiler_is_open": {
-      "rva": 334216082,
-      "head": "48837f18000f84a60000004156535048"
-    },
-    "voice_call_idle_check": {
-      "rva": 395994455,
-      "head": "4883f8010f85fe0400004989d6488d15"
     }
   },
   "fields": {
