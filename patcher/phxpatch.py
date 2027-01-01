@@ -8511,6 +8511,51 @@ def _composer_sticker_draft(img):
     return fn
 
 
+def _staged_files(img):
+    """(list, drop), for the files of the message that is about to be sent (ui/composer.cpp).
+
+    pane_send, which calls submit_classify, asks a small function of ops-forums/src/forum_post_media.rs whether a
+    post in a media channel lacks its picture. That one starts with list(&vec, client, channel) (0xc29e1f0 on
+    2.0.102170): a copy of the files waiting in the message box, its length at +0x10 (the vec is
+    {capacity, pointer, length}). Its client is the one submit_classify gets.
+    drop(&vec) (0x2c8ccb0) is what the callers that only count them do next: `cmp [vec + 0x10], 0; setne; mov rcx, vec;
+    call drop`. Most callers of list call it."""
+    import re
+    what = "staged_files"
+
+    def size(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None      # a leaf
+        return e - b if b == f else None
+
+    senders = {img.func_of(s)[0] for s in _call_sites(img, pattern_copies(img, "submit_classify")[0])}
+    asks = {c for f in senders for c in _calls_in(img, *img.func_of(f)) if (size(c) or 0x1000) < 0x120
+            and any("forum_post_media.rs" in r for r in func_refs(img, c))}
+    ask = _one(asks, f"{what}: the media post check")
+    ins = list(img.disasm(*img.func_of(ask)))
+    k = next((i for i, x in enumerate(ins) if x.mnemonic == "call" and x.op_str.startswith("0x")), None)
+    if k is None:
+        raise PatchError(f"{what}: the media post check calls nothing")
+    ops = [(x.mnemonic, x.op_str) for x in ins[:k]]
+    kept = next((o.split(", ")[0] for m, o in ops if m == "mov" and o.endswith(", rcx")), None)
+    if ("mov", "r8, rdx") not in ops or ("mov", f"rdx, {kept}") not in ops:
+        raise PatchError(f"{what}: the media post check does not pass its client and channel on")
+    lists = int(ins[k].op_str, 16)
+    sites, drops = _call_sites(img, lists), set()
+    for s in sites:
+        after = [x for x in img.disasm(*img.func_of(s)) if x.address > s][:4]
+        m = len(after) == 4 and re.fullmatch(r"qword ptr \[(r\w+) \+ 0x10\], 0", after[0].op_str)
+        if m and [x.mnemonic for x in after] == ["cmp", "setne", "mov", "call"] and after[2].op_str == f"rcx, {m[1]}":
+            drops.add(int(after[3].op_str, 16))
+    drop = _one(drops, f"{what}: what lets go of the list")
+    users = {img.func_of(s)[0] for s in sites}
+    if 2 * sum(drop in _calls_in(img, *img.func_of(f)) for f in users) <= len(users):
+        raise PatchError(f"{what}: most users of the list let go of it some other way")
+    return lists, drop
+
+
 def _sound_send(img):
     """NotificationVolume: Phoenix's send of a command to its sound thread, send(cmd*) (0x9b7cc9d on
     2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
@@ -11162,6 +11207,8 @@ SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"
 SYMBOLS.append(("spoiler_is_open", _spoiler_is_open, "discord.exe"))
 SYMBOLS.append(("channel_list_click", _channel_list_click, "discord.exe"))
 SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
+SYMBOLS.append(("staged_files", lambda img: _staged_files(img)[0], "discord.exe"))
+SYMBOLS.append(("staged_files_drop", lambda img: _staged_files(img)[1], "discord.exe"))
 
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))

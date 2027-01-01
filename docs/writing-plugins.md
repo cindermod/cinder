@@ -1052,9 +1052,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
   As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
-  was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
-  files yet, so there `options.messageReference` and `options.stickerIds` read as none and
-  `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
+  was typed, and its answer goes into the request. Enter can't see the reply target or stickers
+  yet, so there `options.messageReference` and `options.stickerIds` read as none and `hasStickers` as
+  false. `hasAttachments` is right at Enter, so a cancel because of files keeps the text and the files in
+  the box; on a Discord build where Cinder can't tell, it reads as false too. If the message turns out to have what a listener read
   there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
   only there refuses the message (above). Setting the reply target or
   the stickers can't be done at Enter either: such a listener is asked again on the request. Every
