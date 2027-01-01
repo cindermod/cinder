@@ -13,7 +13,7 @@
 //   jae's rel8 4c -> 00   it goes to the next instruction: always secret
 //   21 -> 89 (onlySnow)   mov rax, rcx: exactly 1 << 32, so snow with its length of 26
 // 2.0.102180 has the same roll with a near jae (0f 83 a3 00 00 00), whose distance's first byte is the one that
-// changes. Canary 2.0.102318 has the first one again, 2 bytes nearer. They are told apart by their bytes (kRolls).
+// changes. Canary 2.0.102318 has the first one again, 2 bytes nearer; Linux (Stable 2.0.102204) has the first. They are told apart by their bytes (kRolls).
 // Either alone is a valid path, so a thread in there between the two writes is fine.
 // The writes are made only when all of the roll's bytes are Phoenix's or ours (anything else is refused and
 // logged), under one VirtualProtect, then the protection is given back and the instruction cache
@@ -149,7 +149,7 @@ void start() {
         g_roll = nullptr;   // set again below only when this build's roll is found and right
     }
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("SecretRingToneEnabler: off, the ring's roll was not compared on %s", *build ? build : "this build"); return; }
     uint8_t* roll = cinder_symbol_opt("ringtone_secret_roll");
     if (!roll) { vp_log("SecretRingToneEnabler: the ring's roll was not found on this build"); return; }
     const Roll* is = nullptr;

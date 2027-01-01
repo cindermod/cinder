@@ -785,7 +785,7 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
-// ---- the emoji picker's menu made of the server menu's records (2.0.101989, on Linux since 2.0.102221)
+// ---- the emoji picker's menu made of the server menu's records (since 2.0.101989)
 // The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
 // emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
 // list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
@@ -1052,14 +1052,9 @@ bool nav_menus_install() {
     if (records && g_fn[EMOJI_OPEN] && g_fn[EMOJI_CLICK] && hook(EMOJI_CLICK, (void*)&emoji_click_hook) &&
         hook(EMOJI_OPEN, (void*)&emoji_open_hook))
         list = true;
-    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but on Windows its picker shows the list:
-    // there the older hook alone is no emoji menu. On Linux it shows the list too (seen on 2.0.102204), but maps
-    // of builds before 2.0.102221 don't have its functions: the older hook is all there is.
-#if defined(__linux__)
-    if (list || chain) {
-#else
+    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but its picker shows the list: there the
+    // older hook alone is no emoji menu (a map from before its functions were looked for on Linux).
     if (list || (chain && records && g_item_b != 0x4b0)) {
-#endif
         menus++;
         g_emoji_on = true;
         vp_log("menus: emoji menu: ready");

@@ -252,7 +252,7 @@ int main() {
     }
 
     // Builds the check was not compared on, or no symbol: nothing read or written.
-    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", ""}) {
+    for (const char* other : {"phoenix-2.0.101321", "phoenix-2.0.102033", "linux-000000000000", ""}) {
         reset(other);
         cinder_install_native_patches(true);
         cinder_install_native_patches(false);
@@ -260,7 +260,7 @@ int main() {
         CHECK(logged("DisableCallIdle: off, the call idle check was not compared on"));
         CHECK(helper({true}) == false && code_is(0x01));
     }
-    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344"}) {   // compared as well
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335", "phoenix-2.0.102344", "linux-7d70c30ec215"}) {   // compared as well
         reset(b);
         cinder_install_native_patches(true);
         CHECK(code_is(0x7f));

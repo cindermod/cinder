@@ -159,7 +159,7 @@ bool read_req(const uint8_t* self, Req* r) {
 // {cap, ptr, len} of 0x30-byte pairs of Strings {cap, ptr, len} in the route's RequestOpts, at +0xd0:
 // the routes' query helper allocates both Strings and pushes the pair onto that Vec (disassembled on
 // 2.0.101321, 2.0.101652 and 2.0.101989; RequestOpts is 0x2a0 bytes on the first two, 0x2b8 on
-// 101989, the query at +0xd0 on all three). The unstarted future holds only a pointer to the
+// 101989, the query at +0xd0 on all three and in every layout of core/request_opts.h). The unstarted future holds only a pointer to the
 // RequestOpts (rest_request's 6th argument, at +0x30): everything past +0x40 in it is still
 // uninitialised before the first poll, so the query is read through that pointer. Where it is comes
 // from rest_request on Windows (http_install) and from cinder-scan on Linux, which inlines
@@ -559,7 +559,7 @@ void http_install() {
     // cinder-scan gives rest_opts_size only when an unstarted future holds its path and &RequestOpts
     // where read_req and linux_rest::new_request have them.
     int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no query, no rewrites
-    if (g_state_off && (opts_size == 0x2a0 || opts_size == 0x2b8)) g_opts_off = linux_rest::kFutureOpts;
+    if (g_state_off && request_opts::known(opts_size)) g_opts_off = linux_rest::kFutureOpts;
     g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
     g_url_rewrites = g_opts_off && g_rust_alloc;
     vp_log("http: request options at future+%#zx (%#llx bytes), URL rewrites %s", g_opts_off,

@@ -15,10 +15,15 @@
 //!     call r`): of the functions loading that slot (or calling it directly), the one that walks
 //!     the entries ([iter + 8] up to [iter + 0x18], 0x10 each), passes &ctx (iter + 0x20) and writes
 //!     the empty Vec {0, dangling 8, 0}; Vec::extend, the other, has no such store;
+//!   - message_menu_collect_direct: the same function since 2.0.102221, which gives the builder the context itself
+//!     instead of a pointer to it (`mov r, rsi`) and calls it directly; the collector then loads the context from
+//!     [iter + 0x20] and passes it on. Everything else is as before. A name of its own, as on Windows: an older
+//!     Cinder would read every message id from the wrong place. A build has one of the two;
 //!   - field menu_ctx_message (the context's message pointer, its first field the message id): in
 //!     the builder's case for the kind whose leaf id is "copy-id" (Copy Message ID captures the
 //!     message id), the `mov r, [ctx + X]` whose value is read right after (`mov r2, [r]`).
 //! Every step must give exactly one answer, or the finder misses.
+use super::layout::{self, ItemLayout, Part, TEMPLATE};
 use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
@@ -29,6 +34,11 @@ pub struct MessageMenu {
     entry_item: u64,
     collect: u64,
     ctx_message: i64,
+    /// The builder's second argument is the context, not a pointer to it.
+    direct: bool,
+    /// The id leaf, and the register the builder keeps the entry in.
+    leaf: u64,
+    entry_reg: String,
     /// Every entry's id and where the builder makes it, and the builder: for `entry_case`.
     cases: Vec<(String, u64)>,
     builder: (u64, u64),
@@ -38,7 +48,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     let m = find(s)?;
     Ok(match name {
         "message_menu_entry_item" => m.entry_item,
-        "message_menu_collect" => m.collect,
+        "message_menu_collect" if m.direct =>
+            return Err(Miss::Absent("message_menu_collect: the builder gets the context itself: see message_menu_collect_direct".into())),
+        "message_menu_collect_direct" if !m.direct =>
+            return Err(Miss::Absent("message_menu_collect_direct: the builder gets a pointer to the context: see message_menu_collect".into())),
+        "message_menu_collect" | "message_menu_collect_direct" => m.collect,
         _ => return Err(Miss::Error(format!("message menu has no {name}"))),
     })
 }
@@ -46,6 +60,60 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
 /// The message menu's field: menu_ctx_message.
 pub fn fields(s: &Scan) -> R<Fields> {
     Ok(vec![("menu_ctx_message".to_string(), find(s)?.ctx_message)])
+}
+
+/// Where an item of `size` bytes keeps its parts: `template` is the function that fills a new item's
+/// template (navmenus.rs has it from the item constructor), the rest is in the functions the message menu
+/// calls for every entry: `set_id(out, item, id(&entry))`, `set_icon(out, item, icon(&entry))`,
+/// `set_enabled(out, item, bool)`, `set_variant(out, item, 2)` for the red ones, and since 2.0.102221
+/// a second `set_icon` for an icon that some entries lack.
+pub fn item_layout(s: &Scan, size: u64, template: u64) -> R<ItemLayout> {
+    let m = find(s)?;
+    let made = s.lx_body(template, None)?;
+    let label = layout::template_label(&made)?;
+    let made = layout::stores(&made, "rax");
+    let ins = s.disasm(m.builder.0, m.builder.1)?;
+    let calls: Vec<(usize, u64)> = ins.iter().enumerate().filter_map(|(k, x)| {
+        (x.mnemonic == "call" && x.op_str.starts_with("0x")).then(|| Some((k, parse_int(&x.op_str)? as u64)))?
+    }).collect();
+    // The calls whose argument is the entry alone, and the call after each: (f, what gets f's answer).
+    let entry = format!("rdi, {}", m.entry_reg);
+    let handed: Vec<(u64, usize, u64)> = calls.windows(2)
+        .filter(|w| ins[w[0].0 - 1].mnemonic == "mov" && ins[w[0].0 - 1].op_str == entry)
+        .filter(|w| ins[w[0].0 + 1..w[1].0].iter().all(|x| x.mnemonic == "mov" || x.mnemonic == "lea"))
+        .map(|w| (w[0].1, w[1].0, w[1].1)).collect();
+    // The id: what the id leaf's text goes to, or the function that one calls.
+    let mut ids = BTreeSet::new();
+    for f in handed.iter().filter(|h| h.0 == m.leaf).map(|h| h.2).collect::<BTreeSet<_>>() {
+        let body = s.lx_body(f, None)?;
+        let mut all = vec![body.clone()];
+        all.extend(s.lx_direct(&body).into_iter().filter_map(|t| s.lx_body(t, Some(0x100)).ok()));
+        ids.insert(one(all.iter().filter_map(|b| layout::id_setter(b, size)), "where a menu item's id goes")?);
+    }
+    let id = one(ids, "the menu item's id")?;
+    // The other parts.
+    let mut set: BTreeSet<(Part, i64, u64)> = BTreeSet::new();
+    for f in calls.iter().map(|c| c.1).collect::<BTreeSet<_>>() {
+        let Some((b, e)) = s.lx_fn(f).filter(|&(b, e)| b == f && e - b <= 0x80) else { continue };
+        if let Some((part, at)) = layout::setter(&s.disasm(b, e)?, size) { set.insert((part, at, f)); }
+    }
+    let of = |p: Part| set.iter().filter(move |x| x.0 == p);
+    // The icon every entry has is set right after it was asked for; the second one only if it isn't none.
+    let first: BTreeSet<u64> = handed.iter().filter(|h| h.0 != m.leaf && ins[h.1 - 1].op_str == "edx, eax").map(|h| h.2).collect();
+    let icon = one(of(Part::Icon).filter(|x| first.contains(&x.2)).map(|x| x.1), "the menu item's icon")?;
+    let others: BTreeSet<i64> = of(Part::Icon).filter(|x| !first.contains(&x.2)).map(|x| x.1).collect();
+    let icon_2 = if others.is_empty() { None } else { Some(one(others, "the menu item's second icon")?) };
+    let disabled = one(of(Part::Enabled).map(|x| x.1), "the menu item's disabled flag")?;
+    let red = |f: u64| calls.iter().filter(|c| c.1 == f).all(|c| ins[c.0.saturating_sub(4)..c.0].iter().any(|x| x.mnemonic == "mov" && x.op_str == "edx, 2"));
+    let danger = one(of(Part::Byte).filter(|x| red(x.2)).map(|x| x.1), "the menu item's danger variant")?;
+    // What a new item has there: no id, no icon, not disabled, plain. The label is in front of the id.
+    if id != label + 0x18 || !layout::writes(&made, id, &[0xff]) || !layout::writes(&made, disabled, &[0]) || !layout::writes(&made, danger, &[0])
+        || ![Some(icon), icon_2].into_iter().flatten().all(|k| layout::writes(&made, k, &[0xff, 0xff])) {
+        miss!("a new menu item has other values where its label ({label:#x}), id ({id:#x}), icons ({icon:#x}, {icon_2:x?}), \
+               disabled flag ({disabled:#x}) and variant ({danger:#x}) should be");
+    }
+    Ok(ItemLayout { label: TEMPLATE + label, id: TEMPLATE + id, icon: TEMPLATE + icon, icon_2: icon_2.map(|k| TEMPLATE + k),
+                    disabled: TEMPLATE + disabled, danger: TEMPLATE + danger })
 }
 
 /// Where message_menu_entry_item makes the entry with this id ("edit"), and its own (start, end).
@@ -151,7 +219,14 @@ fn search(s: &Scan) -> R<MessageMenu> {
     let cut = head.iter().position(|x| x.mnemonic == "jmp").unwrap_or(head.len());
     let ctx_regs: BTreeSet<String> = head[..cut].iter().filter(|x| x.mnemonic == "mov")
         .filter_map(|x| rmatch(r"(r\w+), qword ptr \[rsi\]$", &x.op_str).map(|m| m[1].to_string())).collect();
-    let ctx = one(ctx_regs, "message_menu_entry_item: the context read through its second argument")?;
+    // 2.0.102221: the second argument is the context itself.
+    let direct = ctx_regs.is_empty();
+    let kept = |arg: &str| -> BTreeSet<String> {
+        head[..cut].iter().filter(|x| x.mnemonic == "mov")
+            .filter_map(|x| rmatch(&format!(r"(r\w+), {arg}$"), &x.op_str).map(|m| m[1].to_string())).collect()
+    };
+    let ctx = if direct { one(kept("rsi"), "message_menu_entry_item: the context, its second argument or read through it")? }
+              else { one(ctx_regs, "message_menu_entry_item: the context read through its second argument")? };
     let Some((table, reg)) = switch_table(&head) else { miss!("message_menu_entry_item {:#x}: no jump table on the kind", builder.0) };
     if reg != "rdx" { miss!("message_menu_entry_item {:#x}: switches on [{reg}], not on its third argument", builder.0); }
 
@@ -184,16 +259,28 @@ fn search(s: &Scan) -> R<MessageMenu> {
     let mut collect = BTreeSet::new();
     for &(b, e) in &users {
         if e - b > 0x200 { continue; }
-        let ins = s.disasm(b, e)?;
-        let has = |mn: &str, pat: &str| ins.iter().any(|x| x.mnemonic == mn && rmatch(pat, &x.op_str).is_some());
-        if has("mov", r"r\w+, qword ptr \[rsi \+ 8\]$") && has("mov", r"r\w+, qword ptr \[rsi \+ 0x18\]$")
-            && has("lea", r"rsi, \[r\w+ \+ 0x20\]$") && has("add", r"r\w+, 0x10$")
-            && has("mov", r"qword ptr \[r\w+ \+ 8\], 8$") {
-            collect.insert(b);
-        }
+        if collects(&s.disasm(b, e)?, direct.then_some(builder.0)) { collect.insert(b); }
     }
     let collect = one(collect, "message_menu_collect (Vec::from_iter over the entries)")?;
-    Ok(MessageMenu { entry_item: builder.0, collect, ctx_message, cases, builder })
+    let entry_reg = kept("rdx").into_iter().next().unwrap_or_default();   // only item_layout needs it
+    Ok(MessageMenu { entry_item: builder.0, collect, ctx_message, direct, leaf: leaf.0, entry_reg, cases, builder })
+}
+
+/// Whether a function gathers one group: it walks the entries from [iter + 8] to [iter + 0x18], 0x10
+/// each, gives the builder iter + 0x20 and writes the empty Vec {0, dangling 8, 0}. `direct`: the builder,
+/// where it gets the context itself: what is at [iter + 0x20], in the call.
+fn collects(ins: &[Ins], direct: Option<u64>) -> bool {
+    let has = |mn: &str, pat: &str| ins.iter().any(|x| x.mnemonic == mn && rmatch(pat, &x.op_str).is_some());
+    let ctx = match direct {
+        None => has("lea", r"rsi, \[r\w+ \+ 0x20\]$"),
+        Some(builder) => ins.iter().enumerate().any(|(k, x)| {
+            x.mnemonic == "call" && parse_int(&x.op_str) == Some(builder as i64)
+                && ins[k.saturating_sub(4)..k].iter().filter(|y| y.mnemonic == "mov").filter_map(|y| y.op_str.strip_prefix("rsi, "))
+                    .any(|r| has("mov", &format!(r"{}, qword ptr \[r\w+ \+ 0x20\]$", regex::escape(r))))
+        }),
+    };
+    ctx && has("mov", r"r\w+, qword ptr \[rsi \+ 8\]$") && has("mov", r"r\w+, qword ptr \[rsi \+ 0x18\]$")
+        && has("add", r"r\w+, 0x10$") && has("mov", r"qword ptr \[r\w+ \+ 8\], 8$")
 }
 
 /// Whether a function begins by switching on the entry's kind, the byte its third argument points to.
@@ -217,5 +304,19 @@ mod tests {
         assert!(!switches_on_kind(&code(&head.replace("byte ptr [rdx]", "byte ptr [rdi]"))));   // the id leaf's own switch
         // 2.0.102218's other caller of the id leaf switches on nothing.
         assert!(!switches_on_kind(&code("push rbx\nmov rbx, rdi\nmov rdi, rsi\ncall 0x100\nret")));
+    }
+
+    #[test]
+    fn the_collector_passes_the_context_or_a_pointer_to_it() {
+        let by_ref = "mov rbx, rsi\nmov rbp, qword ptr [rsi + 8]\nmov r14, qword ptr [rsi + 0x18]\nmov r15, qword ptr [rip + 0x100]\n\
+            add rbp, 0x10\nlea rdi, [rsp + 0x30]\nlea rsi, [rbx + 0x20]\nmov rdx, r13\ncall r15\nmov qword ptr [r14 + 8], 8\nret";
+        // 2.0.102221
+        let direct = "mov rbp, qword ptr [rsi + 8]\nmov qword ptr [rsp + 8], rsi\nmov r14, qword ptr [rsi + 0x18]\nmov rax, qword ptr [rsp + 8]\n\
+            mov r15, qword ptr [rax + 0x20]\nadd rbp, 0x10\nmov rdi, r12\nmov rsi, r15\nmov rdx, r13\ncall 0x900\nmov qword ptr [rbx + 8], 8\nret";
+        assert!(collects(&code(by_ref), None) && collects(&code(direct), Some(0x900)));
+        assert!(!collects(&code(by_ref), Some(0x900)) && !collects(&code(direct), None) && !collects(&code(direct), Some(0x800)));
+        // Vec::extend, the other caller, writes no empty list.
+        assert!(!collects(&code(&direct.replace("mov qword ptr [rbx + 8], 8", "imul rdi, r14, 0x270")), Some(0x900)));
+        assert!(!collects(&code(&direct.replace("mov rsi, r15", "mov rsi, rbx")), Some(0x900)));
     }
 }

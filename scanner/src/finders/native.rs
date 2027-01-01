@@ -397,7 +397,8 @@ fn rc_setters(s: &Scan) -> Arc<Vec<(i64, usize)>> {
 }
 
 /// `_lx_type_into_any(img, type_name, what)`: (into_any, size), the short AnyElement::new::<T>
-/// that names T and moves the T in.
+/// that names T, moves the T in and calls what makes an AnyElement of it. 2.0.102305 has a second function like that
+/// for a Button, which calls nothing: it only moves the Button into the larger element.
 fn lx_type_into_any(s: &Scan, type_name: &str, what: &str) -> R<(u64, i64)> {
     let mut found = Vec::new();
     for (f, e) in s.funcs_referencing(type_name)? {
@@ -405,7 +406,7 @@ fn lx_type_into_any(s: &Scan, type_name: &str, what: &str) -> R<(u64, i64)> {
         let ins = s.disasm(f, e)?;
         let size = ins.iter().find(|x| x.mnemonic == "mov" && rmatch(r"^edx, 0x[0-9a-f]+$", &x.op_str).is_some())
             .map(|x| parse_int(x.op_str.split(", ").nth(1).unwrap()).unwrap());
-        if let Some(sz) = size { found.push((f, sz)); }
+        if let Some(sz) = size.filter(|_| !s.lx_direct(&ins).is_empty()) { found.push((f, sz)); }
     }
     if found.len() != 1 { miss!("{what}: expected 1 short into_any naming {type_name}, found {}", found.len()); }
     Ok(found[0])
@@ -500,21 +501,37 @@ fn got(o: &Out, k: &str) -> u64 { o.s.iter().find(|p| p.0 == k).expect("the part
 /// A field a part found.
 fn field(o: &Out, k: &str) -> i64 { o.f.iter().find(|p| p.0 == k).expect("the part found it").1 }
 
-/// div(out, &Location): the call right before most Div::flex calls.
+/// Whether `ins` makes the box a Div's style lies in: it allocates N bytes and moves N bytes, and the style, which
+/// Div::flex finds at `style_box` in the box, fits in. What only changes a Div moves the Div itself, 0x88 bytes.
+fn makes_style_box(ins: &[Ins], style_box: i64) -> bool {
+    let sizes = |reg: &str| -> BTreeSet<i64> {
+        ins.iter().filter(|x| x.mnemonic == "mov").filter_map(|x| int0(x.op_str.strip_prefix(reg)?)).collect()
+    };
+    sizes("edi, ").intersection(&sizes("edx, ")).any(|&n| n > style_box)
+}
+
+/// div(out, &Location): the call right before most Div::flex calls, and the one that makes the box with the style.
 fn part_div(s: &Scan) -> R<Arc<Out>> {
     s.memo("_native/div", || {
-        let flex = got(&*part_flex(s)?, "ui_flex");
+        let part = part_flex(s)?;
+        let (flex, style_box) = (got(&part, "ui_flex"), field(&part, "ui_style_box"));
         let mut o = Out::new();
         let mut c: Counter<u64> = Counter::new();
         let sites: Vec<u64> = s.lx_callers(flex).into_iter().take(3000).collect();
         for prev in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x40, site).map(|ins| s.lx_direct(&ins).last().copied())) {
             if let Some(p) = prev? { c.add(p); }
         }
-        let mc = c.most_common();
+        // Not the setters in between (`div().w_full().flex()`): those give their Div on, 0x88 bytes of it. 2.0.102305
+        // calls one of them right before flex() a third as often as div().
+        let mut mc = Vec::new();
+        for (f, n) in c.most_common() {
+            if mc.len() == 2 { break; }
+            if !body_moves(s, f, None, 0x88).unwrap_or(false) { mc.push((f, n)); }
+        }
         // Python: unpacking most_common(2) raises ValueError with fewer than two; a miss here.
-        if mc.len() < 2 { miss!("ui_div: no clear call before Div::flex"); }
-        let (div, n, n2) = (mc[0].0, mc[0].1, mc[1].1);
-        if n < 3 * n2 { miss!("ui_div: no clear call before Div::flex"); }
+        if mc.len() < 2 || mc[0].1 < 3 * mc[1].1 { miss!("ui_div: no clear call before Div::flex"); }
+        let div = mc[0].0;
+        if !makes_style_box(&s.lx_body(div, None)?, style_box) { miss!("ui_div {div:#x}: does not make the box with a Div's style"); }
         o.sym("ui_div", div);
         Ok(o)
     })
@@ -1012,6 +1029,42 @@ fn lx_button_style(s: &Scan, new: u64, size: i64, tie: &std::cell::Cell<Option<S
     Ok(vec![("ui_button_icon", icon), ("ui_button_scale", scale), ("ui_button_variant", variant)])
 }
 
+/// The call that gets what ins[at] puts into r9 together with a type name of 0x22 bytes (its length in ecx), whichever
+/// of the two comes first.
+fn takes_name(ins: &[Ins], at: usize) -> Option<usize> {
+    let call = at + ins[at..].iter().position(|x| x.mnemonic == "call")?;
+    let args = &ins[ins[..at].iter().rposition(|x| x.mnemonic == "call").map_or(0, |k| k + 1)..call];
+    (call - at < 6 && ins[at].op_str.starts_with("r9, ") && args.iter().any(|x| x.op_str == "ecx, 0x22")).then_some(call)
+}
+
+/// The targets that are functions. Code read from a fixed distance before a call can begin in the middle of an instruction:
+/// what looks like a call there leads anywhere, also out of every function (2.0.102344).
+fn functions_of(targets: &[u64], func: impl Fn(u64) -> Option<(u64, u64)>) -> Vec<u64> {
+    targets.iter().copied().filter(|&t| func(t).is_some_and(|(b, _)| b == t)).collect()
+}
+
+/// Whether f is TextInput::placeholder(out, self, s): it puts s at +0x1d8 of self and moves the whole input.
+fn sets_placeholder(s: &Scan, f: u64, size: i64) -> R<bool> {
+    Ok(s.lx_body(f, Some(0x60))?.iter().take(10).any(|x| x.mnemonic == "lea" && rmatch(r"^r\w+, \[rsi \+ 0x1d8\]$", &x.op_str).is_some())
+        && lx_moves(&s.lx_body(f, None)?, size))
+}
+
+/// The placeholder's setter by its code alone. In 2.0.102305 most inputs with one have it built in, and nothing that calls
+/// the function adds the input to a Div right after.
+fn placeholder_by_code(s: &Scan, size: i64) -> R<u64> {
+    let mut hits = Vec::new();
+    for f in s.lx_scan(r"[\x48\x4c]\x8d[\x86\x8e\x96\x9e\xa6\xae\xb6\xbe]\xd8\x01\x00\x00", Some(0x100), Some(0x20))
+        .into_keys() {
+        if sets_placeholder(s, f, size)? { hits.push(f); }
+    }
+    one(hits, "ui_text_input_placeholder")
+}
+
+/// The same for the reference builds (scanner/tests/rust_only.rs).
+pub fn text_input_placeholder(s: &Scan) -> R<u64> {
+    placeholder_by_code(s, lx_type_into_any(s, "leyline::hosted::text_input::TextInput", "ui_text_input")?.1)
+}
+
 /// `_linux_native_text(img, S, F)`: a leyline TextInput element over an Entity<FieldState> that
 /// owns the text. What it finds before a miss stays in `o`, as in Python.
 fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
@@ -1031,7 +1084,7 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     let sites: Vec<u64> = s.lx_callers(child).into_iter().take(400).collect();
     for calls in par_map(s.img.pool(), &sites, |&site| s.disasm(site - 0x100, site).map(|ins| s.lx_direct(&ins))) {
         let calls = calls?;
-        for &t in &calls[calls.len().saturating_sub(6)..] { near.add(t); }
+        for t in functions_of(&calls[calls.len().saturating_sub(6)..], |t| s.lx_fn(t)) { near.add(t); }
     }
     let (mut new, mut ph) = (None, None);
     for (t, _) in near.most_common().into_iter().take(40) {
@@ -1039,15 +1092,9 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
         if new.is_none() && head.starts_with(b"\x53\x48\x89\xfb\x48\x81\xc7\x98\x02\x00\x00") {
             new = Some(t);
         }
-        if ph.is_none() {
-            let ins = s.lx_body(t, Some(0x60))?;
-            if ins.iter().take(10).any(|x| x.mnemonic == "lea" && rmatch(r"^r\w+, \[rsi \+ 0x1d8\]$", &x.op_str).is_some())
-                && lx_moves(&s.lx_body(t, None)?, ti_size)
-            {
-                ph = Some(t);
-            }
-        }
+        if ph.is_none() && sets_placeholder(s, t, ti_size)? { ph = Some(t); }
     }
+    if ph.is_none() { ph = Some(placeholder_by_code(s, ti_size)?); }
     let (Some(new), Some(ph)) = (new, ph) else {
         let p = |v: Option<u64>| v.map_or("None".to_string(), |x| x.to_string());
         miss!("ui_text_input: new {}, placeholder {}", p(new), p(ph));
@@ -1151,10 +1198,9 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     o.field("ui_field_set_value_vtable", vt as i64);
     let mut ue = BTreeSet::new();
     for site in s.refs(vt) {
-        let ins: Vec<Ins> = s.disasm(site, site + 0x30)?.into_iter().take(6).collect();
-        if !ins.is_empty() && ins[0].op_str.starts_with("r9, ") && ins.iter().any(|x| x.op_str == "ecx, 0x22") {
-            ue.extend(s.lx_direct(&ins));
-        }
+        let Some(f) = s.lx_fn(site) else { continue };
+        let ins = s.lx_body(f.0, None)?;
+        ue.extend(ins.iter().position(|x| x.address == site).and_then(|at| takes_name(&ins, at)).and_then(|call| s.lx_direct(&ins[call..=call]).first().copied()));
     }
     o.sym("ui_update_entity", one(ue, "ui_update_entity")?);
     // gpui App::notify(app: rdi, entity id: esi lo, edx hi), what a view's cx.notify() calls.
@@ -1212,6 +1258,23 @@ mod tests {
         }).collect()
     }
 
+    #[test]
+    fn only_the_start_of_a_function_is_a_call_target() {
+        let func = |t: u64| [(0x1000, 0x1080), (0x1080, 0x10c0)].into_iter().find(|&(b, e)| b <= t && t < e);
+        assert_eq!(functions_of(&[0x1080, 0x7ad14bc6, 0x1000, 0x1010, 0x1080], func), [0x1080, 0x1000, 0x1080]);   // outside of all, and in the middle of one
+    }
+
+    #[test]
+    fn what_makes_a_div_makes_the_box_its_style_lies_in() {
+        // Canary 2.0.102344: div(), shortened, and the setter that often comes before Div::flex.
+        let div = "10 mov edi, 0x4f8\n14 mov esi, 8\n18 call 0x900\n1c mov r14, rax\n20 mov edx, 0x4f8\n24 mov rdi, r14\n28 call 0x910";
+        assert!(makes_style_box(&code(div), 0x448));
+        assert!(!makes_style_box(&code(div), 0x4f8));
+        assert!(!makes_style_box(&code(&div.replace("edx, 0x4f8", "edx, 0x88")), 0x448));
+        let setter = "10 mov rbx, rsi\n14 mov rax, qword ptr [rax + 0x448]\n18 mov edx, 0x88\n1c mov rdi, r14\n20 call 0x910";
+        assert!(!makes_style_box(&code(setter), 0x448));
+    }
+
     // SelectOption::new(out, value: &str, label: &str) and its twin with a SharedString label, as on
     // stable 2.0.101686 and 2.0.101989 (shortened).
     const STRS: &str = "10 push rbx\n14 mov r14, r8\n18 mov r15, rcx\n1c mov rbx, rdi\n20 call 0x900\n24 mov rsi, r15\n\
@@ -1225,6 +1288,19 @@ mod tests {
         // r8 kept for something else than a &str's length
         assert!(!takes_two_strs(&code("10 mov r14, r8\n14 mov qword ptr [rbx], r14\n18 ret")));
         assert!(!takes_two_strs(&[]));
+    }
+
+    #[test]
+    fn the_call_that_gets_the_type_s_name_with_the_vtable() {
+        // 2.0.102253: the vtable first; 2.0.102305: the name first.
+        let old = "10 call 0x700\n14 lea r9, [rip + 0x20]\n18 mov ecx, 0x22\n1c mov rdi, rbx\n20 call 0x900\n24 call 0xa00";
+        let new = "10 call 0x700\n14 mov ecx, 0x22\n18 lea r8, [rsp + 0x18]\n1c lea r9, [rip + 0x20]\n20 call 0x900\n24 call 0xa00";
+        assert_eq!((takes_name(&code(old), 1), takes_name(&code(new), 3)), (Some(4), Some(4)));
+        assert_eq!(takes_name(&code(&new.replace("ecx, 0x22", "ecx, 0x23")), 3), None);
+        assert_eq!(takes_name(&code(&new.replace("r9, ", "rdx, ")), 3), None);
+        // the length belongs to the call before
+        assert_eq!(takes_name(&code("10 mov ecx, 0x22\n14 call 0x700\n18 lea r9, [rip + 0x20]\n1c call 0x900"), 2), None);
+        assert_eq!(takes_name(&code("10 mov ecx, 0x22\n14 lea r9, [rip + 0x20]\n18 ret"), 1), None);
     }
 
     #[test]

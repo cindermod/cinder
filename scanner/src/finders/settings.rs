@@ -1,6 +1,6 @@
 //! Ports `sym_icon_names` and `_linux_settings` (phxpatch.py): the Cinder category in User Settings.
 //! See the Python docstring (and runtime/core/settings_entry.cpp) for what each value is.
-use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use super::util::{esc, le32, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
@@ -134,6 +134,61 @@ fn is_dispatch_at(ins: &[Ins], k: usize) -> bool {
     ins[k].mnemonic == "movzx" && ins[k + 1].mnemonic == "lea" && ins[k + 2].mnemonic == "movsxd"
 }
 
+/// The selected page's offset and the body dispatcher, from their code alone: in 2.0.102253 nothing names host/section.rs
+/// any more. on_page_changed says the offset (`remembered_page`); the dispatcher is the one function that jumps by the
+/// page there and has the captures of its closure (`has_captures`).
+pub fn page_and_dispatch(s: &Scan) -> R<(u64, u64)> {
+    let mut offs = BTreeSet::new();
+    for f in name_the_panels(s)? {
+        for g in with_callers_if_names(s, f)? { offs.extend(remembered_page(&s.lx_body(g, None)?)); }
+    }
+    let off = one(offs, "settings page offset (on_page_changed)")?;
+    let tail = format!("+ {off:#x}]");
+    let mut hits = BTreeSet::new();
+    let pattern = r"\x0f\xb6[\x80-\xbf]\x24?".to_string() + &esc(&le32(off as i64, "settings page offset")?) + r"[\x48\x4c]\x8d";
+    for &f in s.lx_scan(&pattern, None, None).keys() {
+        let ins = s.lx_body(f, None)?;
+        if has_captures(&ins) && (0..ins.len().saturating_sub(2)).any(|k| is_dispatch_at(&ins, k) && ins[k].op_str.ends_with(&tail)) { hits.insert(f); }
+    }
+    Ok((off, one(hits, "settings body dispatcher (a jump by the page, with its captures)")?))
+}
+
+/// The functions with the names of the panels.
+fn name_the_panels(s: &Scan) -> R<Vec<u64>> {
+    Ok(s.funcs_referencing("account_paneldata_and_privacy_panel")?.into_iter().map(|f| f.0).collect())
+}
+
+/// `f`, or its callers where `f` only gives a panel's name.
+fn with_callers_if_names(s: &Scan, f: u64) -> R<BTreeSet<u64>> {
+    if !is_name_of_page(&s.lx_body(f, None)?) { return Ok(BTreeSet::from([f])); }
+    Ok(s.lx_callers(f).into_iter().filter_map(|c| s.lx_fn(c)).map(|f| f.0).collect())
+}
+
+/// Where a function keeps the page it compares with the one of the last time, and then writes over that:
+/// `mov r, byte ptr [state + page]; cmp r, byte ptr [state + previous]; je; ..; mov byte ptr [state + previous], r`.
+fn remembered_page(ins: &[Ins]) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    for (k, w) in ins.windows(3).enumerate() {
+        if w[0].mnemonic != "mov" || w[1].mnemonic != "cmp" || w[2].mnemonic != "je" { continue; }
+        let Some(page) = rmatch(r"(\w+), byte ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", &w[0].op_str) else { continue };
+        let Some(prev) = rmatch(r"(\w+), (byte ptr \[(r\w+) \+ 0x[0-9a-f]+\])$", &w[1].op_str) else { continue };
+        if page[1] != prev[1] || page[2] != prev[3] { continue; }
+        let keeps = format!("{}, {}", &prev[2], &prev[1]);
+        if ins[k + 3..].iter().take(3).any(|x| x.mnemonic == "mov" && x.op_str == keeps) { out.insert(parse_int(&page[3]).unwrap() as u64); }
+    }
+    out
+}
+
+/// The body dispatcher's captures: `mov rX, rdx`, then state at [rX], window at [rX + 0x18], cx at [rX + 0x20].
+fn has_captures(ins: &[Ins]) -> bool {
+    let ops: Vec<(&str, &str)> = ins.iter().take(80).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
+    let capt = ops.iter().find(|&&(m, o)| m == "mov" && o.ends_with(", rdx")).map(|&(_, o)| o.split(',').next().unwrap());
+    capt.is_some_and(|c| !c.is_empty() && ["", " + 0x18", " + 0x20"].iter().all(|d| {
+        let want = format!("qword ptr [{c}{d}]");
+        ops.iter().any(|&(m, o)| m == "mov" && o.ends_with(&want))
+    }))
+}
+
 /// `_section_page_offset(img)`: the selected page's offset in HostState, from the body dispatcher.
 fn section_page_offset(s: &Scan) -> R<u64> {
     let mut offs = BTreeSet::new();
@@ -201,7 +256,8 @@ fn page_has_view(s: &Scan, t: &Settings) -> R<u64> {
 }
 
 /// The functions `ins` asks `f(&self.views, &page)` and, if they say yes, the settings `[vtable + 0x38](page)`;
-/// further on it passes the struct with the views in it (at + 0x48) to the function that makes the page's view.
+/// further on it passes the struct with the views in it (at + 0x48, or + 0x50 on Canary 2.0.102347) to the function
+/// that makes the page's view.
 fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
     let mut out = Vec::new();
     for (k, x) in ins.iter().enumerate() {
@@ -215,9 +271,9 @@ fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
             .find_map(|y| rmatch(r"rdi, \[(r\w+) \+ (0x[0-9a-f]+)\]$", &y.op_str)) else { continue };
         let Some(asks) = (k + 1..ins.len().min(k + 20)).find(|&j| ins[j].mnemonic == "call") else { continue };
         if rmatch(r"qword ptr \[r\w+ \+ 0x38\]$", &ins[asks].op_str).is_none() || !tested(asks) { continue; }
-        let Some(at) = parse_int(&views[2]).and_then(|v| v.checked_sub(0x48)) else { continue };
-        let of = format!("rsi, [{} + {at:#x}]", &views[1]);
-        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && y.op_str == of) { out.push(f); }
+        let Some(views_at) = parse_int(&views[2]) else { continue };
+        let of = [0x48, 0x50].map(|in_it| format!("rsi, [{} + {:#x}]", &views[1], views_at - in_it));
+        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && of.contains(&y.op_str)) { out.push(f); }
     }
     out
 }
@@ -352,8 +408,7 @@ fn search(s: &Scan) -> R<Settings> {
         icons = inline_icons(s, sidebar, title)?;
     }
 
-    let off = section_page_offset(s)?;
-    let dispatch = settings_page_dispatch(s)?;
+    let (off, dispatch) = if section_funcs(s)?.is_empty() { page_and_dispatch(s)? } else { (section_page_offset(s)?, settings_page_dispatch(s)?) };
     let tail = format!("+ {off:#x}]");
     let (db, de) = s.func_of(dispatch)?;
     let xs = s.disasm(db, de)?;
@@ -364,20 +419,13 @@ fn search(s: &Scan) -> R<Settings> {
             break;
         }
     }
-    // Its captures: `mov rX, rdx` then state at [rX], window at [rX + 0x18], cx at [rX + 0x20].
-    let ops: Vec<(&str, &str)> = xs.iter().take(80).map(|x| (x.mnemonic.as_str(), x.op_str.as_str())).collect();
-    let capt = ops.iter().find(|&&(m, o)| m == "mov" && o.ends_with(", rdx")).map(|&(_, o)| o.split(',').next().unwrap());
-    let ok = capt.is_some_and(|c| !c.is_empty() && ["", " + 0x18", " + 0x20"].iter().all(|d| {
-        let want = format!("qword ptr [{c}{d}]");
-        ops.iter().any(|&(m, o)| m == "mov" && o.ends_with(&want))
-    }));
-    if !ok {
+    if !has_captures(&xs) {
         miss!("settings body dispatcher: captures {{state, .., window, cx}} not recognised");
     }
 
     // on_page_changed(state, cx): reads the page and compares it with the previous one.
     let (mut changed, mut prev) = (BTreeSet::new(), BTreeSet::new());
-    let named: Vec<u64> = s.funcs_referencing("account_paneldata_and_privacy_panel")?.into_iter().map(|f| f.0).collect();
+    let named = name_the_panels(s)?;
     for &f in &named {
         for p in previous_page(&s.lx_body(f, None)?, &tail) { changed.insert(f); prev.insert(p); }
     }
@@ -454,6 +502,23 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_what_is_kept_for_the_next_time() {
+        let ins = "mov bl, byte ptr [r12 + 0x3c8]\ncmp bl, byte ptr [r12 + 0x1e0]\nje 0x200\nmovzx eax, bl\nmov byte ptr [r12 + 0x1e0], bl";
+        assert_eq!(remembered_page(&code(ins)), BTreeSet::from([0x3c8]));
+        assert!(remembered_page(&code(&ins.replace("[r12 + 0x1e0], bl", "[r12 + 0x1e8], bl"))).is_empty());     // kept elsewhere
+        assert!(remembered_page(&code(&ins.replace("cmp bl, byte ptr [r12", "cmp bl, byte ptr [r13"))).is_empty());
+        assert!(remembered_page(&code(&ins.replace("je 0x200\n", ""))).is_empty());
+    }
+
+    #[test]
+    fn the_dispatcher_has_the_captures_of_its_closure() {
+        let ins = "mov r14, rdx\nmov r12, qword ptr [r14]\nmov rdi, qword ptr [r14 + 0x18]\nmov r13, qword ptr [r14 + 0x20]";
+        assert!(has_captures(&code(ins)));
+        assert!(!has_captures(&code(&ins.replace("+ 0x18", "+ 0x10"))));
+        assert!(!has_captures(&code(&ins.replace("rdx", "rsi"))));
+    }
+
+    #[test]
     fn the_names_of_the_pages_come_from_a_leaf() {
         let leaf = "mov edx, 0xd\nmovzx eax, dil\nlea rcx, [rip - 0x9a71985]\nmovsxd rax, dword ptr [rcx + rax*4]\nadd rax, rcx\njmp rax";
         assert!(is_name_of_page(&code(leaf)));
@@ -471,6 +536,7 @@ mod tests {
     #[test]
     fn user_settings_ask_whether_a_page_has_a_view() {
         assert_eq!(asked_for_a_view(&code(BODY)), [0x700]);
+        assert_eq!(asked_for_a_view(&code(&BODY.replace("[rbx + 0xe8]", "[rbx + 0xf0]"))), [0x700]);   // Canary 2.0.102347
         for (what, with) in [
             ("mov byte ptr [rsi], al\n", ""),                       // not a page
             ("[rcx + 0x38]", "[rcx + 0x40]"),                       // something else is asked

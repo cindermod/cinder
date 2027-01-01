@@ -384,6 +384,10 @@ A change of the slot has to notify the RailView: gpui draws the view again as it
 a new text showed up with the next hover over the list or the next thing that Discord changed there. Its id is in the
 `Context` that `rail_render` gets, after the App pointer.
 
+`rail_render` is `(out, RailView, window, cx)` and returns `out`. Since 2.0.102305 the function is `(RailView, window, cx)` and
+returns what it made: no hidden first argument any more, so every other one moved up by one. The map then has
+`rail_render_direct` in place of `rail_render`, and the runtime a second hook that does the same.
+
 | | 2.0.101686 | 2.0.101989 |
 |---|---|---|
 | rail_render | 0xc879545 | 0xca82a37 |
