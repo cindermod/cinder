@@ -595,7 +595,10 @@ export function reader(given) {
             return { ends, late };
         }
         const stop = all => { for (const text of all) { const at = text.indexOf(":"); fatal(text.slice(0, at), text.slice(at + 1)); } };
-        for (const path of loaded) if (inNative = ofNative.has(path), true) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u, false).ends);
+        for (const path of loaded) {
+            inNative = ofNative.has(path);
+            for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u, false).ends);
+        }
 
         inNative = false;
         // Whether a function of native.ts needs something that isn't there.
