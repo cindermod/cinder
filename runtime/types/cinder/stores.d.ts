@@ -71,7 +71,8 @@ export const GuildMemberCountStore: FluxStore & {
     getMemberCount(guildId: string): number | undefined;
     getMemberCounts(): Record<string, number | undefined>;
     /** `undefined` until Discord has shown that server's member list once. */
-    getOnlineCount(guildId: string): number | undefined;
+    /** With a channel: as its member list shows, else what came last for the server. */
+    getOnlineCount(guildId: string, channel?: any): number | undefined;
 };
 
 /** A server's roles. */
