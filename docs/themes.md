@@ -186,7 +186,7 @@ In the same way a theme can have sounds, alone or with colours and icons. They w
 ## A boost character in a theme
 
 A theme can replace the character that looks out of a boost message while the mouse is on its boost icon, what flies around it,
-and the animation behind the boost row of the channel list. They work on Windows with an Intel or AMD processor, for now.
+and the animation behind the boost row of the channel list. They work on Windows and Linux with an Intel or AMD processor.
 
 ```json
 {
@@ -211,7 +211,7 @@ One animation is enough: Cinder lets it come out of each corner of the message a
 | --- | --- |
 | `character` | the character, up to 160 pixels wide or high. Draw it for the corner at the bottom right; on the left it is mirrored, and at the top it hangs upside down, as Discord's does |
 | `top-left`, `top-right`, `bottom-left`, `bottom-right` | another file for this corner. It is shown as it is drawn |
-| `particles` | something small (30 pixels). Eight of them fly out from behind the character |
+| `particles` | something small (30 pixels). Eight of them fly out from behind the character, and fade before the edge of a square of 196 x 196 in that corner: that is all the room Discord gives the animation |
 | `row` | the boost row, 224 x 32. Discord repeats it every 10 seconds, so a length such as 2, 5 or 10 seconds has no jump |
 
 - The files are Lottie animations (`.json`), in the folder `art` of the theme, at most 1 MiB each and 3 MiB together. They have 16
