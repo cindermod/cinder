@@ -225,6 +225,29 @@ int main() {
     themes_look(&g_app);
     check(g_look == 0 && g_currents == asked && seen("text-default"), "never readable: not asked for ever, the old colours stay");
 
+    // A page's picture that is ready while Discord starts: its pages are drawn again as soon as a window can do it, once.
+    reset("a page's picture at the start", false, true);
+    themes_init(nullptr); discord(); frame(); frame();
+    check(g_queue.empty(), "(nothing is asked for)");
+    g_no_ui = true;
+    themes_page_picture(std::make_shared<const std::string>("a picture"), "", false);
+    themes_first_frame(&g_app);
+    check(g_queue.empty() && g_picture_waits, "no window yet: it isn't forgotten");
+    g_no_ui = false;
+    themes_first_frame(&g_app);
+    check(g_queue.size() == 1, "asked for with the next frame");
+    themes_first_frame(&g_app);
+    check(g_queue.size() == 1, "and not with each one");
+    g_queue.clear();                         // no window took it in time
+    Sleep(2600);
+    themes_first_frame(&g_app);
+    check(g_queue.size() == 1, "asked for again");
+    between_frames();
+    check(!g_picture_waits, "drawn");
+    Sleep(2600);
+    themes_first_frame(&g_app);
+    check(g_queue.empty(), "and that was it");
+
     printf("theme_colours_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
 }

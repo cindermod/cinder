@@ -104,7 +104,8 @@ SHOW_SECS = 60      # and that window waits at most this long for Discord's own 
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
 ABORTED = 0xC0000409    # how Discord sometimes ends right after its start,
-AGAIN_SECS = 15         # and within so many seconds of it: Cinder then opens it once more (closed_early)
+AGAIN_SECS = 15         # and within so many seconds of it: Cinder then opens it again (closed_early),
+AGAIN_TIMES = 3         # at most so often for one click: the next try can end the same way
 GONE_SECS = 3           # Windows can list the one that closed for a moment longer: so long Cinder waits for that
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
 
@@ -2215,25 +2216,25 @@ def wait_with_links(proc, secs) -> int:
 
 
 def closed_early(a, rc, exe):
-    """True once in a launcher's life: Discord ended by itself right after its start, in the way it sometimes does, and no
-    other Discord of this build is open."""
-    began = getattr(a, "began", None)
-    if rc & 0xFFFFFFFF != ABORTED or getattr(a, "opened_again", False) or began is None or time.monotonic() - began > AGAIN_SECS:
+    """True AGAIN_TIMES times in a launcher's life: Discord ended by itself right after its start, in the way it sometimes
+    does, and no other Discord of this build is open."""
+    began, again = getattr(a, "began", None), getattr(a, "opened_again", 0)
+    if rc & 0xFFFFFFFF != ABORTED or again >= AGAIN_TIMES or began is None or time.monotonic() - began > AGAIN_SECS:
         return False
     same, ended = lambda path: os.path.normcase(os.path.realpath(path)), time.monotonic()
     while same(exe) in map(same, discord_procs(a).values()):
         if time.monotonic() - ended >= GONE_SECS:
-            log.info("another Discord of this build is open: not opening it once more")
+            log.info("another Discord of this build is open: not opening it again")
             return False
         time.sleep(0.2)
-    a.opened_again = True
+    a.opened_again = again + 1
     return True
 
 
 def confirm_start(started, a, secs=CONFIRM_SECS):
     """Watch the Discord launch() started, outside the launcher lock. Still running after `secs`:
     a good start. Gone without a crash code: an ordinary exit. Both clear the crash count (a kill,
-    KILLED_EXITS, leaves it as it is). Gone in the way of closed_early: opened once more, which
+    KILLED_EXITS, leaves it as it is). Gone in the way of closed_early: opened again, which
     counts for nothing yet. Gone with a crash code: one more crash in a row for this
     build and runtime; at CRASH_LIMIT the user is asked right away: Yes starts Discord without
     Cinder, No clears the count and starts the Cinder build again (watched the same way). Returns
@@ -2263,7 +2264,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             log.info("Discord exited with %d within %d s (handed over to a running Discord?)", rc, secs)
             return rc
         if closed_early(a, rc, exe):
-            log.warning("Discord closed right after its start (exit 0x%08x): opening it once more, not counted", rc & 0xFFFFFFFF)
+            log.warning("Discord closed right after its start (exit 0x%08x): opening it again (%d of %d), not counted",
+                        rc & 0xFFFFFFFF, a.opened_again, AGAIN_TIMES)
             a.link_sent = False     # (it went to the Discord that closed)
             proc = open_discord(a, exe) or None     # (None when another start opened it meanwhile)
             continue

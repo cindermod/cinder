@@ -129,6 +129,7 @@ static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsig
     return 77;
 }
 bool inline_images_here() { return true; }
+void inline_images_wait() {}
 namespace plat {
 bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string& rgba) {
     static std::atomic<int> at_once{0};

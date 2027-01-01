@@ -83,6 +83,7 @@ void* g_theme_app = nullptr;     // Phoenix's App, from the calls that have it (
 // Discord may have made its theme before the resolver was hooked: themes_first_frame looks once.
 enum Start { S_LOOK, S_REPAINT, S_DONE };
 std::atomic<int> g_start{S_LOOK};
+std::atomic<bool> g_picture_waits{false};   // a page's picture is ready, and Discord hasn't drawn its pages again since
 
 // What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
 // off happens on Discord's UI thread, which must not wait for the disk.
@@ -1031,9 +1032,15 @@ LoginFrom themes_login_from() {
     return g_login_from;
 }
 
+static bool show_picture() {
+    return modal_run_ui([](const void*, void* app, void*) {   // (a frame alone shows each view as it was)
+        if (g_picture_waits.exchange(false)) themes_apply(app);
+    });
+}
 void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why, bool still) {
     if (why.empty()) {
-        modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });   // (a frame alone shows each view as it was)
+        g_picture_waits = true;
+        show_picture();        // (while Discord starts nobody may take it yet: themes_first_frame asks again)
         native_page_request_redraw();
         return;
     }
@@ -1044,6 +1051,7 @@ void themes_page_picture(const std::shared_ptr<const std::string>& file, const s
             const std::string note = theme_pages::picture_note(i, why, still);
             if (std::find(f.info.notes.begin(), f.info.notes.end(), note) != f.info.notes.end()) continue;
             f.info.notes.push_back(note);
+            vp_log("themes: %s", note.c_str());
             for (ThemeInfo& t : g_themes) if (t.file == f.info.file) t.notes.push_back(note);
         }
 }
@@ -1190,6 +1198,10 @@ void themes_first_frame(void* app) {
     if (app) g_theme_app = app;
     // After the rest, which can write to the table. Linux looks before every frame too (ui/modal.cpp).
     struct After { void* app; ~After() { themes_look(app); } } after{app};
+    if (app && g_picture_waits.load(std::memory_order_relaxed)) {
+        static ULONGLONG again = 0;   // UI thread only. A request that no window takes is dropped after 2 s
+        if (const ULONGLONG now = GetTickCount64(); now >= again && show_picture()) again = now + 2500;
+    }
     if (g_start.load(std::memory_order_relaxed) == S_DONE || !g_ready || !app) return;
     static ULONGLONG next = 0;   // UI thread only, as all of this
     if (g_start == S_LOOK) {
