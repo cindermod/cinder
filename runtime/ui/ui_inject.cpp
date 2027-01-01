@@ -80,6 +80,12 @@ void on_press(uint64_t id, int button, uint64_t) {
 // The chat pane whose bar is being built on this thread (ChatPanes' place), -1 for none. A button there is its pane's: the
 // pane somebody points at or clicks in is the one in use, before JavaScript hears of it.
 thread_local int t_chat_pane = -1;
+struct InChatPane {   // for as long as the pane's bar is built, and not a moment more
+    explicit InChatPane(int place) { t_chat_pane = place; }
+    ~InChatPane() { t_chat_pane = -1; }
+    InChatPane(const InChatPane&) = delete;
+    InChatPane& operator=(const InChatPane&) = delete;
+};
 void use_pane(int place, bool click);
 template <int P> void on_press_in(uint64_t id, int button, uint64_t clicks) { use_pane(P, true); on_press(id, button, clicks); }
 constexpr void (*kPressIn[])(uint64_t, int, uint64_t) = {&on_press_in<0>, &on_press_in<1>, &on_press_in<2>, &on_press_in<3>};
@@ -249,6 +255,7 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
+thread_local int t_chat_pass = -1;   // the place (ChatPanes) of the pane this pass is for
 
 void chat_decorate(void* sret) {
     if (g_failed || !native_page_ready()) return;
@@ -580,11 +587,11 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending_replace(a1, s0, channel);
         std::string text;
         const bool known = read_box(a1, s0, &text);
-        t_chat_pane = -1;
+        t_chat_pass = -1;
         bool in_use = true;
         if (channel) {
             const ChatPanes::Draw d = note_pane(a1, channel, known ? &text : nullptr);
-            t_chat_pane = d.slot;
+            t_chat_pass = d.slot;
             in_use = d.in_use;
         }
         if (known && in_use) note_draft(std::move(text));
@@ -601,8 +608,8 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     bool some = sret && *(void**)sret != nullptr;
     if (some && !t_chat_placed) {
         t_chat_placed = true;
+        const InChatPane in(t_chat_pass);
         chat_decorate(sret);
-        t_chat_pane = -1;
     }
     return r;
 }

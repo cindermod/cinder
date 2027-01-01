@@ -199,6 +199,7 @@ static void chat_bar() {
 
 // A thread open beside its channel: both panes go through the gift button's hook each time the window is drawn.
 static std::vector<std::pair<uint64_t, bool>> g_told;
+static void* no_button_stub(void* out, void*, void*, void*, uint64_t) { *(void**)out = nullptr; return out; }
 static void two_panes() {
     static uint8_t type[16], panes[2][0x2000];
     const uint64_t ids[] = {1400000000000000001ull, 1400000000000000002ull};
@@ -233,6 +234,19 @@ static void two_panes() {
     draw(1);
     draw(0);
     CHECK(g_told.size() == 3 && g_told.back() == (std::pair<uint64_t, bool>{ids[0], false}));   // asked again: the one in use
+    // A pass that gives no element, and one that does: a button built elsewhere afterwards is no pane's.
+    for (const ChatFn stub : {(ChatFn)&no_button_stub, (ChatFn)&button_stub}) {
+        g_chat_orig[0] = stub;
+        draw(1);
+        CHECK(t_chat_pane == -1);
+        g_told.clear();
+        g_pushed.clear();
+        ui_inject_add_hover(out, 7);
+        add_press(out, 7);
+        press(0);
+        CHECK(g_told.empty());
+    }
+    g_told.clear();
     // A text waits for its own pane, whichever is drawn first.
     CHECK(ui_inject_append_draft("x", std::to_string(ids[1])) && ui_inject_append_draft("y", "") && !ui_inject_append_draft("z", "15"));
     CHECK(g_pending.size() == 2 && g_pending[0].pane == panes[1] && g_pending[1].pane == panes[0]);
