@@ -257,7 +257,7 @@ The patcher tests that can check a real Discord build look for it in `_ref/` or 
 GitHub runs them (`.github/workflows/`). Its logs and files are public, so a test must not print anything private:
 - **checks** runs for pull requests and pushes to main and develop. The first job compares the commits, checks GitHub YAML
   and, on a pull request, checks the title, commit messages and private details. It starts only the jobs the change needs.
-  GitHub templates and Discord notifications need no Cinder tests. The website has its own tests, examples and export check.
+  GitHub templates need no Cinder tests. The website has its own tests, examples and export check.
   Its theme examples also go through Cinder's theme reader. Changes to shared inputs such as the plugin catalogue test both.
   The plan includes type checks and linters, runtime builds and installer dry runs when needed. The last job checks that
   every planned job passed and that only the others were skipped. A change to the checks themselves runs the full set.
