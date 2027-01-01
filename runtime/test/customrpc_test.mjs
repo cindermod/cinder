@@ -16,8 +16,9 @@ let enabled = true;
 const posts = [];     // what Discord was asked about pictures
 let heldAssets = null;
 let held = null;        // when set, the GET's answer waits until release()
+let later = 0, twoConnected = false;
 const C = bootCinder({
-    now: () => Date.now(), pluginEnabled: () => enabled,
+    now: () => Date.now() + later, changesHeld: () => twoConnected, pluginEnabled: () => enabled,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, tree) => slots.set(slot, tree),
     rest: (id, method, url, body) => {
@@ -225,6 +226,8 @@ for (const partial of [false, true]) for (const proto of [SHARING_OFF.slice(0, 3
 
 // ---- Every event in every state ----
 await sharingTable({
+    two: on => { twoConnected = on; },
+    wait: ms => { later += ms; C.tick(); },
     C, check, flush, added,
     answers: { get value() { return remote; }, set value(v) { remote = v; }, get held() { return held; }, set held(v) { held = v; } },
     toggle: () => { enabled = false; C.sync(); enabled = true; C.sync(); },
