@@ -1625,14 +1625,17 @@ void st_no_shrink(DivBuf& d) { if (uint8_t* S = style_of(d)) put_len(S + kFlexSh
 // Normal 0, Nowrap 1) at 0xcd (docs/native-settings-plan.md); macOS checks it in the map
 // (style_text_white_space).
 constexpr size_t kWhiteSpace = 0xcd;
-void st_one_line(DivBuf& d) {
+bool st_nowrap(uint8_t* S) {
 #ifdef __APPLE__
     static const bool ok = cinder_field("style_text_white_space", -1) == (int64_t)kWhiteSpace;
-    if (!ok) return;
+    if (!ok) return false;
 #endif
+    if (S) S[kWhiteSpace] = 1;
+    return S != nullptr;
+}
+void st_one_line(DivBuf& d) {
     uint8_t* S = style_of(d);
-    if (!S) return;
-    S[kWhiteSpace] = 1;
+    if (!st_nowrap(S)) return;
     S[kOverflowX] = 2;   // Overflow::Hidden
     S[kOverflowY] = 2;
 }
@@ -4599,6 +4602,7 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
         for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + kInset + i * 8, (*it)[i].get<float>());
+    if (st.value("nowrap", 0)) st_nowrap(S);
     if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
     // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
     // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).
