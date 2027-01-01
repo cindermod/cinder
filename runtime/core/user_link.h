@@ -174,6 +174,7 @@ struct Several {
     size_t tried = 0;                // which of the address' branches it was
     std::string from;
     bool by_commit = false;
+    std::string why;                 // all is empty: another reason than what user_add::add says
     Got make(size_t i, const std::string& installed = "") const {
         Got g;
         if (!files || i >= all.size()) { g.problem = "This list has changed. Try again."; return g; }
@@ -247,12 +248,13 @@ inline Answer answer(const user_address::Address& a, size_t tried, const FetchRe
     out.several = std::move(s);
     return out;
 }
-// A zip from this computer that user_add::add can't take as it is. Empty: there is no plugin in it either.
+// A zip from this computer that user_add::add can't take as it is. Empty: there is no plugin in it either (why).
 inline Several picked(const std::string& name, const std::string& bytes) {
     std::string problem;
     if (user_add::ending(name) != ".zip" || userplugins::Zip(bytes, userplugins::kMaxBytes).problem().empty()) return {};
     Several s = several(bytes, name.substr(0, name.size() - 4), "", false, false, problem);
     s.from = plugin_notes::short_name(name);
+    if (s.all.empty() && s.files->problem().empty() && s.files->has_betterdiscord()) s.why = betterdiscord::kOnlyZip;
     return s;
 }
 

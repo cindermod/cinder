@@ -2693,8 +2693,9 @@ void cinder_add_plugin() {
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
-            if (user_link::Several found = user_link::picked(name, bytes); !found.all.empty()) return show_picked(std::move(found));
-            const auto added = !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
+            user_link::Several found = user_link::picked(name, bytes);
+            if (!found.all.empty()) return show_picked(std::move(found));
+            const auto added = !found.why.empty() ? user_add::Added{false, false, found.why} : !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
             post([added, name] {
                 if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
                 tell_added(added, name);

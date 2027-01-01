@@ -14,6 +14,7 @@ namespace betterdiscord {
 
 inline constexpr const char* kIs = "This is a BetterDiscord plugin. Cinder can't run those.";
 inline constexpr const char* kOnly = "There are only BetterDiscord plugins at this address. Cinder can't run those.";
+inline constexpr const char* kOnlyZip = "There are only BetterDiscord plugins in this zip. Cinder can't run those.";
 
 struct Found {
     bool is = false;
