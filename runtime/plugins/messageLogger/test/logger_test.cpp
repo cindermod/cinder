@@ -461,6 +461,14 @@ int main() {
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
     check(s.cached == 43 && s.deletes_logged == 28 && s.deletes_uncached == 6 && s.edits_logged == 12 && s.parse_errors == 1 &&
           s.frames_rewritten == 32 && s.outgoing_stripped == 5, "stats");
+    create("117", "42", "v0");
+    for (int i = 1; i <= 130; i++) {
+        json up = {{"id", "117"}, {"channel_id", "900"}, {"content", "v" + std::to_string(i)}, {"edited_timestamp", "time " + std::to_string(i)}, {"author", {{"id", "42"}}}};
+        feed("MESSAGE_UPDATE", json({{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", up}}).dump());
+    }
+    json many = entry("900", "117");
+    check(many["edits"].size() == 100 && many["edits"][0]["content"] == "v30" && many["edits"][99]["content"] == "v129" && many["content"] == "v130" &&
+          many["firstEditTimestamp"] == "time 30", "a message edited again and again: the newest 100 are kept to draw, the first of them with its own time");
     // ---- ignoreChannels also matches the channel's parent (Vencord: a category, a thread's channel)
     auto msg_in = [](const char* t, const char* channel, const char* id, const char* content) {
         json d = {{"id", id}, {"channel_id", channel}, {"content", content}, {"author", {{"id", "45"}, {"username", "u"}}}};

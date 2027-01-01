@@ -48,6 +48,7 @@ using json = nlohmann::json;
 namespace {
 
 constexpr size_t kMaxCached = 5000;
+constexpr size_t kMaxEdits = 100;   // of one message, to draw
 
 struct Cached {
     json full;                              // the message object as Discord sent it (latest)
@@ -789,6 +790,11 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
             c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
+        // All of it is copied and drawn again with every edit. The oldest stay in the log file.
+        if (hist.size() > kMaxEdits) {
+            c->full["_cinder_first_edit"] = hist[0]["timestamp"];   // when the next one was written
+            hist.erase(hist.begin());
+        }
         c->full["_cinder_history"] = hist;
         g_with_history.insert(id);
         touched(id);
