@@ -3429,8 +3429,9 @@ def _view_stack_at(ins):
     b = re.fullmatch(rf"(\w+), qword ptr \[{a[2]} \+ {at:#x}\]", ins[3].op_str)
     if not b or not 0x1000 <= at < 0x10000 or at % 8:
         return None
-    halves = [re.fullmatch(rf"(\w+), dword ptr \[{b[1]} \+ {a[1]}\*8 - {k}\]", x.op_str) for k, x in zip((8, 4), ins[4:6])]
-    if not all(halves):
+    halves = [h for k, x in zip((8, 4), ins[4:6])
+              if (h := re.fullmatch(rf"(\w+), dword ptr \[{b[1]} \+ {a[1]}\*8 - {k}\]", x.op_str))]
+    if len(halves) != 2:
         return None
     ends = [x.mnemonic for x in ins[6:8]]
     return at, a[2] == "rcx" and [h[1] for h in halves] == ["eax", "edx"] and (ends[:1] == ["ret"] or ends == ["add", "ret"])
