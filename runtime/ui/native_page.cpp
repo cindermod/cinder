@@ -78,6 +78,7 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_icons.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
 #include "ui/ui_scale.h"
@@ -2229,11 +2230,7 @@ bool add_string_field(DivBuf& root, const PluginDef& p, const PluginOption& o, b
     }
     memcpy(root.b, t.b, kDiv);
     if (numeric && f->invalid) {
-        std::string hint = "Enter a number";
-        if (o.minimum && o.maximum) hint += " between " + nlohmann::json(*o.minimum).dump() + " and " + nlohmann::json(*o.maximum).dump();
-        else if (o.minimum) hint += " of " + nlohmann::json(*o.minimum).dump() + " or more";
-        else if (o.maximum) hint += " of " + nlohmann::json(*o.maximum).dump() + " or less";
-        add_label(root, pooled(hint + ". Current value " + f->stored + "."), 14, 0, g_look.text);
+        add_label(root, pooled(option_number_hint(o.minimum, o.maximum) + ". Current value " + f->stored + "."), 14, 0, g_look.text);
     }
     return true;
 }
@@ -3261,12 +3258,17 @@ void build_themes(DivBuf& root) {
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    std::vector<ThemeInfo> list = themes_list();
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
     space(root, 20);
     DivBuf sec;
     section(sec, "Local Themes");
     quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
                         {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    std::vector<ThemeInfo> list = themes_list();
     if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
     DivBuf grid;
     stack(grid, 12);
@@ -3288,8 +3290,10 @@ void build_themes(DivBuf& root) {
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
-            info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            if (t.colours || !t.icons) info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            if (t.icons) info += (t.colours ? ", " : "") + std::to_string(t.icons) + (t.icons == 1 ? " icon" : " icons");
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
             add_label(c, pooled(info), 12, 0, g_look.muted);
             add_div(r, c);
         }

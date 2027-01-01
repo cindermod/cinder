@@ -174,6 +174,11 @@ static void put_definition(const PluginDef& def, bool replace) {
 }
 void cinder_register_plugin(const PluginDef& def) { put_definition(def, false); }
 void cinder_plugin_put(const PluginDef& def) { put_definition(def, true); }
+uint64_t cinder_plugins_generation() {
+    auto& r = registry();
+    std::lock_guard lock(r.mutex);
+    return r.revision;
+}
 void cinder_plugin_lacks(const std::string& name, const char* off, const char* part, const char* note) {
     if (const auto current = named_definition(name)) {
         PluginDef d = *current;

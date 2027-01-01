@@ -1041,10 +1041,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `{ cancel: true }` keeps the message from being sent. On Windows at Enter it stays in the box
   (the text, files and reply), with the note "Not sent: <plugin> cancelled it". A message that a
   listener cancels on the request (it reached the request without that Enter, or a listener cancels
-  only there) is refused: the desktop core makes
-  the request's body `{}`, which Discord turns down, so Phoenix shows the message as failed and none
-  of it leaves; the note "Not sent: <plugin> ..." says why. A refused edit isn't saved (Discord
-  answers it as if nothing changed), and the note says so. A refused message's files are at Discord
+  only there) is refused: Phoenix shows
+  it as failed and none of it leaves. On Windows no request is made at all; on Linux (and on a Discord
+  build Cinder doesn't know there yet) the request goes with the body `{}`, which Discord turns down.
+  The note "Not sent: <plugin> ..." says why. A refused edit isn't saved, and the note says so. A refused message's files are at Discord
   already by then (uploaded first, with the names the upload gave them), but no message shows them.
   Where the host can stop a request (a phone), it isn't sent.
   A plugin that protects something runs first (`definePlugin({ protects: ["file names"] })`, with one or more of
@@ -1081,9 +1081,10 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
   As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
-  was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
-  files yet, so there `options.messageReference` and `options.stickerIds` read as none and
-  `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
+  was typed, and its answer goes into the request. Enter can't see the reply target or stickers
+  yet, so there `options.messageReference` and `options.stickerIds` read as none and `hasStickers` as
+  false. `hasAttachments` is right at Enter, so a cancel because of files keeps the text and the files in
+  the box; on a Discord build where Cinder can't tell, it reads as false too. If the message turns out to have what a listener read
   there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
   only there refuses the message (above). Setting the reply target or
   the stickers can't be done at Enter either: such a listener is asked again on the request. Every

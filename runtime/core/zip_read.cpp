@@ -180,6 +180,16 @@ bool Zip::read(const std::string& path, std::string& out) {
     return problem_.empty();
 }
 
+std::string Zip::read_one(const std::string& path, size_t max, std::string& out) {
+    if (!problem_.empty()) return "could not be read";
+    const auto it = files_.find(root_ + lower(path));
+    if (it == files_.end()) return "the file isn't there";
+    if (it->second.size > max || it->second.size > left_) return "too big";
+    if (unpack(it->first, it->second, out).empty()) return "";
+    out.clear();
+    return "damaged in the zip";
+}
+
 std::string Zip::unpack(const std::string& name, const Entry& e, std::string& out) {
     const std::string_view z = bytes_;
     if (e.at > z.size() || z.size() - e.at < 30 || le(z, e.at, 4) != 0x04034b50) return kDamaged;
