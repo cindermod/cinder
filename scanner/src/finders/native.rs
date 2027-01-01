@@ -501,10 +501,20 @@ fn got(o: &Out, k: &str) -> u64 { o.s.iter().find(|p| p.0 == k).expect("the part
 /// A field a part found.
 fn field(o: &Out, k: &str) -> i64 { o.f.iter().find(|p| p.0 == k).expect("the part found it").1 }
 
-/// div(out, &Location): the call right before most Div::flex calls.
+/// Whether `ins` makes the box a Div's style lies in: it allocates N bytes and moves N bytes, and the style, which
+/// Div::flex finds at `style_box` in the box, fits in. What only changes a Div moves the Div itself, 0x88 bytes.
+fn makes_style_box(ins: &[Ins], style_box: i64) -> bool {
+    let sizes = |reg: &str| -> BTreeSet<i64> {
+        ins.iter().filter(|x| x.mnemonic == "mov").filter_map(|x| int0(x.op_str.strip_prefix(reg)?)).collect()
+    };
+    sizes("edi, ").intersection(&sizes("edx, ")).any(|&n| n > style_box)
+}
+
+/// div(out, &Location): the call right before most Div::flex calls, and the one that makes the box with the style.
 fn part_div(s: &Scan) -> R<Arc<Out>> {
     s.memo("_native/div", || {
-        let flex = got(&*part_flex(s)?, "ui_flex");
+        let part = part_flex(s)?;
+        let (flex, style_box) = (got(&part, "ui_flex"), field(&part, "ui_style_box"));
         let mut o = Out::new();
         let mut c: Counter<u64> = Counter::new();
         let sites: Vec<u64> = s.lx_callers(flex).into_iter().take(3000).collect();
@@ -521,6 +531,7 @@ fn part_div(s: &Scan) -> R<Arc<Out>> {
         // Python: unpacking most_common(2) raises ValueError with fewer than two; a miss here.
         if mc.len() < 2 || mc[0].1 < 3 * mc[1].1 { miss!("ui_div: no clear call before Div::flex"); }
         let div = mc[0].0;
+        if !makes_style_box(&s.lx_body(div, None)?, style_box) { miss!("ui_div {div:#x}: does not make the box with a Div's style"); }
         o.sym("ui_div", div);
         Ok(o)
     })
@@ -1239,6 +1250,17 @@ mod tests {
             let address = u64::from_str_radix(p.next().unwrap(), 16).unwrap();
             Ins { address, size: 4, mnemonic: p.next().unwrap().into(), op_str: p.next().unwrap_or("").into() }
         }).collect()
+    }
+
+    #[test]
+    fn what_makes_a_div_makes_the_box_its_style_lies_in() {
+        // Canary 2.0.102344: div(), shortened, and the setter that often comes before Div::flex.
+        let div = "10 mov edi, 0x4f8\n14 mov esi, 8\n18 call 0x900\n1c mov r14, rax\n20 mov edx, 0x4f8\n24 mov rdi, r14\n28 call 0x910";
+        assert!(makes_style_box(&code(div), 0x448));
+        assert!(!makes_style_box(&code(div), 0x4f8));
+        assert!(!makes_style_box(&code(&div.replace("edx, 0x4f8", "edx, 0x88")), 0x448));
+        let setter = "10 mov rbx, rsi\n14 mov rax, qword ptr [rax + 0x448]\n18 mov edx, 0x88\n1c mov rdi, r14\n20 call 0x910";
+        assert!(!makes_style_box(&code(setter), 0x448));
     }
 
     // SelectOption::new(out, value: &str, label: &str) and its twin with a SharedString label, as on

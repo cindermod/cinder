@@ -59,7 +59,9 @@ fn chat(s: &Scan) -> R<Arc<(u64, u64)>> {
     s.memo("_lx_chat_column", || {
         let (outer, inner, border) = (colour(s, "background-base-lowest")?, colour(s, "background-base-lower")?, colour(s, "app-frame-border")?);
         let mut hits = BTreeSet::new();
-        for f in s.crate_location_funcs("discord-desktop-workspace", "ui/chat_column.rs") {
+        // Canary 2.0.102318 has the file in another crate.
+        let here = ["discord-desktop-workspace", "discord-desktop-shell-view"].map(|k| s.crate_location_funcs(k, "ui/chat_column.rs"));
+        for f in &here[0] | &here[1] {
             let ins = s.lx_body(f, None)?;
             if passed_to(&ins, border).is_empty() { continue; }
             let (a, b) = (passed_to(&ins, outer), passed_to(&ins, inner));
