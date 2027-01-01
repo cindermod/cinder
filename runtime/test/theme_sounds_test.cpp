@@ -16,9 +16,15 @@ void vp_log(const char*, ...) {}
 
 static std::string g_build = "phoenix-2.0.102170";
 static bool g_in_map = true;
+static int64_t g_says = 0;        // the map's voice_sound_bytes, 0: an older map
+int64_t cinder_field_opt(const char* name, int64_t absent) { return !strcmp(name, "voice_sound_bytes") && g_says ? g_says : absent; }
 static uint8_t g_play_fn[16], g_loop_fn[16];
 const char* cinder_build() { return g_build.c_str(); }
-uint8_t* cinder_symbol_opt(const char* n) { return !g_in_map ? nullptr : !strcmp(n, "voice_sound_play") ? g_play_fn : !strcmp(n, "voice_sound_loop") ? g_loop_fn : nullptr; }
+static bool hooked(void* fn);
+uint8_t* cinder_symbol_opt(const char* n) {      // as the real one: a hooked function isn't as the map has it
+    uint8_t* fn = !g_in_map ? nullptr : !strcmp(n, "voice_sound_play") ? g_play_fn : !strcmp(n, "voice_sound_loop") ? g_loop_fn : nullptr;
+    return fn && hooked(fn) ? nullptr : fn;
+}
 static void (*g_listener)(const theme_assets::Media&) = nullptr;
 void themes_on_media(void (*fn)(const theme_assets::Media&)) { g_listener = fn; }
 
@@ -46,11 +52,13 @@ static uint64_t loop6(uint64_t out, uint64_t self, const char* name, uint64_t le
 
 struct Made { void* detour; bool on; };
 static std::map<void*, Made> g_hooks_made;
+static bool hooked(void* fn) { return g_hooks_made.count(fn) && g_hooks_made[fn].on; }
 static bool g_refuse_loop = false;
+static bool pair() { return g_says ? g_says == 2 : g_build == "phoenix-2.0.102335" || g_build == "phoenix-2.0.102344"; }
 MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) {
     if (target == g_loop_fn && g_refuse_loop) return MH_ERROR_MEMORY_ALLOC;
     g_hooks_made[target] = {detour, false};
-    *orig = target == g_loop_fn ? (void*)&loop6 : g_build == "phoenix-2.0.102335" ? (void*)&play13 : (void*)&play12;
+    *orig = target == g_loop_fn ? (void*)&loop6 : pair() ? (void*)&play13 : (void*)&play12;
     return MH_OK;
 }
 MH_STATUS WINAPI MH_EnableHook(LPVOID t) { g_hooks_made.at(t).on = true; return MH_OK; }
@@ -77,7 +85,7 @@ static void play(const char* name, int64_t cap = -1, float volume = 0.25f) {
     const uint64_t len = name ? strlen(name) : 5, lab = (uint64_t)label;
     g_seen = {};
     void* hook = g_hooks_made.at(g_play_fn).detour;
-    const uint64_t r = g_build == "phoenix-2.0.102335" ? ((Play13)hook)(1, 2, 3, name, len, lab, 5, kBytes.data(), kBytes.size(), volume, 10, 11, 12)
+    const uint64_t r = pair() ? ((Play13)hook)(1, 2, 3, name, len, lab, 5, kBytes.data(), kBytes.size(), volume, 10, 11, 12)
                                                        : ((Play12)hook)(1, 2, 3, name, len, lab, 5, &d, volume, 10, 11, 12);
     CHECK(r == 77);
     // whatever plays, all of this is Discord's
@@ -91,8 +99,8 @@ static void ring(const char* name, int64_t cap = -1) {
     CHECK(((Loop)g_hooks_made.at(g_loop_fn).detour)(1, 2, name, strlen(name), 0.5f, &d) == 78);
     CHECK(g_seen.a[0] == 1 && g_seen.a[1] == 2 && g_seen.volume == 0.5f && g_seen.cap == cap);
 }
-static void fresh(const char* build, bool in_map = true) {
-    g_build = build, g_in_map = in_map;
+static void fresh(const char* build, bool in_map = true, int64_t says = 0) {
+    g_build = build, g_in_map = in_map, g_says = says;
     g_hooks = NOT_YET;
     g_hooks_made.clear();
     g_media = {};
@@ -115,13 +123,15 @@ int main() {
     m.sounds[RING] = audio(tone(400, 0.02));
     other.sounds[MESSAGE] = audio(tone(500, 0.02));
     other.sounds[RING] = audio(tone(600, 0.02));
-    for (const char* build : {"phoenix-2.0.101989", "phoenix-2.0.102154", "phoenix-2.0.102170", "phoenix-2.0.102335"}) {
-        fresh(build);
+    // The older maps of the builds that were compared, and maps of any build that say it
+    for (auto [build, says] : {std::pair{"phoenix-2.0.101989", 0}, {"phoenix-2.0.102154", 0}, {"phoenix-2.0.102170", 0}, {"phoenix-2.0.102335", 0}, {"phoenix-2.0.102344", 0},
+                               {"phoenix-2.0.109999", 1}, {"phoenix-2.0.109999", 2}, {"phoenix-2.0.102335", 1}}) {
+        fresh(build, true, says);
         theme_sounds_install();
         g_listener({});
         CHECK(g_hooks_made.empty());                        // no theme with a sound: nothing of Discord's is touched
         g_listener(m);
-        CHECK(g_hooks_made.size() == 2 && g_hooks_made[g_play_fn].on && g_hooks_made[g_loop_fn].on && form());
+        CHECK(g_hooks_made.size() == 2 && g_hooks_made[g_play_fn].on && g_hooks_made[g_loop_fn].on && can());
         play("sounds/message1.mp3");
         CHECK(g_seen.bytes == tone(300, 0.02) && !g_seen.name);      // without a name, or the engine would keep it under Discord's
         play("sounds/halloween_message1.mp3", -1, 0.0f);
@@ -164,10 +174,10 @@ int main() {
     play("sounds/message1.mp3", 64);
     CHECK(is_own("sounds/message1.mp3") || g_seen.bytes == kBytes);
     // A build nobody compared, or a map without the two: nothing is hooked.
-    for (auto [build, in_map] : {std::pair{"phoenix-2.0.109999", true}, std::pair{"phoenix-2.0.102170", false}}) {
-        fresh(build, in_map);
+    for (auto [build, in_map, says] : {std::tuple{"phoenix-2.0.109999", true, 0}, {"phoenix-2.0.102170", false, 0}, {"phoenix-2.0.109999", false, 2}, {"phoenix-2.0.102170", true, 3}}) {
+        fresh(build, in_map, says);
         g_listener(m);
-        CHECK(g_hooks_made.empty() && !form());
+        CHECK(g_hooks_made.empty() && !form() && !can());
     }
     // However loud a theme's file is, it is as loud as the one of Discord's that it replaces, at most.
     fresh("phoenix-2.0.102170");
@@ -183,13 +193,16 @@ int main() {
         Audio heard;
         CHECK(read_sound(g_seen.bytes, 30, heard).empty() && std::abs(heard.seconds - (o.sound == RING ? kRing : 2)) < 0.01);
     }
-    // One of the two can't be hooked: the other goes on, and the page says that it doesn't work.
+    // One of the two can't be hooked: the page says that it doesn't work, so the other replaces nothing either.
     fresh("phoenix-2.0.102170");
     g_refuse_loop = true;
     g_listener(m);
-    CHECK(g_hooks == FAILED && g_hooks_made.size() == 1);
+    CHECK(g_hooks == FAILED && !can() && g_hooks_made.size() == 1);
     play("sounds/message1.mp3");
-    CHECK(g_seen.bytes == tone(300, 0.02));
+    CHECK(is_own("sounds/message1.mp3"));
+    g_listener(loud);
+    play("sounds/message1.mp3");
+    CHECK(is_own("sounds/message1.mp3"));
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
