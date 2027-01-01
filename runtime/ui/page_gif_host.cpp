@@ -36,7 +36,9 @@ std::shared_ptr<PageSource> page_source_gif(const std::shared_ptr<const std::str
     host.start = [](std::function<void()> fn) { plat::start_thread(1 << 20, std::move(fn)); };
     host.view = &painting_view;
     // Every frame is a picture of its own: where Phoenix can't be told that one is gone, each would stay in the graphics memory.
-    host.moves = cinder_field_opt("render_image_shift", -1) >= 0 && cinder_field_opt("window_view_stack", 0) > 0 && cinder_symbol_opt("ui_app_notify");
+    // (ui_app_notify without a look at its first bytes: on Linux ui/modal.cpp has hooked it by then. It checked them before, and
+    // modal_redraw_view says no when it could not use it.)
+    host.moves = cinder_field_opt("render_image_shift", -1) >= 0 && cinder_field_opt("window_view_stack", 0) > 0 && cinder_symbol_unchecked("ui_app_notify");
     static std::atomic<bool> said{false};
     if (!host.moves && !said.exchange(true)) vp_log("themes: GIFs stand still, this Discord can't be asked to paint one page again");
     return page_source_gif(file, std::move(host), std::move(done), why);
