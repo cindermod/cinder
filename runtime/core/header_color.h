@@ -134,6 +134,11 @@ public:
         return news;
     }
 
+    // Whether a text at this place would stand right of the last one, in its row.
+    bool beside(const Place* at) const {
+        return n_ && at && at->x > at_.x && std::fabs(at->y - at_.y) < at_.line / 2;
+    }
+
     // The place of the header that the last text completed, null if it was none.
     const Place* header() const { return header_ ? &at_ : nullptr; }
 

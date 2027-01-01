@@ -198,6 +198,32 @@ int main() {
         check(!message("Admins", kChat) && !message("Admins", c), "and messages stay as they are, also in the old colour");
     }
 
+    // Vencord colours the whole header, so the number of members has the role's colour too.
+    for (const Hsl& c : colors) {
+        reset();
+        header(c);
+        check(ui("Admins", c, 900, 100) && ui(kCount, c, 948, 100), "a coloured header's count is coloured");
+        check(!ui(kCount, c, 948, 100), "a count alone is not");
+        ui("Admins", c, 900, 100);
+        check(!ui(kCount, c, 948, 140), "nor one in another row");
+        ui("Admins", c, 900, 100);
+        ui("in between", c, 920, 100);
+        check(!ui(kCount, c, 948, 100), "nor one after another text");
+        ui("Friends", c, 900, 100);
+        check(!ui(kCount, c, 948, 100), "nor that of a group without a colour");
+        ui("Admins", c, 900, 100);
+        check(!message(kBareCount, c), "nor a message");
+        // The colour stays in a text that is laid out once: both are painted again as they are now.
+        const Hsl green = {{1 / 3.0f, 1, 0.5f, 1}};
+        g_themes_told = 0;
+        ui("Admins", green, 900, 100);
+        ui(kCount, green, 948, 100);
+        check(!header_color::known(green.c) && g_themes_told == 0, "the role's colour is not learned as the headers'");
+        ui("Admins", green, 900, 100);
+        check(ui(kCount, c, 948, 100), "a new count next to a name coloured before gets its colour");
+        check(header(c), "and the headers go on");
+    }
+
     // Linux: a line of a message can have any colour, and only its place tells it from a header.
     const Hsl gray = {{0.6f, 0.05f, 0.6f, 1}};
     for (const Hsl& c : colors) {
