@@ -126,8 +126,10 @@ def user_plugin_checks(paths):
     if broad or paths & {
         "runtime/core/user_add.h", "runtime/core/user_link.h", "runtime/core/user_remove.h",
         "runtime/core/user_zips.h", "runtime/core/zip_read.h", "runtime/core/zip_read.cpp",
+        "runtime/core/user_address.h", "runtime/core/user_pick.h",
     }:
-        files.update(("dev_files_test.cmd", "dev_files_test.sh", "user_zips_test.cmd", "user_zips_test.sh"))
+        files.update(("dev_files_test.cmd", "dev_files_test.sh", "user_zips_test.cmd", "user_zips_test.sh",
+                      "user_pick_test.cmd", "user_pick_test.sh"))
     if broad or "runtime/tools/new-plugin.mjs" in paths or any(p.startswith("runtime/types/") for p in paths):
         files.update(("dev_files_test.cmd", "dev_files_test.sh", "new_plugin_test.mjs", "plugin_types_test.mjs"))
     if broad or paths & {

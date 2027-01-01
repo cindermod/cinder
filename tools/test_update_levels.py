@@ -202,7 +202,8 @@ def test_user_plugin_release_checks_follow_the_changed_feature():
     assert {"runtime/test/userplugins_test.mjs", "runtime/test/user_modules_test.sh",
             "runtime/test/watch_folder_test.cmd", "runtime/test/user_plugins_test.sh"} <= lifetime
     imports = focused("runtime/core/user_zips.h")
-    assert {"runtime/test/dev_files_test.cmd", "runtime/test/user_zips_test.sh"} <= imports
+    assert {"runtime/test/dev_files_test.cmd", "runtime/test/user_zips_test.sh", "runtime/test/user_pick_test.sh"} <= imports
+    assert focused("runtime/core/user_address.h") == focused("runtime/core/user_pick.h") == imports
     assert focused("runtime/core/user_remove.h") == lifetime | imports
     editor = focused("runtime/types/user/newPlugin.tsx")
     assert {"runtime/test/plugin_types_test.mjs", "runtime/test/new_plugin_test.mjs"} <= editor

@@ -412,6 +412,8 @@ inline std::string lines_around(const Plugin& p, const std::string& problem) {
 //   big      it has more files than Cinder looks at, and the user has been told
 //   cut      the plugins of it that Cinder switched off, by name: { "why": "errors" | "start" | "soon", "text" }
 //   replaces the plugins of Cinder's that the user allowed it to replace
+//   link     where it was downloaded from
+//   commits  of a repository: { "<sha256 of the files>": "<the commit they are of>" }
 //   quiet    Discord ran for 30 seconds with these files and didn't crash
 enum class Load {
     Run,       // allowed, and on or not known yet
@@ -460,6 +462,7 @@ inline bool valid_entry(const nlohmann::json& e) {
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
     if (e.contains("live") && !e["live"].is_number()) return false;
     if (e.contains("link") && !e["link"].is_string()) return false;
+    if (e.contains("commits") && (!e["commits"].is_object() || !std::all_of(e["commits"].begin(), e["commits"].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     for (const char* k : {"replaces", "keepOff"})
         if (e.contains(k) && (!e[k].is_array() || !std::all_of(e[k].begin(), e[k].end(), [](const nlohmann::json& x) { return x.is_string(); }))) return false;
     if (e.contains("cut")) {
@@ -569,7 +572,7 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     const nlohmann::json was = entry_of(r, p.key);
     nlohmann::json now = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
     if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet", "replaces"}) if (was.contains(k)) now[k] = was[k];
-    for (const char* k : {"live", "link"}) if (was.is_object() && was.contains(k)) now[k] = was[k];
+    for (const char* k : {"live", "link", "commits"}) if (was.is_object() && was.contains(k)) now[k] = was[k];
     r.plugins[p.key] = std::move(now);
 }
 
@@ -993,15 +996,33 @@ public:
         if (!p.zip && p.key.find('/') != std::string::npos) return "";
         return text_of(entry_of(record, p.key), "link");
     }
+    // The commit that these very files are of, or "": changed by hand, they are of none.
+    std::string commit_at(const std::string& key, const std::string& hash) const {
+        const nlohmann::json e = entry_of(record, key);
+        return hash.empty() || !e.is_object() || !e.contains("commits") ? "" : text_of(e["commits"], hash.c_str());
+    }
+    std::string commit_of(const std::string& name) const {
+        const auto it = by_name.find(name);
+        return it == by_name.end() || link_of(name).empty() ? "" : commit_at(items[it->second].files.key, items[it->second].files.hash);
+    }
     // The file at this place came from there. Whether it runs is asked as ever.
     void clear_link(const std::string& key) {
         auto it = record.plugins.find(key);
-        if (it != record.plugins.end() && it->is_object() && it->erase("link")) save();
+        if (it != record.plugins.end() && it->is_object() && it->erase("link") + it->erase("commits")) save();
     }
-    void set_link(const std::string& key, const std::string& url) {
+    // hash, commit: of its files, when the commit in the repository is known. The one of the files that were allowed stays
+    // beside it: they can still run, or come back.
+    void set_link(const std::string& key, const std::string& url, const std::string& hash = "", const std::string& commit = "") {
         nlohmann::json& e = record.plugins[key];
         if (!e.is_object()) e = nlohmann::json::object();
         e["link"] = url;
+        nlohmann::json commits = nlohmann::json::object();
+        const std::string allowed = text_of(e, "sha256");
+        if (const std::string was = commit_at(key, allowed); !was.empty()) commits[allowed] = was;
+        if (!hash.empty()) commits.erase(hash);
+        if (!hash.empty() && !commit.empty()) commits[hash] = commit;
+        e.erase("commits");
+        if (!commits.empty()) e["commits"] = std::move(commits);
         e.erase("live");
         save();
     }
