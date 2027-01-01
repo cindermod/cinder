@@ -1,7 +1,10 @@
 // The user's own plugins as TypeScript and JSX: core/translate.h with Cinder's translator, and every plugin in plugins/ copied
 // unchanged into a userplugins folder. There it has to define the same as the one the build made: the same description
 // (__cinder.describe()), and the same fields, commands, menus and settings. In Cinder's real JS engine, with its limits.
+// The report about what a plugin needs comes out of the same engine (core/plugin_report.h): what it says of plugins made for this
+// test, of Cinder's own, and how long it takes. test/plugin_report_test.mjs has the rest of its rules.
 // Build and run: test\translate_test.cmd (after build.cmd), test/translate_test.sh (after build.sh). It opens nothing.
+#include "core/plugin_report.h"
 #include "core/plugin_sources.h"
 #include "core/translate.h"
 #include "core/user_modules.h"
@@ -142,9 +145,10 @@ struct Engine {
 int main(int argc, char** argv) {
     root = argc > 1 ? argv[1] : ".";
     if (root.back() != '/') root += "/";
-    std::string script;
-    if (!read_file(root + "out/gen/translator.js", script)) { puts("no out/gen/translator.js: run the build first"); return 2; }
-    printf("translator: %zu bytes\n", script.size());
+    std::string script, reader;
+    if (!read_file(root + "out/gen/translator.js", script) || !read_file(root + "out/gen/plugin_report.js", reader)) { puts("no out/gen/translator.js or plugin_report.js: run the build first"); return 2; }
+    printf("translator: %zu bytes, reader: %zu bytes\n", script.size(), reader.size());
+    const std::string with_reader = script + reader;   // as core/js.cpp does it
     using Clock = std::chrono::steady_clock;
     auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
 
@@ -184,6 +188,49 @@ int main(int argc, char** argv) {
         check("a translator that doesn't start is an error, not a wait", !none.file("a", "/u/a.ts").ok);
     }
 
+    // ---- what a plugin needs that Cinder doesn't have
+    {
+        translate::Translator t(with_reader, start_thread);
+        auto said = [](const plugin_report::Report& r) {
+            std::string s = r.verdict;
+            for (const auto& l : r.lines) {
+                s += std::string(" ") + (l.stops ? "!" : "") + l.kind;
+                for (const auto& n : l.names) s += ":" + n;
+            }
+            return s;
+        };
+        auto of = [&](std::map<std::string, std::string> files, const std::string& host = "") {
+            plugin_report::Plugin p;
+            p.entry = files.count("/u/a/index.tsx") ? "/u/a/index.tsx" : "/u/a/index.js";
+            p.own = "/u/a";
+            p.files = std::move(files);
+            return said(plugin_report::read(t, p, host));
+        };
+        const std::string head = "import definePlugin from \"@utils/types\";\n", send = head + "export default definePlugin({ name: \"A\", onBeforeMessageSend(_, m) { m.content += \"!\"; } });";
+        std::string r = of({{"/u/a/index.tsx", head + "import type { X } from \"@api/Nowhere\";\nimport { b } from \"./b\";\nexport default definePlugin({ name: \"A\", patches: [{}], start(x?: X) { b(); } });"},
+                            {"/u/a/b.js", "import gone from \"@api/Gone\";\nexport const b = () => gone(`document`);"}});
+        check("a .tsx file and a .js file of one plugin", r == "stops !module:@api/Gone patches", r);
+        r = of({{"/u/a/index.js", send}});
+        check("a plugin in plain JavaScript", r == "clear", r);
+        r = of({{"/u/a/index.js", send}}, R"({"platform":"linux","states":{"message.send":"no"}})");
+        check("what this Cinder can't do", r == "nothing feature:message.send", r);
+        const auto t0 = Clock::now();
+        r = of({{"/u/a/index.tsx", send}, {"/u/a/b.ts", "const a = = 1;"}, {"/u/a/c.js", std::string(200000, '[')}, {"/u/a/d.js", "x"}});
+        check("files that nothing imports can have mistakes", r == "clear", r);
+        r = of({{"/u/a/index.tsx", "import \"./b\"; import \"./c\"; import \"@api/Gone\";\n" + send}, {"/u/a/b.ts", "const a = = 1;"}, {"/u/a/c.js", std::string(200000, '[')}});
+        check("one with a mistake is unread, and the reason in another is still there", r == "stops !module:@api/Gone", r);
+        r = of({{"/u/a/index.js", std::string(200000, '[')}});
+        check("only brackets", r == "unread", r);
+        std::string big;
+        while (big.size() < 7u << 20) big += "a.b(c, { d: [1, 2] });\n";
+        r = of({{"/u/a/index.js", big}});
+        printf("7 MB of code: %.0f ms\n", ms(t0));
+        check("7 MB of code", r == "unread" && ms(t0) < 3 * translate::kFileMs, r);
+        r = of({{"/u/a/index.js", send}});
+        check("... and the next plugin is read", r == "clear", r);
+        check("the translator alone has no report", said(plugin_report::read(*std::make_unique<translate::Translator>(script, start_thread), {"/u/a.js", "", "", {{"/u/a.js", "1"}}, {}}, "")) == "unread");
+    }
+
     // ---- every plugin of Cinder's as one of the user's
     const std::string dir = "/userplugins";
     std::vector<std::string> names, entries;
@@ -205,10 +252,13 @@ int main(int argc, char** argv) {
     };
 
     Engine built, user;
-    translate::Translator t(script, start_thread);
+    translate::Translator t(script, start_thread), reads(with_reader, start_thread);
     double spent = 0;
     size_t lines = 0;
     int files = 0, same = 0;
+    double reading = 0, slowest = 0;
+    size_t read_bytes = 0;
+    std::map<std::string, std::string> verdicts;   // each verdict -> the plugins
     // definePlugin stages the new definitions. Only endUser puts them in plugins.
     // Finish each entry separately, as the real loader does, before comparing it.
     auto finish = [](Engine& e) {
@@ -242,6 +292,16 @@ int main(int argc, char** argv) {
             user_files[path] = r.code;
         }
         if (!ok) continue;
+        {
+            plugin_report::Plugin one = plugin_report::take(p);
+            const auto t0 = Clock::now();
+            const plugin_report::Report r = plugin_report::read(reads, one, "");
+            const double took = ms(t0);
+            reading += took, slowest = std::max(slowest, took);
+            for (const auto& f : p.files) read_bytes += f.second.size();
+            verdicts[r.verdict] += " " + name;
+            check(name + ": what stops it", r.verdict != "stops" && r.verdict != "unread", r.lines.empty() ? r.verdict : r.lines[0].kind + (r.lines[0].names.empty() ? "" : " " + r.lines[0].names[0]));
+        }
         for (Engine* e : {&built, &user})
             e->eval("globalThis.__n = __cinder.plugins.length; __cinder.beginUser()");
         const std::string err = built.module("plugins/" + name + "/index.js", src);
@@ -304,6 +364,27 @@ int main(int argc, char** argv) {
         check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
     }
     check("compared every plugin", size_t(same) == names.size());
+    for (const auto& [v, n] : verdicts) printf("report %s:%s\n", v.c_str(), v == "clear" ? (" " + std::to_string(std::count(n.begin(), n.end(), ' '))).c_str() : n.c_str());
+    printf("reports, translation included: %.1f ms for each plugin, the slowest %.0f ms, %zu KB of code\n", reading / std::max<size_t>(names.size(), 1), slowest, read_bytes >> 10);
+    // Plugins of Cinder's that are C++ here have nothing of their own to do in a copy: the few that may say so.
+    check("Cinder's own plugins aren't called useless", std::count(verdicts["nothing"].begin(), verdicts["nothing"].end(), ' ') < 15, verdicts["nothing"]);
+    {
+        // What the reader takes for a web page's or Vencord's isn't there in Cinder's engine, and the rest of those names is.
+        std::string text;
+        read_file(root + "tools/plugin-report/known.json", text);
+        const auto known = nlohmann::json::parse(text, nullptr, false);
+        std::istringstream in(known.value("globals", "") + " " + known.value("constants", ""));
+        std::string all_names, wrong;
+        for (std::string n; in >> n;) all_names += n + ";\n";
+        const translate::Result r = reads.needs(all_names);
+        in.clear(), in.seekg(0);
+        int count = 0;
+        for (std::string n; in >> n; count++) {
+            const bool missing = r.code.find("page:" + n + "\"") != std::string::npos || r.code.find("constant:" + n + "\"") != std::string::npos;
+            if (missing != (user.eval("typeof " + n) == "undefined")) wrong += " " + n;
+        }
+        check("the names of a web page", r.ok && count > 100 && wrong.empty(), wrong);
+    }
     check("measured the translator", files > 0 && lines > 0);
     // The runner shows only the final line on success.
     printf("%d/%d passed, %d/%zu plugins match, %d files, %zu lines, %.1f ms/1k lines, first file %.0f ms\n",

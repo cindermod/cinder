@@ -19,8 +19,9 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
                 p = os.path.join(d, n)
                 files.append((os.path.relpath(p, base).replace("\\", "/"), open(p, "rb").read()))
 
-# The translator for the user's own plugins (tools/build_translator.mjs), outside js/: no plugin can import it.
-files.append(("translator.js", open(os.path.join(root, "out", "gen", "translator.js"), "rb").read()))
+# The translator for the user's own plugins and the reader (tools/build_translator.mjs), outside js/: no plugin can import them.
+for name in ("translator.js", "plugin_report.js"):
+    files.append((name, open(os.path.join(root, "out", "gen", name), "rb").read()))
 
 # What Cinder writes for the editor of a plugin's author (core/dev_files.h): the types of all that a plugin can import, a
 # tsconfig.json and a first plugin. Not under js/ either.

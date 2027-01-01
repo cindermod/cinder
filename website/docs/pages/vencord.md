@@ -10,6 +10,10 @@ This page is for people who make plugins. If you only use them, read [Vencord pl
 - **It uses CSS or document:** it will only work without them, because there's no web page.
 - **It works with messages, events, commands, menus or settings:** very likely.
 
+### See what's missing {since: 1.3.0}
+
+The [plugin check](https://github.com/cindermod/cinder/blob/main/docs/portable-plugin/checking.md) starts the plugin in a simulated Cinder on your computer. Run it only for code you trust. Below the result it lists what the plugin needs that isn't here. That list comes from reading the files, so a plugin with nothing missing can still fail.
+
 First, check whether someone has already done it. The [list of plugins](/library) has everything Cinder comes with.
 
 ## How to bring one over {guide: Port a Vencord plugin}
@@ -32,7 +36,7 @@ First, check whether someone has already done it. The [list of plugins](/library
 
 ## Fields that do nothing here
 
-A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions`, `messagePopoverButton` and `settingsAboutComponent`.
+A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions` and `settingsAboutComponent`.
 
 ## Modules that don't exist here
 

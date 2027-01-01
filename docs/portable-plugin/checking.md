@@ -13,7 +13,7 @@ npm ci --prefix runtime/tools
 node runtime/tools/check-plugin.mjs docs/portable-plugin/index.ts
 ```
 
-Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx` file up to 256 KiB. Quote paths with spaces. The checker resolves Cinder's API modules from this checkout. Local imports, Node built-ins and external packages fall outside this single-file check.
+Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx` file up to 256 KiB. Quote paths with spaces. The checker resolves Cinder's API modules from this checkout. Local imports, Node built-ins and external packages fall outside this single-file check. The [report below the table](#what-the-plugin-needs-that-cinder-doesnt-have) reads those files too.
 
 | Simulated host | DraftPrefix result | What to check next |
 |---|---|---|
@@ -27,6 +27,19 @@ Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx`
 The desktop profiles use the runtime's function-based fallback with simulated functions on Windows x64, Linux x64 and macOS ARM64. The Linux profile also has the features Cinder can't provide there yet, so a plugin that needs one of them stays off or starts with less, as in the real client. On builds with `hasServerMenus()` from `@api/ContextMenu`, the checker returns true on Windows and false on Linux and macOS. Check that result when choosing where to put a menu item. The desktop feature `menu.guild` only checks whether the function exists.
 
 Both iOS ARM64 profiles assume core and message sending. The React Native profile adds message menus, HTTP requests and toasts. These small profiles exercise fallback behavior. An omitted feature says nothing definite about a particular phone or build.
+
+## What the plugin needs that Cinder doesn't have
+
+The last lines say what a plugin uses that isn't there, for each desktop system. It is made for plugins written for Vencord. This part only reads: the checker looks at the code of the file, or for an `index` file everything in the folder that it imports. The checks above it have started the plugin by then.
+
+| It says | Meaning |
+|---|---|
+| It can't start here | Its code ends before it can do anything, for example because it imports a module that doesn't exist. |
+| It most likely does nothing here | It starts, but it only has patches, events that don't come, or other parts that Cinder leaves out. A toast or a message about something that is missing doesn't count. |
+| Some of what it needs isn't here | A part is missing and another isn't. It may do little or nothing. |
+| Nothing missing was found | No more than that. Whether it does what it should, only a test can tell. |
+
+Below that are the missing parts by kind, with their names: modules, events, menus, parts of the web page and so on. The report never changes the exit code.
 
 ## Read the checks
 
@@ -46,7 +59,7 @@ Both iOS ARM64 profiles assume core and message sending. The React Native profil
 node runtime/tools/check-plugin.mjs --json docs/portable-plugin/index.ts
 ```
 
-Standard output contains one JSON object. Use `ok` for the overall result. `diagnostics` can include hints even when `ok` is true. Each entry in `profiles` includes `id`, `label`, `status`, `reason` and `details`. The status is one of `starts`, `limited`, `off`, `error` or `skipped`. Look in the row's `details` for limitations such as `offline-fetch`. A compile error can leave the list empty.
+Standard output contains one JSON object. Use `ok` for the overall result. `diagnostics` can include hints even when `ok` is true. Each entry in `profiles` includes `id`, `label`, `status`, `reason` and `details`. The status is one of `starts`, `limited`, `off`, `error` or `skipped`. Look in the row's `details` for limitations such as `offline-fetch`. A compile error can leave the list empty. `needs` has the report about missing parts by system (`windows`, `linux`, `macos`), or `null` for a file with a mistake in it. `runtime/tools/plugin-report/read.mjs` describes its fields.
 
 | Exit | Meaning |
 |---|---|

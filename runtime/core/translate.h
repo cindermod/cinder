@@ -3,6 +3,8 @@
 // JavaScript too and goes deep: it runs in an engine of its own on a thread of its own with a big stack, because nobody
 // knows how much is left on the threads Cinder is called on. The engine has nothing of Cinder's in it, and ends with the
 // Translator. Text in, text out. test/translate_test.cpp
+// With out/gen/plugin_report.js behind that script the engine also says what a plugin needs that Cinder doesn't have, without
+// running any of it (core/plugin_report.h).
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -25,7 +27,7 @@ inline std::string ending(const std::string& path) {
 
 struct Result {
     bool ok = false;
-    std::string code;    // ok: the JavaScript, each line where it was
+    std::string code;    // ok: the JavaScript, each line where it was. needs() and report(): their JSON
     std::string error;   // else: what is wrong
     int line = 0;        // and where, 0 when that isn't known
 };
@@ -47,6 +49,17 @@ public:
     Translator& operator=(const Translator&) = delete;
 
     Result file(const std::string& source, const std::string& path) {
+        if (ending(path).empty()) return {true, source, "", 0};
+        return ask(kTranslate, source, ending(path));
+    }
+    // Only with plugin_report.js. What a file (JavaScript) uses, as JSON for report(): not ok when it can't be read, or not in time. A question of its own,
+    // so that a file which is too much for it is translated and runs all the same.
+    Result needs(const std::string& code) { return ask(kNeeds, code, ""); }
+    Result report(const std::string& plugin) { return ask(kReport, plugin, ""); }
+
+private:
+    enum What { kTranslate, kNeeds, kReport, kWhats };
+    Result ask(What what, const std::string& source, const std::string& end) {
         Result r;
         if (!s_) {
             s_ = std::make_shared<Shared>();
@@ -55,7 +68,8 @@ public:
         std::unique_lock<std::mutex> lk(s_->mu);
         if (s_->end) { r.error = "Cinder's translator has stopped"; return r; }
         s_->source = source;
-        s_->ending = ending(path);
+        s_->ending = end;
+        s_->what = what;
         s_->state = Shared::Asked;
         s_->cv.notify_all();
         // (longer than the engine gives a file: a thread that never started or hangs outside of it)
@@ -68,13 +82,13 @@ public:
         return std::move(s_->result);
     }
 
-private:
     struct Shared {   // the thread has it too, so a Translator can go while a file is being read
         std::mutex mu;
         std::condition_variable cv;
         enum { Idle, Asked, Answered } state = Idle;
         bool end = false;
         std::string source, ending;
+        What what = kTranslate;
         Result result;
     };
     using Clock = std::chrono::steady_clock;
@@ -83,7 +97,7 @@ private:
         Clock::time_point until;
         JSRuntime* rt = JS_NewRuntime();
         JSContext* ctx = nullptr;
-        JSValue fn = JS_UNDEFINED;
+        JSValue fn[kWhats] = {JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED};
         if (rt) {
             JS_SetMemoryLimit(rt, kMemory);
             JS_SetMaxStackSize(rt, kJsStack);
@@ -96,35 +110,41 @@ private:
             if (JS_IsException(v)) JS_FreeValue(ctx, JS_GetException(ctx));
             JS_FreeValue(ctx, v);
             JSValue global = JS_GetGlobalObject(ctx);
-            fn = JS_GetPropertyStr(ctx, global, "translate");
+            const char* names[kWhats] = {"translate", "needs", "report"};
+            for (int i = 0; i < kWhats; i++) fn[i] = JS_GetPropertyStr(ctx, global, names[i]);
             JS_FreeValue(ctx, global);
         }
         for (std::unique_lock<std::mutex> lk(s.mu);;) {
             s.cv.wait(lk, [&] { return s.end || s.state == Shared::Asked; });
             if (s.end) break;
             const std::string source = std::move(s.source), end = s.ending;
+            const What what = s.what;
             lk.unlock();
             until = Clock::now() + std::chrono::milliseconds(kFileMs);
-            Result r = one(ctx, fn, source, end);
+            Result r = one(ctx, fn[what], what, source, end);
             lk.lock();
             s.result = std::move(r);
             s.state = Shared::Answered;
             s.cv.notify_all();
         }
-        if (ctx) { JS_FreeValue(ctx, fn); JS_FreeContext(ctx); }
+        if (ctx) {
+            for (JSValue f : fn) JS_FreeValue(ctx, f);
+            JS_FreeContext(ctx);
+        }
         if (rt) JS_FreeRuntime(rt);
     }
 
-    static Result one(JSContext* ctx, JSValueConst fn, const std::string& source, const std::string& end) {
+    static Result one(JSContext* ctx, JSValueConst fn, What what, const std::string& source, const std::string& end) {
         Result r;
         r.error = "Cinder's translator could not start";
         if (!ctx || !JS_IsFunction(ctx, fn)) return r;
         JSValue args[] = {JS_NewStringLen(ctx, source.data(), source.size()), JS_NewStringLen(ctx, end.data(), end.size())};
-        JSValue v = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
+        JSValue v = JS_Call(ctx, fn, JS_UNDEFINED, what == kTranslate ? 2 : 1, args);
         size_t n = 0;
         const char* text = JS_IsString(v) ? JS_ToCStringLen(ctx, &n, v) : nullptr;
-        // An exception that translate() can't catch: the time or the memory is used up.
+        // An exception that the script can't catch: the time or the memory is used up.
         if (!text) { JS_FreeValue(ctx, JS_GetException(ctx)); r.error = "it is too big to translate"; }
+        else if (what != kTranslate) { r.ok = n > 0; r.error.clear(); r.code.assign(text, n); }
         else if (n && text[0] == '=') { r.ok = true; r.error.clear(); r.code.assign(text + 1, n - 1); }
         else {
             const std::string said(text, n);

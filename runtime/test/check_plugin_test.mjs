@@ -1,6 +1,6 @@
 // Exercise the public CLI from outside the checkout, including its exit codes and JSON output.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { check, done, NATIVE_NAMES, ok, R, tempDir } from "./harness.mjs";
 
@@ -55,6 +55,19 @@ for (const path of [example, copy]) {
 for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport", "node:fs"]]) {
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
+}
+
+// What the plugin needs that Cinder doesn't have (tools/plugin-report, test/plugin_report_test.mjs): read, also when it can't start.
+{
+    const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "@api/Styles";'), 1).needs;
+    check("the report for each desktop system", Object.fromEntries(Object.entries(needs).map(([id, r]) => [id, r.verdict])), { windows: "stops", linux: "stops", macos: "stops" });
+    check("... with what is missing", needs.linux.lines, [{ kind: "module", names: ["@api/Styles"], more: 0, stops: true }, { kind: "patches", names: [], more: 1, stops: false }]);
+    mkdirSync(join(cwd, "folder"));
+    writeFileSync(join(cwd, "folder/index.tsx"), 'import definePlugin from "@utils/types"; import { a } from "./a"; export default definePlugin({ name: "F", description: "", authors: [], start() { a(); } });');
+    writeFileSync(join(cwd, "folder/a.js"), 'export const a = () => { document.title = "a"; };');
+    check("the other files of its folder are read", report("folder/index.tsx", 1).needs.windows.lines, [{ kind: "page", names: ["document"], more: 0, stops: true }]);
+    const text = run("folder/index.tsx").stdout;
+    ok("as text", text.includes("Windows, Linux, macOS: It can't start here.\n  Parts of the web page or the web client: document"), text);
 }
 
 // A plugin without its notes still passes: a user's own may leave them out.

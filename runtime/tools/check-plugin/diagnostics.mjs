@@ -1,57 +1,12 @@
 // Static hints for the common single-file plugin shape. No imports from the plugin are evaluated.
 import { transformSync } from "esbuild";
 import { FIELDS } from "../plugin_notes.mjs";
+import { fields, groups as taken, key, quoted, split } from "../plugin-report/tokens.mjs";
 
-// Let the same parser as the build remove comments, types and JSX. Lower template literals so
-// their expressions count as code but the text does not. Keep groups together when splitting on
-// commas or semicolons. Skip a shape we can't recognise instead of guessing at control flow.
-function groups(source, loader, parse) {
-    const { code } = parse(source, {
-        loader, target: "esnext", supported: { "template-literal": false },
-        treeShaking: false, legalComments: "none", logLevel: "silent",
-    });
-    const all = [[]], stack = [all[0]];
-    const tokens = /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\w$]+|\.\.\.|=>|\?\.|[^\s]/gy;
-    const regex = /\/(?:\\.|[^/\\[\n]|\[(?:\\.|[^\]\\])*\])+\/[a-z]*/y;
-    for (let i = 0; i < code.length;) {
-        if (/\s/.test(code[i])) { i++; continue; }
-        // (esbuild keeps some comments, such as one above a property; no regexp starts with //)
-        if (code.startsWith("//", i)) { while (i < code.length && code[i] !== "\n") i++; continue; }
-        const list = stack.at(-1), prev = list.at(-1);
-        // esbuild prints spaces around division. Only consume a regexp where an expression starts.
-        const pattern = code[i] === "/" && code[i + 1] !== "*" && (!prev || (typeof prev === "string" && /^(?:return|throw|=>|[=,:;!?&|])$/.test(prev))) ? regex : tokens;
-        pattern.lastIndex = i;
-        const token = pattern.exec(code)?.[0];
-        if (!token) return [];
-        i = pattern.lastIndex;
-        if (token.startsWith("/*")) continue;
-        if ("({[".includes(token)) {
-            const group = Object.assign([], { open: token });
-            list.push(group);
-            all.push(group);
-            stack.push(group);
-        } else if (")}]".includes(token)) {
-            if (stack.length === 1) return [];
-            stack.pop();
-        } else list.push(token);
-    }
-    return stack.length === 1 ? all : [];
-}
-
-function split(group, separator) {
-    const out = [[]];
-    for (const token of group) {
-        if (token === separator) out.push([]);
-        else out.at(-1).push(token);
-    }
-    return out;
-}
-const quoted = t => typeof t === "string" && /^["']/.test(t);
-const key = t => quoted(t) ? t.slice(1, -1) : t;
-const fields = object => new Map(split(object, ",").map(row => {
-    if (row[0] === "async" && row[1] !== ":") row.shift();
-    return [key(row[0]), row.slice(row[1] === ":" ? 2 : 1)];
-}));
+// Let the same parser as the build remove comments, types and JSX, and put a semicolon after every statement: the hints below
+// go by them. Skip a shape we can't recognise instead of guessing at control flow.
+const groups = (source, loader, parse) =>
+    taken(parse(source, { loader, target: "esnext", treeShaking: false, legalComments: "none", logLevel: "silent" }).code);
 
 // A built-in plugin's native.ts can be made available before the entry runs
 // only when the entry says plainly which plugin it belongs to.
