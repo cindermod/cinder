@@ -47,10 +47,11 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
     }
     const nlohmann::json none = nlohmann::json::array(), &replaces = q.contains("replaces") && q["replaces"].is_array() ? q["replaces"] : none;
     if (!replaces.empty()) {
-        // The same question for a file, a folder or a zip, and for files that changed. The plugin's page has the details.
+        // The same question for a file, a folder or a zip. The plugin's page has the details.
         s.replaces = true;
         s.title = name;
         s.intro = {"This replaces a plugin that comes with Cinder. Use yours?"};
+        if (json_bool(q, "changed")) s.intro.push_back("Your files have changed since you said yes. If you didn't change them, choose Use Cinder's.");
         for (const auto& r : replaces)
             if (const std::string what = r.is_string() ? protects(r.template get<std::string>()) : std::string(); !what.empty())
                 s.important.push_back("Cinder's protects " + what + ". That protection then comes from yours.");

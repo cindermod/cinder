@@ -710,10 +710,12 @@ int main() {
         // While Discord runs.
         t = machine({}); t.start();
         check("nothing there: nothing to say", says(t).empty() && t.l.items.empty());
-        t.change({{"/u/ours/preview.tsx", "mine"}}); t.say(key, true);
+        t.change({{"/u/ours/preview.tsx", "mine"}});
+        check("new files: the question says nothing about a change", t.asks(key) && t.l.questions()[0]["changed"] == false);
+        t.say(key, true);
         check("put there while Discord runs: a yes, and it takes over", t.l.step().ok && t.ran_with["preview.tsx"] == "mine" && !t.l.is_own("Ours"));
         t.change({{"/u/ours/preview.tsx", "mine 2"}});
-        check("changed: asked again, and the one from before goes on", t.asks(key) && t.logged().empty() && says(t) == parts);
+        check("changed: asked again, which it says, and the one from before goes on", t.asks(key) && t.l.questions()[0]["changed"] == true && t.logged().empty() && says(t) == parts);
         t.say(key, false);
         check("... a no is Cinder's plugin, still on", t.logged() == "unload Ours" && t.l.is_own("Ours") && t.now["Ours"] && says(t) == back && t.l.swap_of("Ours").button == "Use Mine");
         check("... and \"Use Mine\" asks: nothing runs without a yes", t.l.use("Ours", true) && t.asks(key) && !t.l.waits() && t.l.is_own("Ours"));
@@ -1498,7 +1500,11 @@ int main() {
         const auto shown = q.drawn(1000);
         check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar" && shown[0].important.empty() && shown[0].can.size() == 4 && !shown[0].trust.empty());
         check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{"Cinder's protects file names. That protection then comes from yours."} &&
-              shown[1].intro == std::vector<std::string>{"This replaces a plugin that comes with Cinder. Use yours?"} && shown[1].replaces && !shown[0].replaces && shown[1].can.size() == 4 && !shown[1].trust.empty());
+              shown[1].intro == std::vector<std::string>{"This replaces a plugin that comes with Cinder. Use yours?",
+                                                         "Your files have changed since you said yes. If you didn't change them, choose Use Cinder's."} && shown[1].replaces && !shown[0].replaces && shown[1].can.size() == 4 && !shown[1].trust.empty());
+        json unchanged = bar;
+        unchanged["changed"] = false;
+        check("question: nothing about a change when there was none", shown_question(unchanged, protects).intro == std::vector<std::string>{"This replaces a plugin that comes with Cinder. Use yours?"});
         q.drawn(2000);
         check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
         check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
