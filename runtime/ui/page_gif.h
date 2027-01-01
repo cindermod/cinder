@@ -8,6 +8,10 @@
 #include <string>
 #include "ui/page_picture.h"
 
+// Whether "Play GIFs in themes" is on (Cinder's settings). Off until somebody turns it on.
+inline constexpr const char* kPlayGifs = "playGifs";
+inline constexpr bool kPlayGifsDefault = false;
+
 struct GifHost {
     std::function<void*(const uint8_t* bgra, int w, int h)> make;     // the GIF's thread, as free and the three below
     std::function<void(void* image)> free;                            // (also where the last owner lets go of it)

@@ -15,7 +15,7 @@ namespace {
 
 // Asked for at each frame, by every GIF's thread. The system's own setting is looked up at most every ten seconds.
 bool may_move() {
-    if (!cinder_setting_bool("Cinder", "playGifs", true) || !plat::app_focused()) return false;
+    if (!cinder_setting_bool("Cinder", kPlayGifs, kPlayGifsDefault) || !plat::app_focused()) return false;
     static std::atomic<int64_t> asked{-1};
     static std::atomic<bool> still{false};
     const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
