@@ -139,6 +139,16 @@ P.act.U1 = b => { b[0].content = "quiet"; };
 check("a user's plugin changes it without returning it: counts", contents(run(page())), ["quiet", "message 1 é"]);
 ok("... on a copy of its own", P.saw.U1 !== P.saw.H && P.saw.U2 !== P.saw.U1 && P.saw.H[0].content === "message 0 é");
 
+// One of Cinder's whose files the user changed, all or one, comes the same way, under the name of Cinder's.
+C.beginUser('{"D":"2.0.0"}');
+await bundle([{ ts: `import definePlugin from "@utils/types";\nexport const D = ${own("D").replace("{ name:", '{ version: "2.0.0", name:')};` }], { imports: BOOT_IMPORTS });
+C.endUser();
+C.sync();
+P.act = { D: b => { b[1].content = "changed quietly"; } };
+check("Cinder's plugin with the user's files changes it without returning it: counts too", contents(run(page())), ["message 0 é", "changed quietly"]);
+ok("... on a copy of its own, and the others see it", P.saw.D !== P.saw.C && P.saw.D !== P.saw.E && P.read.C[1] === "message 1 é" && P.read.E[1] === "changed quietly");
+P.act = {};
+
 // Sharing needs this: a plugin of Cinder's that changes an answer returns it. (Those that need more than an answer to change it,
 // a hidden message or a keyword, have it in their own tests: what isn't returned doesn't come out there.)
 const dir = new URL("../plugins/", import.meta.url);

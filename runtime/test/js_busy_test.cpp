@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include "core/features.h"
+#include "core/gateway_events.h"
 #include "core/js.h"
 #include "core/settings.h"
 
@@ -114,6 +115,7 @@ export default definePlugin({ name: "PageB", description: "d", authors: [], enab
 const seen = [];
 export default definePlugin({ name: "PageC", description: "d", authors: [], enabledByDefault: true,
     httpResponse: { "GET /channels/:id/messages": list => { seen.push(list[0].content); } },
+    gateway: { MESSAGE_DELETE: d => { seen.push("deleted " + d.id); } },
     httpRequest: { "PUT /busy/seen": d => ({ ...d, seen }) } });
 )";
     std::ofstream(dir / "settings.json") << R"({"plugins": {"PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
@@ -153,6 +155,15 @@ export default definePlugin({ name: "PageC", description: "d", authors: [], enab
     check(seen("\"once a b\""), "... the others follow, and the one it was cut off in gets a second try");
     w = page("always");
     check(w.text.find("\"always a\"") != std::string::npos && seen("\"once a b\",\"always a\""), "... one that is too slow again is left out, the next one still has its turn");
+    // What changes on screen afterwards is told to Discord alone: a message that a plugin took out wasn't deleted.
+    auto gone = [](const char* frame, bool ours) {
+        cinder_gateway_set_injecting(ours);
+        cinder_gateway_frame((const uint8_t*)frame, std::string(frame).size());
+        cinder_gateway_set_injecting(false);
+    };
+    gone(R"({"t":"MESSAGE_DELETE","op":0,"d":{"id":"8","channel_id":"1"}})", true);
+    gone(R"({"t":"MESSAGE_DELETE","s":9,"op":0,"d":{"id":"9","channel_id":"1"}})", false);
+    check(seen("deleted 9") && !seen("deleted 8"), "a deletion from Discord comes to the plugins, one that Cinder tells Discord doesn't");
     w = event("BUSY_FOREVER", 0);
     check(w.text.empty() && w.ms >= 90 && w.ms < 5000, "and an event handler");
     w = request("/busy/work", 600);
