@@ -93,6 +93,7 @@ extern char** environ;
 #include "core/native_plugins.h"
 #include "core/user_native.h"
 #include "core/user_questions.h"
+#include "core/own_instead.h"
 #include "core/smolstr.h"
 #include "core/utf8_text.h"
 
@@ -280,7 +281,7 @@ struct Capture {
     constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
 };
 enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
-                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
+                       K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB, K_OWN };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
 size_t plugin_of(uint64_t a) { return (size_t)(a >> 16 & 0xffffffff); }
@@ -1073,6 +1074,14 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
     }
     size_t pi = plugin_of(a);
     const auto p = plugin_at(pi);
+    if (kind_of(a) == K_OWN) {   // the switch of Cinder's own plugin, in the place of a file's (own_plugins)
+        if (p && self->revision && p->revision == self->revision && !p->unchecked && !p->fixed_enabled()) {
+            const bool ok = cinder_setting_set_bool(p->name, "enabled", true);
+            vp_log("native page: %s turned on in the place of a user plugin%s", p->name, ok ? "" : " (not saved)");
+        }
+        redraw_after_change(app);
+        return;
+    }
     if (kind_of(a) == K_LIVE) {   // the question below that switch. opt 1: yes
         if (!p || self->revision != p->revision || !g_live_ask.matches(pi, *p)) return;
         if (opt_of(a) == 1 && plat::now_ms() - g_live_ask.since < (uint64_t)userplugins::kReadMs) return tell_user("That was quick. Read it first, then click again.");
@@ -2890,6 +2899,39 @@ void report_box(DivBuf& parent, const plugin_report::Words& w, const char* sibli
     add_div(parent, c);
 }
 
+bool switch_on(const PluginDef& p);
+// What Cinder has itself in the place of a file (core/own_instead.h). id: for the buttons. The button of a single one goes into
+// `row` (true: there is one), those of several stand below their own lines.
+bool own_plugins(DivBuf& c, DivBuf& row, const std::vector<std::string>& names, own_instead::How how, const std::string& id) {
+    const auto& ps = cinder_plugins();
+    bool in_row = false;
+    for (size_t k = 0; k < names.size(); k++) {
+        if (k == own_instead::kMost) { add_label(c, pooled("and " + std::to_string(names.size() - k) + " more"), 14, 0, g_look.text); break; }
+        const std::string& name = names[k];
+        own_instead::Mine m{plugin_notes::short_name(name)};
+        size_t i = 0;
+        while (i < ps.size() && (ps[i].gone || name != ps[i].name)) i++;
+        if (i < ps.size()) {
+            const PluginDef& p = ps[i];
+            auto text = [](const char* s) { return std::string(s ? s : ""); };
+            m.there = true, m.users = p.unchecked != nullptr, m.required = p.required, m.on = switch_on(p);
+            m.off = text(p.off), m.part = text(p.part), m.note = text(p.note);
+#if defined(_M_ARM64)
+            if (m.off.empty()) m.off = text(p.arm64_off);
+#endif
+        }
+        const own_instead::Offer o = own_instead::offer(m, how);
+        for (const std::string& l : o.lines) add_label(c, pooled(l), 14, 0, g_look.text);
+        if (o.button.empty()) continue;
+        DivBuf own;
+        hrow(own, 8);
+        add_button(names.size() > 1 ? own : row, pooled("cinder-own-" + id + "-" + name), pooled(o.button), {action(K_OWN, i), ps[i].revision}, {});
+        if (names.size() > 1) add_div(c, own);
+        else in_row = true;
+    }
+    return in_row;
+}
+
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
 void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
@@ -2975,6 +3017,13 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         }
     }
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
+    if (!p.ours.empty()) {
+        DivBuf box, row;
+        card(box, 12, 8);
+        hrow(row, 8);
+        if (own_plugins(box, row, {p.ours.begin(), p.ours.end()}, own_instead::How::Same, std::string("page-") + p.name)) add_div(box, row);
+        add_div(c, box);
+    }
     plugin_report::Words report;
     if (p.report_key) {
         report = plugin_report::words(cinder_plugin_report(p.report_key, p.report_hash));
@@ -3158,6 +3207,18 @@ void user_questions(DivBuf& root) {
         const std::string id = std::to_string(q.id);
         DivBuf c;
         card(c, 16, 8);
+        if (!q.question) {
+            DivBuf row;
+            add_label(c, pooled(q.title), 20, 600, g_look.text);
+            for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
+            hrow(row, 8);
+            own_plugins(c, row, q.ours, own_instead::How::Same, id);
+            add_button(row, pooled("cinder-ask-no-" + id), "OK", action(K_ANSWER, (size_t)q.id, 0), {BV_SECONDARY});
+            add_div(c, row);
+            add_div(root, c);
+            space(root, 12);
+            continue;
+        }
         st_box(c, g_look.warn_bg, 0, -1, -1);
         st_border(c, g_look.warn_line);
         add_label(c, pooled(q.title), 20, 600, g_look.text);

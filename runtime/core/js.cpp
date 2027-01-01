@@ -2124,6 +2124,8 @@ void list_plugins(bool start) {
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + from + "\n" + cpp.text + "\n" + cpp.button;
         const userplugins::Plugin* const read_for = file.empty() ? nullptr : g_user_plugins.read_for(name);
         if (read_for) all += "\n" + read_for->key + "\n" + read_for->hash;
+        const std::vector<std::string> ours = file.empty() ? std::vector<std::string>{} : g_user_plugins.ours_for(name);
+        for (const std::string& one : ours) all += "\n" + one;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
@@ -2131,6 +2133,7 @@ void list_plugins(bool start) {
         d.name = keep(name);
         d.live = live;
         if (!from.empty()) d.link = keep(from);
+        for (const std::string& one : ours) d.ours.push_back(keep(one));
         if (read_for) d.report_key = keep(read_for->key), d.report_hash = keep(read_for->hash);
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
@@ -2992,8 +2995,9 @@ void cinder_user_answer(uint64_t id, bool yes) {
         const Click c = g_user_questions.answer(id, yes, clicked, q);
         if (c == Click::Soon) return tell_user("That was quick. Read it first, then click Allow again.");
         if (c != Click::Ok) return;
-        const bool saved = g_user_plugins.answer(q.key, q.hash, yes);
+        const bool saved = q.question ? g_user_plugins.answer(q.key, q.hash, yes) : g_user_plugins.told(q.key, q.hash);
         user_questions_changed();
+        if (!q.question) return;   // (not saved: it is said again at the next start)
         if (!saved) tell_user("Your answer could not be saved, so the plugin stays off. Check if your disk is full.");
         else if (yes && toast_available()) toast_show("Allowed.", 1);
     });

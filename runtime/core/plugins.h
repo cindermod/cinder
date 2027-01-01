@@ -90,6 +90,7 @@ struct PluginDef {
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
     const char* report_key = nullptr;   // ... and for cinder_plugin_report (core/plugin_report.h)
     const char* report_hash = nullptr;
+    std::vector<const char*> ours;   // ... that doesn't run, because Cinder has these plugins itself
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build

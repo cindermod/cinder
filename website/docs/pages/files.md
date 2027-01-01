@@ -78,6 +78,12 @@ The question before a plugin runs, its page and the window of **Add from a Link*
 
 The list depends on your system and your version of Discord. It says nothing about whether a plugin is safe, so read the rest of the question too. If you make plugins, [the plugin check](/docs-vencord#see-what-s-missing) gives you the same list for every system.
 
+### Cinder already has this plugin {since: 1.2.0}
+
+Cinder has its own version of many plugins. If a file in your folder defines one of them, Cinder uses its own and doesn't run the file, or any other plugin in the same file. The top of the Plugins page tells you once for each file, and the file's page keeps saying it.
+
+If Cinder's own plugin is off and can be used on your system, there is a button that turns it on. If it can't do everything there yet, the lines above the button say what is missing. If it can't do anything, there is no button.
+
 ### What a user plugin can't do
 
 - Its types aren't checked. Your editor does that.
@@ -101,6 +107,7 @@ export default definePlugin({
 });
 ```
 
+- Without a higher version your file doesn't run. Cinder tells you that it already has this plugin {since: 1.2.0}. With **Development mode** on, the plugin's page also says which version yours needs.
 - `name` and `version` must stand there as plain text.
 - Cinder's question names the plugin that yours replaces. Both use the same settings.
 - When an update brings Cinder's own plugin to your version or a higher one, Cinder's is used again.

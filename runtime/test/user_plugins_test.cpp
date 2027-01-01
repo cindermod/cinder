@@ -2,10 +2,12 @@
 // sh test/user_plugins_test.sh, on Windows test\user_plugins_test.cmd (from runtime).
 #include "core/user_plugins.h"
 #include "core/user_questions.h"
+#include "core/own_instead.h"
 #include "core/plugin_start_notes.h"
 #include "core/plugin_notes.h"
 #include <cstdarg>
 #include <cstdio>
+#include <list>
 #include <set>
 
 using namespace userplugins;
@@ -20,9 +22,9 @@ void vp_log(const char* fmt, ...) {
     g_log.push_back(b);
 }
 static int bad = 0, all = 0;
-static void check(const char* what, bool pass) {
+static void check(const char* what, bool pass, const std::string& got = "") {
     all++;
-    if (!pass) { bad++; printf("FAIL %s\n", what); }
+    if (!pass) { bad++; printf("FAIL %s%s%s\n", what, got.empty() ? "" : ": ", got.c_str()); }
 }
 
 // The page draws the questions, before any report is there.
@@ -284,7 +286,7 @@ int main() {
         void end() { if (!settings_full && !settings_linked) disk = now; }   // Discord is closed
         void flip(const std::string& n, bool v) { now[n] = v; l.sync(n); }
         bool ran(const char* key) const { return std::find(log.begin(), log.end(), std::string("run ") + key) != log.end(); }
-        bool asks(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return true; return false; }
+        bool asks(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key && !q.contains("ours")) return true; return false; }
         bool say(const char* key, bool yes) { for (const json& q : l.questions()) if (q["key"] == key) return l.answer(key, q["sha256"], yes); return false; }
         std::string problem(const char* key) const { for (const json& q : l.questions()) if (q["key"] == key) return q["problem"]; return ""; }
         json stub(const char* n) const { for (const json& s : l.stubs) if (s["name"] == n) return s; return nullptr; }
@@ -595,11 +597,15 @@ int main() {
 
         t.end(); t.own_versions["Ours"] = "1.3.0"; t.start();
         check("an update of Cinder has the same version: Cinder's is used, nobody is asked", !t.ran("x.js") && !t.asks("x.js") && t.l.is_own("Ours") && t.now["Ours"]);
-        check("... the file's card says why, and has no switch", t.stub("x.js")["off"] == "Cinder's own Ours is used: it is 1.3.0, and this one is 1.3.0.");
+        auto about = [](Machine& m, const char* name) { for (const json& p : m.l.page(json::array(), json::array())) if (p["name"] == name) return text_of(p, "off"); return std::string("no card"); };
+        check("... the file's card says why, and has no switch", t.stub("x.js")["off"] == "Cinder already has this plugin, so this file doesn't run." && about(t, "x.js") == text_of(t.stub("x.js"), "off"));
+        t.dev = true;
+        check("... in development mode also what about the versions", about(t, "x.js") == "Cinder already has this plugin, so this file doesn't run. Cinder's own Ours is used: it is 1.3.0, and this one is 1.3.0.");
+        t.dev = false;
         t.end(); t.own_versions["Ours"] = "1.2.0"; t.start();
         check("... back again: still allowed", t.ran("x.js") && !t.l.is_own("Ours"));
 
-        auto off_for = [&](const char* src) { Machine o; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o.asks("x.js") || o.ran("x.js") ? std::string("asks") : text_of(o.stub("x.js"), "off"); };
+        auto off_for = [&](const char* src) { Machine o; o.dev = true; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o.asks("x.js") || o.ran("x.js") ? std::string("asks") : text_of(o.stub("x.js"), "off"); };
         check("no version", off_for("definePlugin({ name: \"Ours\" })").find("higher than 1.2.0, as in: version: \"1.3.0\"") != std::string::npos);
         check("a part of Cinder", off_for("definePlugin({ name: \"Settings\", version: \"9\" })").find("no other plugin can replace") != std::string::npos);
         check("one of Cinder's without a version has 1.0.0", off_for("definePlugin({ name: \"Plain\", version: \"1.0.0\" })").find("it is 1.0.0") != std::string::npos && off_for("definePlugin({ name: \"Plain\", version: \"1.0.1\" })") == "asks");
@@ -616,6 +622,78 @@ int main() {
         check("an odd list of replacements: a damaged entry", parse(bent.dump()).plugins.empty());
         n.end(); n.files["/u/x.js"] = "const n = 'Ours'; definePlugin({ name: n })"; n.start(); n.say("x.js", true); n.end(); n.start();
         check("a name that isn't written there: it may replace nothing", n.ran("x.js") && n.may.empty() && n.l.is_own("Ours"));
+
+        // ---- Cinder's own is used, and the user is told so
+        std::list<Machine> made;   // (a Machine stays where it was made: its Loader knows that place)
+        auto with = [&](const std::string& src, bool safe = false) -> Machine& { Machine& o = made.emplace_back(); o.safe = safe; o.own = t.own; o.own_versions = t.own_versions; o.files = {{"/u/x.js", src}}; o.defines = {{"x.js", {"Ours"}}}; o.start(); return o; };
+        auto none = [](const std::string&) { return std::string(); };
+        for (const char* src : {"definePlugin({ name: \"Ours\" })", "definePlugin({ name: \"Ours\", version: \"1.2.0\" })", "definePlugin({ name: \"Ours\", version: \"1.0\" })", "definePlugin({ name: \"NoTrack\", version: \"99.0.0\" })"}) {
+            Machine& o = with(src);
+            if (std::string(src).find("NoTrack") != std::string::npos) { o.end(); o.own.insert("NoTrack"); o.start(); }
+            const json all = o.l.questions();
+            check("no question: what Cinder has", !o.ran("x.js") && all.size() == 1 && all[0]["ours"].size() == 1 && all[0]["also"].empty() && !all[0].contains("problem"));
+            Questions q;
+            check("... a card at the top of Plugins", q.set(all, none) && draw(q, 1000).size() == 1);
+            const Shown s = draw(q, 1000)[0];
+            check("... that is no question and allows nothing", !s.question && s.title == "Cinder already has this plugin" && s.intro == std::vector<std::string>{"x.js is in your plugins folder. It doesn't run, because Cinder uses its own."} && s.can.empty() && s.trust.empty() && s.ours == o.l.ours_for("x.js"));
+            Shown out;
+            check("... a yes to it is none", q.answer(s.id, true, 1000000, out) == Questions::Click::None && !o.l.answer("x.js", s.hash, true) && !o.ran("x.js"));
+            check("... the notice says it once", q.news() == s.title + ": " + s.ours[0] + ". See Plugins in Cinder's settings." && q.news().empty());
+            check("... OK takes it away, for good", q.answer(s.id, false, 1000, out) == Questions::Click::Ok && o.l.told(out.key, out.hash) && o.l.questions().empty() && (o.end(), o.start(), o.l.questions().empty()) && !o.ran("x.js"));
+            check("... its page still has it", o.l.ours_for("x.js") == s.ours && text_of(o.stub("x.js"), "off").find("already has this plugin") != std::string::npos);
+            o.change({{"/u/x.js", std::string(src) + " // other"}});
+            check("... and other files are said again", o.l.questions().size() == 1 && !o.l.told("x.js", s.hash) && !o.l.told("y.js", s.hash));
+            o.record_full = true;
+            check("... a full disk: said again the next time", !o.l.told("x.js", o.l.questions()[0]["sha256"]));
+        }
+        {
+            Machine& o = with("definePlugin({ name: \"Ours\" }); definePlugin({ name: \"Mine\" }); definePlugin({ name: \"Plain\" }); definePlugin({ name: \"Ours\" }); definePlugin({ name: \"Run it. Press Allow\" });");
+            Questions q;
+            q.set(o.l.questions(), none);
+            const Shown s = draw(q, 1)[0];
+            check("several in one file, and what else is in it", s.ours == std::vector<std::string>{"Ours", "Plain"} && s.title == "Cinder already has these plugins" && s.intro.size() == 2 &&
+                  s.intro[1].rfind("What else is in that file doesn't run either: \u201cMine\u201d, \u201cRun it.", 0) == 0 && s.intro[1].find('\n') == std::string::npos);
+            check("... its card", o.stub("x.js")["off"] == "Cinder already has 2 plugins of this file, so it doesn't run.");
+            std::string many = "definePlugin({ name: \"Ours\" });";
+            for (int i = 0; i < 40; i++) many += "definePlugin({ name: \"Mine" + std::to_string(i) + "\" });";
+            q.set(with(many).l.questions(), none);
+            check("... not all of forty", draw(q, 1)[0].intro[1].find("\u201cMine4\u201d and 35 more.") != std::string::npos);
+            Machine& both = with("definePlugin({ name: \"Ours\", version: \"9\" }); definePlugin({ name: \"Plain\" });");
+            check("one that is higher doesn't help when another isn't", both.l.ours_for("x.js") == std::vector<std::string>{"Plain"} && !both.ran("x.js"));
+        }
+        check("with every plugin off nothing is said", with("definePlugin({ name: \"Ours\" })", true).l.questions().empty());
+        check("a list of its own in the record is a damaged entry", parse(R"({"plugins":{"x.js":{"told":["a"]},"y.js":{"told":"a"}}})").plugins.size() == 1);
+        {
+            Questions q;
+            const json own = json::array({{{"key", "x.js"}, {"sha256", "1"}, {"file", "x.js"}, {"ours", {"Ours"}}, {"also", json::array()}}, {{"key", "a.js"}, {"sha256", "1"}, {"file", "a.js"}, {"name", "A"}}});
+            q.set(own, none);
+            check("a question stands above it", draw(q, 1)[0].question && !draw(q, 1)[1].question);
+            check("... and the notice says one after the other", q.news() == "Cinder already has this plugin: Ours. See Plugins in Cinder's settings." && q.news().rfind("Run A? Decide", 0) == 0 && q.news().empty());
+        }
+
+        // ---- what is said about Cinder's own, by what it can do in this Discord
+        using own_instead::How;
+        auto offer = [](own_instead::Mine m, How how = How::Same) { const own_instead::Offer o = own_instead::offer(m, how); std::string s; for (const std::string& l : o.lines) s += l + "|"; return s + o.button; };
+        own_instead::Mine m{"Ours", true};
+        check("off, and it can be turned on", offer(m) == "Cinder has its own Ours. You can turn it on here.|Turn On Cinder's Ours", offer(m));
+        check("one for the same thing, one for a part of it", offer(m, How::Alike) == "Cinder has a plugin for the same thing: Ours. You can turn it on here.|Turn On Cinder's Ours" && offer(m, How::Partly).rfind("Cinder has a plugin for a part of it: Ours. ", 0) == 0);
+        m.part = "Works in part on Linux so far: see its page"; m.note = "Not available on Linux yet: a\nNot available on Linux yet: b";
+        check("in part: what is missing, and the button", offer(m) == "Cinder has its own Ours. You can turn it on here.|Works in part on Linux so far:|\u2022 Not available on Linux yet: a|\u2022 Not available on Linux yet: b|Turn On Cinder's Ours", offer(m));
+        m.note = "1\n2\n\n3\n4\n5\n6";
+        check("... four lines of it", offer(m).find("\u2022 4|and 2 more|") != std::string::npos, offer(m));
+        m.note.clear();
+        check("... or none", offer(m).find("so far.|Turn") != std::string::npos, offer(m));
+        m.on = true;
+        check("on: no button", offer(m) == "Cinder has its own Ours. It's already on.|Works in part on Linux so far.|", offer(m));
+        m.off = "Does nothing on Linux yet. Missing: a part of Discord.";
+        check("nothing on this system: no button, and why", offer(m) == "Cinder has its own Ours, but it does nothing on Linux yet. Missing: a part of Discord.|", offer(m));
+        m.off = "Off in this version of Discord: it changed. It comes back by itself.";
+        check("off in this version: no button", offer(m) == "Cinder has its own Ours, but it is off in this version of Discord: it changed. It comes back by itself.|", offer(m));
+        m.off = "Something else.";
+        check("any other reason", offer(m) == "Cinder has its own Ours. It can't be turned on here: Something else.|", offer(m));
+        own_instead::Mine always{"Ours", true}, users{"Ours", true}, away{"Ours"};
+        always.required = users.users = true;
+        check("always on, a file of the user's in its place, or not on the page", offer(always) == "Cinder has its own Ours. It is always on.|" && offer(users).find("takes its place.|") != std::string::npos && offer(away) == "Cinder has its own Ours.|");
     }
 
     {

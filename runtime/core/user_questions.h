@@ -7,9 +7,11 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include "json.hpp"
 #include "core/json_get.h"
+#include "core/plugin_notes.h"
 #include "core/report_words.h"
 
 namespace userplugins {
@@ -22,17 +24,37 @@ struct Shown {
     std::string trust;
     plugin_report::Words report;     // whether it will work here, for the page: drawn() adds it
     bool question = true;            // false: only says why something doesn't run, title is all of it
+    bool card = false;               // ... and this has a card all the same, which OK takes away
+    std::vector<std::string> ours;   // Cinder's own plugins that are used in place of the file
     bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
 };
 
 // A yes counts only when the question has been on the screen for this long: a click may have been meant for what was there before.
 constexpr int64_t kReadMs = 1500;
 
+inline std::vector<std::string> names_at(const nlohmann::json& q, const char* key) {
+    std::vector<std::string> out;
+    if (const auto it = q.find(key); it != q.end() && it->is_array()) for (const auto& n : *it) if (n.is_string()) out.push_back(n.get<std::string>());
+    return out;
+}
 // protects: what a plugin of Cinder's protects ("file names"), "" for the others.
 template <class Protects> Shown shown_question(const nlohmann::json& q, Protects protects) {
     Shown s;
     const std::string name = json_str(q, "name", ""), file = json_str(q, "file", ""), problem = json_str(q, "problem", "");
     s.key = json_str(q, "key", ""), s.hash = json_str(q, "sha256", "");
+    if (const std::vector<std::string> ours = names_at(q, "ours"); !ours.empty()) {
+        s.question = false, s.card = true;
+        s.ours = ours;
+        s.title = ours.size() == 1 ? "Cinder already has this plugin" : "Cinder already has these plugins";
+        s.intro = {file + " is in your plugins folder. It doesn't run, because Cinder uses its own."};
+        // (names out of the file: in quotes, and not more than a card has room for)
+        const std::vector<std::string> also = names_at(q, "also");
+        std::string others;
+        for (size_t i = 0; i < also.size() && i < 5; i++) others += (i ? ", \u201c" : "\u201c") + plugin_notes::short_name(also[i]) + "\u201d";
+        if (also.size() > 5) others += " and " + std::to_string(also.size() - 5) + " more";
+        if (!also.empty()) s.intro.push_back("What else is in that file doesn't run either: " + others + ".");
+        return s;
+    }
     const bool multiple = json_bool(q, "multiple");
     if (!problem.empty()) {
         s.question = false;
@@ -85,8 +107,9 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             for (const Shown& s : list_) if (s.question) out.push_back(s);
+            for (const Shown& s : list_) if (s.card) out.push_back(s);   // (below what needs an answer)
         }
-        for (Shown& s : out) s.report = report_of(s.key, s.hash);   // (without the lock: it has one of its own)
+        for (Shown& s : out) if (s.question) s.report = report_of(s.key, s.hash);   // (without the lock: it has one of its own)
         std::lock_guard<std::mutex> lk(mu_);
         // (a report that has come moves the buttons below it, and is there to be read)
         for (const Shown& s : out) if (const auto it = reported_.find(s.id); it != reported_.end() && !(it->second == s.report)) seen_.clear();
@@ -101,9 +124,10 @@ public:
     enum class Click { None, Soon, Ok };
     Click answer(uint64_t id, bool yes, int64_t now_ms, Shown& out) {
         std::lock_guard<std::mutex> lk(mu_);
-        const auto it = std::find_if(list_.begin(), list_.end(), [&](const Shown& s) { return s.question && s.id == id; });
+        const auto it = std::find_if(list_.begin(), list_.end(), [&](const Shown& s) { return (s.question || s.card) && s.id == id; });
         if (it == list_.end()) return Click::None;
         const auto seen = seen_.find(id);
+        if (yes && !it->question) return Click::None;
         if (yes && (seen == seen_.end() || now_ms - seen->second < kReadMs)) return Click::Soon;
         out = *it;
         return Click::Ok;
@@ -115,7 +139,10 @@ public:
         size_t open = 0;
         bool fresh = false;
         for (const Shown& s : list_) {
-            if (!s.question) { if (!told_[s.id]) { told_[s.id] = true; return s.title; } continue; }
+            if (!s.question) {
+                if (std::exchange(told_[s.id], true)) continue;
+                return !s.card ? s.title : s.title + (s.ours.size() == 1 ? ": " + s.ours[0] : "") + ". See Plugins in Cinder's settings.";
+            }
             open++;
             one = s.title;
             fresh = fresh || !told_[s.id];

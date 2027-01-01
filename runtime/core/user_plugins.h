@@ -420,6 +420,7 @@ inline std::string lines_around(const Plugin& p, const std::string& problem) {
 //   replaces the plugins of Cinder's that the user allowed it to replace
 //   link     where it was downloaded from
 //   commits  of a repository: { "<sha256 of the files>": "<the commit they are of>" }
+//   told     these files don't run because Cinder has its own plugin for them, and the user has read that (their hash)
 //   quiet    Discord ran for 30 seconds with these files and didn't crash
 enum class Load {
     Run,       // allowed, and on or not known yet
@@ -465,6 +466,7 @@ inline bool valid_about(const nlohmann::json& a) {
 // An entry with something of another type was not written by Cinder like that.
 inline bool valid_entry(const nlohmann::json& e) {
     if (!e.is_object() || (e.contains("sha256") && !e["sha256"].is_string())) return false;
+    if (e.contains("told") && !e["told"].is_string()) return false;
     for (const char* k : {"allowed", "fresh", "turnOn", "big", "quiet"}) if (e.contains(k) && !e[k].is_boolean()) return false;
     if (e.contains("live") && !e["live"].is_number()) return false;
     if (e.contains("link") && !e["link"].is_string()) return false;
@@ -760,7 +762,8 @@ public:
         std::set<std::string> defined;           // the plugins its code defined in this session
         std::string broken;                      // a zip that can't be used, a file that can't be read: why
         bool broken_zip = false;
-        std::string loses;                       // Cinder has that plugin itself, and its own is used: why
+        std::string loses;                       // Cinder has that plugin itself, and its own is used: why, for the page in development mode
+        std::vector<std::string> ours, also;     // ... which ones of Cinder's, and the other plugins of this file
         bool replacing = false;                  // the user allowed files.replaces
         bool left_out = false;                   // after a crash, still on: it doesn't run before its switch was off once
         std::string crashed;                     // Discord crashed with it, and the user is told: "start" or "soon"
@@ -983,6 +986,11 @@ public:
         return out;
     }
     // The files whose report (core/plugin_report.h) belongs on that plugin's page, or nullptr: none for what never runs.
+    // The plugins of Cinder's that are used in the place of the file with this card.
+    std::vector<std::string> ours_for(const std::string& name) const {
+        auto it = by_name.find(name);
+        return it == by_name.end() || items[it->second].gone ? std::vector<std::string>{} : items[it->second].ours;
+    }
     const Plugin* read_for(const std::string& name) const {
         auto it = by_name.find(name);
         if (it == by_name.end()) return nullptr;
@@ -1109,7 +1117,7 @@ public:
             stub(me, {{"name", u.files.key}, {"fileName", true}, {"authors", nlohmann::json::array()}, {"description", description}, {"off", off}});
         };
         if (!u.loses.empty()) {
-            plain("A file in your plugins folder.", u.loses);
+            plain("A file in your plugins folder.", loses_text(u));
             vp_log("js: user plugin %d is not used, Cinder has that plugin itself", number(u));
         } else if (!u.broken.empty() && !u.broken_zip) {
             plain(plugin_file(u.files.key) ? "A file in your plugins folder." : "It is in your plugins folder.", u.broken);
@@ -1241,7 +1249,9 @@ public:
             if (p.contains("off") && !(host.may_be_off && host.may_be_off(name))) p.erase("off");   // (a card that is off has no switch)
             add_user(std::move(p), true);
         }
-        for (const json& p : stubs) {
+        for (size_t i = 0; i < stubs.size(); i++) {
+            json& p = stubs[i];
+            if (i < stub_of.size() && !items[stub_of[i]].loses.empty()) p["off"] = loses_text(items[stub_of[i]]);   // (development mode can be another one now)
             if (add_user(p, false)) continue;
             // As definePlugin: a name is taken once, and the switch on the page is the other one's.
             if (auto it = by_name.find(text_of(p, "name")); it != by_name.end() && !items[it->second].ran) by_name.erase(it);
@@ -1362,6 +1372,15 @@ public:
         return u.ran || u.allowed_now || u.left_out || u.what != Load::Off ? nullptr : &u.files;
     }
 
+    // The user has read that Cinder has its own plugin in the place of this file. Said again when the file changes.
+    bool told(const std::string& key, const std::string& hash) {
+        for (const Item& u : items) if (!u.gone && u.files.key == key && u.files.hash == hash && !u.loses.empty()) {
+            record.plugins[key]["told"] = hash;
+            return save();
+        }
+        return false;
+    }
+
     // The user's answer for exactly these files. After a yes they run at the next step(). False when there is no such question, or when it could not
     // be saved: then a yes counts for nothing.
     bool answer(const std::string& key, const std::string& hash, bool yes) {
@@ -1418,19 +1437,18 @@ public:
     }
 
     // [{ key, sha256, file, name, multiple, changed, count, problem, replaces: [{ name, version, ours }] }]. With a problem it is no question. "big": this one never runs.
-    // "start", "soon": Discord crashed with it, so it was switched off.
+    // "start", "soon": Discord crashed with it, so it was switched off. With ours ([names]; also: [names]) there is nothing to
+    // answer either: Cinder uses its own plugins of these names, and the file doesn't run.
     nlohmann::json questions() const {
         nlohmann::json out = nlohmann::json::array();
         for (const Item& u : items) {
+            if (!host.safe && !u.gone && !u.loses.empty() && text_of(entry_of(record, u.files.key), "told") != u.files.hash) {
+                out.push_back({{"key", u.files.key}, {"sha256", u.files.hash}, {"file", file_name(u)}, {"ours", u.ours}, {"also", u.also}});
+                continue;
+            }
             if (!u.question.open && u.crashed.empty()) continue;
             const nlohmann::json e = entry_of(record, u.files.key);
-            // The entry key inside a zip looks like a folder. Show what the user actually added, including the suffix on a long zip name.
-            const std::string& item = u.files.item;
-            std::string file = plugin_notes::short_name(item.empty() ? u.files.key.substr(0, u.files.key.find('/')) : item);
-            if (u.files.zip && item.size() > 4 && file.size() >= 3 && file.compare(file.size() - 3, 3, "...") == 0) {
-                file = plugin_notes::short_text(item, 55, 0);
-                file.replace(file.size() - 3, 3, "\u2026" + item.substr(item.size() - 4));
-            }
+            const std::string file = file_name(u);
             std::string shown;
             // They stand in the question above what allowing it means, so they can't push that away.
             const std::vector<std::string> names = names_of(e);
@@ -1516,16 +1534,34 @@ private:
     static bool in_place(const Item& u, const std::string& name) {
         return !u.gone && u.old == kNone && u.replacing && u.files.replaces.count(name) && (!u.ran || u.defined.count(name));
     }
+    // The entry key inside a zip looks like a folder. Show what the user actually added, including the suffix on a long zip name.
+    static std::string file_name(const Item& u) {
+        const std::string& item = u.files.item;
+        std::string file = plugin_notes::short_name(item.empty() ? u.files.key.substr(0, u.files.key.find('/')) : item);
+        if (u.files.zip && item.size() > 4 && file.size() >= 3 && file.compare(file.size() - 3, 3, "...") == 0) {
+            file = plugin_notes::short_text(item, 55, 0);
+            file.replace(file.size() - 3, 3, "\u2026" + item.substr(item.size() - 4));
+        }
+        return file;
+    }
+    std::string loses_text(const Item& u) const {
+        return (u.ours.size() == 1 ? "Cinder already has this plugin, so this file doesn't run." : "Cinder already has " + std::to_string(u.ours.size()) + " plugins of this file, so it doesn't run.") +
+               (host.dev && host.dev() ? " " + u.loses : "");
+    }
     // Which of Cinder's plugins the file would replace, and whether it may.
     void look_for_ours(Item& u, bool asks) {
+        u.ours.clear(), u.also.clear();
         for (const auto& [path, src] : u.files.files) for (const Written& w : written_plugins(src)) {
-            if (!own.count(w.name)) continue;
+            if (!own.count(w.name)) { u.also.push_back(w.name); continue; }
+            const std::string was = std::exchange(u.loses, "");
             const std::string who = plugin_notes::short_name(w.name), ours = own_version(w.name);
             if (fixed.count(w.name)) u.loses = who + " is a part of Cinder that no other plugin can replace.";
             else if (version_of(w.version).empty())
                 u.loses = "Cinder has its own " + who + ". To replace it, this one needs a version that is higher than " + ours + ", as in: version: \"" + next_version(ours) + "\".";
             else if (!higher(w.version, ours)) u.loses = "Cinder's own " + who + " is used: it is " + ours + ", and this one is " + w.version + ".";
             else u.files.replaces[w.name] = w.version;
+            if (u.loses.empty()) u.loses = was;
+            else if (std::find(u.ours.begin(), u.ours.end(), w.name) == u.ours.end()) u.ours.push_back(w.name);
         }
         if (!u.loses.empty()) { u.files.replaces.clear(); u.what = Load::Held; return; }
         if (u.files.replaces.empty() || (u.what != Load::Run && u.what != Load::Off)) return;
