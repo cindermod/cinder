@@ -871,6 +871,11 @@ bool read_table(uint32_t* dst, const uint32_t* t, size_t n) {
     SEH_TRY { memcpy(dst, t, n * 4); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// ManaTheme + 0xa0: whether the gradient at + 0x40 is there, 2 for none (docs/themes-research.md, 2.3).
+bool has_gradient(const uint8_t* theme) {
+    SEH_TRY { return theme[0xa0] < 2; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 bool repaint(void* app) {
     SEH_TRY {
         ((AppFn)g_fn[T_REBUILD])(app);    // fonts, shadows and the colours cached outside the table
@@ -962,6 +967,15 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     uint8_t* p = nullptr;
     if (!current_handle(app, tag, p)) return fallback;
     return read_token(tag, p, (size_t)it->second, fallback);
+}
+
+bool themes_under_gradient(void* app) {
+    uint64_t tag = 0;
+    uint8_t* p = nullptr;
+    const uint8_t* theme = g_ready && app ? current_handle(app, tag, p) : nullptr;
+    // With a gradient Discord draws with a table of its own making, so not with a built-in one (tag 0): a build that keeps something
+    // else in that byte isn't taken for one with a gradient.
+    return theme && tag != 0 && has_gradient(theme);
 }
 
 void themes_look(void* app) {
