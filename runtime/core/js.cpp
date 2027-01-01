@@ -125,6 +125,7 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 void native_page_request_page_redraw();   // ui/native_page.cpp
+void role_colors_guild_open();       // ui/role_colors.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 #elif defined(_WIN32)
@@ -1168,7 +1169,8 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 // paints while the JS runtime is busy (ui/name_colors.h).
 std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_open_guild = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    if (g_open_guild.exchange(id) != id) role_colors_guild_open();
     return JS_UNDEFINED;
 }
 

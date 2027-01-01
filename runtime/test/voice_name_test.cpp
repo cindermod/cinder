@@ -52,6 +52,7 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
 bool cinder_js_name_color(const char*, const std::string&, int32_t*) { return false; }
 uint64_t cinder_js_open_guild() { return 0; }
 bool cinder_js_user_color_texts(std::string&) { return false; }
+void native_page_request_redraw() {}
 uint8_t* cinder_exe_base() { return g_exe; }
 static std::string g_missing;
 uint8_t* cinder_symbol_opt(const char* name) {
