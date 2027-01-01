@@ -401,6 +401,7 @@ static void answers() {
     check("a zip of this computer: one plugin goes the old way", picked("cat.zip", whole).all.empty() && picked("cat.ts", "x").all.empty() && picked("cat.zip", "no zip").all.empty());
     check("... one with only plugins for BetterDiscord says so, any other leaves it to user_add", picked("x.zip", zip({{"a/MothLamp.plugin.js", "BdApi"}})).why == betterdiscord::kOnlyZip && picked("x.zip", zip({{"a/b.ts", ""}})).why.empty() &&
           picked("x.zip", zip({{"cat/index.ts", plugin("Cat")}, {"MothLamp.plugin.js", ""}})).why.empty() && picked("cat.zip", "no zip").why.empty());
+    check("... in a toast, which shows about 55 letters", std::string(betterdiscord::kOnlyZip).size() <= 55);
     const Several here = picked("pets-main.zip", both);
     same("several", ids(here.all) + " " + here.from, "Cat:cat/ Dog:dog.ts pets-main.zip");
     check("... which come from no address", here.make(0).url.empty() && here.make(0).from == "pets-main.zip, folder cat" && here.make(0).bytes == cat.bytes);
