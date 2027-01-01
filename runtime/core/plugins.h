@@ -207,6 +207,8 @@ inline PluginList cinder_plugins() { return {}; }
 const char* cinder_plugin_text(const std::string& s);
 // The plugin of that name is this one from now on, or it is new.
 void cinder_plugin_put(const PluginDef& def);
+// Another number after each change of the list above, for a window that draws it only when something is new. Any thread.
+uint64_t cinder_plugins_generation();
 // Adds a plugin defined at runtime (JS plugins).
 void cinder_register_plugin(const PluginDef& def);
 // What the hooks that went in mean for a registered plugin (js/cinder.js hostReady): its off, or its part and note.
