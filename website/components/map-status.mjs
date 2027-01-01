@@ -81,6 +81,8 @@ export function listing(id, map, site, feed) {
 export function match(key, feed, maps, compat, now = Date.now()) {
   const row = feed?.targets?.[key];
   const device = key.slice(0, key.lastIndexOf('/'));
+  // Discord has no Linux app for Arm in any of these channels, so its feed has nothing to give.
+  if (feed?.targets && !row?.build && device === 'linux/arm64') return { state: 'progress', label: 'Not released by Discord yet' };
   if (
     !row ||
     typeof row.build !== 'string' ||
