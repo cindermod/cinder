@@ -107,6 +107,28 @@ The settings for all plugins: `Settings.plugins.<Name>.<setting>`. It also has a
 
 Gives you `Settings` inside a component.
 
+### `SettingsStore` {since: 1.3.0}
+
+Tells you when a plugin's setting changes, whether the plugin changed it or you did on its page. The value is saved by then.
+
+```ts
+import { SettingsStore } from "@api/Settings";
+
+const onColor = (color: string) => console.log(color);
+SettingsStore.addChangeListener("plugins.MyPlugin.color", onColor);
+SettingsStore.removeChangeListener("plugins.MyPlugin.color", onColor);
+```
+
+`addPrefixChangeListener("plugins.MyPlugin", fn)` hears of every setting of one plugin, and `addGlobalChangeListener(fn)` of all plugins. Cinder's own settings and switching a plugin on or off don't count.
+
+For a setting of your own plugin, `onChange` is easier.
+
+### `PlainSettings` {since: 1.3.0}
+
+Only what is saved, without the defaults, as in `PlainSettings.plugins.MyPlugin`. It's for moving old settings over. What you change in it is saved, but `enabled` stays as it is: only you switch a plugin on.
+
+Ask for a plugin by its name. `PlainSettings.plugins` can't list them: `Object.keys` and `{ ...PlainSettings.plugins }` give nothing, unlike in Vencord.
+
 ### `migratePluginSettings`
 
 For a plugin with a new name. It copies the settings from the old name if the new one doesn't have any yet. Call it before `definePlugin`.

@@ -15,6 +15,7 @@ export async function test() {
     is<Same<typeof count, number | undefined>>(true);
     await DataStore.update("count", (n = 0) => n + 1);
     const file = await openFile({ title: "A picture" });
+    await openFile({ forUpload: false });
     // @ts-expect-error nobody has to choose a file
     void file.name;
     if (file) await sendFiles("100000000000000001", [file, { name: "a.txt", data: "a" }], "Look");

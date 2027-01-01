@@ -184,6 +184,10 @@ The button itself. `tooltip` is the text under it, and `icon` is its icon.
 
 `selected` draws it as switched on. `onClick` runs on a left-click and `onContextMenu` on a right-click.
 
+### `HeaderBarButton` {since: 1.3.0}
+
+The same button for plugins from Equicord, where it's in the title bar. In Cinder it's at the top of the channel too. `iconSize` is the size of its icon, and with `tooltip={null}` it has no text.
+
 ### `addChannelToolbarButton(id, render, priority)`
 
 Adds a button while the plugin runs.
@@ -471,6 +475,10 @@ const box = (
 
 - `Card`: a box with a background. `variant` is `normal`, `warning`, `danger`, `success` or `brand`.
 
+## `@components/CheckedTextInput` {since: 1.3.0}
+
+- `CheckedTextInput`: a field for text that says what is wrong. `validate` gives `true` or a text, and `onChange` only runs if it was `true`.
+
 ## `@components/CodeBlock`
 
 - `CodeBlock`: a block of code, without colours. The code goes in `content`.
@@ -492,6 +500,10 @@ const box = (
 ## `@components/ErrorCard`
 
 - `ErrorCard`: a red `Card`.
+
+## `@components/ExpandableCard` {since: 1.3.0}
+
+- `ExpandableSection`: a card that opens with a click. Its children always show, and `renderContent` draws what is inside.
 
 ## `@components/Flex`
 
@@ -530,6 +542,15 @@ Vencord turns a plugin's style sheets on and off with this. Cinder can't use the
 ## `@components/Link`
 
 - `Link`: a link that opens in the browser, or in Discord if it leads there.
+
+## `@components/List` {since: 1.3.0}
+
+- `UnorderedList`, `OrderedList`: a list with dots or with numbers. Each child is one line.
+
+## `@components/Notice` {since: 1.3.0}
+
+- `Notice`: a coloured box with an icon and a text. `variant` is `info`, `warning`, `danger` or `positive`, and `action` stands at the right. It's from Equicord.
+- `NoticeVariants`: the names of the colours.
 
 ## `@components/Paragraph`
 

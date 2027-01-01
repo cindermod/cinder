@@ -18,9 +18,9 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "NicknameIcons Themes UserSettings index",
-        "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader index",
-        "@utils": "ChangeList Queue dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
+        "@api": "NicknameIcons Themes UserSettings",
+        "@components": "BaseText DonateButton ExpandableHeader",
+        "@utils": "ChangeList dependencies index intlHash localStorage native patches settingsSync updater",
         "@webpack": "index patcher types",
         "@vencord": "types",
     }).flatMap(([folder, names]) => names.split(" ").map(n => n === "index" ? folder : `${folder}/${n}`)));
@@ -55,9 +55,10 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Styles Upload",
-        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Icons Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
-        "@utils": "Logger clipboard constants css discord misc modal react types",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Styles Upload index",
+        "@components": "Button Card CheckedTextInput CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard ExpandableCard Flex FormSwitch Grid Heading Icons Link List Notice Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook index margins",
+        "@shared": "debounce",
+        "@utils": "Logger Queue clipboard constants css discord guards lazy lazyReact margins mergeDefaults misc modal onlyOnce react text types web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
         "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
@@ -967,6 +968,16 @@
         return "ifUnreadable" in def ? def.ifUnreadable : defaultOf(def);
     }
 
+    // Saves a plugin's setting, and tells SettingsStore's listeners when that changed it (settingSaved: @api/Settings sets
+    // it once somebody listens).
+    function saveSetting(plugin, key, value) {
+        const told = globalThis.__cinder.settingSaved;
+        const before = told && N.settingGet(plugin, key);
+        const ok = N.settingSet(plugin, key, value);
+        if (told && ok !== false && N.settingGet(plugin, key) !== before) told(plugin, key);
+        return ok;
+    }
+
     // An object or array setting, as Vencord's SettingsStore gives it: changing it in place
     // (settings.store.list[id] ??= [], .push(...), delete ...) saves the whole setting.
     function savingProxy(root, save) {
@@ -1043,7 +1054,7 @@
             const obj = has ? value : JSON.parse(JSON.stringify(value));
             const entry = { raw: has ? raw : null, proxy: null };
             entry.proxy = savingProxy(obj, () => {
-                const ok = N.settingSet(s.pluginName, key, JSON.stringify(obj));
+                const ok = saveSetting(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
                 if (ok !== false) redrawPluginRows(s.pluginName);
             });
@@ -1067,7 +1078,7 @@
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
                     cache.delete(key);
-                    const ok = N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
+                    const ok = saveSetting(s.pluginName, key, JSON.stringify(value ?? null));
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
                     if (ok !== false) redrawPluginRows(s.pluginName);
@@ -3230,7 +3241,7 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
-        redrawPluginRows,
+        redrawPluginRows, saveSetting, savingProxy,
         readSetting: (plugin, key, value) => readable(plugin, key, byName.get(plugin)?.settings?.def?.[key], value),
         isOptionStub: name => inactiveOptions.has(name),
         isOf, removed, registrationSource, registeredBy,
@@ -3294,6 +3305,7 @@
             const d = s?.def?.[key];
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
+            globalThis.__cinder.settingSaved?.(name, key);
             refreshHidden(s);
             redrawPluginRows(name);
         },

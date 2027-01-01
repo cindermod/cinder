@@ -36,15 +36,15 @@ First, check whether someone has already done it. The [list of plugins](/library
 
 ## Fields that do nothing here
 
-A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions` and `settingsAboutComponent`.
+A plugin can have these, but they don't do anything: `patches`, `tags`, `searchTerms`, `dependencies`, `requiresRestart`, `startAt`, `managedStyle`, `toolboxActions` and `settingsAboutComponent`. `messagePopoverButton` only works on Windows.
 
 ## Modules that don't exist here
 
 A plugin that imports one of these doesn't load:
 
-- **From @api:** `NicknameIcons`, `Themes`, `UserSettings` and `@api` itself.
-- **From @components:** `BaseText`, `CheckedTextInput`, `DonateButton`, `ExpandableHeader` and `@components` itself.
-- **From @utils:** `ChangeList`, `Queue`, `dependencies`, `guards`, `intlHash`, `lazy`, `lazyReact`, `localStorage`, `margins`, `mergeDefaults`, `native`, `onlyOnce`, `patches`, `settingsSync`, `text`, `updater` and `@utils` itself.
+- **From @api:** `NicknameIcons`, `Themes` and `UserSettings`.
+- **From @components:** `BaseText`, `DonateButton` and `ExpandableHeader`.
+- **From @utils:** `ChangeList`, `dependencies`, `intlHash`, `localStorage`, `native`, `patches`, `settingsSync`, `updater` and `@utils` itself.
 - **From @webpack:** `patcher` and `types`.
 - **From @vencord:** `@vencord/types`.
 

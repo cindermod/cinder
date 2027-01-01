@@ -95,6 +95,69 @@ Asks for the names in the channel list again. Call it when your [channelListName
 - `classes`: puts class names together. Cinder has no CSS classes, so you rarely need it.
 - `isObject`: tells you whether a value is an object and not a list.
 - `isNonNullish`: tells you whether a value is neither `null` nor `undefined`.
+- `isObjectEmpty` {since: 1.3.0}: tells you whether an object has nothing in it.
+- `parseUrl(text)` {since: 1.3.0}: the address as a `URL`, or `null` if the text isn't one.
+- `tryOrElse(fn, fallback)` {since: 1.3.0}: what a function gives, or something else when it fails. It works with promises too.
+- `removeFromArray(list, fn)` {since: 1.3.0}: takes the first thing out of a list for which your function says yes.
+- `interpolateIfDefined` {since: 1.3.0}: a template that is an empty text when one of its values is missing.
+- `getUserAvatarUrl(user, guildId, canAnimate, size)` {since: 1.3.0}: the address of someone's picture, with the one they have in that server first. It's from Equicord.
+- `identity` {since: 1.3.0}: gives back what it gets.
+- `pluralize` {since: 1.3.0}: Equicord's name for `pluralise`.
+
+## `@utils/text` {since: 1.3.0}
+
+- `formatDuration(ms, human)`: `90000` becomes `"01:30"`, or `"1m 30s"` with `true`.
+- `formatDurationMs(ms, human, seconds)`: Equicord's version, with the days in the row too.
+- `formatDurationVerbose(time, unit, short)`: `formatDurationVerbose(3661, "seconds")` is "1 hour, 1 minute and 1 second".
+- `humanFriendlyJoin(list, fn)`: `["a", "b", "c"]` becomes "a, b and c".
+- `makeCodeblock(text, language)`: puts text into a code block.
+- `toInlineCode(text)`: puts text between backticks, whatever is in it.
+- `stripIndent`: a template that takes away the space all its lines begin with.
+- `escapeRegExp(text)`: makes a text safe to use inside a regular expression.
+- `ZWSP`: a character without a width.
+- `wordsFromCamel`, `wordsFromSnake`, `wordsFromKebab`, `wordsFromPascal`, `wordsFromTitle`: take a name apart into words.
+- `wordsToCamel`, `wordsToSnake`, `wordsToKebab`, `wordsToPascal`, `wordsToTitle`: put words together into a name.
+
+## `@utils/web` {since: 1.3.0}
+
+Files, through the windows of your system. [@api/Upload](/docs-data#api-upload) can do more.
+
+- `chooseFile(mimeTypes)`: lets you choose a file. You get a `File`, or `null` if none was chosen. The window shows every kind of file, so check the type yourself.
+- `saveFile(file)`: lets you choose where to save a `File`.
+
+## `@utils/Queue` {since: 1.3.0}
+
+- `Queue`: does one thing after the other. `new Queue(5)` lets 5 wait and then drops the oldest.
+
+## `@shared/debounce` {since: 1.3.0}
+
+- `debounce(fn, delay)`: waits until a function hasn't been called for a while, and then runs it once.
+
+## `@utils/lazy` {since: 1.3.0}
+
+- `makeLazy(fn)`: makes something the first time it's needed, and keeps it.
+- `proxyLazy(fn)`: the same, but you use it as if it were there already.
+- `SYM_LAZY_GET`, `SYM_LAZY_CACHED`: where such an object keeps its parts.
+
+## `@utils/lazyReact` {since: 1.3.0}
+
+- `LazyComponent(fn)`: a component that's only made when it's first drawn.
+
+## `@utils/onlyOnce` {since: 1.3.0}
+
+- `onlyOnce(fn)`: a function that only runs once, and gives the same result every time.
+
+## `@utils/mergeDefaults` {since: 1.3.0}
+
+- `mergeDefaults(object, defaults)`: adds what is missing in an object, also in the objects inside of it.
+
+## `@utils/guards` {since: 1.3.0}
+
+- `isTruthy`, `isNonNullish`: for `filter()`, to leave out what is empty.
+
+## `@utils/margins` {since: 1.3.0}
+
+- `Margins`: the same as in [@components/margins](/docs-interface#components-margins).
 
 ## `@utils/css` {since: 1.3.0}
 
@@ -127,6 +190,14 @@ logger.info("Ready");
 - `useAwaiter`: loads something for a component. You get `[value, error, pending]`.
 - `useForceUpdater`: gives you a function that redraws the component.
 - `areStatesTheSame`: compares two objects by their top-level values.
+- `areArraysTheSame` {since: 1.3.0}: the same for two lists.
+- `useTimer({ interval, deps })` {since: 1.3.0}: how long the component has been there, in milliseconds. It's drawn again each time, at most 20 times a second.
+- `useFixedTimer({ interval, initialTime })` {since: 1.3.0}: the same from a time you choose. It's from Equicord.
+- `useFluxSubscription(event, fn)` {since: 1.3.0}: listens to an event as long as the component is there.
+- `useCleanupEffect(fn, deps)` {since: 1.3.0}: runs when the component goes away.
+- `isPrimitiveReactNode` {since: 1.3.0}: tells you whether something is only a text or a number, and not an element.
+- `NoopComponent` {since: 1.3.0}: draws nothing.
+- `LazyComponent` {since: 1.3.0}: the same as in [@utils/lazyReact](#utils-lazyreact).
 
 ## `@utils/constants`
 
@@ -454,6 +525,13 @@ For plugins that do something later for the account that's signed in.
 
 - `version`: the version of Cinder, for example "1.0.0".
 - `gitHash`: the commit it was built from.
+
+## Everything at once {group: inner}
+
+Vencord's plugins sometimes import from here. In a new plugin, take the module itself.
+
+- `@api/index` {since: 1.3.0}: each module of `@api` by its name, as in `DataStore.get(...)`.
+- `@components/index` {since: 1.3.0}: what is in the modules of `@components`.
 
 ## Inner parts {group: inner}
 

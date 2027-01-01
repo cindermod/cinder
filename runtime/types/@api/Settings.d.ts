@@ -39,6 +39,29 @@ export interface Settings {
 export const Settings: Settings;
 /** `Settings` inside a component. */
 export function useSettings(paths?: string[]): Settings;
+/**
+ * Only what is saved, without the defaults. A plugin that has nothing saved isn't in it. What you change in it is saved, but not the `enabled` of a plugin.
+ * Ask for a plugin by its name: `plugins` can't be listed, so `Object.keys` and `{ ...PlainSettings.plugins }` give nothing.
+ */
+export const PlainSettings: Settings;
+/**
+ * Tells you when the setting of a plugin changes, also on its page. A path is `plugins.<Plugin>.<setting>`.
+ * Cinder's own settings and the switch of a plugin tell nobody.
+ * @example SettingsStore.addChangeListener("plugins.MyPlugin.color", color => update(color));
+ */
+export const SettingsStore: {
+    readonly store: Settings;
+    readonly plain: Settings;
+    addChangeListener(path: string, callback: (value: any) => void): void;
+    removeChangeListener(path: string, callback: (value: any) => void): void;
+    /** For every setting of a plugin: `plugins.<Plugin>`. */
+    addPrefixChangeListener(prefix: string, callback: (value: any, path: string) => void): void;
+    removePrefixChangeListener(prefix: string, callback: (value: any, path: string) => void): void;
+    addGlobalChangeListener(callback: (settings: Settings, path: string) => void): void;
+    removeGlobalChangeListener(callback: (settings: Settings, path: string) => void): void;
+    /** Calls everybody that was added with `addGlobalChangeListener`. What you changed in `plain` is saved already. */
+    markAsChanged(): void;
+};
 /** Only in Cinder. Shows or hides a button that plugins have added. */
 export function setUiElement(kind: "chatBarButtons" | "messagePopoverButtons" | "headerBarButtons", id: string, enabled: boolean): void;
 /** Only in Cinder. What is saved for a setting, or `undefined` if nobody has changed it. */

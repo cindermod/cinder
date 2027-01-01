@@ -39,11 +39,14 @@ globalThis.__cinderFileDone = (id, name, error, bytes) => {
     else p.resolve(name ? { name, data: bytes } : null);
 };
 
-/** The system's "Open" dialog. Rejects when there is none. Resolves to { name, data: ArrayBuffer }, or null if cancelled. */
-export function openFile({ title = "Choose a file" } = {}) {
+/**
+ * The system's "Open" dialog. Rejects when there is none. Resolves to { name, data: ArrayBuffer }, or null if cancelled or if
+ * the login changed meanwhile. forUpload: false for a file that isn't sent to Discord: then the login doesn't matter.
+ */
+export function openFile({ title = "Choose a file", forUpload = true } = {}) {
     return new Promise((resolve, reject) => {
         const id = String(++seq);
-        const current = uploadSession();
+        const current = forUpload ? uploadSession() : () => true;
         if (!current()) return resolve(null);
         picks.set(id, { resolve, reject, current });
         N.openFile(id, String(title));
