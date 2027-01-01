@@ -152,7 +152,8 @@ The installer with `--yes` stops there and shows the command to run.
   Discord for it. If a new release doesn't work, the one before comes back and Discord opens with that.
 - To be asked first, turn **Automatically update** off, or run `cinder --updates notify` in a terminal: Cinder then tells you about a new
   release and waits. `cinder --updates auto` turns it on again. `cinder --updates off` stops looking, and the Updater page then
-  can't update either. What you chose stays, also after an update. If Cinder can't read its settings file, it asks.
+  can't update either (`cinder --update-now` in a terminal can). `cinder --updates` alone says what is on. What you chose stays, also after an
+  update. If Cinder can't read its settings file, it asks.
 - `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one, or when yours ends within 3 days. A PTB or Canary app moves to the newest
   build of its own channel, if the release supports it. The one from [Discord's own package](#discords-own-linux-package)
@@ -163,6 +164,9 @@ The installer with `--yes` stops there and shows the command to run.
   version once you quit Discord and open it again.
 - **Discord stops every version of its new app 14 days after it was made**, unless Discord's own package installed it.
   From 3 days before, Cinder tells you, in a notification or a window. `cinder --status` shows the date.
+  In the last 7 days Discord itself shows a red banner about it. That banner comes from Discord, not from Cinder: if Cinder
+  downloaded your Discord, it gets the new one by itself in that week, in the last 3 days at the latest, unless you changed
+  `cinder --updates` (see below).
   - If Cinder's installer downloaded your Discord, Cinder also gets the new one by itself. It downloads it (about 340 MB) while you go
     on using Discord, tells you, and puts it in the next time you start Discord. You stay signed in. With `cinder --updates notify` it
     asks before the download; Cinder can't tell whether your connection is metered, so choose that if yours is. With

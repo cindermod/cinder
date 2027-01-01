@@ -924,6 +924,7 @@ def read_scan(out, errs):
 FROM_MAP, FROM_SCAN = "Cinder used the signed patch map", "Cinder scanned this Discord build itself"   # (linux_report.py reads them)
 NO_MAP = "it found no signed patch map for it, so some features may be off"
 STALE_USED = "It is older than this Cinder"   # (doctor warns about it)
+LATE_MAP = "its signed patch map came later, and Cinder leaves out what the map says a scan gets wrong"
 # How the last symbol_map() got its map, for install.sh (<root>/runtime/patch-source.txt).
 PATCH_SOURCE = []
 # <root>/runtime/map-refresh: there while symbols-cache.json has this Discord's symbols; its age is the time
@@ -1389,6 +1390,9 @@ def exited(root, key, rc, secs, tell=None, safe=False):
     now, since = time.time(), trial.get("since", 0)
     ours = bool(trial) and not now - secs < since <= now   # (a map can come in while Discord runs)
     act, n = linux_crash.decide(kind, old, safe=safe, trial=ours)
+    first = act == linux_crash.COUNT and ours and "version" in trial and not trial.get("told")   # the first crash after an update of Cinder
+    if first:
+        trial["told"] = True
     st["crashes"] = {key: {"count": n, **({"at": int(time.time())} if kind == "crash" else {})}} if n else {}
     st["failed"] = {}   # Discord started with Cinder for key: its scan worked
     if trial and not (ours and kind == "good" and not safe):   # (a start that lasts, plugins and all, is what it waits for)
@@ -1411,10 +1415,13 @@ def exited(root, key, rc, secs, tell=None, safe=False):
         f"{n} in a row); see cindercore.log")
     if act == linux_crash.COUNT and not saved:   # (every later crash would be the first one again)
         act = linux_crash.STOCK if safe else linux_crash.SAFE
+    tell = tell or notify
     if act == linux_crash.COUNT:
+        if first:   # (a new Discord on trial goes first: linux_discord.ran. "The version before" is true for both)
+            tell("Discord closed right after Cinder's update",
+                 "Open Discord again. If that happens once more, Cinder goes back to the version before, and Discord opens with that.")
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
-    tell = tell or notify
     if act == linux_crash.UNDO:
         me, back = sys.modules[__name__], None
         try:
@@ -3415,7 +3422,7 @@ def status(root):
         if isinstance(u, dict) and u:
             import linux_update
             mode = linux_update.mode_now(linux_update.config(linux_update.U.Paths(root)))
-            goes_in = mode == "auto" or mode == "notify" and linux_update.wanted_here(u)
+            goes_in = linux_update.lets_in(mode, u)
             line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
                     "staged": f"Cinder {u.get('latest')} is downloaded" + (": it goes in at the next start" if goes_in else
                               f" ({cinder_command(conf)} --update-now installs it)" if mode != "off" else ", and updates are off"),
@@ -3594,12 +3601,14 @@ def doctor(root):
         print(f"  {'warn' if STALE_USED in source else 'ok  '}  Discord's functions: {source}")
     if not here:
         print(f"  MISS  Discord (Phoenix): {shown(ph) or 'none'} not found. {how_to_install()}")
-    elif phoenix_expired(ph):
-        print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
     else:
         import linux_discord
         soon, lines = linux_discord.describe(root, sys.modules[__name__], ph)
-        print(f"  {'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
+        expired = phoenix_expired(ph)
+        if expired and not soon:   # (else the lines say it, and whether there is a newer one)
+            print(f"  MISS  Discord (Phoenix): Discord says this build has expired; {new_discord(root)}")
+        else:
+            print(f"  {'MISS' if expired else 'warn' if soon else 'ok  '}  Discord (Phoenix): {shown(ph)}{''.join('; ' + line for line in lines)}")
     for line in linux_official.notes(ph):
         print(f"  --    {line}")
     launcher = launcher_path(conf)
@@ -3650,7 +3659,7 @@ def main():
         ap.add_argument(option, action="store_true", help=hidden)
     ap.add_argument("--phoenix", help=hidden)
     ap.add_argument("--links", choices=("on", "off"), help=hidden)
-    ap.add_argument("--updates", choices=("auto", "notify", "off"), help=hidden)
+    ap.add_argument("--updates", nargs="?", const=True, choices=("auto", "notify", "off"), help=hidden)
     ap.add_argument("args", nargs="*", help=hidden)   # passed to Phoenix (after --)
 
     dev = ap.add_argument_group("For developers")
@@ -3740,8 +3749,8 @@ def main():
     if a.update_check or a.apply_staged or a.update_now or a.updates:
         import linux_update   # (the release check and install: only for these, the fast path stays light)
         me = sys.modules[__name__]
-        if a.updates:
-            return linux_update.set_mode(root, a.updates)
+        if a.updates:   # (True: without a word after it)
+            return linux_update.show_mode(root, me) if a.updates is True else linux_update.set_mode(root, a.updates)
         if a.update_now:
             return linux_update.want(root, me)
         if a.update_check:
