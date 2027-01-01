@@ -1,5 +1,5 @@
 // The cat of oneko.js (adryd, MIT, see THIRD_PARTY_NOTICES.md): where it is, what it does and which
-// picture shows it, ten times a second. No Windows calls: test/oneko_test.cpp. native.cpp draws it.
+// picture shows it, ten times a second. No system calls: test/oneko_test.cpp. native.cpp draws it.
 #pragma once
 #include <algorithm>
 #include <cmath>

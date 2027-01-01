@@ -120,6 +120,7 @@ FIELDS = {
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",
     "render_image_shift": "RenderImage: how far its fields moved (a new leading Arc; 0 before)",
+    "window_mouse": "gpui Window: offset of the mouse position, two f32",
 }
 
 TOP = {

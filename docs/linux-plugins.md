@@ -7,7 +7,7 @@ that you had switched on stays chosen, and starts by itself once its part is the
 This page says what Cinder can do for each plugin, not that somebody tried each one: see [PROGRESS.md](../PROGRESS.md) for
 that. What the app says comes from the Discord that runs, so a new version of Discord can take more away.
 
-**63** have all they need, **27** work in part, **47** can't do anything yet.
+**64** have all they need, **27** work in part, **46** can't do anything yet.
 
 ## Can't do anything yet
 
@@ -38,7 +38,6 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | NotificationVolume | Cinder can't change this part of Discord |
 | NoTypingAnimation | Cinder can't change this part of Discord |
 | NoUnblockToJump | Cinder can't change this part of Discord |
-| oneko | Cinder can't change this part of Discord |
 | OpenInApp | See, change or stop a link Discord is about to open |
 | OverrideForumDefaults | Cinder can't change this part of Discord |
 | petpet | Run plugin slash commands when you submit them |
@@ -95,7 +94,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 
 ## Have all they need
 
-AnonymiseFileNames, AutoDNDWhilePlaying, BetterRoleContext, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, CustomRPC, Dearrow, Experiments, ExpressionManager, FakeProfileThemes, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, ImplicitRelationships, KeepCurrentChannel, KeywordNotify, MessageClickActions, MessageLinkEmbeds, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerInfo, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, VoiceDownload, WhoReacted, XSOverlay.
+AnonymiseFileNames, AutoDNDWhilePlaying, BetterRoleContext, BetterSearch, BetterSessions, BiggerStreamPreview, BlockKeywords, BlurNSFW, ClearURLs, ClientTheme, CopyEmojiMarkdown, CopyFileContents, CopyUserMention, CopyUserURLs, CustomRPC, Dearrow, Experiments, ExpressionManager, FakeProfileThemes, FullSearchContext, GameActivityToggle, GreetStickerPicker, IgnoreActivities, iLoveSpam, ImageFilename, ImplicitRelationships, KeepCurrentChannel, KeywordNotify, MessageClickActions, MessageLinkEmbeds, MusicRichPresence, MutualGroupDMs, NewGuildSettings, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, oneko, OnePingPerDM, PauseInvitesForever, ReadAllNotificationsButton, ReplaceGoogleSearch, ReverseImageSearch, ServerInfo, ServerListIndicators, Settings, ShikiCodeblocks, ShowConnections, ShowTimeoutDuration, SilentMessageToggle, TextReplace, ToneIndicators, Unindent, UnitConverter, UnsuppressEmbeds, Updater, UpsideDownText, ValidReply, ValidUser, VcNarrator, ViewIcons, VoiceDownload, WhoReacted, XSOverlay.
 
 ## For developers
 

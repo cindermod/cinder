@@ -373,6 +373,10 @@ GROUPS = [
         ("clipboard_write", "l", ""),
         ("clipboard_item_new", "l", ""),
     ]),
+    ("Drawing over a whole window and following the mouse (platform/linux/over_window.cpp)", [
+        ("window_draw_roots", "l", ""),                # what is painted after it is on top
+        ("window_dispatch_event", "l", ""),            # its field: window_mouse
+    ]),
     ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
         ("open_url", "l", ""),
     ]),
@@ -425,6 +429,8 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "window_draw_roots",
+    "window_dispatch_event",
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
@@ -444,6 +450,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "tokio_context",
     "rest_opts_size",
     "render_image_shift",
+    "window_mouse",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",
