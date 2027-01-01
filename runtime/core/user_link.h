@@ -45,7 +45,8 @@ struct Got {
 // those that every plugin starts with.
 inline std::string listed(const Got& g) {
     if (g.index.empty()) return "";
-    std::string out = g.made ? (g.files.size() == 1 ? "It has one file: " : "It has " + std::to_string(g.files.size()) + " files: ") : "The code in it: ";
+    const bool code = std::all_of(g.files.begin(), g.files.end(), [](const auto& f) { return userplugins::plugin_file(f.first); });
+    std::string out = g.made ? (g.files.size() == 1 ? "It has one file: " : "It has " + std::to_string(g.files.size()) + " files: ") : code ? "The code in it: " : "The files it uses: ";
     std::vector<std::string> names;
     for (const auto& [path, source] : g.files) names.push_back(path);
     auto place = [&](const std::string& path) { const std::string l = userplugins::lower_name(path); return l == g.index ? 0 : l == "native" + userplugins::ending_of(l) ? 1 : 2; };

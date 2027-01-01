@@ -213,6 +213,8 @@ static void packs() {
     check("... and the saved zip has what the list says", as_installed(owl, owl.bytes).files.size() == 5 && as_installed(owl, owl.bytes).files.count("/u/Owl/deep/night.ts?text"));
     const Got wren = asked("https://example.com/wren.zip", zip({{"wren/index.ts", plugin("Wren", "import w from \"file://words.txt\";")}, {"wren/Words.txt", "tea"}, {"wren/other.txt", ""}})).got;
     same("... of a zip that is kept as it came", names(wren) + wren.problem + list(wren.missing), "index.ts words.txt");
+    same("... which Cinder's own card doesn't call code", listed(wren), "The files it uses: index.ts, words.txt.");
+    same("... and one that has only code", listed(asked("https://example.com/wren.zip", zip({{"wren/index.ts", plugin("Wren")}, {"wren/words.txt", "tea"}})).got), "The code in it: index.ts.");
     const auto t0 = std::chrono::steady_clock::now();
     std::string lots;
     for (int i = 0; lots.size() < 4u << 20; i++) lots += "import a from\"./a" + std::to_string(i) + "\";";

@@ -70,6 +70,13 @@ int main() {
     check("one that was changed while Discord runs", take(User{"made/index.js", "/u\x01" "3/made/index.js", "", {}}).own == "/u\x01" "3/made");
     p = take(User{"a.js", "/u/a.js", "", {{"/u/a.js", "a"}, {"/u/b.js", std::string(kPluginBytes, 'b')}, {"/u/c.js", "c"}}});
     check("not more of it than is read", p.files.size() == 2 && p.left_out == std::vector<std::string>{"/u/b.js"});
+    p = take(User{"made/index.tsx", "/u/made/index.tsx", "", {{"/u/made/a.txt?text", std::string(kPluginBytes, 'b')}, {"/u/made/index.tsx", "a"}}});
+    check("its texts take no room", p.left_out.empty() && p.files == std::map<std::string, std::string>{{"/u/made/a.txt?text", ""}, {"/u/made/index.tsx", "a"}});
+    {
+        Fake t;
+        const Report r = read(t, Plugin{"/u/a.js", "", "", {{"/u/b.txt?text", "mistake"}}, {}}, "");
+        check("a text is never read as code", t.asked == std::vector<std::string>{"export default \"\";"}, t.asked.empty() ? "nothing asked" : t.asked[0]);
+    }
     {
         Fake t;
         p = Plugin{"/u/a.js", "", "", {{"/u/a.js", "a"}, {"/u/b.js", "mistake"}, {"/u/c.js", "unreadable"}, {"/u/d.js", "big"}}, {"/u/\"e.js"}};

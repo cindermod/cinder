@@ -13,7 +13,7 @@ npm ci --prefix runtime/tools
 node runtime/tools/check-plugin.mjs docs/portable-plugin/index.ts
 ```
 
-Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx` file up to 256 KiB. Quote paths with spaces. The checker resolves Cinder's API modules from this checkout. Local imports, Node built-ins and external packages fall outside this single-file check. The [report below the table](#what-the-plugin-needs-that-cinder-doesnt-have) reads those files too.
+Replace the last argument with a path to a single `.js`, `.jsx`, `.ts` or `.tsx` file up to 256 KiB. Quote paths with spaces. The checker resolves Cinder's API modules from this checkout, and the two libraries that Cinder has for every plugin, `fflate` and `gifenc`. Local imports, Node built-ins and other packages fall outside this single-file check. The [report below the table](#what-the-plugin-needs-that-cinder-doesnt-have) reads those files too.
 
 | Simulated host | DraftPrefix result | What to check next |
 |---|---|---|

@@ -57,6 +57,18 @@ for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport"
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
 
+// The libraries that Cinder has for every plugin (tools/libraries) are there, also in "what it needs", and no other one is.
+{
+    const result = report(fixture("Packer", `start() {
+        if (strFromU8(unzipSync(zipSync({ a: strToU8("paw") })).a) !== "paw") throw new Error("not the same");
+        const gif = GIFEncoder(); gif.finish(); if (!gif.bytes().length) throw new Error("no picture");
+    }`, `import { strFromU8, strToU8, unzipSync, zipSync } from "fflate"; import { GIFEncoder } from "gifenc";`));
+    check("fflate and gifenc", statuses(result), all);
+    check("... aren't missing", Object.values(result.needs).map(r => [r.verdict, r.lines]), [["clear", []], ["clear", []], ["clear", []]]);
+    const other = report(fixture("OtherLibrary", "start() {}", 'import "esbuild";'), 1);
+    ok("a library that is only in Cinder's tools", other.diagnostics.some(d => d.code === "import" && d.message.includes("esbuild")), JSON.stringify(other.diagnostics));
+}
+
 // What the plugin needs that Cinder doesn't have (tools/plugin-report, test/plugin_report_test.mjs): read, also when it can't start.
 {
     const needs = report(fixture("Missing", "patches: [{ find: 'a' }], start() {}", 'import "@api/Themes";'), 1).needs;

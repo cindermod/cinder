@@ -42,10 +42,12 @@ struct Folder {   // the user plugins folder
     std::string record;
     std::vector<std::string> ran;
     std::map<std::string, bool> on;
+    std::set<std::string> ours;   // the names of Cinder's own plugins
     Loader l;
     int loaded = 0, failed = 0;
     void start() {
         l = Loader();
+        l.own = ours;
         ran.clear();
         loaded = failed = 0;
         l.host.run = [this](const Plugin& p, nlohmann::json& about, std::string&) {
@@ -227,6 +229,8 @@ int main() {
         t.start(); t.yes(); t.start();
         check("a plugin with a text file", t.ran.size() == 1 && t.l.items[0].files.files.size() == 3 && t.l.items[0].files.files.count("/u/foo/data/Words.txt?text") && t.l.items[0].files.files.at("/u/foo/index.tsx?text") == main);
         check("... whose words define nothing", t.l.items[0].files.replaces.empty() && written_names(t.l.items[0].files) == std::vector<std::string>{"A"});
+        t.ours = {"Cats"}; t.start();
+        check("... also when Cinder has a plugin of that name", t.ran.size() == 1 && t.l.items[0].loses.empty(), t.l.items[0].loses);
         const std::string hash = t.l.items[0].files.hash;
         t.files["/u/foo/other.txt"] = "changed"; t.start();
         check("a file that it doesn't ask for doesn't matter", t.ran.size() == 1);

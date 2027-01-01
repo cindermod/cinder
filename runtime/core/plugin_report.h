@@ -86,6 +86,8 @@ struct Plugin {
     std::map<std::string, std::string> files;   // path -> contents
     std::vector<std::string> left_out;          // the paths of those that are too much
 };
+// A file that the plugin has as text, which is no code (userplugins::text_file()).
+inline bool is_text(const std::string& path) { return path.size() > 5 && path.compare(path.size() - 5, 5, "?text") == 0; }
 // From a userplugins::Plugin. A copy, because it is read on another thread: no more than kPluginBytes of it.
 template <class P> Plugin take(const P& p) {
     Plugin out{p.entry, p.native, "", {}, {}};
@@ -93,6 +95,7 @@ template <class P> Plugin take(const P& p) {
     if (slash != std::string::npos && p.key.compare(slash, 7, "/index.") == 0) out.own = p.entry.substr(0, p.entry.rfind('/'));
     size_t bytes = 0;
     for (const auto& [path, source] : p.files) {
+        if (is_text(path)) { out.files.emplace(path, ""); continue; }   // nobody reads what is in it, and it takes no room
         if (source.size() > kPluginBytes - bytes) { out.left_out.push_back(path); continue; }
         bytes += source.size();
         out.files.emplace(path, source);
@@ -112,8 +115,7 @@ template <class T> Report read(T& t, const Plugin& p, const std::string& host, i
     for (const auto& [path, source] : p.files) {
         std::string about = "null";
         if (std::chrono::steady_clock::now() < end) {
-            const bool text = path.size() > 5 && path.compare(path.size() - 5, 5, "?text") == 0;   // (no code: userplugins::text_file())
-            const auto js = text ? t.file("export default \"\";", "text.js") : t.file(source, path);
+            const auto js = is_text(path) ? t.file("export default \"\";", "text.js") : t.file(source, path);
             if (js.ok) if (auto r = t.needs(js.code); r.ok && r.code.size() <= kNeedsBytes) about = std::move(r.code);
         }
         add(path, about);

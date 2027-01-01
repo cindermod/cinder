@@ -411,8 +411,9 @@ export function reader(given) {
             else if (!isRelative(spec) && Object.hasOwn(members, plain)) to = { api: plain };
             else if (spec === "electron") to = { api: "cinder/electron" };
             else if (ownFile(from, spec, own, has)) to = { file: ownFile(from, spec, own, has) };
-            to ??= { miss: /\.(css|scss|sass|less|styl)(\?.*)?$/i.test(spec) || /[?&]managed\b/.test(spec) ? "style"
-                : isRelative(spec) || spec.startsWith("file:") ? "file"
+            to ??= { miss: spec.startsWith("file:") ? "file"   // (the text of any file, of a style sheet too)
+                : /\.(css|scss|sass|less|styl)(\?.*)?$/i.test(spec) || /[?&]managed\b/.test(spec) ? "style"
+                : isRelative(spec) ? "file"
                 : /^@(plugins|equicordplugins|userplugins|vencordplugins|testcordplugins)\//.test(spec) || spec === "~plugins" ? "plugin"
                 : /^@(api|utils|components|webpack|vencord|shared|equicord|vesktop|debug|main|equicordplugins|plugins)(\/|$)/.test(spec) ? "module"
                 : node.has(spec.replace(/^node:/, "").split("/")[0]) ? "node" : "library" };
