@@ -2953,10 +2953,10 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.off) add_label(c, p.off, 13, 600, g_look.text);
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
-    if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
-    else if (!p.off && p.report_key)
-        if (const auto report = cinder_plugin_report(p.report_key, p.report_hash))
-            if (const std::string line = plugin_report::card_line(*report); !line.empty()) add_label(c, pooled(line), 13, 600, g_look.muted);
+    if (!p.off && p.report_key) {
+        const auto report = cinder_plugin_report(p.report_key, p.report_hash);
+        if (const std::string line = plugin_report::card_line(report, p.part ? p.part : ""); !line.empty()) add_label(c, pooled(line), 13, 600, g_look.muted);
+    } else if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }

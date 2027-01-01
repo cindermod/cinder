@@ -172,8 +172,13 @@ int main() {
     const std::string note = std::string("This replaces Cinder's own plugin. ") + kPatchNote + "\nNot available on Linux yet: text and icons after the time of a message\nNot available on Linux yet: something else\nDoesn't work with this version of Discord: run plugin slash commands when you submit them";
     check("the page doesn't say the same twice", rest_of(note, w) == std::vector<std::string>{"This replaces Cinder's own plugin.", "Not available on Linux yet: something else"});
     check("... and without a report says all of it", rest_of(note, words(std::nullopt)).size() == 4 && rest_of("", w).empty());
-    check("the line on its card", card_line({"clear", {}, {}, {}}).empty() && card_line({"unread", {}, {}, {}}).empty() && card_line({"stops", {}, {}, {}}).rfind("Can't start here", 0) == 0 &&
-          card_line({"nothing", {}, {}, {}}).rfind("Most likely does nothing", 0) == 0 && card_line({"some", {}, {}, {}}).rfind("Some of what it needs", 0) == 0);
+    auto line = [](const char* verdict, const char* part = "") { return card_line(Report{verdict, {}, {}, {}}, part); };
+    check("the line on its card", line("clear").empty() && line("unread").empty() && line("stops").rfind("Can't start here", 0) == 0 &&
+          line("nothing").rfind("Most likely does nothing", 0) == 0 && line("some").rfind("Some of what it needs", 0) == 0);
+    const char* const in_part = "Works in part on Linux so far: see its page";
+    check("... instead of one that says it works", line("some", in_part) == line("some") && line("nothing", in_part) == line("nothing") && line("clear", in_part) == line("some") &&
+          card_line(std::nullopt, in_part) == line("some") && card_line(std::nullopt).empty());
+    check("... but not of why it is off", line("stops", "Can't start") == "Can't start" && line("clear", "Switched off by Cinder") == "Switched off by Cinder");
 
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;
