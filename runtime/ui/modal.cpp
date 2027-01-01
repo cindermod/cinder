@@ -1052,6 +1052,7 @@ void modal_refresh_bar() {
 #ifndef _WIN32
 // The lists' own views are only told on Windows so far; the caller asks for a frame instead.
 void modal_note_member_list(uint64_t) {}
+void modal_refresh_bar() {}   // no such bar there yet
 void modal_note_channel_list(uint64_t) {}
 bool modal_redraw_channels() { return false; }
 // native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
