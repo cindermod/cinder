@@ -364,6 +364,7 @@ static void memory() {
 // Forty pictures that arrive one after the other: two redraws, not forty.
 static void redraws() {
     pass(6min);
+    pass(1s);   // (a redraw that still waited for its turn came with the first step, and this is long after it)
     const int was = g_redrawn;
     render("redraws", 40);
     int n = 0;
