@@ -4818,11 +4818,11 @@ is_data() {
       settings.json | settings.json.tmp | settings.json.damaged-${d10}[0-9][0-9][0-9]-[0-9] | settings.json.damaged-${d10}[0-9][0-9][0-9]-[1-9][0-9] | \
       settings.json.last-good.json | settings.json.last-good.json.tmp | datastore.json | datastore.json.tmp | datastore.json.bad-$d10 | \
       msglog.jsonl | msglog.jsonl.old | notification-log.json | notification-log.json.tmp | health.json | health.json.tmp | \
-      errors.json | user-plugins.json | user-plugins.json.tmp | user-plugins-running.json | \
+      login-picture.bin | login-picture.bin.tmp | errors.json | user-plugins.json | user-plugins.json.tmp | user-plugins-running.json | \
       import-vencord.json | import-vencord.imported.json | import-vencord.read.json | \
       cindercore.log | cindercore.log.1 | vpcore.log | vpcore.log.1 | launcher.log.1 | install.log | install.log.1 | \
       core.lock | cinder.lock | vp-symbols.json | dev-page | progress-detail.txt) return 0 ;;
-      settings.json.tmp.$d6 | datastore.json.tmp.$d6 | notification-log.json.tmp.$d6 | health.json.tmp.$d6 | user-plugins.json.tmp.$d6) return 0 ;;
+      settings.json.tmp.$d6 | datastore.json.tmp.$d6 | notification-log.json.tmp.$d6 | health.json.tmp.$d6 | user-plugins.json.tmp.$d6 | login-picture.bin.tmp.$d6) return 0 ;;
       cinder-settings-before-import-$d10*)
          id=${1#cinder-settings-before-import-??????????}
          case $id in -[1-9].json*) id=${id#-?} ;; -[1-9][0-9].json*) id=${id#-??} ;; esac
