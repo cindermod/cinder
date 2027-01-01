@@ -412,6 +412,9 @@ some finders go by have other names or are gone. Not everything is found yet.
   a small function for each part. Records: what the functions that make them write.
 - **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
   8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **DM row.** `dm_row_render` is `(out, &view, window, app)`: the row and the DM are one struct, which the render only borrows
+  (name at +0x80, channel +0x90, user +0x38). Before it was `(out, &DmRowView, &row, window, cx)`. The older hook would take
+  the window for the row, so its finder refuses fewer than 5 arguments, and this form is `dm_row_render_view`.
 - **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
   `gif_tab_new_cx6`.
 - **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
