@@ -28,6 +28,7 @@
 #include "ui/ui_inject.h"
 #include "ui/hover_colors.h"
 #include "ui/tooltip.h"
+#include "core/drawn_messages.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
@@ -916,7 +917,9 @@ void ui_inject_hover_end() {
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
-    if (g_message_slots.load() <= 0 || !id) return;
+    if (!id) return;
+    cinder_message_drawn(id);
+    if (g_message_slots.load() <= 0) return;
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);

@@ -3,11 +3,11 @@
 // Run: node runtime/test/messageaccessories_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-let clock = 1000;
+let clock = 1000, drawn = [];   // drawn: the messages that Discord drew last, the newest drawn first
 const slots = new Map();
 const C = bootCinder({ now: () => clock, pluginEnabled: () => true, dataLoad: () => "{}",
     settingGet: (plugin, key) => key === "welcomeSeen" ? "true" : undefined,   // (its window would draw everything again and again)
-    uiSet: (name, json) => { slots.set(name, json); } });
+    drawnMessages: () => drawn, uiSet: (name, json) => { slots.set(name, json); } });
 const { default: Plugin, state, api } = await bundle({ ts: `
     import definePlugin from "@utils/types";
     import * as accessoryApi from "@api/MessageAccessories";
@@ -95,4 +95,33 @@ C.paneChannel("c2");
 pass(260);
 check("whichever was drawn last", [text("22"), text("11")], ["cx", "cz"]);
 check("and a reaction in the thread is seen", passes(() => flux("MESSAGE_REACTION_ADD", { channel_id: "c1", message_id: "11", user_id: "4", emoji: { name: "x" } })) > 0, true);
+
+// ---- scrolled up: what is on screen is older than the newest 80
+state.text = "e";
+flux("CHANNEL_CREATE", { id: "c3", type: 0, guild_id: "g" });
+C.openChannel("c3"); C.paneChannel("c3");
+C.storeMessages(Array.from({ length: 300 }, (_, i) => message(String(1001 + i), "c3")));
+pass(1100);
+const has = () => Array.from({ length: 300 }, (_, i) => String(1001 + i)).filter(text);
+check("the newest 80 have theirs before they are drawn", [has().length, has()[0]], [80, "1221"]);
+const draw = (from, count) => { drawn = Array.from({ length: count }, (_, i) => String(from + i)); C.messagesDrawn?.(); };
+second();
+draw(1040, 20);
+pass(260);
+check("older ones that are drawn have theirs within 250 ms", [text("1040"), text("1059")], ["ex", "ex"]);
+check("with the newest, and no more than 80 in all", [text("1300"), has().length], ["ex", 80]);
+second(); pass(1000);
+check("a pass asks about no more than before", state.asked, 80);
+second();
+draw(1040, 20);
+pass(600);
+check("drawing the same ones again starts no pass", state.asked, 0);
+second();
+draw(1280, 20);
+pass(600);
+check("nor does scrolling in those that have theirs", state.asked, 0);
+second();
+draw(1001, 120);
+pass(260);
+check("many at once: those drawn last, and the newest still have theirs", [text("1001"), text("1050"), text("1051"), text("1300"), has().length], ["ex", "ex", undefined, "ex", 80]);
 done();
