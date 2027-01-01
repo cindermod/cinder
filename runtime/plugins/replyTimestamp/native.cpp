@@ -164,9 +164,9 @@ u64 written(u64 r, u64 a1, u64 a2) {
 u64 __fastcall hook(ARGS12) { return written(g_orig(PASS12), a1, a2); }
 u64 __fastcall hook_b(ARGS12) { return written(g_orig_b(PASS12), a1, a2); }
 
-void hook_at(uint8_t* p, fn_t detour, fn_t* original) {
+void hook_at(uint8_t* p, const char* name, fn_t detour, fn_t* original) {
     MH_STATUS st = MH_CreateHook(p, (void*)detour, (void**)original);
-    if (st == MH_OK) st = cinder_enable_hook(p);
+    if (st == MH_OK) st = cinder_enable_hook(p, name);
     vp_log("ReplyTimestamp: hook %s", MH_StatusToString(st));
 }
 
@@ -180,8 +180,8 @@ void start() {
     if (ref == kNoField || len == kNoField || len < 8) { vp_log("ReplyTimestamp: reply preview fields not found on this build"); return; }
     g_ref_id = ref;
     g_name = len - 8;
-    hook_at(p, &hook, &g_orig);
-    if (uint8_t* b = cinder_symbol_opt("reply_quote_b")) hook_at(b, &hook_b, &g_orig_b);
+    hook_at(p, "reply_quote", &hook, &g_orig);
+    if (uint8_t* b = cinder_symbol_opt("reply_quote_b")) hook_at(b, "reply_quote_b", &hook_b, &g_orig_b);
 }
 
 }  // namespace
