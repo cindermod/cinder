@@ -680,6 +680,10 @@
     "app_badge_sum": {
       "rva": 319537059,
       "head": "55534883ec18488b07488b4f08488b57"
+    },
+    "experiment_eval_bool": {
+      "rva": 391260592,
+      "head": "41574156534883ec304989d64889f349"
     }
   },
   "fields": {

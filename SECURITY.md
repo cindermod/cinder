@@ -130,7 +130,7 @@ If anything below is not true, that is a vulnerability: please report it.
   The cache holds up to 240 images. Reused slots invalidate previous markers. At most 6 load at the
   same time and 240 in any minute, whatever asks for them (`runtime/core/image_policy.h`).
 - **Experiment overrides:** Cinder can answer some of Phoenix's experiments (Discord's feature
-  flags) differently from what Discord assigned your account, on Windows. Only the experiments in a
+  flags) differently from what Discord assigned your account, on Windows and Linux. Only the experiments in a
   fixed list compiled into Cinder (`runtime/core/experiment_override.h`), each only while the plugin
   listed with it is on; there is no plugin, JS or settings API to force another. A name about who
   may use Phoenix (access), rollouts or eligibility is refused even if it is on the list, so this

@@ -374,7 +374,7 @@ only says the hook runs.
    (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
 
 ## PictureInPicture
-Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
+Windows and Linux. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
 on the Settings > Chat toggle in a shared test account (an account setting): if the player needs it,
 say so instead.
 1. Plugin off: play a video, then switch channels. It stops as before, and Settings > Chat has no

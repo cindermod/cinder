@@ -47,5 +47,5 @@ check("native side: registered under the plugin's name (portable), puts the hook
 check("core's list: this experiment, this plugin, forced on",
     /\{"2026-11-media-picture-in-picture", "PictureInPicture", true\}/.test(list), true);
 check("the patcher's list is core's", patcher.match(/^EXPERIMENT_OVERRIDES = (\[.*\])$/m)?.[1], '["2026-11-media-picture-in-picture"]');
-check("the evaluator is declared for the patcher (optional, Windows)", decls.includes(`("experiment_eval_bool", "w", "")`), true);
+check("the evaluator is declared for the patcher (optional)", decls.includes(`("experiment_eval_bool", "wl", "")`), true);
 done();

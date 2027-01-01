@@ -154,6 +154,38 @@ int main() {
         bad = img; bad[0] = 'X';
         check("no MZ: nothing cacheable", ReadOnly::of(bad.data()).size(), size_t(0));
         check("no image: nothing cacheable", ReadOnly::of(nullptr).size(), size_t(0));
+        // The same for an ELF image: its segments without write access, and the part that is read-only
+        // once the loader is done with it (Linux: definitions are in .data.rel.ro), in whole pages.
+        {
+            std::vector<uint8_t> elf(0x9000, 0);
+            auto put = [&](size_t at, uint64_t v, size_t n) { std::memcpy(&elf[at], &v, n); };
+            std::memcpy(&elf[0], "\x7f" "ELF\2\1", 6);
+            put(0x20, 0x40, 8); put(0x36, 0x38, 2);
+            struct P { uint32_t type, flags; uint64_t va, size; } segs[] = {
+                {6, 4, 0x40, 0x1c0},                    // the headers' own entry
+                {1, 4, 0, 0x2000},                      // read only
+                {1, 5, 0x2000, 0x1000},                 // code
+                {1, 6, 0x3800, 0x5000},                 // data
+                {0x6474e552, 4, 0x3800, 0x2a00},        // read-only after the start: up to 0x6200
+            };
+            put(0x38, std::size(segs), 2);
+            for (size_t i = 0; i < std::size(segs); i++) {
+                size_t at = 0x40 + 0x38 * i;
+                put(at, segs[i].type, 4); put(at + 4, segs[i].flags, 4); put(at + 0x10, segs[i].va, 8); put(at + 0x28, segs[i].size, 8);
+            }
+            const uint8_t* e = elf.data();
+            ReadOnly parts = ReadOnly::of(e);
+            check("ELF: the two segments without write access, and the read-only data", parts.size(), size_t(3));
+            check("ELF: a definition in the read-only data: cacheable", parts.contains(e + 0x3800, 0x40) && parts.contains(e + 0x5fc0, 0x40), true);
+            check("ELF: one on its last page, which stays writable: not", parts.contains(e + 0x5fe0, 0x40) || parts.contains(e + 0x6100, 0x40), false);
+            check("ELF: one in the data: not", parts.contains(e + 0x7000, 0x40), false);
+            check("ELF: one in the read-only segment: cacheable", parts.contains(e + 0x1000, 0x40), true);
+            for (size_t at : {size_t(1), size_t(4), size_t(0x36), size_t(0x21)}) {
+                std::vector<uint8_t> broken = elf;
+                broken[at] ^= 0x7f;
+                check("ELF: a header that isn't one: nothing cacheable", ReadOnly::of(broken.data()).size(), size_t(0));
+            }
+        }
         // forced() with the real classification: the .data definition's name is read every time.
         Cache c6;
         int r = 0;

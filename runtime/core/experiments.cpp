@@ -9,6 +9,9 @@
 // time for any other (writable .data, the heap: it could change, or be freed and its address
 // reused). Which plugins are on is a snapshot refreshed at most twice a second, off the settings
 // lock for every other evaluation.
+//
+// Linux (0x175229b0 on 2.0.102204; scanner/src/finders/experiments.rs): the same evaluator, and the
+// same definition at the same offsets.
 #include <windows.h>
 #include <atomic>
 #include <chrono>
@@ -85,7 +88,7 @@ bool experiment_overrides_install() {
     g_read_only = expov::ReadOnly::of(cinder_exe_base());   // none found: nothing is cached
     if (!cinder_hook("experiment_eval_bool", (void*)&hook_eval, (void**)&g_orig)) return false;
     g_on = true;
-    vp_log("experiments: on (%zu override(s) on the list; %zu read-only section(s) cached by address)",
+    vp_log("experiments: on (%zu override(s) on the list; %zu read-only part(s) cached by address)",
            expov::kOverrideCount, g_read_only.size());
     return true;
 }
