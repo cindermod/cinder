@@ -466,7 +466,7 @@ for np_n in 1 2 3; do
    mkdir -p "$np_venv/bin" "$np_bin"
    echo 0 >"$np_bin/probes"
    printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
-   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+   printf '#!/bin/sh\ncase "$*" in "-c "*"; import brotli")\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit ;;\nesac\nexec "%s" "$@"\n' \
       "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
    chmod +x "$np_venv/bin/python" "$np_bin/python3"
    echo untouched >"$np_venv/marker"

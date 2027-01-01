@@ -661,7 +661,9 @@ def fetch(folder, offer, opener, begins=lambda whole: None, goes_on=lambda: None
     return path
 
 
-PY_UNBROTLI = """import sys, brotli
+# (not from the folder Cinder was started in, where -c looks first; -I would miss a module of `pip install --user`)
+IMPORT_BROTLI = "import sys; sys.path[:] = [p for p in sys.path if p]; import brotli"
+PY_UNBROTLI = IMPORT_BROTLI + """
 d = brotli.Decompressor()
 while b := sys.stdin.buffer.read(1 << 20):
     sys.stdout.buffer.write(d.process(b))
@@ -690,16 +692,16 @@ def decoder(folder):
         return ["brotli", "-dc"]
     if shutil.which("node"):
         return ["node", "-e", NODE_UNBROTLI]
-    if _quiet([sys.executable, "-c", "import brotli"]) == 0:
+    if _quiet([sys.executable, "-c", IMPORT_BROTLI]) == 0:
         return [sys.executable, "-c", PY_UNBROTLI]
     venv = beside(folder, ".venv")
     py = os.path.join(venv, "bin", "python")
     wants = os.path.join(venv, "brotli.txt")
-    made = _quiet([sys.executable, "-m", "venv", venv]) == 0
+    made = _quiet([sys.executable, "-I", "-m", "venv", venv]) == 0
     if made:
         with open(wants, "w") as f:
             f.write(BROTLI + "\n")
-    if not made or _quiet([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir", "--only-binary", ":all:", "--require-hashes",
+    if not made or _quiet([py, "-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir", "--only-binary", ":all:", "--require-hashes",
                            "--no-deps", "-r", wants]) != 0:
         raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]
