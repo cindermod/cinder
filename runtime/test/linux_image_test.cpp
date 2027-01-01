@@ -1,4 +1,4 @@
-// Linux test: platform/linux/image.cpp (__native.decodeImage). Decodes a 3x2 image (red, a blue
+// Linux test: platform/linux/image.cpp (__native.decodeImage, and the pictures core/inline_icons.cpp draws). Decodes a 3x2 image (red, a blue
 // pixel at (1,0); the PNG and WebP with half-transparent red) in each format, and refuses what it
 // must: TIFF, garbage, a cut-off file, images over 4096 wide, too many bytes. The images were made
 // with ImageMagick (magick -size 3x2 xc:'rgba(255,0,0,0.5)' -fill blue -draw 'point 1,0' -strip ...).
@@ -148,7 +148,40 @@ static bool refused(const std::string& b) {
     return !os_decode_image(b, w, h, rgba);
 }
 
+// os_decode_bgra: the picture as {b, g, r, a} pixels, "" when refused.
+static std::string bgra(const std::string& b, int max_w, int max_h, int& w, int& h) {
+    uint8_t* px = os_decode_bgra(b, max_w, max_h, w, h);
+    if (!px) return "";
+    std::string s((const char*)px, (size_t)w * h * 4);
+    free(px);
+    return s;
+}
+static void for_drawing() {
+    int w = 0, h = 0;
+    const std::string red("\0\0\xff\x80", 4), blue("\xff\0\0\xff", 4);
+    for (const std::string& f : {bytes(kPng), bytes(kWebp)}) {
+        const std::string s = bgra(f, 64, 64, w, h);
+        check("to draw: blue first, half alpha straight, not made larger", w == 3 && h == 2 && s == red + blue + red + red + red + red);
+    }
+    // 3 x 2 into 2 x 2: 2 x 1 (as 3:2 rounds), each pixel the mean of 1.5 x 2. Alpha weighs the colours, so the
+    // blue pixel, which is solid, counts for twice as much as a red one.
+    std::string s = bgra(bytes(kPng), 2, 2, w, h);
+    const auto* p = (const unsigned char*)s.data();
+    printf("shrunk to %d x %d:", w, h);
+    for (unsigned char c : s) printf(" %u", c);
+    printf("\n");
+    check("shrunk to fit, the ratio kept", w == 2 && h == 1);
+    check("a shrunk pixel is the mean of what it covers, weighed by alpha",
+          s.size() == 8 && abs(p[0] - 73) <= 2 && p[1] == 0 && abs(p[2] - 182) <= 2 && abs(p[3] - 149) <= 2 &&
+          p[4] == p[0] && p[6] == p[2] && p[7] == p[3]);
+    s = bgra(bytes(kPng), 1, 1, w, h);
+    check("never smaller than a pixel", w == 1 && h == 1 && s.size() == 4);
+    for (const std::string& f : {bytes(kTiff), bytes(kBigPng), bytes(kBigWebp), std::string(), std::string(64, '\x5a')})
+        check("refused as os_decode_image refuses it", bgra(f, 64, 64, w, h).empty());
+}
+
 int main() {
+    for_drawing();
     check("PNG: size, pixels, half alpha (straight, not premultiplied)", decodes(bytes(kPng), 128, 0));
     check("GIF: first frame", decodes(bytes(kGif), 255, 0));
     check("BMP", decodes(bytes(kBmp), 255, 0));
