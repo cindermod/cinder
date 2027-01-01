@@ -211,7 +211,6 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("ui_node_add_cached", "message_top", message_top::symbol),
     ("ui_node_keyed_element", "message_top", message_top::symbol),
     ("spoiler_is_open", "compared", compared::symbol),
-    ("channel_list_click", "compared", compared::symbol),
     ("pending_friends_row", "compared", compared::symbol),
     ("pending_home_total", "compared", compared::symbol),
     ("message_requests_count", "compared", compared::symbol),
@@ -632,11 +631,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_174() {
+    fn symbols_are_unique_and_173() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 174);
+        assert_eq!(n.len(), 173);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 174);
+        assert_eq!(n.len(), 173);
     }
 }

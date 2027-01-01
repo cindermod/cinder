@@ -1,9 +1,8 @@
 //! Functions of parts that stay off on a build nobody compared (runtime/core/compared_builds.h): opened spoilers,
-//! clicks on channels, the badges' counts and a forum's defaults. Only cinder-scan looks for them on Linux (LINUX_RUST_ONLY). Each is the
+//! the badges' counts and a forum's defaults. Only cinder-scan looks for them on Linux (LINUX_RUST_ONLY). Each is the
 //! Windows function of the same name (phxpatch.py), in the SysV ABI.
 //!
 //!   spoiler_is_open             is_open(set (rdi), &key (rsi)) -> bool, key = {u64 message, u16 index}
-//!   channel_list_click          click(window, app, &row, &event): the row has the channel's id at +0x20
 //!   pending_friends_row         count(store) -> u32, the incoming friend requests
 //!   pending_home_total          count(store) -> u32, those and the message requests
 //!   message_requests_count      count(store) -> (requests, spam) in rax:rdx
@@ -13,13 +12,11 @@
 //!
 //! Chains. Spoilers: a hash set's lookup that compares a u64 and then a u16 -> the one whose callers build such a key
 //! -> one of them is the question that the message text (chat-timeline-view's text.rs) asks.
-//! Clicks: the channel row ("ch-chat-ix" and "ch-inv-ix") -> what boxes its 0x30 bytes of captures with the id at
-//! +0x20 -> the closure's vtable -> its call, which only puts the arguments in order -> the click.
 //! Counts: "dm-friends-link" -> the sum of two counts, capped, that it calls -> the function adding the same two and a
 //! third, which "dm-message-requests-link" calls as well.
 //! Forums: `cmp word ptr [channel + T], 0x10` (a media channel) -> the layout's getter -> its one caller that makes
 //! three calls, one of them of the sort order's getter.
-use super::util::{hex, one, parse_int, rip_target, rmatch, Miss, Scan, R};
+use super::util::{hex, one, rmatch, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
@@ -28,7 +25,6 @@ use std::sync::Arc;
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
         "spoiler_is_open" => spoiler_is_open(s),
-        "channel_list_click" => channel_list_click(s),
         "forum_default_layout" => Ok(forum_defaults(s)?.0),
         "forum_default_sort" => Ok(forum_defaults(s)?.1),
         _ => {
@@ -85,43 +81,6 @@ fn builds_key(before: &[Ins]) -> bool {
 fn asks_all_first(ins: &[Ins]) -> bool {
     ins.len() > 3 && ins[0].mnemonic == "mov" && ins[0].op_str == "al, 1" && ins[1].mnemonic == "cmp"
         && rmatch(r"byte ptr \[rdi \+ 0x[0-9a-f]+\], 0$", &ins[1].op_str).is_some() && ins[2].mnemonic == "jne"
-}
-
-// ---- clicks on a channel
-
-/// The event's kind at +0x2e, 2 for a click that isn't the mouse's, else its count at +8: read so by a listener.
-const EVENT: &str = r"\x80[\x78-\x7f]\x2e\x02\x74\x04\x48\x8b[\x40-\x7f]\x08";
-const ROW: u64 = 0x30;
-
-fn channel_list_click(s: &Scan) -> R<u64> {
-    let invite = s.string_funcs("ch-inv-ix");
-    let row = one(s.string_funcs("ch-chat-ix").into_iter().filter(|f| invite.contains(f)), "channel_list_click: the channel's row")?;
-    let ins = s.lx_body(row, None)?;
-    let mut boxes = BTreeSet::new();
-    for (k, x) in ins.iter().enumerate() {
-        let Some(to) = (x.mnemonic == "call").then(|| parse_int(&x.op_str)).flatten() else { continue };
-        if ins[k.saturating_sub(14)..k].iter().any(|y| y.mnemonic == "mov" && rmatch(r"qword ptr \[rdx \+ 0x20\], r\w+$", &y.op_str).is_some()) { boxes.insert(to as u64); }
-    }
-    let mut clicks = BTreeSet::new();
-    for f in boxes {
-        let Ok(body) = s.lx_body(f, Some(0x200)) else { continue };
-        for vt in body.iter().filter(|x| x.mnemonic == "lea").filter_map(rip_target) {
-            let [size, align, call_mut, call] = [1, 2, 4, 5].map(|n| s.qword(vt + 8 * n));
-            if size != ROW || align != 8 || call_mut != call || !s.lx_fn(call).is_some_and(|g| g.0 == call) { continue; }
-            clicks.extend(reorders(&s.lx_body(call, None)?));
-        }
-    }
-    let click = one(clicks, "channel_list_click: the click of the channel's row")?;
-    if s.lx_fn(click).is_none_or(|f| f.0 != click) { miss!("channel_list_click: {click:#x} is no function") }
-    if s.lx_scan(EVENT, None, None).is_empty() { miss!("channel_list_click: no click event is read as Cinder reads it") }
-    Ok(click)
-}
-
-/// Where a closure's call (row, event, window, app) goes as (window, app, row, event).
-fn reorders(ins: &[Ins]) -> Option<u64> {
-    const ORDER: [&str; 6] = ["rax, rsi", "r8, rdi", "rdi, rdx", "rsi, rcx", "rdx, r8", "rcx, rax"];
-    let same = ins.len() == 7 && ins[6].mnemonic == "jmp" && ins.iter().zip(ORDER).all(|(x, o)| x.mnemonic == "mov" && x.op_str == o);
-    same.then(|| parse_int(&ins[6].op_str)).flatten().map(|t| t as u64)
 }
 
 // ---- the badges' counts
@@ -234,7 +193,6 @@ mod tests {
     // All of these are 2.0.102204's.
     const KEY: &[&str] = &["lea rcx, [rsp + 8]", "mov qword ptr [rcx], rdx", "mov word ptr [rcx + 8], si", "mov rdi, rax", "mov rsi, rcx"];
     const ASK: &[&str] = &["mov al, 1", "cmp byte ptr [rdi + 0xe2c], 0", "jne 0x1100", "sub rsp, 0x18"];
-    const CALL: &[&str] = &["mov rax, rsi", "mov r8, rdi", "mov rdi, rdx", "mov rsi, rcx", "mov rdx, r8", "mov rcx, rax", "jmp 0x5000"];
     const TOTAL: &[&str] = &["call 0x2000", "lea rdi, [rsp + 0x48]", "mov rsi, rbx", "call 0x3000", "mov r14, qword ptr [rsp + 0x10]",
         "add r14, qword ptr [rsp + 0x50]", "mov eax, 0xffffffff", "cmp r14, rax", "cmovae r14, rax", "mov rdi, rbx", "call 0x4000",
         "add eax, r14d", "mov ecx, 0xffffffff", "cmovb eax, ecx", "ret"];
@@ -248,14 +206,6 @@ mod tests {
         assert!(!builds_key(&with(KEY, 4, "mov rsi, rax")));                   // another one is asked for
         assert!(asks_all_first(&code(ASK)));
         assert!(!asks_all_first(&with(ASK, 0, "xor eax, eax")));
-    }
-
-    #[test]
-    fn a_click_gets_the_window_first() {
-        assert_eq!(reorders(&code(CALL)), Some(0x5000));
-        assert_eq!(reorders(&with(CALL, 2, "mov rdi, rcx")), None);
-        assert_eq!(reorders(&with(CALL, 6, "ret")), None);
-        assert_eq!(reorders(&code(&CALL[1..])), None);
     }
 
     #[test]
