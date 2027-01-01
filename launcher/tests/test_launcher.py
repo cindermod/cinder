@@ -1089,9 +1089,24 @@ def test_no_second_discord_while_another_of_the_same_build_is_open(tmp_path):
     e = Env(tmp_path)
     _built(e)
     e.run()
-    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}):
+    with mock.patch.object(cinder, "discord_procs", lambda a: {7: os.path.join(e.build, "Discord.exe")}), \
+            mock.patch.object(cinder, "GONE_SECS", 0.3):
         e.confirm([0xC0000409, None])
     assert len(e.started) == 1 and _counts(e) == [1]
+
+
+def test_the_discord_that_closed_may_be_listed_for_a_moment(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    exe, looks = os.path.join(e.build, "Discord.exe"), []
+
+    def listed(a):
+        looks.append(1)
+        return {7: exe} if len(looks) < 3 else {}
+    with mock.patch.object(cinder, "discord_procs", listed):
+        assert e.confirm([0xC0000409, None]) is None
+    assert e.started == [exe] * 2 and _counts(e) == [] and len(looks) >= 3
 
 
 def test_the_discord_opened_once_more_gets_the_link(tmp_path):

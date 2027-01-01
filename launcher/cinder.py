@@ -103,8 +103,9 @@ HANG_SECS = 300     # after this long another click may open Discord although th
 SHOW_SECS = 60      # and that window waits at most this long for Discord's own one after that
 READY_SECS = 3      # a Discord opened less long ago may not take a link yet (just_opened)
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
-ABORTED = 0xC0000409    # how Discord sometimes ends right after its start, at the login page,
+ABORTED = 0xC0000409    # how Discord sometimes ends right after its start,
 AGAIN_SECS = 15         # and within so many seconds of it: Cinder then opens it once more (closed_early)
+GONE_SECS = 3           # Windows can list the one that closed for a moment longer: so long Cinder waits for that
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
 
 
@@ -2214,14 +2215,17 @@ def wait_with_links(proc, secs) -> int:
 
 
 def closed_early(a, rc, exe):
-    """True once in a launcher's life: Discord ended by itself right after its start, in the way it sometimes does at the
-    login page, and no other Discord of this build is open."""
+    """True once in a launcher's life: Discord ended by itself right after its start, in the way it sometimes does, and no
+    other Discord of this build is open."""
     began = getattr(a, "began", None)
     if rc & 0xFFFFFFFF != ABORTED or getattr(a, "opened_again", False) or began is None or time.monotonic() - began > AGAIN_SECS:
         return False
-    same = lambda path: os.path.normcase(os.path.realpath(path))
-    if same(exe) in map(same, discord_procs(a).values()):
-        return False
+    same, ended = lambda path: os.path.normcase(os.path.realpath(path)), time.monotonic()
+    while same(exe) in map(same, discord_procs(a).values()):
+        if time.monotonic() - ended >= GONE_SECS:
+            log.info("another Discord of this build is open: not opening it once more")
+            return False
+        time.sleep(0.2)
     a.opened_again = True
     return True
 

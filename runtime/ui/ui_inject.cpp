@@ -34,6 +34,9 @@
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
+void click_actions_two_chats(bool two);
+bool click_actions_add_chat_press(void* any, uint64_t id, void (*handler)(uint64_t id, bool sure));
+bool modal_any_open();   // ui/modal.cpp
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
@@ -62,6 +65,7 @@ void (*g_click)(uint64_t, int) = nullptr;
 std::atomic<bool> g_failed{false};
 
 std::atomic<int> g_message_slots{0};   // slots named "message:<id>"
+std::atomic<int> g_bar_slots{0};       // slots named "chatbar-buttons:<channel id>"
 std::atomic<int> g_dm_slots{0};        // slots named "dm-top:<channel id>"
 std::atomic<bool> g_message_top{false};  // the slot "message-top" (elements above messages wanted)
 
@@ -112,6 +116,13 @@ void on_element_press(uint64_t id, int button, uint64_t clicks) {
     on_press(id, button, clicks);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, pane_id(id), &on_element_press); }
+std::atomic<bool> g_chat_unsure{false};   // a press was in one of two chats, and not certain in which
+void on_chat_press(uint64_t id, bool sure) {
+    const OfPane of = take_pane(id);
+    if (of.place < 0 || modal_any_open()) return;   // (under a window of Cinder's it isn't a press in the chat)
+    if (!sure) g_chat_unsure = true;
+    else if (use_pane(of.place, of.opened, true)) g_chat_unsure = false;
+}
 HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
@@ -196,7 +207,8 @@ const Site kSites[] = {
     // Not on 2.0.101989 (a frame region): there the slot and the right-click layer go into its cards
     // (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
-    // The typing indicator row under the composer (chat/typing.rs).
+    // The typing indicator row under the composer (chat/typing.rs; Linux since 2.0.102251: the component's
+    // own function, which makes the row's node an element).
     {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
     // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,
@@ -231,6 +243,8 @@ void* site_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0, uint64_t 
             vp_log("ui: wrapping %s for its context menu failed, its right-click menu is off", kSites[I].name);
         }
     }
+    static const bool header = strcmp(kSites[I].name, "channel_toolbar") == 0;
+    if (header && !g_failed && native_page_ready()) click_actions_add_chat_press(sret, 0, nullptr);
     bool here = !kSites[I].only || kSites[I].only(a1, a2);
     // Before the slots, so the marker sits over Phoenix's element. The others it builds are counted
     // for the tooltips' log (a server list that never builds Home leaves them without a host).
@@ -275,11 +289,22 @@ using ChatFn = void* (*)(void*, void*, void*, void*, uint64_t);
 ChatFn g_chat_orig[kChatKindCount] = {};
 void* g_chat_hooked[kChatKindCount] = {};   // the builders whose hook is in, or queued
 thread_local bool t_chat_placed = false;   // this pass already has the slot
-thread_local OfPane t_chat_pass;            // the pane this pass is for
+thread_local struct : OfPane { uint64_t channel = 0; } t_chat_pass;   // the pane this pass is for
 
-void chat_decorate(void* sret) {
+void chat_decorate(void* sret, uint64_t channel) {
     if (g_failed || !native_page_ready()) return;
-    auto node = slot("chatbar-buttons");
+    if (t_chat_pane >= 0 && !click_actions_add_chat_press(sret, pane_id(0), &on_chat_press)) {
+        g_failed = true;
+        vp_log("ui: wrapping a message box button faulted, plugin elements off");
+        return;
+    }
+    std::shared_ptr<const nlohmann::json> node;
+    if (channel && g_bar_slots.load(std::memory_order_relaxed) > 0) {   // two chats: each has its own
+        char name[48];
+        snprintf(name, sizeof name, "chatbar-buttons:%llu", (unsigned long long)channel);
+        node = slot(name);
+    }
+    if (!node) node = slot("chatbar-buttons");
     if (!node || !node->is_object()) return;
     if (!wrap_guarded(sret, node.get(), false, true)) {
         g_failed = true;
@@ -582,7 +607,9 @@ PaneDraw note_pane(const void* pane, uint64_t channel, const std::string* text) 
         if (g_channel_again.exchange(false)) g_panes.title_changed();
         d = g_panes.draw(pane, channel, text, GetTickCount64());
         opened = g_panes.panes[d.slot].opened;
+        click_actions_two_chats(g_panes.several());
     }
+    if (d.report || d.typed) g_chat_unsure = false;
     if (d.ask) native_page_request_redraw();
     if (d.report) tell_channel(channel, true);
     return {d.slot, opened, d.in_use};
@@ -613,11 +640,14 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
         write_pending_replace(a1, s0, channel);
         std::string text;
         const bool known = read_box(a1, s0, &text);
-        t_chat_pass = {};
+        t_chat_pass.place = -1;
+        t_chat_pass.channel = 0;
         bool in_use = true;
         if (channel) {
             const PaneDraw d = note_pane(a1, channel, known ? &text : nullptr);
-            t_chat_pass = {d.slot, d.opened};
+            t_chat_pass.place = d.slot;
+            t_chat_pass.opened = d.opened;
+            t_chat_pass.channel = channel;
             in_use = d.in_use;
         }
         if (known && in_use) note_draft(std::move(text));
@@ -635,7 +665,7 @@ void* chat_hook(void* sret, void* a1, void* a2, void* a3, uint64_t s0) {
     if (some && !t_chat_placed) {
         t_chat_placed = true;
         const InChatPane in(t_chat_pass.place, t_chat_pass.opened);
-        chat_decorate(sret);
+        chat_decorate(sret, t_chat_pass.channel);
     }
     return r;
 }
@@ -1060,7 +1090,7 @@ static void redraw_slot(const std::string& name, bool from_event) {
 #endif
     if (name.starts_with("modal:") || name.starts_with("setting:") || name.starts_with("credit:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
-    if (name == "chatbar-buttons" && modal_redraw_pane()) return;
+    if (name.starts_with("chatbar-buttons") && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
 #elif defined(_WIN32)
     if (name.starts_with("message-popover")) { modal_refresh_bar(); return; }
@@ -1086,6 +1116,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
         if (name.rfind("message:", 0) == 0 && had != (node != nullptr)) g_message_slots += node ? 1 : -1;
+        if (name.starts_with("chatbar-buttons:") && had != (node != nullptr)) g_bar_slots += node ? 1 : -1;
         if (name.rfind("dm-top:", 0) == 0 && had != (node != nullptr)) g_dm_slots += node ? 1 : -1;
         if (name == "message-top") g_message_top = node != nullptr;
     }
@@ -1262,8 +1293,14 @@ bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
     return copy_guarded(out->data(), p, n);
 }
 
+bool ui_inject_chat_unsure() { return g_chat_unsure; }
 std::string ui_inject_draft() {
     std::lock_guard<std::mutex> lk(g_draft_mu);
+    return g_draft;
+}
+std::string ui_inject_draft_in(uint64_t channel) {
+    std::lock_guard<std::mutex> lk(g_draft_mu);
+    if (const int at = channel ? g_panes.find(channel) : -1; at >= 0 && at != g_panes.used) return g_panes.panes[at].text;
     return g_draft;
 }
 

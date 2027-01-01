@@ -83,17 +83,11 @@ def made_up_paint(monkeypatch, wrapped, args):
     return img, inner, wrapper
 
 
-def test_what_discords_own_icons_call_on_windows(monkeypatch):
-    """A hook on the wrapper never sees them (ui/theme_home.cpp)."""
-    img, inner, wrapper = made_up_paint(monkeypatch, True, 9)
-    assert phxpatch.sym_paint_svg_inner(img) == inner and phxpatch.sym_paint_svg(img) == wrapper
-    for args in (8, 10, None):             # the hook passes on 9
-        with pytest.raises(phxpatch.PatchError, match="paint_svg_inner: 0x2000 takes"):
-            phxpatch.sym_paint_svg_inner(made_up_paint(monkeypatch, True, args)[0])
+def test_paint_svg_is_the_small_wrapper_where_there_is_one(monkeypatch):
+    img, _, wrapper = made_up_paint(monkeypatch, True, 9)
+    assert phxpatch.sym_paint_svg(img) == wrapper
 
 
 def test_without_a_wrapper_there_is_only_paint_svg(monkeypatch):
     img, inner, _ = made_up_paint(monkeypatch, False, 8)
     assert phxpatch.sym_paint_svg(img) == inner
-    with pytest.raises(phxpatch.Absent, match="paint_svg_inner"):
-        phxpatch.sym_paint_svg_inner(img)

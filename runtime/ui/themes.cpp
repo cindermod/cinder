@@ -78,7 +78,8 @@ int g_last_base = -1;            // base of the theme Phoenix resolved last (the
 std::vector<ThemeInfo> g_themes;
 int g_mention = -1;              // index of the colour of user mentions, -1: not found
 std::vector<int> g_header;       // the colours that role headers can have, by what was painted
-uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may keep
+uint32_t* g_screen = nullptr;    // the theme's table as far as it is known: the one resolved last, until themes_look asks Discord
+void* g_theme_app = nullptr;     // Phoenix's App, from the calls that have it (UI thread)
 // Discord may have made its theme before the resolver was hooked: themes_first_frame looks once.
 enum Start { S_LOOK, S_REPAINT, S_DONE };
 std::atomic<int> g_start{S_LOOK};
@@ -525,6 +526,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
             inner = trim(inner);
             if (inner.rfind("--", 0) == 0) inner = inner.substr(2);
             auto it = vars.find(inner);
+            if (it != vars.end() && it->second.size() > 1000) return std::string();
             v = v.substr(0, p) + (it != vars.end() ? it->second : fallback) + v.substr(e + 1);
         }
         return v;
@@ -951,6 +953,15 @@ uint8_t* current_handle(void* app, uint64_t& tag, uint8_t*& p) {
     }
 }
 
+// The table that Discord draws with at this moment (UI thread, g_mu held). Not simply the one resolved last: a picture opened large,
+// a profile or another window has a theme of its own, and once it is closed Discord goes on with the first without resolving it again.
+uint32_t* drawn_table() {
+    uint64_t tag = 0;
+    uint8_t* p = nullptr;
+    uint32_t* t = g_theme_app && current_handle(g_theme_app, tag, p) ? table_of(tag, p) : nullptr;
+    return t && g_tables.count(t) ? t : g_screen;   // (only one that is kept alive is written to)
+}
+
 bool read_table(uint32_t* dst, const uint32_t* t, size_t n) {
     SEH_TRY { memcpy(dst, t, n * 4); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1020,7 +1031,7 @@ LoginFrom themes_login_from() {
     return g_login_from;
 }
 
-void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why) {
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why, bool still) {
     if (why.empty()) {
         modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });   // (a frame alone shows each view as it was)
         native_page_request_redraw();
@@ -1030,7 +1041,7 @@ void themes_page_picture(const std::shared_ptr<const std::string>& file, const s
     for (ThemeFile& f : g_files)
         for (int i = 0; i < theme_pages::PAGES; i++) {
             if (!f.c.pages[i].picture || (f.c.pages[i].picture->file != file && *f.c.pages[i].picture->file != *file)) continue;
-            const std::string note = theme_pages::picture_note(i, why);
+            const std::string note = theme_pages::picture_note(i, why, still);
             if (std::find(f.info.notes.begin(), f.info.notes.end(), note) != f.info.notes.end()) continue;
             f.info.notes.push_back(note);
             for (ThemeInfo& t : g_themes) if (t.file == f.info.file) t.notes.push_back(note);
@@ -1093,19 +1104,21 @@ uint32_t themes_on_screen(const char* token) {
     if (!g_ready) return 0;
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_token_idx.find(token);
-    if (!g_screen || g_sure <= 0 || it == g_token_idx.end()) return 0;
+    if (g_sure <= 0 || it == g_token_idx.end()) return 0;
+    const uint32_t* t = drawn_table();
     uint32_t now = 0;
-    return peek(g_screen + it->second, &now) ? now : 0;
+    return t && peek(t + it->second, &now) ? now : 0;
 }
 
 ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {
     if (!g_ready || !rgba) return;
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_token_idx.find(token);
-    if (g_lent.table || !g_screen || g_sure <= 0 || it == g_token_idx.end()) return;
+    if (g_lent.table || g_sure <= 0 || it == g_token_idx.end()) return;
+    uint32_t* t = drawn_table();
     uint32_t was = 0;
-    if (!lend(g_screen + it->second, rgba, &was)) return;
-    g_lent = {g_screen, (size_t)it->second, was, rgba};
+    if (!t || !lend(t + it->second, rgba, &was)) return;
+    g_lent = {t, (size_t)it->second, was, rgba};
     on_ = true;
 }
 ThemesDrawWith::~ThemesDrawWith() {
@@ -1123,11 +1136,17 @@ void themes_look(void* app) {
         g_look--;
         uint64_t tag = 0;
         uint8_t* p = nullptr;
-        if (!tables_sure() || !current_handle(app, tag, p)) return;
-        const uint32_t* t = table_of(tag, p);
+        uint8_t* theme = tables_sure() ? current_handle(app, tag, p) : nullptr;
+        if (!theme) return;
+        uint32_t* t = table_of(tag, p);
         now.resize(g_tokens.size());
         if (!t || !read_table(now.data(), t, now.size())) return;
         g_look = 0;
+        if (t != g_screen && g_tables.count(t)) {   // the one resolved last was for something else
+            g_screen = t;
+            g_last_base = base_of_theme(theme);
+            tell_colors(t);
+        }
     }
     {
         std::lock_guard<std::mutex> lk(g_seen_mu);
@@ -1168,6 +1187,7 @@ void themes_reload() {
 }
 
 void themes_first_frame(void* app) {
+    if (app) g_theme_app = app;
     // After the rest, which can write to the table. Linux looks before every frame too (ui/modal.cpp).
     struct After { void* app; ~After() { themes_look(app); } } after{app};
     if (g_start.load(std::memory_order_relaxed) == S_DONE || !g_ready || !app) return;
@@ -1222,6 +1242,7 @@ void themes_first_frame(void* app) {
 
 void themes_apply(void* app) {
     if (!g_ready || !app) return;
+    g_theme_app = app;
     g_start = S_DONE;
     {
         std::lock_guard<std::mutex> lk(g_mu);

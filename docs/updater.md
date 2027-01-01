@@ -409,7 +409,7 @@ Discord doesn't take over a start of the one with Cinder: with Replace, Cinder a
 good run. Still running after 90 seconds, or any other non-crash exit, clears the count. At two
 crashes in a row the user is asked: Yes starts stock Discord now and on later starts until
 Discord or Cinder updates; No clears the count and starts Cinder again.
-On Windows, Discord sometimes closes right after its start at the login page; Cinder opens it once more. That is when it ends
+Discord on Windows sometimes closes right after its start; Cinder opens it once more. That is when it ends
 with `0xC0000409` within 15 seconds and no other Discord of that build is open. It happens once per start and isn't counted;
 when it closes again, that counts as above.
 
@@ -536,7 +536,8 @@ SIGTERM or SIGHUP to the script goes on to it only when it still runs 3 s later:
 gets the signal itself, and a second one makes it drop a text that was typed last), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
 was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
 SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
-and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+and SIGKILL are ended from outside. A second start that only hands its link to the open Discord ends with 0 and changes no
+count: it ended within 3 s, or a Discord that was open before it holds Discord's `app.lock`. The key is the launcher's stamp (`stat` of Phoenix and the
 runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
 and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
 the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
