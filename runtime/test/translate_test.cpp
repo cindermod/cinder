@@ -329,6 +329,10 @@ int main(int argc, char** argv) {
         check("a finder finds it for one of theirs", err.empty() && e.eval("__found") == "0,true", err + e.eval("__found"));
         const std::string other = e.module(modules.name(main), "import { lodash, showToast, ThemeStore } from '@webpack/common'; import * as own from '@webpack/common.js'; globalThis.__more = [lodash.clamp(9, 1, 5), typeof showToast, ThemeStore === own.ThemeStore].join();");
         check("... and it can import it", other.empty() && e.eval("__more") == "5,function,true", other + e.eval("__more"));
+        for (const std::string from : {"@webpack/common", "@webpack"}) {
+            const std::string wrong = userplugins::asked_names(e.module(modules.name(dir + "/petpet/more/" + (from == "@webpack" ? "w" : "c") + ".ts"), "import { notThere } from '" + from + "';"));
+            check("... and what it doesn't have is missing in " + from, wrong.find("'notThere' in module '" + from + "'") != std::string::npos, wrong);
+        }
         const std::string gone = e.module(modules.name(dir + "/petpet/more/gone.ts"), "import { x } from '@api/Gone';");
         check("a module that Cinder doesn't have", gone.find("Cinder has no module '@api/Gone'") != std::string::npos, gone);
         const std::string none = e.module(modules.name(dir + "/petpet/more/none.ts"), "import { x } from './nowhere'; import electron from 'electron';");
