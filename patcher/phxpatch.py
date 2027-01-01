@@ -4231,7 +4231,8 @@ def _ui_site(name):
 def sym_ui_site_rail_item(img):
     """The server list's item builder on Windows. On canary 2.0.102219 it no longer has a Location in
     rail/pending.rs (that part is in functions of its own); its other two and its id still name one
-    function, which takes the same eight arguments."""
+    function, which takes the same eight arguments. Canary 2.0.102307 has none in rail.rs either: there it also
+    has to look up its item first, as the older ones do (_reads_rail_item)."""
     try:
         return _ui_site("ui_site_rail_item")(img)
     except PatchError as e:
@@ -6515,13 +6516,7 @@ def _hover_bar_quick(img):
             if f not in calls:
                 continue
             ins = [(x.mnemonic, x.op_str) for x in img.disasm(f, end)]
-            # what env (rdx) gives, by register, until rdx is written
-            env = {}
-            for n, o in ins[:60]:
-                if n == "mov" and (m := re.match(r"(r\w+), qword ptr \[rdx(?: \+ (0x[0-9a-f]+|\d))?\]$", o)):
-                    env[m[1]] = int(m[2] or "0", 0)
-                elif n == "call" or o.startswith(("rdx,", "edx,")):
-                    break
+            env = _from_env(ins[:60])
             # the arguments: [args] = the id's address, [args + 8] = its formatter; then format(out, key, args)
             for k, (n, o) in enumerate(ins):
                 if n != "lea" or not (m := re.match(r"r8, \[(rbp [+-] 0x[0-9a-f]+)\]$", o)) or not any(c == "call" for c, _ in ins[k + 1:k + 3]):
@@ -6533,6 +6528,32 @@ def _hover_bar_quick(img):
     if len(hits) != 1 or len(ids := next(iter(hits.values()))) != 1:
         raise PatchError(f"hover_bar_quick: expected 1 step with the quick reactions' keys, found { {hex(f): sorted(v) for f, v in hits.items()} }")
     return {"fn": next(iter(hits)), "id": next(iter(ids))}
+
+
+def _from_env(ins):
+    """{register: offset}: the qwords of env (rdx at the start) that the first instructions of a function leave in registers:
+    loaded through rdx or a copy of it (canary 2.0.102318 keeps one in rsi), and moved on to another register."""
+    env, bases = {}, {"rdx"}
+    for n, o in ins:
+        dst, _, src = o.partition(", ")
+        if n == "call":
+            for reg in ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11"):
+                env.pop(reg, None)
+                bases.discard(reg)
+            continue
+        if n in ("cmp", "test", "push", "nop") or n.startswith("j") or "[" in dst:
+            continue
+        m = re.match(r"qword ptr \[(r\w+)(?: \+ (0x[0-9a-f]+|\d))?\]$", src) if n == "mov" else None
+        got = int(m[2] or "0", 0) if m and m[1] in bases else env.get(src) if n == "mov" else None
+        base = n == "mov" and src in bases
+        for reg in [x for x in {*env, *bases} if dst in _reg_family(x)]:
+            env.pop(reg, None)
+            bases.discard(reg)
+        if got is not None:
+            env[dst] = got
+        elif base:
+            bases.add(dst)
+    return env
 
 
 def sym_hover_bar_quick(img):
@@ -6547,7 +6568,8 @@ def _quick_reactions(img):
     with `.take(3)`: `mov qword ptr [iter + 0x20], 3; ..; call take`, where take(out, &iter) collects it. Two places call
     list; ret is where the call of the hover bar's own one returns. That one is reached from the type name of its selector
     (hover_bar::quick::HoverQuickReactions): the function naming it calls the one that hands over the selector's closure,
-    whose vtable {drop, size, align, call} leads to the selector.
+    whose vtable {drop, size, align, call} leads to the selector. Canary 2.0.102318 calls the selector without a closure:
+    there it is one of the small functions up to four calls down from the one naming the type.
 
     list 0xe89ff0b, take 0xfbc3144, called from 0x81a7be6 on 2.0.102170."""
     cache = img.__dict__.setdefault("_quick_reactions", {})
@@ -6599,6 +6621,16 @@ def _quick_reactions(img):
                 take = limited(fn)
                 if take is not None:
                     hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
+    if not hits:
+        level, seen = named, set(named)
+        for _ in range(4):
+            level = {g for f in level for _, g in targets(f) if 0 < len(body(g)) <= 120} - seen
+            seen |= level
+            for select in level:
+                for x, fn in targets(select):
+                    take = limited(fn)
+                    if take is not None:
+                        hits[fn, take] = hits.get((fn, take), []) + [x.address + x.size]
     if len(hits) != 1 or len(ret := next(iter(hits.values()))) != 1:
         raise PatchError(f"quick_reactions: expected 1 list of 3 behind the hover bar's selector, found {[hex(f) for f, _ in hits]}")
     fn, take = next(iter(hits))
@@ -7020,6 +7052,8 @@ def _gif_paste(img):
         fwd = [j for j in uses if ins[j].mnemonic == "mov" and ins[j].op_str.startswith("r9d, ")
                and ins[j].op_str.split(", ")[1] in fam and ins[j + 1].mnemonic == "call"
                and ins[j + 1].op_str.startswith("qword ptr [rip")]
+        if len(fwd) == 1:
+            uses = [j for j in uses if j <= fwd[0] or j not in _dead_run(ins, fwd[0] + 1, tests[0], fam)]
         if len(uses) != len(fwd) or len(fwd) > 1:
             other = next((ins[j] for j in uses if j not in fwd), ins[fwd[-1]] if fwd else None)
             raise Refused(f"gif paste handler: the insert flag is used before its test at {other.address:#x}")
@@ -7040,6 +7074,23 @@ def _gif_paste(img):
         raise Refused(f"gif paste: unexpected code ({ex!r})")
     cache["handler"] = handler
     return handler
+
+
+def _dead_run(ins, k, test, fam):
+    """The indexes from where the code after k first writes the whole register `fam` anew up to the `jmp` that leaves for after
+    `test`, when nothing between jumps elsewhere: there the register is something else, and the test never sees it
+    (canary 2.0.102318 copies the picker's state through rsi once the callback has the flag). Else none."""
+    wide = {r for r in fam if r.startswith("r") and not r.endswith(("b", "w", "d"))}
+    start = next((j for j in range(k, test) if fam & set(re.findall(r"\b\w+\b", ins[j].op_str))), None)
+    if start is None or ins[start].mnemonic not in ("mov", "lea"):
+        return range(0)
+    dst, _, src = ins[start].op_str.partition(", ")
+    if dst not in wide or fam & set(re.findall(r"\b\w+\b", src)):
+        return range(0)
+    end = next((j for j in range(start, test) if ins[j].mnemonic.startswith("j") or ins[j].mnemonic in ("ret", "ud2")), None)
+    if end is None or ins[end].mnemonic != "jmp" or not ins[end].op_str.startswith("0x") or int(ins[end].op_str, 16) <= ins[test].address:
+        return range(0)
+    return range(start, end)
 
 
 def _reg_family(reg):
@@ -7669,6 +7720,28 @@ def sym_msg_image_link_reply(img):
     return _one(set(hits), "reply quote image link check")
 
 
+def sym_emoji_query(img):
+    """The emoji autocomplete's rows, query(out: &mut Vec<Row>, ..), by its callers. For a build where its own code changed
+    (0x13f482c3 on canary 2.0.102318, whose search takes one argument more): it still takes eight arguments, hands the out
+    it got to one function of expressions/src/autocomplete.rs, and its three callers still step through 0x130-byte rows, one
+    of them the one with the onboarding texts. That canary's other caller of the search is nobody's rows and has six."""
+    searches = _location_funcs_any(img, "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/expressions/src\\autocomplete.rs")
+    hits = set()
+    for q in set().union(*(_callers(img, s) for s in searches), set()):
+        ins = img.disasm(*img.func_of(q))
+        out = _kept_out(ins)
+        given = [k for k, x in enumerate(ins) if x.mnemonic == "call" and x.op_str in {hex(s) for s in searches}]
+        if not out or len(given) != 1 or _stack_args(img, q) != 8:
+            continue
+        rcx = [x for x in ins[:given[0]] if x.op_str.split(",")[0] in ("rcx", "ecx")][-1:]
+        users = _callers(img, q)
+        rows = [f for f in users if any(x.mnemonic in ("add", "imul") and x.op_str.endswith(", 0x130") for x in img.disasm(*img.func_of(f)))]
+        if [(x.mnemonic, x.op_str) for x in rcx] == [("mov", f"rcx, {out}")] and len(users) == len(rows) == 3 and \
+                len(users & _string_funcs(img, "GUILD_ONBOARDING_HAS_PRO")) == 1:
+            hits.add(q)
+    return _one(hits, "emoji_query: the emoji search's caller")
+
+
 def sym_emoji_search(img):
     """NoServerEmojis: the emoji autocomplete's search, search(out: &mut Vec<Row>, ..). emoji_query
     (FavoriteEmojiFirst's hook) keeps its out pointer from rcx and hands it to this one call
@@ -8035,7 +8108,8 @@ def _ringtone_secret_roll(img):
     two names and their lengths, has to be exactly this.
     2.0.102180 (0xa465cd0, 0xa465f70) has the same roll with the name in rdi and the length in rbx, and
     the plain ring too far away for a short `jae`: a near one, whose distance is under 0x100. The runtime
-    tells the two apart by the bytes; one that only knows the first leaves the second alone."""
+    tells the two apart by the bytes; one that only knows the first leaves the second alone.
+    Canary 2.0.102318 (0xbf58b97) has the second's registers with a short `jae`."""
     fn = _one({b for b, _ in funcs_referencing(img, "call_ringing_beat")}
               & {b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")},
               "ringtone_secret_roll: the function picking the call ring")
@@ -8049,7 +8123,8 @@ def _ringtone_secret_roll(img):
         before = [("movabs", "rcx, 0x1cac083126e978d5"), ("imul", "rcx, rax"), ("movabs", "rdx, 0x1cac083126e978d1"),
                   ("add", "rdx, rcx"), ("ror", "rdx, 3"), ("movabs", "rcx, 0x4189374bc6a7f0"), ("cmp", "rdx, rcx")]
         near = bytes(x.bytes)[0] == 0x0f
-        length, picked = ("rbx", "rdi") if near else ("r14", "rbx")
+        other = near or ops[k + 6:k + 7] == [("lea", "rbx, [rcx + rcx*8 + 0x11]")]
+        length, picked = ("rbx", "rdi") if other else ("r14", "rbx")
         after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", f"{length}, [rcx + rcx*8 + 0x11]")]
         if k < 7 or ops[k - 7:k] != before or ops[k + 3:k + 7] != after:
             raise PatchError(f"ringtone_secret_roll: the code around {x.address:#x} is not the known roll")
@@ -8296,7 +8371,8 @@ def _spoiler_is_open(img):
 def _channel_list_click(img):
     """VoiceChatDoubleClick (ui/channel_click.cpp): what Phoenix runs for a click on a channel in a
     server's channel list, click(window, app, row, event), 0x3c14e66 on 2.0.101989. The row's builder
-    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons) gives its captures, 0x30 bytes
+    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons; on canary 2.0.102318, which has no such names,
+    its "ch-chat-focus" button and "sidebar-channel" row) gives its captures, 0x30 bytes
     with the channel's id at +0x20, to a helper that boxes them with a vtable {drop, 0x30, 8, call_once,
     call, call}; `call` only reorders its arguments and jumps to the click. The click has to open
     channels (its closures reach nav_core.rs), and the ClickEvent's layout (+0x2e == 2: not the
@@ -8729,20 +8805,26 @@ def _attachment_classifier(img):
     suspicious download check itself (not through getOnClick). Found from the attachment link's
     click, the function referencing "attachment link: URL refresh failed" (0x62332d0 on
     2.0.101989): the one small function (<= 0x100 bytes) it calls that calls the download check.
-    Markup's attachment link rule (text.rs layout) calls the classifier too."""
+    Markup's attachment link rule (text.rs layout) calls the classifier too. On canary 2.0.102318 the click
+    calls it through a small function of its own (0x52e8b79), which is followed when the click itself has none."""
     dl = sym_masked_link_download_warning(img)
-    hits = set()
-    for b, e in funcs_referencing(img, "attachment link: URL refresh failed"):
-        for x in img.disasm(b, e):
-            if x.mnemonic != "call" or not x.op_str.startswith("0x"):
-                continue
-            t = int(x.op_str, 16)
+
+    def small(b, limit):
+        """The functions of at most `limit` bytes that b calls."""
+        out = set()
+        for t in _callees(img, b):
             try:
                 tb, te = img.func_of(t)
             except PatchError:
                 continue
-            if tb == t and te - tb <= 0x100 and dl in _calls_in(img, tb, te):
-                hits.add(t)
+            if tb == t and te - tb <= limit:
+                out.add(t)
+        return out
+
+    clicks = {b for b, _ in funcs_referencing(img, "attachment link: URL refresh failed")}
+    hits = set()
+    for callers in (clicks, {f for b in clicks for f in small(b, 0x200)}):
+        hits = hits or {t for b in callers for t in small(b, 0x100) if dl in _callees(img, t)}
     return _one(hits, "attachment link classifier")
 
 
@@ -9183,6 +9265,131 @@ def _member_list_child(img):
     if len(found) != 1:
         raise PatchError(f"member_list_child_call: {len(found)} calls that add a child after the heading, want one")
     return found[0]
+
+
+def _node_calls(img, fn, site):
+    """The calls of fn after `site` that get one node as their first argument: the node that the first call after site
+    returns, as each of these functions takes it and gives it back in rax. [(instruction, what rdx is then)]"""
+    held, rdx, out = None, "", []
+    for x in img.disasm(*img.func_of(fn)):
+        if x.address <= site:
+            continue
+        dst, _, src = x.op_str.partition(", ")
+        if x.mnemonic == "call":
+            if held is None or "rcx" in held:
+                if held:
+                    out.append((x, rdx))
+                held = {"rax"}
+            else:
+                held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            rdx = ""
+            continue
+        if x.mnemonic in ("cmp", "test", "push", "nop") or x.mnemonic.startswith("j"):
+            continue
+        if "[" not in dst and _reg64(dst) == "rdx":
+            rdx = f"{x.mnemonic} {src}"
+        if held is None:
+            continue
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        else:
+            held.discard(dst if "[" in dst else _reg64(dst))
+    return out
+
+
+def _user_panels_child_node(img):
+    """(call, child): sym_user_panels_child_call's place on canary 2.0.102318, where the panel is made of nodes: the host
+    (the node with the id "user-panels-host") gets "user-panels-card" as its first child through
+    child(node, &card) -> node. A name of its own: the older code there takes three arguments."""
+    what = "user_panels_child_node_call"
+    fs = funcs_referencing(img, "user-panels-host") & funcs_referencing(img, "user-panels-card")
+    if len(fs) != 1:
+        raise PatchError(f"{what}: {len(fs)} functions name both user-panels-host and user-panels-card")
+    b, e = fs.pop()
+    hs, cs = (sorted(r for s in img.strings(t) for r in img.refs(s) if b <= r < e) for t in ("user-panels-host", "user-panels-card"))
+    cs = [c for c in cs if hs and c > hs[0]]
+    if len(hs) != 1 or len(cs) != 1:
+        raise PatchError(f"{what}: host ids at {[hex(x) for x in hs]}, card ids after it at {[hex(x) for x in cs]}")
+    card = _named_element(img, b, cs[0])
+    found = [(x, rdx) for x, rdx in _node_calls(img, b, hs[0]) if x.address > cs[0]][:1]
+    if not card or not found or found[0][1] != f"lea {card}":
+        raise PatchError(f"{what}: the host does not get the card next")
+    return _node_child_call(img, found[0][0], what)
+
+
+def _named_element(img, fn, site):
+    """Where the element is that gets the id taken at site: `lea rdx, id; lea rcx, [element]; mov r8d, len; call`."""
+    place = None
+    for x in img.disasm(site, img.func_of(fn)[1])[:10]:
+        if x.mnemonic == "call":
+            return place
+        if x.op_str.startswith("rcx, "):
+            place = x.op_str[5:] if x.mnemonic == "lea" else None
+    return None
+
+
+def _node_child_call(img, x, what):
+    if x.size != 5 or not x.op_str.startswith("0x") or img.data[img.rva_to_off(x.address)] != 0xe8:
+        raise PatchError(f"{what}: the call at {x.address:#x} is not a call rel32")
+    child = int(x.op_str, 16)
+    if not _returns_node(img, child) or _stack_args(img, child) != 4:
+        raise PatchError(f"{what}: {child:#x} is not child(node, child) -> node")
+    return x.address, child
+
+
+def _returns_node(img, fn):
+    """Whether fn, a small function without a branch, gives back the node it got in rcx: the last rax is read from where
+    rcx, or a copy of it, was put in its frame."""
+    try:
+        b, e = img.func_of(fn)
+    except PatchError:
+        return False
+    if b != fn or e - b > 0x100:
+        return False
+    held, at = {"rcx"}, {}   # at: {register: the place in the frame it points to}
+    for x in img.disasm(b, e):
+        if x.mnemonic == "ret":
+            return "rax" in held
+        if x.mnemonic.startswith("j"):
+            return False
+        if x.mnemonic == "call":
+            held -= {"rax", "rcx", "rdx", "r8", "r9", "r10", "r11"}
+            continue
+        if x.mnemonic in ("cmp", "test", "push", "nop"):
+            continue
+        dst, _, src = x.op_str.partition(", ")
+        if (m := re.search(r"\[(\w+)\]$", dst)) and m[1] in at:
+            dst = dst[:m.start()] + at[m[1]]
+        if "[" not in dst:
+            at.pop(_reg64(dst), None)
+            if x.mnemonic == "lea" and src.startswith("[rbp "):
+                at[dst] = src
+        if x.mnemonic == "mov" and src in held:
+            held.add(dst)
+        else:
+            held.discard(dst if "[" in dst else _reg64(dst))
+    return False
+
+
+def _member_list_child_node(img):
+    """(call, child): _member_list_child's place on canary 2.0.102318, where the panel is made of nodes: "member-list-aside"
+    gets the optional heading and the optional "member-list-referral", and then the list, through child(node, list node)
+    -> node. The list is the first child after those two that is a node itself."""
+    what = "member_list_child_node_call"
+    fs = funcs_referencing(img, "member-list-heading") & funcs_referencing(img, "member-list-aside")
+    if len(fs) != 1:
+        raise PatchError(f"{what}: {len(fs)} functions name both member-list-heading and member-list-aside")
+    b, e = fs.pop()
+    asides, heads, refer = (sorted(r for s in img.strings(t) for r in img.refs(s) if b <= r < e)
+                            for t in ("member-list-aside", "member-list-heading", "member-list-referral"))
+    aside = max((a for a in asides if heads and a < heads[0]), default=None)
+    if aside is None or len(refer) != 1 or refer[0] < heads[-1]:
+        raise PatchError(f"{what}: no panel with a heading and then a referral")
+    after = [(x, rdx) for x, rdx in _node_calls(img, b, aside) if x.address > refer[0]]
+    referral = _named_element(img, b, refer[0])
+    if len(after) < 2 or not referral or after[0][1] != f"lea {referral}" or not after[1][1].startswith("mov r"):
+        raise PatchError(f"{what}: the panel does not get the referral and then the list")
+    return _node_child_call(img, after[1][0], what)
 
 
 def _adds_a_child(img, fn):
@@ -10162,6 +10369,7 @@ NATIVE_FALLBACKS = {
     "channel_list_item": sym_channel_list_item,
     "channel_list_label": sym_channel_list_label,
     "menu_emoji_build": sym_menu_emoji_build,
+    "emoji_query": sym_emoji_query,
     "voice_name_leaf": _voice_name_form("voice_name_leaf", False),
     "voice_user_row": lambda img: _voice_names(img)["row"],
     "role_text_color": _voice_name_form("role_text_color", False),
@@ -10893,6 +11101,10 @@ SYMBOLS.append(("user_panels_child_call", sym_user_panels_child_call, "discord.e
 # Above the member list (memberlist-above, ui/ui_inject.cpp): a call site, and the function it calls.
 SYMBOLS.append(("member_list_child_call", sym_member_list_child_call, "discord.exe"))
 SYMBOLS.append(("member_list_child", sym_member_list_child, "discord.exe"))
+SYMBOLS.append(("user_panels_child_node_call", lambda img: _user_panels_child_node(img)[0], "discord.exe"))
+SYMBOLS.append(("user_panels_child_node", lambda img: _user_panels_child_node(img)[1], "discord.exe"))
+SYMBOLS.append(("member_list_child_node_call", lambda img: _member_list_child_node(img)[0], "discord.exe"))
+SYMBOLS.append(("member_list_child_node", lambda img: _member_list_child_node(img)[1], "discord.exe"))
 # BetterGifPicker: GifPicker::new (hooked) and the favourites tile's view store (the runtime reads
 # the view's offset from it).
 SYMBOLS.append(("gif_picker_new", lambda img: _gif_picker(img)["new"], "discord.exe"))
