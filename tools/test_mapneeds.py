@@ -21,9 +21,9 @@ SHARED = ("core/settings_entry.cpp", "ui/native_page.cpp", "ui/ui_inject.cpp", "
 MAC = "platform/mac/"
 SOURCES = {                         # the files that bring up the features of mapneeds.NEEDS
     "win": SHARED + ("core/toast.cpp", "core/notice.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp",
-                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp"),
+                     "core/smolstr.cpp", "ui/modal.cpp", "ui/user_look.cpp", "ui/theme_pages.cpp"),
     "linux": SHARED + ("core/toast.cpp", "core/context_menu.cpp", "core/rest.cpp", "core/http.cpp", "core/smolstr.cpp", "ui/modal.cpp",
-                       "platform/linux/ui_task.cpp"),
+                       "platform/linux/ui_task.cpp", "ui/theme_pages.cpp"),
     "osx": tuple(MAC + f for f in ("settings_entry_mac.cpp", "native_page_mac.cpp", "ui_inject_mac.cpp", "decor_mac.cpp", "toast_mac.cpp", "notice_mac.cpp",
                                        "rest_mac.cpp", "http_mac.cpp"))
     + ("ui/native_page.cpp", "core/context_menu.cpp"),
@@ -665,6 +665,22 @@ def test_startcheck_names_what_the_newer_menus_lack(piece, said, feature):
     assert startcheck.check(a_log("win", {piece}), "win")[feature][0] == "no word"
 
 
+@pytest.mark.parametrize("platform", ("win", "linux"))
+@pytest.mark.parametrize("said", (
+    "inline icons: paint_image not found or not usable on this build, images are left blank",
+    "inline icons: RenderImage's layout is unknown on this build, images are left blank"))
+def test_startcheck_names_missing_pictures(platform, said):
+    piece = "inline icons: paint_image found"
+    found = startcheck.check(a_log(platform, {piece}, (said,)), platform) or {}
+    assert found.pop("pictures") == ("off", said) and {state for state, _ in found.values()} == {"ready"}
+    assert (startcheck.check(a_log(platform, {piece}), platform) or {})["pictures"][0] == "no word"
+
+
+def test_startcheck_pictures_need_the_line_hook_on_linux():
+    said = "inline icons: images are left blank"          # after "paint_image found": the hook of lines didn't go in
+    assert (startcheck.check(a_log("linux", more=(said,)), "linux") or {})["pictures"] == ("off", said)
+
+
 def test_startcheck_a_build_that_is_too_old(tmp_path, capsys):
     new = a_log("win")
     old = "\n".join(x for x in new.splitlines() if "start: Cinder" not in x) + "\n"
@@ -756,7 +772,8 @@ def test_startcheck_knows_the_runtimes_lines():
         logged = re.sub(r'"\s*"', "", text[platform])                            # one text may be written in two pieces
         # not "events": without it they only come later, and the log has no word for a wrong one
         listed = set(next(v for k, v in mn.NEEDS.items() if k[0] == platform)) - {"events", "base"}
-        assert set(features) == listed | ({"hooks", "plugincode", "gateway", "emojimenu", "voicerows"} if platform == "win" else {"gateway", "wake", "parts"} if platform == "linux" else set()) and set(features) <= set(startcheck.NAMES)
+        only_here = {"win": {"hooks", "plugincode", "gateway", "emojimenu", "voicerows", "pictures"}, "linux": {"gateway", "wake", "parts", "pictures"}}
+        assert set(features) == listed | only_here.get(platform, set()) and set(features) <= set(startcheck.NAMES)
         assert startcheck.START[platform] in SOON or startcheck.START[platform] in logged
         for feature, grouped in startcheck.IN_GROUPS.get(platform, {}).items():
             assert feature in features and all(f'"{n.removeprefix("ui_site_")}"' in text[platform] for n in grouped)

@@ -385,6 +385,8 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
 
 # The finders behind each map platform (cinder_symbols' letters).
 FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
+# Fields that came after the symbol they belong to, by platform letter: {field: symbol}. Only a map that has the symbol needs one.
+LATER_FIELDS = {"l": {"render_image_shift": "paint_image", "window_view_stack": "ui_app_notify"}}
 NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
 
 
@@ -400,12 +402,15 @@ def not_looked_for(m):
     map never did, sorted; the map is stale when there are any. A map says what became of every
     symbol its finders knew: found (symbols) or not in this build (missing, or not_in_this_build with
     the reason). One in none of them wasn't known yet. crash_reports_gate_branch_2 and up don't count
-    (a build has as many as it has)."""
+    (a build has as many as it has). The same goes for the fields in LATER_FIELDS: one that was looked for
+    and not found is in not_in_this_build."""
     import cinder_symbols                # plain data
     known = set(m.get("symbols") or {}) | set(m.get("missing") or ()) | not_needed(m)
-    letter = FINDERS.get((m.get("discord") or {}).get("platform"))
-    return sorted(n for n in (cinder_symbols.declared(letter) if letter else ())
-                  if n not in known and not n.startswith("crash_reports_gate_branch_"))
+    letter = FINDERS.get((m.get("discord") or {}).get("platform") or "", "")
+    lacks = [n for n in (cinder_symbols.declared(letter) if letter else ())
+             if n not in known and not n.startswith("crash_reports_gate_branch_")]
+    has, fields = m.get("symbols") or {}, m.get("fields") or {}
+    return sorted(lacks + [f for f, sym in LATER_FIELDS.get(letter, {}).items() if sym in has and f not in fields and f not in known])
 
 
 def made(m):
@@ -615,7 +620,7 @@ def candidates(expect, dirs=(), env=None):
     if kind == "map":
         out.append(where)
     elif kind == "path":
-        if os.path.isdir(where):
+        if where and os.path.isdir(where):
             folders.append(where)
         else:
             out.append(where)

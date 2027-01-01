@@ -1,7 +1,7 @@
 #pragma once
 // Asset overrides: another file in place of one of Phoenix's embedded assets (its icons, lottie
 // animations, illustrations: "mana/status-idle.svg"), by path (core/asset_overrides.cpp,
-// js/@api/Assets.js). Windows only for now.
+// js/@api/Assets.js). On Linux only for a theme's login page for now: plugins' own (js/@api/Assets.js) aren't tried there.
 //
 // Phoenix rasterises an SVG once per path and size and keeps it, so an override reaches what is
 // loaded after it is in: plugins that change icons Phoenix draws from its first frame register
@@ -18,7 +18,7 @@ struct AssetOverride {
 };
 
 // Hooks the embedded asset lookup (patcher: sym_asset_embedded_get) with the native overrides.
-// Windows: before Phoenix's first frames (vpcore.cpp early_hooks).
+// Before Phoenix's first frames (vpcore.cpp: early_hooks on Windows, vp_main on Linux).
 void asset_overrides_install();
 // The overrides of JS plugins, as JSON {"<path>": {"path": "<embedded path>"} | {"data": "<file
 // contents>"}}, every one at once (they replace the JS ones before; the native ones stay). True

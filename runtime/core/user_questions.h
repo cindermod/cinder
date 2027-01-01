@@ -19,6 +19,7 @@ struct Shown {
     std::string title;
     std::vector<std::string> intro, important, can;
     std::string trust;
+    bool replaces = false;           // it is for a plugin of Cinder's: the buttons are "Use Mine" and "Use Cinder's"
     bool question = true;            // false: only says why something doesn't run, title is all of it
     bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
 };
@@ -34,13 +35,27 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
     const bool multiple = json_bool(q, "multiple");
     if (!problem.empty()) {
         s.question = false;
+        if (json_bool(q, "aside")) {
+            s.title = name + ": Your version can't be used right now. Cinder's is used instead.";
+            return s;
+        }
         const std::string source = multiple ? file + " (" + name + ")" : name;
         s.title = problem == "big" ? source + " is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run."
                                    : source + " is switched off: Discord crashed " + (problem == "start" ? "while it was starting" : "soon after it started, so it may be the reason") +
                                          ". You can switch it on again in Cinder's settings.";
         return s;
     }
-    if (json_bool(q, "changed")) {
+    const nlohmann::json none = nlohmann::json::array(), &replaces = q.contains("replaces") && q["replaces"].is_array() ? q["replaces"] : none;
+    if (!replaces.empty()) {
+        // The same question for a file, a folder or a zip. The plugin's page has the details.
+        s.replaces = true;
+        s.title = name;
+        s.intro = {"This replaces a plugin that comes with Cinder. Use yours?"};
+        if (json_bool(q, "changed")) s.intro.push_back("Your files have changed since you said yes. If you didn't change them, choose Use Cinder's.");
+        for (const auto& r : replaces)
+            if (const std::string what = r.is_string() ? protects(r.template get<std::string>()) : std::string(); !what.empty())
+                s.important.push_back("Cinder's protects " + what + ". That protection then comes from yours.");
+    } else if (json_bool(q, "changed")) {
         s.title = name + (multiple ? " have changed" : " has changed");
         const std::string subject = multiple ? "these plugins" : "this plugin";
         s.intro = {"The files for " + subject + " (" + file + ") differ from what you allowed. If you didn't expect this update, choose Keep It Off. "
@@ -48,11 +63,6 @@ template <class Protects> Shown shown_question(const nlohmann::json& q, Protects
     } else {
         s.title = "Run " + name + "?";
         s.intro = {file + " is in your plugins folder, but Cinder hasn't run it yet."};
-    }
-    if (q.contains("replaces") && q["replaces"].is_array()) for (const auto& r : q["replaces"]) {
-        const std::string ours = json_str(r, "name", ""), what = protects(ours);
-        s.important.push_back("This replaces Cinder's own " + ours + " (" + json_str(r, "ours", "") + ") with " + json_str(r, "version", "") + "." +
-                              (what.empty() ? "" : " It protects " + what + ". That protection then comes from this file."));
     }
     s.can = {"read your messages and what you type", "write, change and delete things in your name", "send what it sees to anybody on the internet", "open links, change your clipboard and keep files of its own"};
     s.trust = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
@@ -107,7 +117,7 @@ public:
         for (const Shown& s : list_) {
             if (!s.question) { if (!told_[s.id]) { told_[s.id] = true; said_.clear(); return s.title; } continue; }
             open++;
-            one = s.title;
+            one = s.replaces ? s.title + ": " + s.intro[0] : s.title;
             fresh = fresh || !told_[s.id];
         }
         if (!fresh) return "";

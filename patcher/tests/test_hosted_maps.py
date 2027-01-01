@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import socket
+import sys
 import threading
 import time
 
@@ -70,7 +71,14 @@ def serve(root, delay=0.0, broken=()):
         def log_message(self, *a):
             pass
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    class Server(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            """A client that gave up on a slow answer is what those tests are about. Its trace would come seconds
+            later, on the stderr of whatever test runs then."""
+            if not isinstance(sys.exc_info()[1], ConnectionError):
+                super().handle_error(request, client_address)
+
+    srv = Server(("127.0.0.1", 0), H)
     srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()

@@ -62,5 +62,6 @@ check("the reader guard covers the table only, not Phoenix's own lookup", [guard
 check("a replacement missing from the bundle loads the asset as it is", /if \(out\[0\] != kNotFound\) return out;[^\n]*\r?\n    \}\r?\n    return g_orig\(out, bundle, path, len\);/.test(core), true);
 const vp = fs.readFileSync(path.join(R, "core/vpcore.cpp"), "utf8");
 check("the hook goes in with the early hooks, before the first frame", /loading_quotes_install\(\);\s+asset_overrides_install\(\);/.test(vp), true);
+check("on linux right after the session's hooks, for a theme's login page", /gateway_hooks\(exe\);\s+asset_overrides_install\(\);/.test(vp), true);
 
 done();
