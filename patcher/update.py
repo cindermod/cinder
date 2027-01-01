@@ -17,6 +17,7 @@ import argparse, contextlib, json, os, shutil, sys, time, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phxpatch
 import buildinfo
+import map_notes
 import progress_text
 from buildinfo import DEFAULT_SOURCE, DEFAULT_RUNTIME
 
@@ -64,9 +65,6 @@ def record_failure(dst, info):
 
 def versions(source):
     return buildinfo.installed_versions(source)
-
-
-channel_of = buildinfo.channel_of
 
 
 def map_dirs(out):
@@ -241,7 +239,8 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, ac
         return rc
     print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
           + ", ".join(f"{k} {v}" for k, v in done.items()))
-    stale = record["patch_map"]["not_looked_for"]
+    # One that another function in the map stands in for costs nothing (an older Discord has the older one of a pair).
+    stale = [n for n in record["patch_map"]["not_looked_for"] if not map_notes.reason(n, m)]
     if stale:
         print(f"this patch map was made before Cinder looked for {len(stale)} Discord function(s), so what needs "
               "them stays off, even when it is turned on in the settings. Cinder looks for a refreshed map by itself.")
@@ -293,7 +292,11 @@ def try_map(source, out, name, src):
         lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
         if lacks:
             raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
-    expect = buildinfo.win_discord(source, name)
+    try:
+        expect = buildinfo.win_discord(source, name)
+    except buildinfo.UnknownChannel as e:
+        print(f"patch map: {e}")
+        return None, None
     # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
     m, where, why = mapapply.find_map(expect, map_dirs(out), accept=accept, hosted=True,
                                       cache_dir=os.path.join(out, "maps"))

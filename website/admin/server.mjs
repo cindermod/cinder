@@ -20,7 +20,7 @@ const getCookie = (req, key) =>
     ?.split('=')[1];
 const digest = (value) => createHash('sha256').update(value).digest('base64url');
 
-export function server({ owner, file, stats, request = fetch, planSite = null }) {
+export function server({ owner, file, stats, request = fetch, planSite = null, logins = 10000 }) {
   if (typeof owner !== 'string' || !/^[0-9]{17,20}$/.test(owner))
     throw Error('Missing Discord owner ID');
   const pending = new Map(),
@@ -108,7 +108,8 @@ export function server({ owner, file, stats, request = fetch, planSite = null })
         return res.end(html);
       }
       if (get && pathname === '/api/auth/login') {
-        if (pending.size >= 1000) return send(429);
+        // The oldest makes room: however many are begun, a new one can always be finished.
+        while (pending.size >= logins) pending.delete(pending.keys().next().value);
         const state = random(),
           verifier = random(),
           browser = random();

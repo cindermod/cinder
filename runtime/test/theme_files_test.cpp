@@ -30,11 +30,13 @@ bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_applied++;
 static std::vector<std::thread> g_threads;
 void plat::start_thread(size_t, std::function<void()> fn) { g_threads.emplace_back(std::move(fn)); }
 static int g_unlocked = 0;     // the list of themes that are on was read while g_mu was free
-nlohmann::json cinder_setting(const char*, const char*) {
+nlohmann::json g_quiet;     // themeSoundsOff
+nlohmann::json cinder_setting(const char*, const char* key) {
+    if (!strcmp(key, "themeSoundsOff")) return g_quiet;
     std::thread([] { if (g_mu.try_lock()) { g_mu.unlock(); g_unlocked++; } }).join();
     return g_enabled;
 }
-bool cinder_setting_set(const char*, const char*, const nlohmann::json& v) { g_enabled = v; return true; }
+bool cinder_setting_set(const char*, const char* key, const nlohmann::json& v) { (!strcmp(key, "themeSoundsOff") ? g_quiet : g_enabled) = v; return true; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field_opt(const char*, int64_t baseline) { return baseline; }
 MH_STATUS cinder_enable_hook(void*) { return MH_OK; }
@@ -200,18 +202,57 @@ int main() {
         load_all();
         by.clear();
         for (const auto& t : themes_list()) by[t.file] = t;
-        CHECK(by["Folder/theme.json"].icons == 2 && note("Folder/theme.json", "icon \"badge\" left out: a link, not a file"));
-        CHECK(by["zip.ctheme"].icons == 1 && note("zip.ctheme", "icon \"tray\" left out: damaged in the zip") && note("zip.ctheme", "icon \"badge\" left out: the file isn't there"));
-        CHECK(note("zip.ctheme", "the home icon is not supported yet") && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray);
+        CHECK(by["Folder/theme.json"].icons == 3 && note("Folder/theme.json", "icon \"badge\" left out: a link, not a file"));
+        CHECK(by["zip.ctheme"].icons == 2 && note("zip.ctheme", "icon \"tray\" left out: damaged in the zip") && note("zip.ctheme", "icon \"badge\" left out: the file isn't there"));
+        CHECK(by["zip.ctheme"].home && by["Folder/theme.json"].home && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray);
         CHECK(now.icon_count() == 0);                    // neither is on
         themes_set_enabled("Folder/theme.json", true);
-        CHECK(now.icon_count() == 2 && now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
+        CHECK(now.icon_count() == 3 && now.icons[theme_assets::HOME] == now.icons[theme_assets::TASKBAR] && now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
         themes_set_enabled("zip.ctheme", true);
-        CHECK(now.icon_count() == 2 && now.icons[theme_assets::TASKBAR]->rgba[0] == 1 && now.icons[theme_assets::TRAY]->rgba[0] == 0xff);
+        CHECK(now.icon_count() == 3 && now.icons[theme_assets::HOME] == now.icons[theme_assets::TASKBAR] && now.icons[theme_assets::TASKBAR]->rgba[0] == 1 && now.icons[theme_assets::TRAY]->rgba[0] == 0xff);
         themes_set_enabled("zip.ctheme", false);
         CHECK(now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
         themes_set_enabled("Folder/theme.json", false);
         CHECK(now.icon_count() == 0 && told == 6);
+
+        // Sounds, and the switch for them on the theme's card: it is for this theme only, and it is remembered
+        const std::string wav = std::string("RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0abcd", 48);
+        put("loud.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Loud","icons":{"taskbar":"icons/a.png"},"sounds":{"message":"sounds/a.wav","ring":"sounds/a.wav","mute":"sounds/no.wav"}})"},
+                                             {"icons/a.png", blue}, {"sounds/a.wav", wav}}));
+        put("second.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Second","sounds":{"message":"sounds/b.wav"}})"}, {"sounds/b.wav", wav}}));
+        load_all();
+        auto theme = [](const char* file) { for (const auto& t : themes_list()) if (t.file == file) return t; return ThemeInfo{}; };
+        CHECK(theme("loud.ctheme").sounds == 2 && theme("loud.ctheme").sounds_on && theme("loud.ctheme").icons == 1 && theme("second.ctheme").sounds == 1);
+        CHECK(now.sound_count() == 0);
+        themes_set_enabled("loud.ctheme", true);
+        CHECK(now.sound_count() == 2 && now.icon_count() == 1);
+        themes_set_sounds("loud.ctheme", false);
+        CHECK(now.sound_count() == 0 && now.icon_count() == 1 && !theme("loud.ctheme").sounds_on && theme("loud.ctheme").enabled);
+        themes_set_enabled("second.ctheme", true);
+        CHECK(now.sound_count() == 1);
+        load_all();
+        CHECK(now.sound_count() == 1 && !theme("loud.ctheme").sounds_on && theme("second.ctheme").sounds_on);
+        themes_set_sounds("loud.ctheme", true);
+        CHECK(now.sound_count() == 2);
+        themes_set_enabled("loud.ctheme", false);
+        themes_set_enabled("second.ctheme", false);
+        CHECK(now.sound_count() == 0);
+
+        // and a boost character: a link isn't followed, Discord gets one that was written anew
+        {
+            const std::string art = R"({"fr":30,"ip":0,"op":60,"w":100,"h":100,"nm":"not for Discord","layers":[{"ty":4,"ip":0,"op":60,"ks":{},"shapes":[{"ty":"el","s":{"a":0,"k":[9,9]}},{"ty":"fl","c":{"a":0,"k":[1,0,0]}}]}]})";
+            put("peek.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Peek","boost":{"character":"art/a.json","row":"art/b.json"}})"}, {"art/a.json", art}, {"art/b.json", "{}"}}));
+            fs::create_directories(dir / "Linked/art");
+            put("Linked/theme.json", R"({"name":"Linked","boost":"art/a.json"})");
+            put("Linked/art/real.json", art);
+            fs::create_symlink("real.json", dir / "Linked/art/a.json");
+            load_all();
+            CHECK(theme("peek.ctheme").peek && !theme("peek.ctheme").boost_row && !theme("Linked/theme.json").peek && !theme("loud.ctheme").peek);
+            themes_set_enabled("peek.ctheme", true);
+            CHECK(now.boost.peeks() && !now.boost.row && now.boost.corner[0]->find("not for Discord") == std::string::npos);
+            themes_set_enabled("peek.ctheme", false);
+            CHECK(!now.boost.any());
+        }
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
@@ -318,6 +359,12 @@ int main() {
     }
     g_plugin_over["a"][0] = {{1, B}};
     CHECK((shown(0, {A, 0, C, D, E, T}) == Row{A, B, C, D, E, T}));           // a plugin's colour goes before a filled one
+    // ClientTheme with a theme file, in darker: the file's colours, then the plugin's own ones for darker, then what was filled in.
+    g_plugin_over["a"][0] = {{1, B}, {3, B}, {5, B}};
+    g_plugin_over["a"][2] = {{1, E}, {3, E}};
+    CHECK((shown(3, {A, 0, C, D, 0, 0}) == Row{A, E, C, D, C, 1}));           // (none of its dark ones, as the text's)
+    CHECK((shown(2, {A, 0, C, D, 0, 0}) == Row{A, B, C, D, C, B}));           // midnight: its dark ones
+    CHECK((shown(3, {0, 0, 0, 0, 0, T}) == Row{1, E, 1, E, 1, T}));           // what a plugin leaves out isn't filled in
     g_plugin_over["a"][0] = {{2, B}};
     CHECK((shown(0, {0, 0, 0, 0, E, T}) == Row{1, 1, B, 1, E, T}));
     g_plugin_over.clear();

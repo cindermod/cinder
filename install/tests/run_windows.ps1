@@ -478,7 +478,7 @@ Has 'win-detailed' @('This system', 'CINDER_BASE_URL, for this run only (not sav
 Lacks 'win-detailed' @('Gate', 'access gate')
 Has 'win-gui' @('0.8.0 (not installed by this script)')
 # The live scan: the headline, the line naming the function being looked for, found ones under it.
-Has 'win-live' @("Looking for $total Discord functions", 'Locating ', ') at 0x', 'Get Cinder ready for your Discord') 'mid'
+Has 'win-live' @("Cinder doesn't know this Discord version yet", "Looking for $total Discord functions", 'Locating ', ') at 0x', 'Get Cinder ready for your Discord') 'mid'
 Has 'win-live' @($works)
 # The web path ran (a GET for Discord's API and its package), and the download checked out. The log names only the server.
 $log = Join-Path $Out "win-web.$shellName.log"

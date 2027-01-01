@@ -61,7 +61,7 @@ int main() {
     g_enable = MH_ERROR_MEMORY_ALLOC;
     CHECK(!spoilers_install() && g_removed == 1 && !spoilers_reveal({5}));
     g_enable = MH_OK;
-    for (const char* b : {"phoenix-2.0.102335", "phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
+    for (const char* b : {"phoenix-2.0.102344", "phoenix-2.0.102335", "phoenix-2.0.102170", "phoenix-2.0.101989"}) { g_build = b; CHECK(spoilers_install()); }
 
     CHECK(!open(5) && !open(7, 0) && open(7, 1) && !open(0));
     CHECK(spoilers_reveal({5, 0, 5}));

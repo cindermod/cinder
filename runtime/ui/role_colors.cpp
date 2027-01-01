@@ -32,6 +32,7 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
 uint64_t cinder_js_open_guild();   // core/js.cpp
 bool cinder_js_user_color_texts(std::string& out);                                     // core/js.cpp
+void native_page_request_redraw();                                                     // ui/native_page.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -141,13 +142,18 @@ struct Wanted {
 // Read for every painted text, so without a lock.
 std::atomic<bool> g_wanted_any{false};        // some started plugin colours names
 std::atomic<ULONGLONG> g_wanted_next{0};
+std::atomic<int> g_wanted_tries{0};   // another server was opened: how many more frames may be asked for until JS answers
 
 void refresh_wanted() {
     ULONGLONG now = GetTickCount64();
     if (now < g_wanted_next.load(std::memory_order_relaxed)) return;
     std::string s;
-    if (!cinder_js_user_color_texts(s)) return;   // JS is busy: ask at the next text
+    if (!cinder_js_user_color_texts(s)) {   // JS is busy: ask at the next text
+        if (g_wanted_tries.load(std::memory_order_relaxed) > 0 && g_wanted_tries.fetch_sub(1) > 0) native_page_request_redraw();
+        return;
+    }
     g_wanted_next.store(now + 1000, std::memory_order_relaxed);
+    g_wanted_tries.store(0, std::memory_order_relaxed);
     if (s == "?") return;   // names keep their colour; asked again in a second, not at every text
     Wanted w;
     const bool any = !s.empty();
@@ -156,11 +162,24 @@ void refresh_wanted() {
         w.all_headers = !j.is_object() || !j.contains("headers") || !j["headers"].is_array();
         if (!w.all_headers) for (const auto& n : j["headers"]) if (n.is_string()) w.headers.insert(n.get<std::string>());
     }
+    bool news;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        news = w.all_headers != g_wanted.all_headers || w.headers != g_wanted.headers;
         g_wanted = std::move(w);
     }
     g_wanted_any.store(any, std::memory_order_release);
+    // Headers that were drawn with the names before have Discord's colour, and nothing else draws the member list again.
+    if (news && any) native_page_request_redraw();
+}
+
+// Another server is open (core/js.cpp): its roles have other names, so the list is read now, not up to a second later. Its
+// member list can be on screen already, drawn with the last server's names.
+void role_colors_guild_open() {
+    g_wanted_next.store(0, std::memory_order_relaxed);
+    if (!g_wanted_any.load(std::memory_order_acquire)) return;
+    g_wanted_tries.store(120, std::memory_order_relaxed);
+    native_page_request_redraw();
 }
 
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a

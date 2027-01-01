@@ -67,7 +67,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 |---|---|
 | AccountPanelServerProfile | Elements above the account panel |
 | AddAttachments | Buttons in the bar over a message under the mouse |
-| BetterFormatting | Read, add to and replace the text in the message box; a menu that a plugin’s own element opens |
+| BetterFormatting | Read, add to and replace the text in the message box |
 | BetterRoleContext | Pictures in what Cinder shows: avatars, icons and previews |
 | BiggerStreamPreview | Pictures in what Cinder shows: avatars, icons and previews |
 | CallTimer | What it changes inside Discord |
@@ -85,7 +85,7 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | MemberCount | Elements above the member list |
 | MessageLinkEmbeds | Pictures in what Cinder shows: avatars, icons and previews |
 | MessageLogger | Buttons in the bar over a message under the mouse |
-| PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews; a menu that a plugin’s own element opens |
+| PermissionsViewer | Pictures in what Cinder shows: avatars, icons and previews |
 | QuickMention | Buttons in the bar over a message under the mouse; read, add to and replace the text in the message box |
 | RelationshipNotifier | The bar across the top, with a button |
 | ReviewDB | Pictures in what Cinder shows: avatars, icons and previews; the bar across the top, with a button |
@@ -103,9 +103,9 @@ that. What the app says comes from the Discord that runs, so a new version of Di
 | VolumeBooster | What it changes inside Discord |
 | WhoReacted | Pictures in what Cinder shows: avatars, icons and previews |
 
-- **BetterFormatting** has no button in the chat bar: all it does is open a menu, and Linux's map doesn't have the function for that yet (`context_menu_open`). Text between the wrappers (`^^like this^^`) is changed when you send it.
+- **BetterFormatting**'s button opens its menu of formats; the one you pick is copied, to paste into the message box, because Cinder can't read that box here. Text between the wrappers (`^^like this^^`) is changed when you send it.
 - **JumpToTop** works: its button is in the chat bar instead.
-- JumpToTop and **KeepCurrentChannel** (below) go to a channel through Cinder's own launcher, so the regular Discord isn't opened for it.
+- JumpToTop and **KeepCurrentChannel** (below) go to a channel through Discord's own link handler, so the regular Discord isn't opened for it.
 
 ## Have all they need
 

@@ -1,7 +1,8 @@
 """What a patch map says for people: why a symbol isn't in it (its "not_in_this_build"), and the one-line
 notes of the commented debug copy (<name>.debug.jsonc).
 
-Only the tools that make, sign and publish maps read this; the installer and the runtime never do. Sources:
+The tools that make, sign and publish maps read this, and update.py for what it says about a map from before Cinder
+looked for a function. What is installed never depends on it. Sources:
 runtime/ (what stands in for a symbol), docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
 fields.py and phxpatch.py (fields), progress_text.DESCRIPTIONS (symbols).
 """
