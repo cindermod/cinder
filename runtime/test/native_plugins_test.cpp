@@ -9,6 +9,9 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "core/dev_files.h"
 #include "core/plugin_start_notes.h"
 #include "core/js_bundle.h"
@@ -153,6 +156,25 @@ int main(int argc, char** argv) {
     g_last = plugins;
     const std::string code = "#include \"core/plugins.h\"\nstatic NativeHelper two{\"MinePlugin\", \"two\", [](const nlohmann::json&) { return nlohmann::json(2); }, true};\n";
     const std::vector<Plugin> mine = {{"Mine", {"MinePlugin"}, true}};
+    // The plugin's folder is elsewhere from now on, with other code, and a link to it is in its place. put_back() undoes all of it.
+    const fs::path builds = note.parent_path(), kept = fs::path(argv[1]) / "kept", away = fs::path(argv[1]) / "away";
+    auto make_link = [&] {
+        fs::copy(builds, kept, fs::copy_options::recursive);
+        fs::rename(plugins / "Mine", away);
+        save(away / "native.cpp", code + "int other;\n");
+        std::error_code no;
+        fs::create_directory_symlink(away, plugins / "Mine", no);   // (not everybody may make one on Windows)
+        return !no;
+    };
+    auto put_back = [&] {
+        std::error_code ec;
+        fs::remove(plugins / "Mine", ec);
+        fs::rename(away, plugins / "Mine");
+        save(file, code);
+        fs::remove_all(builds, ec);
+        fs::copy(kept, builds, fs::copy_options::recursive);
+        fs::remove_all(kept, ec);
+    };
     if (turn == "1") {
         save(file, code);
         static std::atomic<bool> editor{false};
@@ -203,6 +225,7 @@ int main(int argc, char** argv) {
         check("both enabled", shared.all_enabled([](const auto&) { return true; }));
         auto asked = mine;
         asked[0].on = turn != "unused";
+        const bool linked = turn == "link" && make_link();
         start(asked);
         check("a manual relaunch waits only while the native startup note is present",
               plugin_start_notes().try_relaunch().owns_lock() == !fs::exists(note));
@@ -217,11 +240,35 @@ int main(int argc, char** argv) {
             g_dev = true; g_native = false;
             check("Native code off also needs a restart", says("still loaded until you close Discord"));
             g_native = true;
+#ifndef _WIN32
+            if (turn == "run") {
+                fs::create_symlink("native.cpp", plugins / "Mine" / "more.cpp");
+                look(mine);
+                check("C++ that can't be built any more: the page says why, and what runs", says("One of its C++ files is a link. The version from before runs."));
+                fs::remove(plugins / "Mine" / "more.cpp");
+                if (geteuid() != 0) {   // (root may look into every folder)
+                    look(mine);
+                    says("code runs.");
+                    fs::permissions(plugins / "Mine", fs::perms::none);
+                    look(mine);
+                    check("nobody may look into its folder", says("files are gone"));
+                    fs::permissions(plugins / "Mine", fs::perms::owner_all);
+                    look(mine);
+                    check("... and they may again: its yes is still there", says("code runs."));
+                }
+                make_link();
+                look(mine);
+                check("a link instead of its folder: said, and that the old one runs until the end", says("is a link to another place.") && says("What was built before runs until Discord is closed."));
+                put_back();
+            }
+#endif
             if (turn == "crash") { printf("%d/%d checks passed\n", all - bad, all); fflush(stdout); std::_Exit(bad); }
         } else {
             check(("not loaded: " + turn).c_str(), !runs);
             check("... and no note for a crash", !fs::exists(note));
             look(mine);
+            if (linked) check("a link instead of its folder: the page says so, and nothing about an old version", says("is a link to another place.") && view("Mine").text.find("before") == std::string::npos);
+            if (turn == "link") put_back();
             if (turn == "cut") check("the page says what happened, and it can be built again", says("crashed within a minute") && view("Mine").button == "Build");
             if (turn == "cut") { ask("Mine"); check("... with a new question", view("Mine").asking); }
         }

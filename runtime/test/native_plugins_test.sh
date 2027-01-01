@@ -12,7 +12,7 @@ ${CXX:-c++} -std=c++20 -O1 -g -Wall $SAN_FLAGS -I. -Iplatform/linux/include -Ith
 mkdir "$dir/data"
 # run ends as usual, crash doesn't: the start after it leaves the plugin out (cut).
 checked=0
-for start in 1 off unused safe run crash cut; do
+for start in 1 off unused safe run link crash cut; do
   log="$dir/$start.log"
   "$dir/native_plugins_test" "$dir/data" "$start" > "$log" || { cat "$log"; echo "in the start $start"; exit 1; }
   cat "$log"
@@ -21,5 +21,5 @@ for start in 1 off unused safe run crash cut; do
     checked=$((checked+1))
   fi
 done
-[ "$checked" = 6 ] || exit 1
-echo "$checked/6 checks passed, exit marker on every normal start"
+[ "$checked" = 7 ] || exit 1
+echo "$checked/7 checks passed, exit marker on every normal start"

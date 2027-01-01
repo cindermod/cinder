@@ -211,6 +211,7 @@ int main() {
         std::map<std::string, std::vector<std::string>> defines{{"a.js", {"A"}}, {"b.js", {"B"}}, {"two.js", {"T1", "T2"}}};
         std::string record;
         bool has_record = false, listed = true, ask = true, dead = false;
+        std::vector<std::string> unseen;             // names that can't be looked at
         bool record_full = false, settings_full = false, settings_linked = false, safe = false;
         std::map<std::string, bool> disk, now;       // the switches: in settings.json, and in this session
         std::map<std::string, std::string> broken;   // Cinder's list: name -> why
@@ -263,7 +264,7 @@ int main() {
         bool dev = false;
         Disk look() {
             Disk d;
-            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.note = note; d.note_unreadable = note_unreadable; d.ask = ask; d.unseen = unseen;
             for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
             d.read = [this](const std::string& p, std::string& out) { if (first_unreadable && p == "/u/a.js") return false; auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
             return d;
@@ -345,6 +346,32 @@ int main() {
         check("inaccessible folder preserves its approval and crash note", !t.note.empty() && t.record == approvals && !t.ran("b.js"));
         t.crash(); t.files["/u/one/index.ts"] = "a"; t.listed = true; t.start();
         check("the recovered folder is held and the other plugin runs", !t.ran("one/index.ts") && t.ran("b.js") && !t.now["A"]);
+    }
+    {
+        // A link whose disk isn't there now, or a folder without permission: what is known of it stays, and the others go on.
+        Machine t;
+        const std::map<std::string, std::string> all_there = {{"/u/one/index.ts", "a"}, {"/u/b.js", "b"}}, without = {{"/u/b.js", "b"}};
+        t.files = all_there;
+        t.defines["one/index.ts"] = {"A"};
+        t.start(); t.say("one/index.ts", true); t.say("b.js", true);
+        t.end(); t.start();
+        const auto approvals = t.record;
+        t.unseen = {"one"};
+        check("its link leads nowhere while Discord runs: it goes on", !t.change(without) && t.logged().empty() && t.record == approvals);
+        check("... and another one is noticed", t.change({{"/u/b.js", "b"}, {"/u/c.js", "c"}}) && t.asks("c.js") && t.logged().empty());
+        t.files = without; t.end(); t.start();
+        check("not there at a start: the others run, and its yes stays", t.ran("b.js") && parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start();
+        check("... back again: it runs without a question", t.ran("one/index.ts") && !t.asks("one/index.ts"));
+        t.unseen = {"on"};
+        t.files = without; t.end(); t.start();
+        check("only the whole name counts", !parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start(); t.say("one/index.ts", true); t.end(); t.start();
+        t.left(R"({"running":"one/index.ts"})");
+        t.files = without; t.unseen = {"one"}; t.start();
+        check("Discord crashed with it, and it isn't there: its yes goes, the others run", t.ran("b.js") && t.note.find("one") == std::string::npos && !t.l.host.safe && !parse(t.record).plugins.contains("one/index.ts"));
+        t.files = all_there; t.unseen.clear(); t.end(); t.start();
+        check("... back again: asked about first", !t.ran("one/index.ts") && t.asks("one/index.ts"));
     }
     for (bool linked : {false, true}) {
         Machine t;

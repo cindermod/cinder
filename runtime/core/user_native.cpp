@@ -154,7 +154,9 @@ std::string first_lines(const std::string& s, int n) {
 Sources sources_in(const fs::path& folder) {
     Sources s;
     std::error_code ec;
-    if (fs::symlink_status(folder, ec).type() != fs::file_type::directory) return s;
+    const auto kind = fs::symlink_status(folder, ec).type();
+    if (kind != fs::file_type::directory && kind != fs::file_type::symlink) return s;
+    const bool link = kind == fs::file_type::symlink;   // (looked at only to say that it has C++)
     bool cpp = false;
     size_t bytes = 0, seen = 0;
     std::vector<std::pair<fs::path, std::string>> left{{folder, ""}};
@@ -182,6 +184,7 @@ Sources sources_in(const fs::path& folder) {
         ec.clear();
     }
     if (!cpp) return {};
+    if (link) return {{}, "Its folder is a link to another place. Put the folder itself into your plugins folder.", "", true};
     std::sort(s.files.begin(), s.files.end());
     std::string all;
     for (const auto& [name, text] : s.files) all += name + '\0' + std::to_string(text.size()) + '\0' + text;

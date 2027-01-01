@@ -9,11 +9,15 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <map>
 #include <mutex>
 #include <pthread.h>
+#include <set>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 #include "core/log.h"
 #include "core/no_throw.h"
@@ -204,23 +208,64 @@ void watch_folder(const fs::path& folder, std::function<void(bool over)> changed
         const int in = inotify_init1(IN_CLOEXEC);
         constexpr uint32_t kWhat = IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR | IN_EXCL_UNLINK;
         constexpr int kMost = 2000;   // (node_modules of somebody's; the system has a limit for all programs together)
+        // A link to a single file, or to what isn't there now: the folder that it leads into is watched for it, because an editor
+        // may put a new file in the old one's place. That folder can be anybody's, so there only these names count.
+        std::map<int, std::set<std::string>> only;
         auto watch_all = [&] {
-            if (inotify_add_watch(in, folder.c_str(), kWhat) < 0) return false;
+            auto before = std::exchange(only, {});
+            std::set<int> whole;
+            const int top_watch = inotify_add_watch(in, folder.c_str(), kWhat);
+            if (top_watch < 0) return false;
+            whole.insert(top_watch);
             std::error_code ec;
             int n = 1;
-            fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
-            for (; !ec && it != end && n < kMost; it.increment(ec)) {
-                std::error_code kind;
-                if (it->is_directory(kind) && !it->is_symlink(kind) && inotify_add_watch(in, it->path().c_str(), kWhat) >= 0) n++;
+            // A link in the folder itself that leads to a plugin somebody keeps elsewhere: that folder is watched too. Links
+            // further down aren't followed, they may lead back up, or to a library with thousands of folders.
+            std::vector<fs::path> tops{folder};
+            auto plugin = [](const fs::path& p) {
+                for (const char* index : {"index.tsx", "index.ts", "index.jsx", "index.js"}) if (access((p / index).c_str(), F_OK) == 0) return true;
+                return false;
+            };
+            for (size_t top = 0; top < tops.size(); top++) {
+                ec.clear();
+                fs::recursive_directory_iterator it(tops[top], fs::directory_options::skip_permission_denied, ec), end;
+                for (; !ec && it != end && n < kMost; it.increment(ec)) {
+                    std::error_code kind;
+                    if (!it->is_directory(kind)) {
+                        if (top != 0 || it.depth() != 0 || !it->is_symlink(kind)) continue;
+                        fs::path file = fs::canonical(it->path(), kind);
+                        if (kind) file = fs::weakly_canonical(folder / fs::read_symlink(it->path(), kind), kind);
+                        if (kind || !file.has_filename()) continue;
+                        if (const int w = inotify_add_watch(in, file.parent_path().c_str(), kWhat); w >= 0) only[w].insert(file.filename().string()), n++;
+                        continue;
+                    }
+                    if (it->is_symlink(kind)) { if (top == 0 && it.depth() == 0 && plugin(it->path())) tops.push_back(it->path()); else continue; }
+                    if (const int w = inotify_add_watch(in, it->path().c_str(), kWhat); w >= 0) whole.insert(w), n++;
+                }
             }
+            for (const int w : whole) only.erase(w), before.erase(w);
+            for (const auto& [w, names] : before) if (!only.count(w)) inotify_rm_watch(in, w);
             return true;
         };
         alignas(inotify_event) char events[16 << 10];
-        while (in >= 0 && watch_all()) {
+        auto ours = [&](ssize_t n) {
+            for (ssize_t at = 0; at < n;) {
+                const auto* e = (const inotify_event*)(events + at);
+                at += (ssize_t)(sizeof *e + e->len);
+                const auto it = only.find(e->wd);
+                if (it == only.end() ? !(e->mask & IN_IGNORED) : !e->len || it->second.count(e->name)) return true;
+            }
+            return false;
+        };
+        for (bool again = true; in >= 0 && (!again || watch_all());) {
             const ssize_t n = read(in, events, sizeof events);
+            again = false;
             if (n < 0 && errno == EINTR) continue;
             std::error_code ec;
-            if (n <= 0 || !fs::is_directory(folder, ec)) break;
+            if (n <= 0) break;
+            if (!ours(n)) continue;
+            if (!fs::is_directory(folder, ec)) break;
+            again = true;
             changed(false);
             usleep(100 * 1000);
         }

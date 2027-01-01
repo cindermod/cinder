@@ -226,7 +226,7 @@ def test_user_plugin_release_checks_follow_the_changed_feature():
     assert stores.isdisjoint(native | imports | editor)
     assert not focused("runtime/core/user_plugins_extra.h", "runtime/types-old/user/file.d.ts")
     combined = focused("runtime/core/dev_files.h")
-    assert combined == lifetime | imports | editor | native
+    assert combined == lifetime | imports | editor | native == focused("runtime/core/user_folder.h")
     assert all((levels.ROOT / path).is_file() for path in combined)
 
 
