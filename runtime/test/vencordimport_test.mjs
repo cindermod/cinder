@@ -250,6 +250,8 @@ for (const [name, set, flush] of [["one was refused", false, true], ["the file c
     await click("Close");
 }
 
+ok("the page says that an export has the saved keys in it", /Settings Export contains:[\s\S]{0,900}keys that you saved for Translate and Last\.fm/.test(readFileSync(new URL("../ui/native_page.cpp", import.meta.url), "utf8")));
+
 notices.length = 0;
 C.previewVencordImport("not json", "page");
 ok("another file: says it isn't a backup", page().includes("not a Cinder or Vencord settings backup"), page());

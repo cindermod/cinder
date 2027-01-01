@@ -2049,6 +2049,7 @@ void build_backup(DivBuf& root, const std::string& warning) {
         add_label(l, "\xE2\x80\x94 Notification Style", 14, 0, g_look.text);
         add_div(sec, l);
     }
+    add_label(sec, "The file also has the keys that you saved for Translate and Last.fm in it, so don't share it.", 14, 0, g_look.text);
     space(sec, 4);
     DivBuf b;
     hrow(b, 8);
