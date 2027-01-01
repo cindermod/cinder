@@ -1152,11 +1152,13 @@ void start_downloads() {
                 if (g_downloads.active() > 0 || g_wake_set) return;
                 g_wake_set = true;
                 const auto wait = g_downloads.minute_full_for() + std::chrono::milliseconds(50);
-                std::thread([wait] {
-                    image_policy::wait(wait);
-                    { std::lock_guard<std::mutex> again(g_mu); g_wake_set = false; }
-                    start_downloads();
-                }).detach();
+                try {
+                    std::thread([wait] {
+                        image_policy::wait(wait);
+                        { std::lock_guard<std::mutex> again(g_mu); g_wake_set = false; }
+                        start_downloads();
+                    }).detach();
+                } catch (const std::system_error&) { g_wake_set = false; }   // (this may be Phoenix's UI thread) the next image tries again
                 return;
             }
             next = std::move(g_waiting.front());
