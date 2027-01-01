@@ -113,7 +113,8 @@ colours as a plain `Dusk.json` file.
 ## Icons in a theme
 
 A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
-needs no colours: one picture is a theme, too. They work on Windows, for now.
+needs no colours: one picture is a theme, too. They work on Windows, for now. The
+taskbar icon and its badge can't be changed on Linux.
 
 ```json
 {
@@ -153,7 +154,7 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 
 ## Sounds in a theme
 
-In the same way a theme can have sounds, alone or with colours and icons. They work on Windows, for now.
+In the same way a theme can have sounds, alone or with colours and icons. They work on Windows and Linux.
 
 ```json
 {
