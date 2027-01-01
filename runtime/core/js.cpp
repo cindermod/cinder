@@ -92,6 +92,7 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key));   // its cont
 #include "core/user_folder.h"
 #include "core/user_link.h"
 #include "core/dev_files.h"
+#include "core/drawn_messages.h"
 #include "core/features.h"
 #include "core/plugin_data.h"
 #include "core/plugin_notes.h"
@@ -782,6 +783,16 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// drawnMessages() -> the ids of the messages that Discord drew last, the newest drawn first (core/drawn_messages.h). From the
+// first call on, Cinder.messagesDrawn() says when there are others.
+std::atomic<bool> g_drawn_wanted{false};
+JSValue n_drawn_messages(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+    g_drawn_wanted = true;
+    JSValue out = JS_NewArray(ctx);
+    uint32_t i = 0;
+    for (uint64_t id : g_drawn_messages.last()) JS_SetPropertyUint32(ctx, out, i++, JS_NewString(ctx, std::to_string(id).c_str()));
+    return out;
+}
 #ifdef _WIN32
 // messagePopoverWant(on?) -> whether the hover bar of messages takes plugins' buttons on this build
 // (ui/message_popover.cpp). on: whether a plugin has one; while it is, Cinder.messagePopoverShown(id) says which message
@@ -1409,6 +1420,7 @@ void install_native() {
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"changesHeld", n_changes_held, 0}, {"accountConnected", n_account_connected, 1}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2}, {"saveFile", n_save_file, 4}, {"pluginData", n_plugin_data, 4},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themeColor", n_theme_color, 1}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 6}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"drawnMessages", n_drawn_messages, 0},
 #ifdef _WIN32
         {"messagePopoverWant", n_message_popover_want, 1},
 #endif
@@ -2483,6 +2495,11 @@ bool asset_overrides_active() { return false; }
 // From ui/message_top.cpp (Windows): elements above messages now draw, or stopped (a fault).
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
+}
+
+// From a message row's render (UI thread).
+void cinder_message_drawn(uint64_t id) {
+    if (g_drawn_wanted.load(std::memory_order_relaxed) && g_drawn_messages.seen(id)) post([] { call_cinder("messagesDrawn", {}); });
 }
 
 // From ui/message_popover.cpp (Windows, UI thread): the hover bar is shown on another message now.

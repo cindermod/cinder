@@ -12,6 +12,7 @@
 // (ui_site_chatbar_*): the slot "chatbar-buttons" (ChatBarButton API) left of the first button
 // drawn, as on Windows. Clicks on plugin elements: a mouse-down listener pushed into the element's
 // Div (ui_inject_add_press, below); onMouseEnter / onMouseLeave a mouse-move listener (ui_inject_add_hover).
+#include "core/drawn_messages.h"
 #include "core/symbols.h"
 #include "json.hpp"
 #include "platform/mac/guard_mac.h"
@@ -150,9 +151,11 @@ std::atomic<int> g_message_slots{0};
 std::atomic<bool> g_message_top{false};   // the slot "message-top" (elements above messages wanted)
 
 void row_post(void* out, const uint8_t* row) {
-    if (g_failed || g_message_slots.load(std::memory_order_relaxed) <= 0 || !native_page_ready()) return;
+    if (g_failed || !native_page_ready()) return;
     uint64_t id = 0;
     if (!mac_safe_read(&id, row + g_row_id, 8) || (id >> 22) == 0) return;
+    cinder_message_drawn(id);
+    if (g_message_slots.load(std::memory_order_relaxed) <= 0) return;
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     auto node = slot(name);

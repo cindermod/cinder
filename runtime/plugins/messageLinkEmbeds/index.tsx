@@ -82,8 +82,8 @@ const settings = definePluginSettings({
 // until the cache is cleared, as in Vencord).
 export const messageCache = new Map<string, any>();
 
-// Cinder prepares the previews of the newest 80 messages of the open chat at once, not only of those on
-// screen. So the messages are asked for one at a time with a pause in between, the newest first, and only
+// Cinder prepares the previews of 80 messages of the open chat at once, not only of those on screen. So the
+// messages are asked for one at a time with a pause in between, those drawn last first, and only
 // while a chat with a link to them is open. When Discord says to slow down, or doesn't answer, the pause
 // grows. Switching the plugin off and on changes nothing about that: a request that is under way still
 // counts, and so does the time Discord asked for.
