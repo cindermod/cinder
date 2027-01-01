@@ -165,6 +165,8 @@ INSTEAD = {("win", "x64"): {
     "header_time_build_21": [("header_time_build",)],
     "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
     "dm_row_render_view": [("dm_row_render",)],
+    "tile_paint": [("tile_paint_5",)],                                                  # theme_home.cpp
+    "tile_paint_5": [("tile_paint",)],
     "voice_name_leaf": [("voice_name_leaf_in_place",)],                                 # role_colors.cpp
     "voice_name_leaf_in_place": [("voice_name_leaf",)],
     "role_text_color": [("role_text_color_in_place",)],

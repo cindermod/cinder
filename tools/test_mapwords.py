@@ -80,7 +80,7 @@ def test_the_words_make_no_map_stale_and_no_difference():
     names = cinder_symbols.declared("w")
     absent = [n for n in map_notes.INSTEAD["win", "x64"] if n not in ("ui_switch_row", "message_menu_collect", "rail_render", "header_time_build", "typing_dots_anim", "emoji_search",
                                             "gif_tab_new", "dm_row_render", "user_panels_child_call", "member_list_child_call", "member_list_child",
-                                            "voice_name_leaf", "role_text_color")]     # each stands in for another that stands in for it
+                                            "voice_name_leaf", "role_text_color", "tile_paint")]     # each stands in for another that stands in for it
     old = a_map([n for n in names if n not in absent], ["ui_style_box", "settings_page_off", "settings_prev_off", "window_modifiers"], absent)
     new = {**map_notes.explain(old), "made": 6}
     assert new["missing"] == [] and mapapply.not_looked_for(old) == mapapply.not_looked_for(new) == []

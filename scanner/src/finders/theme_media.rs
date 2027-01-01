@@ -10,10 +10,13 @@
 //!     a path, for the character on a boost message and for the boost row. Two copies of it, one for each kind of id.
 //!   - tray_icon_load(out: rdi, state: sil, has size: edx, size: ecx) -> out: the picture of a state of the tray icon. The one
 //!     function that names all six files, and it uses the state only to pick one of them.
+//!   - tile_paint(sprite: rdi, state: rsi, -, bounds: rcx, -, -, window, app), or tile_paint_5(sprite: rdi, state: rsi,
+//!     bounds: rdx, window: rcx, app: r8) from canary 2.0.102335 on: draws one sprite of a tile, among them the Home button's
+//!     icon. Found twice, by its name and by what it draws.
 //!
 //! What a function does with its arguments is followed through its code up to the call in question (`Flow`), so that a build
 //! with other arguments is a miss and not a wrong answer. Every step must give exactly one answer.
-use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use super::util::{one, parse_int, DESKTOP, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +33,11 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "boost_peek_lottie" => lottie(s, PEEK, name)?,
         "boost_row_lottie" => lottie(s, ROW, name)?,
         "tray_icon_load" => tray(s)?,
+        "tile_paint" | "tile_paint_5" => {
+            let (f, five) = *tile(s)?;
+            if five != (name == "tile_paint_5") { return Err(Miss::Absent(format!("{name}: this build has {}", if five { "tile_paint_5" } else { "tile_paint" }))); }
+            f
+        }
         _ => return Err(Miss::Error(format!("theme_media has no {name}"))),
     })
 }
@@ -177,6 +185,94 @@ fn reads_state(x: &Ins) -> bool { rmatch(r".*\b(sil|si|esi|rsi)\b", &x.op_str).i
 
 /// Whether the code goes on elsewhere, or may.
 fn leaves(x: &Ins) -> bool { x.mnemonic.starts_with('j') || matches!(x.mnemonic.as_str(), "call" | "ret" | "ud2") }
+
+// ------------------------------------------------------------------ one sprite of a tile
+
+/// Where a sprite has its mask, and the mask its kind, its icon's SVG and the icon's scale: the runtime reads the same places.
+const MASK: i64 = 0x280;
+const KIND: i64 = 0x50;
+
+/// (the function, whether it is the form with five arguments)
+fn tile(s: &Scan) -> R<Arc<(u64, bool)>> {
+    s.memo("_lx_tile_paint", || {
+        let src = format!("{DESKTOP}mana-gpui/src\\components\\blob_mask\\");
+        let mut named = BTreeMap::new();
+        for f in s.location_funcs_any(&format!("{src}sprite.rs")) {
+            if let Some(five) = draws_in_bounds(&s.lx_body(f, None)?) { named.insert(f, five); }
+        }
+        let f = one(named.keys().copied(), "tile_paint: what names sprite.rs and draws")?;
+        // and from the other side: what gives its mask to the function that makes the pixels of an icon
+        let with_callers = |fs: &BTreeSet<u64>| -> BTreeSet<u64> { fs.iter().flat_map(|&f| s.lx_callers(f)).filter_map(|c| s.lx_fn(c).map(|x| x.0)).collect() };
+        let mut icons = BTreeSet::new();
+        for f in s.location_funcs_any(&format!("{src}raster.rs")) { if reads_an_icon(&s.lx_body(f, None)?) { icons.insert(f); } }
+        let mut makers = BTreeSet::new();
+        for f in icons.union(&with_callers(&icons)) { if takes_icons_apart(&s.lx_body(*f, None)?) { makers.insert(*f); } }
+        let maker = one(makers, "tile_paint: what makes the pixels of a tile's icon")?;
+        let mut drawn = BTreeSet::new();
+        for f in with_callers(&BTreeSet::from([maker])) { if gives_its_mask(&s.lx_body(f, None)?) { drawn.insert(f); } }
+        if drawn != BTreeSet::from([f]) { miss!("tile_paint: {f:#x} by its name, but by what it draws {drawn:x?}"); }
+        Ok((f, named[&f]))
+    })
+}
+
+/// Every instruction of a function from its start to its end with the state before it, as if no branch were taken: what it
+/// keeps of its arguments over all of its code.
+fn sweep(ins: &[Ins], mut each: impl FnMut(&Flow, &Ins)) -> i64 {
+    let mut flow = Flow::new();
+    for x in ins {
+        each(&flow, x);
+        match x.mnemonic.as_str() {
+            "call" => { flow.call(x, 0); }
+            "ret" => flow.depth = flow.frame,
+            _ => flow.step(x),
+        }
+    }
+    flow.frame
+}
+
+/// Whether a function draws a sprite: it reads a size (+8, +0xc) from its argument for the bounds, and the scale from that
+/// for the window. Some(true) for the form with five arguments. Any other number of arguments is none.
+fn draws_in_bounds(ins: &[Ins]) -> Option<bool> {
+    let (mut wide, mut high, mut scale) = (Vec::new(), Vec::new(), Vec::new());
+    let frame = sweep(ins, |flow, x| {
+        if x.mnemonic != "movss" { return; }
+        let Some((v, at)) = x.op_str.split_once(", ").and_then(|(_, from)| flow.place(from)) else { return };
+        match at { 8 => wide.push(v), 0xc => high.push(v), 0x4000..=0x7fff => scale.push(v), _ => {} }
+    });
+    let given = |bounds: V, window: V| wide.contains(&bounds) && high.contains(&bounds) && scale.contains(&window);
+    let words = stack_args(ins, frame);
+    if words == BTreeSet::from([0, 1]) && given(V::Arg("rcx"), V::Stack(0)) { return Some(false); }
+    (words.is_empty() && given(V::Arg("rdx"), V::Arg("rcx"))).then_some(true)
+}
+
+/// Whether a function gives the mask in its first argument away, after it looked at the mask's kind.
+fn gives_its_mask(ins: &[Ins]) -> bool {
+    let (mut looked, mut given) = (false, false);
+    sweep(ins, |flow, x| {
+        let Some((dst, src)) = x.op_str.split_once(", ") else { return };
+        looked |= x.mnemonic == "cmp" && src == "3" && flow.place(dst) == Some((V::Arg("rdi"), MASK + KIND));
+        given |= x.mnemonic == "lea" && dst == "rsi" && flow.place(src) == Some((V::Arg("rdi"), MASK));
+    });
+    looked && given
+}
+
+/// Whether a function takes kind 4 of the mask in its second argument apart: an icon.
+fn takes_icons_apart(ins: &[Ins]) -> bool {
+    let kind = format!("eax, byte ptr [rsi + {KIND:#x}]");
+    ins.windows(2).any(|w| w[0].mnemonic == "movzx" && w[0].op_str == kind && w[1].mnemonic == "sub" && w[1].op_str == "al, 3")
+        && ins.iter().take(60).any(|x| x.mnemonic == "cmp" && x.op_str == "eax, 1")
+}
+
+/// Whether a function hands on an icon's SVG, an Arc<[u8]> at +0x18 whose bytes begin at 16, with its length at +0x20, and
+/// reads the icon's scale at +0x28.
+fn reads_an_icon(ins: &[Ins]) -> bool {
+    let from = |to: &str, at: &str| -> BTreeSet<String> {
+        ins.iter().filter(|x| x.mnemonic == "mov").filter_map(|x| x.op_str.strip_prefix(to)?.strip_prefix(", qword ptr [")?.strip_suffix(at).map(str::to_string)).collect()
+    };
+    from("rdx", " + 0x18]").intersection(&from("rcx", " + 0x20]")).any(|r| r != "rsp")
+        && ins.iter().any(|x| x.mnemonic == "add" && x.op_str == "rdx, 0x10")
+        && ins.iter().any(|x| x.mnemonic == "cvtsi2ss" && rmatch(r"xmm\d+, dword ptr \[r\w+ \+ 0x28\]$", &x.op_str).is_some())
+}
 
 // ------------------------------------------------------------------ following arguments
 
@@ -444,6 +540,47 @@ mod tests {
         assert_eq!(plays_again(&with(RING, "push r10", "push qword ptr [rsp + 0x90]")), None);      // it has an argument on the stack
         assert_eq!(plays_again(&code(COW)), None);
         assert_eq!(plays_once(&code(RING)), None);
+    }
+
+    // tile_paint(sprite, state, -, bounds, -, -, window: +0x50, app: +0x58) with 0x40 + 8 bytes of frame
+    const EIGHT: &[&str] = &[
+        "push rbx", "sub rsp, 0x40", "mov qword ptr [rsp + 8], rcx", "mov r13, rdi", "mov r12, qword ptr [rsp + 0x50]", "mov rbp, qword ptr [rsp + 0x58]",
+        "call 0x7000", "mov rax, qword ptr [rsp + 8]", "movss xmm0, dword ptr [rax + 8]", "movss xmm1, dword ptr [rax + 0xc]",
+        "movss xmm0, dword ptr [r12 + 0x43d8]", "cmp byte ptr [r13 + 0x2d0], 3", "jae 0xe", "lea rsi, [r13 + 0x280]", "add rsp, 0x40", "pop rbx", "ret"];
+    // tile_paint_5(sprite, state, bounds, window, app)
+    const FIVE: &[&str] = &[
+        "push rbx", "sub rsp, 0x40", "mov r14, rdx", "mov r13, rdi", "mov r12, rcx", "mov rbp, r8", "call 0x7000",
+        "movss xmm0, dword ptr [r14 + 8]", "movss xmm1, dword ptr [r14 + 0xc]", "movss xmm0, dword ptr [r12 + 0x57d8]", "add rsp, 0x40", "pop rbx", "ret"];
+
+    #[test]
+    fn a_sprite_is_drawn_in_its_bounds_in_one_of_two_forms() {
+        assert_eq!(draws_in_bounds(&code(EIGHT)), Some(false));
+        assert_eq!(draws_in_bounds(&code(FIVE)), Some(true));
+        // the bounds or the window is another argument
+        assert_eq!(draws_in_bounds(&with(EIGHT, "mov qword ptr [rsp + 8], rcx", "mov qword ptr [rsp + 8], rdx")), None);
+        assert_eq!(draws_in_bounds(&with(EIGHT, "mov r12, qword ptr [rsp + 0x50]", "mov r12, r9")), None);
+        assert_eq!(draws_in_bounds(&with(FIVE, "mov r14, rdx", "mov r14, r8")), None);
+        assert_eq!(draws_in_bounds(&with(FIVE, "mov r12, rcx", "mov r12, r9")), None);
+        assert_eq!(draws_in_bounds(&with(FIVE, "movss xmm1, dword ptr [r14 + 0xc]", "nop")), None);
+        // an argument more than the runtime passes on
+        assert_eq!(draws_in_bounds(&with(EIGHT, "jae 0xe", "mov rdx, qword ptr [rsp + 0x60]")), None);
+        assert_eq!(draws_in_bounds(&with(FIVE, "mov rbp, r8", "mov rbp, qword ptr [rsp + 0x50]")), None);
+    }
+
+    #[test]
+    fn a_sprites_mask_and_its_icon_are_where_the_runtime_reads_them() {
+        assert!(gives_its_mask(&code(EIGHT)) && !gives_its_mask(&code(FIVE)));
+        assert!(!gives_its_mask(&with(EIGHT, "cmp byte ptr [r13 + 0x2d0], 3", "cmp byte ptr [r13 + 0x2d8], 3")));
+        assert!(!gives_its_mask(&with(EIGHT, "lea rsi, [r13 + 0x280]", "lea rsi, [r13 + 0x288]")));
+        assert!(!gives_its_mask(&with(EIGHT, "mov r13, rdi", "mov r13, rsi")));
+        const MAKER: &[&str] = &["movzx eax, byte ptr [rsi + 0x50]", "sub al, 3", "movzx eax, al", "cmp eax, 1", "jne 0x9",
+            "cvtsi2ss xmm1, dword ptr [r15 + 0x28]", "mov rdx, qword ptr [r15 + 0x18]", "mov rcx, qword ptr [r15 + 0x20]", "add rdx, 0x10"];
+        assert!(takes_icons_apart(&code(MAKER)) && reads_an_icon(&code(MAKER)));
+        assert!(!takes_icons_apart(&with(MAKER, "sub al, 3", "sub al, 2")) && !takes_icons_apart(&with(MAKER, "cmp eax, 1", "cmp eax, 2")));
+        for (old, new) in [("mov rdx, qword ptr [r15 + 0x18]", "mov rdx, qword ptr [r15 + 0x10]"), ("mov rcx, qword ptr [r15 + 0x20]", "mov rcx, qword ptr [rbx + 0x20]"),
+                           ("add rdx, 0x10", "add rdx, 8"), ("cvtsi2ss xmm1, dword ptr [r15 + 0x28]", "nop")] {
+            assert!(!reads_an_icon(&with(MAKER, old, new)), "{new}");
+        }
     }
 
     #[test]

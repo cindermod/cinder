@@ -15,7 +15,6 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "text_align_x" => Ok(text_align(s)?.0),
         "rich_text_glyph_runs" => rich_text_glyph_runs(s),
         "paint_svg" => paint_svg(s),
-        "paint_svg_inner" => paint_svg_inner(s),
         _ => Err(Miss::Error(format!("text group has no {name}"))),
     }
 }
@@ -191,8 +190,7 @@ fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
     one(hits, "rich_text_glyph_runs")
 }
 
-/// gpui's Window::paint_svg itself, with nine arguments. Its svg element, and so every icon of Discord's own, calls it
-/// directly; `paint_svg` is the small wrapper around it that leaves one argument out.
+/// gpui's Window::paint_svg itself, with nine arguments; `paint_svg` is the small wrapper around it that leaves one out.
 fn paint_svg_inner(s: &Scan) -> R<u64> {
     let mut calls: BTreeMap<u64, usize> = BTreeMap::new();
     for f in s.location_funcs_any(&format!("{LX_GPUI}elements/svg.rs")) {

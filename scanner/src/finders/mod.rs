@@ -196,7 +196,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("boost_peek_lottie", "theme_media", theme_media::symbol),
     ("boost_row_lottie", "theme_media", theme_media::symbol),
     ("tray_icon_load", "theme_media", theme_media::symbol),
-    ("paint_svg_inner", "text", text::symbol),
+    ("tile_paint", "theme_media", theme_media::symbol),
+    ("tile_paint_5", "theme_media", theme_media::symbol),
     ("app_access_answer", "gate", gate::symbol),
 ];
 
