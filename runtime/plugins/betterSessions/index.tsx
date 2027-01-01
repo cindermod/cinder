@@ -29,7 +29,7 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Modal, openModal, RestAPI, showToast, TextInput, Timestamp, Toasts, useEffect, useState, UserStore } from "@webpack/common";
 import { onAccountsChange, requestTracker } from "cinder/accounts";
-import { accountCertain, accountGeneration } from "cinder/stores";
+import { accountCertain, accountGeneration, currentAuthSession } from "cinder/stores";
 import { clickRevision } from "cinder/ui";
 
 const settings = definePluginSettings({
@@ -241,31 +241,32 @@ function DeviceList() {
 
     if (!running) return <span style={muted}>Turn the plugin on to see and name your devices here.</span>;
     if (!certain) return <span style={muted}>Waiting for Discord to confirm the active account.</span>;
+    const devices = mine?.devices ?? [];
+    const own = currentAuthSession();
+    const isThisOne = (session: Session) => !!own && session.id_hash === own;   // first and without a time, as on Discord's page
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontWeight: 600, fontSize: 14 }}>Your devices</span>
-            {(mine?.devices ?? []).map(session => {
+            {[...devices.filter(isThisOne), ...devices.filter(s => !isThisOne(s))].map(session => {
                 const known = mine!.sessions.get(session.id_hash);
                 const used = new Date(session.approx_last_used_time ?? NaN);
                 return (
-                    <div key={session.id_hash} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <div style={{ display: "flex", flexDirection: "column", flexGrow: 1 }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span style={{ fontWeight: 600, fontSize: 14 }}>{known?.name ? `${known.name}*` : defaultName(session)}</span>
-                                {known?.isNew && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-danger, #f23f42)" }}>NEW</span>}
-                            </div>
-                            <span style={muted}>
-                                {session.client_info?.location ?? "Unknown location"}
-                                {!isNaN(+used) && " · "}
-                                {!isNaN(+used) && <Timestamp timestamp={used} />}
-                            </span>
+                    <div key={session.id_hash} style={{ display: "flex", flexDirection: "column" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <span style={{ fontWeight: 600, fontSize: 14 }}>{known?.name ? `${known.name}*` : defaultName(session)}</span>
+                            {known?.isNew && <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-danger, #f23f42)" }}>NEW</span>}
+                            <Button
+                                data-click-revision={clickRevision(session)}
+                                size="small"
+                                variant="secondary"
+                                onClick={() => openModal(props => <RenameModal mine={mine!} session={session} modalProps={props} />)}
+                            >Rename</Button>
                         </div>
-                        <Button
-                            data-click-revision={clickRevision(session)}
-                            size="small"
-                            variant="secondary"
-                            onClick={() => openModal(props => <RenameModal mine={mine!} session={session} modalProps={props} />)}
-                        >Rename</Button>
+                        <span style={muted}>
+                            {session.client_info?.location ?? "Unknown location"}
+                            {isThisOne(session) ? " · This device" : !isNaN(+used) && " · "}
+                            {!isThisOne(session) && !isNaN(+used) && <Timestamp timestamp={used} />}
+                        </span>
                     </div>
                 );
             })}

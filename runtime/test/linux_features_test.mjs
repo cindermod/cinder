@@ -72,6 +72,12 @@ for (const [name, f] of [["CustomIdle", "hook.CustomIdle"], ["VolumeBooster", "h
     const file = path.join(R, "../docs/linux-plugins.md");
     const sorted = all.map(p => p.name).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
     const off = sorted.filter(n => lacks.get(n)?.off), part = sorted.filter(n => lacks.has(n) && !lacks.get(n).off), full = sorted.filter(n => !lacks.has(n));
+    // What the list can't say by itself. One goes as soon as its plugin isn't in that part any more.
+    const notes = [
+        ["BetterFormatting", part, "**BetterFormatting** has no button in the chat bar: all it does is open a menu, and Linux's map doesn't have the function for that yet (`context_menu_open`). Text between the wrappers (`^^like this^^`) is changed when you send it."],
+        ["JumpToTop", part, "**JumpToTop** works: its button is in the chat bar instead."],
+        ["KeepCurrentChannel", full, "JumpToTop and **KeepCurrentChannel** (below) go to a channel through Cinder's own launcher, so the regular Discord isn't opened for it."],
+    ].filter(([name, list]) => list.includes(name));
     const cell = t => t.replaceAll("|", "\\|");
     const doc = `# Plugins on Linux
 
@@ -95,6 +101,7 @@ ${off.map(n => `| ${n} | ${cell(lacks.get(n).off.replace(/^Does nothing on Linux
 | Plugin | What is missing |
 |---|---|
 ${part.map(n => `| ${n} | ${cell(lacks.get(n).note.split("\n").map(l => l.replace(/^Not available on Linux yet: /, "")).join("; ").replace(/^./, c => c.toUpperCase()))} |`).join("\n")}
+${notes.map(([, , text]) => `\n- ${text}`).join("")}
 
 ## Have all they need
 

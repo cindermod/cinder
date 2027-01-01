@@ -31,6 +31,7 @@ const onlineCounts = new Map();  // guildId -> online members, from the member l
 let me = undefined;       // stays through a logout and the next login, until READY: currentLogin() says whether it holds
 let login = null;         // the login that is confirmed (currentLogin)
 let resuming = null;      // a resume was sent: the login it will be, as far as it is known
+const authSessions = new Map();   // account -> the id_hash of this sign-in in Discord's list of devices
 const sessionUsers = new Map();   // gateway session -> its account's id, for resumes
 // Custom emoji and stickers by id, each { item, guild }: the servers' lists together have tens of thousands.
 const emojis = new Map(), stickers = new Map();
@@ -981,6 +982,7 @@ const handlers = {
         mySessionId = d.session_id ?? null;
         C.dropLoginKeys?.();
         login = d.user?.id ? { id: String(d.user.id) } : null;
+        if (login) authSessions.set(login.id, d.auth_session_id_hash);
         const session = login;
         resuming = null;
         if (Array.isArray(d.guild_join_requests)) for (const r of d.guild_join_requests) noteJoinRequest(r, false, true);
@@ -1870,6 +1872,8 @@ import { addHttpInterceptor } from "@api/Http";
 // account: UserStore.getCurrentUser() is still the last one while the next logs in.
 export const currentLogin = () => login;
 C.currentLogin = currentLogin;
+// Which of the devices in GET /auth/sessions (id_hash) this one is.
+export const currentAuthSession = () => authSessions.get(login?.id);
 // Whether what Discord answers now is for the account these stores have (accountGeneration()), as far as
 // Cinder can tell: not while that one or another signs in, and not while two are connected or one has just
 // left (twoAccounts(), cinder/accounts.js). For answers that are kept.

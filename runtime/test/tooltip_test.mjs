@@ -39,6 +39,7 @@ const original = __native.iconMarker;
 const bare = "\u2003\u{e0100}\u200c";
 const plain = bare + "\u2009";
 const withTip = bare + "\u{e01ef}\u2009";
+const room = "\u2002";   // what a device icon in the time's small text gets besides: its size and a gap (core/inline_icons.cpp, wide_marker)
 let missing = "", wide = false;
 __native.iconMarker = (_p, _svg, _rgba, _size, tip) => {
     marks.push(tip);
@@ -47,9 +48,9 @@ __native.iconMarker = (_p, _svg, _rgba, _size, tip) => {
 marks.length = 0;
 const both = header();
 check("a message sends each platform its own label", marks, ["Desktop", "Web"]);
-check("no extra date lines for accepted labels", both, withTip + withTip);
-check("until the hover host responds, the time retains the labels", header(""), withTip + withTip + "\x1eDesktop\nWeb");
-check("a disabled host retains the time fallback", header("0"), withTip + withTip + "\x1eDesktop\nWeb");
+check("no extra date lines for accepted labels", both, (withTip + room).repeat(2));
+check("until the hover host responds, the time retains the labels", header(""), (withTip + room).repeat(2) + "\x1eDesktop\nWeb");
+check("a disabled host retains the time fallback", header("0"), (withTip + room).repeat(2) + "\x1eDesktop\nWeb");
 const host = __native.hostInfo;
 for (const platform of ["linux", "macos", "unknown"]) {
     __native.hostInfo = () => JSON.stringify({ platform });
@@ -60,9 +61,9 @@ for (const platform of ["linux", "macos", "unknown"]) {
 __native.hostInfo = host;
 C.hostReread();
 missing = "Web";
-check("only a label that did not fit stays under the time", header(), withTip + plain + "\x1eWeb");
+check("only a label that did not fit stays under the time", header(), withTip + room + plain + room + "\x1eWeb");
 wide = true;
-check("a wider platform marker still falls back only for the missing label", header(), withTip + "\u2002" + plain + "\u2002\x1eWeb");
+check("a marker that is wide already gets no more room, and still falls back only for the missing label", header(), withTip + "\u2002" + plain + "\u2002\x1eWeb");
 missing = "";
 check("a wider platform marker still has an individual label", header(), (withTip + "\u2002").repeat(2));
 wide = false;
