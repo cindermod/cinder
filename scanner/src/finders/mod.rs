@@ -5,6 +5,7 @@
 pub mod access;
 pub mod clicks;
 pub mod clipboard;
+pub mod dms;
 pub mod footer;
 pub mod gateway;
 pub mod links;
@@ -177,6 +178,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rail_remeasure", "rail", rail::symbol),
     ("kv_store_set", "navigation", navigation::symbol),
     ("rust_panic_cleanup", "panics", panics::symbol),
+    ("dm_sort_key", "dms", dms::symbol),
+    ("dm_event_handler", "dms", dms::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -206,6 +209,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
+    (dms::fields, Some("dms")),               // dm_key_flag to dm_state_version
 ];
 
 pub struct Found {
@@ -553,11 +557,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_137() {
+    fn symbols_are_unique_and_139() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 137);
+        assert_eq!(n.len(), 139);
     }
 }

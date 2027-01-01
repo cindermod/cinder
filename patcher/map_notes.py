@@ -68,6 +68,9 @@ FIELDS = {
     "dm_key_flag": "DM sort key: offset of its flag byte",
     "dm_key_channel": "DM sort key: offset of the channel id",
     "dm_update_changed": "DM order update: offset of its 'changed' byte",
+    "dm_order_at": "state-core state on Linux: offset of the DM order",
+    "dm_order_seen": "DM order: offset of the state version it was made for (a byte that says there is one follows)",
+    "dm_state_version": "state-core state on Linux: offset of its version",
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",

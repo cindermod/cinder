@@ -532,6 +532,14 @@
     "rust_panic_cleanup": {
       "rva": 447698666,
       "head": "554889e5415653ff154116a6004889c3"
+    },
+    "dm_sort_key": {
+      "rva": 436627120,
+      "head": "554157415641554154534883ec784989"
+    },
+    "dm_event_handler": {
+      "rva": 436754144,
+      "head": "554157415641554154534881ec380800"
     }
   },
   "fields": {
@@ -585,6 +593,11 @@
     "ui_task_run": 32,
     "ui_task_location": 40,
     "ui_task_time": 48,
-    "app_pending_updates": 1512
+    "app_pending_updates": 1512,
+    "dm_key_flag": 16,
+    "dm_key_channel": 24,
+    "dm_order_at": 224,
+    "dm_order_seen": 144,
+    "dm_state_version": 21536
   }
 }

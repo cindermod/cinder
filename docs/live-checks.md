@@ -268,6 +268,15 @@ settings.json first, and compare with it after each step.
 3. Right-click the chat bar button: Auto Translate toggles. The first time, Vencord's notice
    explains it. With it on, a message you send goes out translated.
 
+## PinDMs on Linux
+
+Needs at least three DMs. Pins are kept by Cinder, not by your account.
+1. Right-click the third DM and pin it in a new category: it moves to the top with the next thing that comes from Discord
+   (a message, somebody's status, typing).
+2. Pin a second one, and change the order: the list follows in the same way.
+3. A new message in a DM that isn't pinned: it goes to the top of the rest, below the pins.
+4. Unpin both, then turn the plugin off: the list is in Discord's order again.
+
 ## ExpressionManager (stickers)
 Cloning and deleting a static emoji were checked live; the sticker parts were not.
 1. Message menu on a message with a custom sticker: "Clone Sticker" opens Vencord's clone dialog:

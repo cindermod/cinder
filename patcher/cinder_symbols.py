@@ -330,9 +330,10 @@ GROUPS = [
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
-        ("dm_sort_key", "w", ""),                      # pinDms
+        ("dm_sort_key", "wl", ""),                     # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
+        ("dm_event_handler", "l", ""),                 # Linux: where the DM list's order is brought up to date
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
@@ -434,6 +435,8 @@ LINUX_RUST_ONLY = (
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
+    "dm_sort_key",
+    "dm_event_handler",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -451,6 +454,11 @@ LINUX_RUST_ONLY_FIELDS = (
     "ui_task_location",
     "ui_task_time",
     "app_pending_updates",
+    "dm_key_flag",
+    "dm_key_channel",
+    "dm_order_at",
+    "dm_order_seen",
+    "dm_state_version",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
