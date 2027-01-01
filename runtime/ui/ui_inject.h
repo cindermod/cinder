@@ -41,3 +41,4 @@ void ui_inject_set_draft_listener(void (*fn)(bool empty));
 // how SelectedChannelStore knows it. With a thread beside its channel: when the pane in use changes
 // (ui/chat_panes.h). pointed: somebody only points at something of Cinder's in that pane.
 void ui_inject_set_channel_listener(void (*fn)(uint64_t channel, bool pointed));
+void ui_inject_channel_again();   // the pane that is drawn next says its channel, also when it is the one it said last

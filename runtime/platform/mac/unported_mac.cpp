@@ -31,6 +31,7 @@ bool ui_inject_append_draft(const std::string&, const std::string&) { return fal
 bool ui_inject_replace_draft(const std::string&, const std::string&, const std::string&) { return false; }
 void ui_inject_set_draft_listener(void (*)(bool)) {}
 void ui_inject_set_channel_listener(void (*)(uint64_t, bool)) {}
+void ui_inject_channel_again() {}
 // ui/navigate.cpp (no deep link handler symbol on macOS: core/js.cpp gives the link to the OS)
 bool ui_open_deep_link(const std::string&) { return false; }
 // ui/modal.cpp
