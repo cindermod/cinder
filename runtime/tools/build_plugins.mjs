@@ -107,7 +107,7 @@ for (const [name, entry] of entries) {
         failed++;
     }
 }
-if (!only) await buildTranslator(root).catch(() => failed++);   // out/gen/translator.js
+if (!only) await buildTranslator(root).catch(e => { console.error(`could not build the translator: ${e.message}`); failed++; });   // out/gen/translator.js
 console.log(`bundled ${n} JS plugin(s)` + (skipped ? `, ${skipped} unchanged` : "") + (failed ? `, ${failed} FAILED` : ""));
 // Written last, and only when every build worked, so a reload never picks up a half-written file.
 if (only && !failed) writeFileSync(join(root, "out", "gen", ".reload"), only.join("\n") + "\n");
