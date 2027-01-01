@@ -223,10 +223,23 @@ struct Plugin {
     std::set<std::string> filled;   // ... those, by their path in the folder. None: a plugin of its own, or a whole copy
     bool cpp = false;               // it has a native.cpp of its own
 };
-// The path of one of its files in the plugin's folder, or the file's name when it has none.
+// The path of one of its files as seen from the plugin's folder: "ui/Button.tsx", and "../lib/utils.ts" for one outside of it.
+// No two files have the same: a path has no ".." in it (collapse()), so nothing inside the folder is ever called "../...".
 inline std::string path_in(const Plugin& p, const std::string& path) {
     const std::string dir = p.entry.substr(0, p.entry.rfind('/') + 1);
-    return path.compare(0, dir.size(), dir) == 0 ? path.substr(dir.size()) : path.substr(path.rfind('/') + 1);
+    size_t same = 0;   // the folders that both are in
+    for (size_t i = 0; i < dir.size() && i < path.size() && dir[i] == path[i]; i++) if (dir[i] == '/') same = i + 1;
+    std::string up;
+    for (size_t i = same; i < dir.size(); i++) if (dir[i] == '/') up += "../";
+    return up + path.substr(same);
+}
+inline bool outside(const std::string& path_in_folder) { return path_in_folder.compare(0, 3, "../") == 0; }
+// The same for the user to read. From outside of the plugins folder only the file's name: the path can have the user's in it.
+inline std::string shown_path(const Plugin& p, const std::string& path) {
+    const std::string name = path_in(p, path);
+    size_t up = 0;
+    while (name.compare(up * 3, 3, "../") == 0) up++;
+    return up <= (size_t)std::count(p.key.begin(), p.key.end(), '/') ? name : path.substr(path.rfind('/') + 1) + " (not in the plugins folder)";
 }
 
 // A plugin that a file defines, as far as it stands there as plain text: definePlugin({ name: "Text", version: "1.2.0", ... }).
@@ -676,9 +689,13 @@ inline bool only_file_card(const nlohmann::json& e) {
 // The user's answer was for these files, or for more than these.
 inline bool same_files(const nlohmann::json& e, const Plugin& p) {
     if (p.hash.empty()) return false;
+    const auto mine = p.ours ? own_files(p) : std::map<std::string, std::string>();
+    // A file outside of such a folder has to be in the list by its path. Without that the entry may be from a Cinder that only
+    // wrote down the file's name, and doesn't say which file it was for.
+    const bool listed = e.is_object() && e.contains("files");
+    for (const auto& [name, sha] : mine) if (outside(name) && !(listed && text_of(e["files"], name.c_str()) == sha)) return false;
     if (text_of(e, "sha256") == p.hash) return true;
-    if (!p.ours || !e.is_object() || !e.contains("files") || p.files.size() == p.filled.size()) return false;
-    const auto mine = own_files(p);
+    if (!p.ours || !listed || p.files.size() == p.filled.size()) return false;
     return std::all_of(mine.begin(), mine.end(), [&](const auto& f) { return text_of(e["files"], f.first.c_str()) == f.second; });
 }
 // From now on the entry is about these files.
@@ -715,6 +732,7 @@ inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
     const nlohmann::json was = entry_of(r, p.key);
     nlohmann::json now = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
     if (text_of(was, "sha256") == p.hash) for (const char* k : {"cut", "quiet", "replaces", "files", "base", "ours"}) if (was.contains(k)) now[k] = was[k];
+    if (p.ours && !now.contains("files")) now["files"] = own_files(p);
     for (const char* k : {"live", "link"}) if (was.is_object() && was.contains(k)) now[k] = was[k];
     r.plugins[p.key] = std::move(now);
 }
@@ -1104,9 +1122,8 @@ public:
         if (s.mine || u.aside != Item::Aside::Misfit) s.button = s.mine ? "Use Cinder's" : "Use Mine";
         std::string yours, cinders;
         for (const auto& [path, src] : u.files.files) {
-            const std::string file = path_in(u.files, path);
-            std::string& to = u.files.filled.count(file) ? cinders : yours;
-            to += (to.empty() ? "" : ", ") + plugin_notes::short_name(file);
+            std::string& to = u.files.filled.count(path_in(u.files, path)) ? cinders : yours;
+            to += (to.empty() ? "" : ", ") + plugin_notes::short_name(shown_path(u.files, path));
         }
         auto line = [&](const std::string& text) { if (!text.empty()) s.details += (s.details.empty() ? "" : "\n") + text; };
         line(u.why);
@@ -1785,7 +1802,7 @@ private:
                     if (host.helper(name, fn)) continue;
                     // (one that Cinder's own files name too is one that only this system doesn't have)
                     if (ours && std::any_of(ours->files.begin(), ours->files.end(), [&](const auto& f) { return f.second.find(fn) != std::string::npos; })) continue;
-                    return path_in(p, path) + " calls " + plugin_notes::short_name(fn) + "(), which " + plugin_notes::short_name(name) + "'s C++ doesn't have.";
+                    return shown_path(p, path) + " calls " + plugin_notes::short_name(fn) + "(), which " + plugin_notes::short_name(name) + "'s C++ doesn't have.";
                 }
             }
         }
