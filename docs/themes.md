@@ -73,13 +73,13 @@ the theme as `Dusk/theme.json`. Choose **Reload Themes** and enable **Dusk**.
 To share it, zip `theme.json` at the top level and rename the archive to `Dusk.ctheme`.
 Use either the folder or the archive. Keeping both adds two switches with the same name.
 Cinder reads the shared colours in memory and leaves the files in place.
-Sounds stay unchanged. A package needs a name, can have up
-to 128 entries and must fit in 4 MiB both compressed and uncompressed. Keep `theme.json`
-within 256 KiB. For earlier builds, share the same colours as a plain `Dusk.json` file.
+A package needs a name, can have up to 128 entries and must fit in 4 MiB both compressed
+and uncompressed. Keep `theme.json` within 256 KiB. For earlier builds, share the same
+colours as a plain `Dusk.json` file.
 
 ## Icons in a theme
 
-A theme folder or a `.ctheme` can also have pictures for Discord's icon in the taskbar, its badge and its icon in the tray. It
+A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
 needs no colours: one picture is a theme, too. They work on Windows, for now.
 
 ```json
@@ -87,6 +87,7 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
   "format": 1,
   "name": "Embers",
   "icons": {
+    "home": "icons/home.png",
     "taskbar": "icons/taskbar.png",
     "badge": "icons/badge.png",
     "tray": "icons/tray.png",
@@ -97,6 +98,7 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 
 | Name | Where |
 | --- | --- |
+| `home` | the Home button, top left in the server list. 40 x 40 at a zoom of 100%, with round corners |
 | `taskbar` | Discord's windows in the taskbar and in Alt+Tab |
 | `badge` | the small picture on the taskbar button while something is unread. It takes the place of the number |
 | `tray` | the icon next to the clock |
@@ -112,9 +114,95 @@ needs no colours: one picture is a theme, too. They work on Windows, for now.
 - Turning the theme off brings Discord's icons back at once. Icons only change while Discord runs: a shortcut, and a button
   that is pinned to the taskbar while Discord is closed, keep theirs. A badge that Discord showed before the first theme with
   one was turned on changes with the next unread message.
+- The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
+  through, the button's own colour shows.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
-Cinder reads nothing outside the theme, follows no links and loads nothing from the internet.
+## Sounds in a theme
+
+In the same way a theme can have sounds, alone or with colours and icons. They work on Windows, for now.
+
+```json
+{
+  "format": 1,
+  "name": "Bells",
+  "sounds": { "message": "sounds/message.wav", "ring": "sounds/ring.wav" }
+}
+```
+
+| Name | When |
+| --- | --- |
+| `message` | a new message or a mention, whichever sound pack is chosen in Discord |
+| `ring` | somebody calls you |
+| `join`, `leave` | somebody joins or leaves your call, or you leave it |
+| `mute`, `unmute`, `deafen`, `undeafen` | you do that |
+| `ptt`, `ptt-release` | push to talk begins, and ends |
+
+- The files are `.wav` (PCM with 8, 16, 24 or 32 bits or 32 bit float, one or two channels, 8,000 to 96,000 Hz), in the folder
+  `sounds` of the theme, at most 2 MiB each. A sound can have up to 10 seconds, `ring` up to 30.
+- Discord decides when a sound plays and how loud. What is turned off there stays silent, and a theme's sound is never louder
+  than the one of Discord's that it replaces: a louder file is turned down. NotificationVolume counts too.
+- A `ring` shorter than Discord's own (5.3 seconds) gets silence behind it, so that it doesn't ring without a pause.
+- **Use this theme's sounds** on the theme's card turns only its sounds off. Turning the theme off brings all of Discord's
+  sounds back. A sound that is playing at that moment ends first.
+- The halloween and winter sounds of Discord are replaced too. The ring tones of SecretRingToneEnabler are not.
+
+## A boost character in a theme
+
+A theme can replace the character that looks out of a boost message while the mouse is on its boost icon, what flies around it,
+and the animation behind the boost row of the channel list. They work on Windows with an Intel or AMD processor, for now.
+
+```json
+{
+  "format": 1,
+  "name": "Embers",
+  "boost": "art/character.json"
+}
+```
+
+One animation is enough: Cinder lets it come out of each corner of the message and go back. With more files:
+
+```json
+"boost": {
+  "character": "art/character.json",
+  "particles": "art/spark.json",
+  "row": "art/row.json",
+  "top-left": "art/upside-down.json"
+}
+```
+
+| Name | What |
+| --- | --- |
+| `character` | the character, up to 160 pixels wide or high. Draw it for the corner at the bottom right; on the left it is mirrored, and at the top it hangs upside down, as Discord's does |
+| `top-left`, `top-right`, `bottom-left`, `bottom-right` | another file for this corner. It is shown as it is drawn |
+| `particles` | something small (30 pixels). Eight of them fly out from behind the character |
+| `row` | the boost row, 224 x 32. Discord repeats it every 10 seconds, so a length such as 2, 5 or 10 seconds has no jump |
+
+- The files are Lottie animations (`.json`), in the folder `art` of the theme, at most 1 MiB each and 3 MiB together. They have 16
+  to 1024 pixels a side, up to 60 frames a second and last half a second to 10 seconds. Shorter ones start again until the
+  character leaves, after about 3 seconds.
+- An animation can have paths, rectangles, ellipses, polygons, fills, lines, gradients, trimmed paths, rounded corners, groups and
+  compositions, up to 200 layers (`particles` 12). It can't have pictures, text, masks, effects, expressions, merged paths,
+  repeaters, stars or dashed lines. Turn text and stars into paths before you export.
+- Pictures (`.png`) can't be used for this yet.
+- What can't be used is left out, the card on the Themes page says why, and Discord's own stays. If a plugin replaces the same
+  animation, the plugin's is shown.
+- Turning the theme on or off counts from the next time the animation starts. Where the card says so, it takes a restart of Discord.
+- Only the looks change: what a click does stays Discord's.
+
+## Limits for icons and sounds
+
+Cinder reads nothing outside the theme, follows no links and loads nothing from the internet. What it can't use it leaves out,
+and the card says what and why.
+
+Programs that make or check themes can be stricter than Cinder. A theme within the right column works everywhere:
+
+| | Cinder reads | To be safe |
+| --- | --- | --- |
+| One picture | 2 MiB, 16 to 1024 pixels a side | 256 KiB, a square with 16 to 512 pixels a side |
+| One sound | 2 MiB, 10 seconds (`ring` 30), the kinds of WAV above | 2 seconds, WAV with 16 bits and up to 48,000 Hz |
+| All together | 4 MiB for the whole theme | 448 KiB for the pictures |
+| Names | all of the above | without `tray-speaking`, `tray-deafened` and `ptt-release` |
 
 ## Phoenix theme files (.json)
 

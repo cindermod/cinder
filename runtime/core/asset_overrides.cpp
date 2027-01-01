@@ -206,4 +206,13 @@ bool asset_overrides_theme(const std::string& path, const std::string& data) {
     return g_on && publish();
 }
 
+bool asset_overridden(const char* path, size_t len) {
+    if (!g_any.load(std::memory_order_relaxed) || !path) return false;
+    g_readers.fetch_add(1);      // (as hook_get: the table stays for as long as this reads it)
+    const Table* t = g_table.load();
+    const bool there = t && find(t, std::string_view(path, len));
+    g_readers.fetch_sub(1);
+    return there;
+}
+
 bool asset_overrides_active() { return g_on; }

@@ -23,11 +23,6 @@ static std::string wav(int rate, int channels, int bits, const std::string& samp
     return "RIFF" + le((uint32_t)(36 + samples.size()), 4) + "WAVEfmt " + le(16, 4) + le(kind, 2) + le(channels, 2) + le(rate, 4) +
            le((uint32_t)rate * channels * bits / 8, 4) + le(channels * bits / 8, 2) + le(bits, 2) + "data" + le((uint32_t)samples.size(), 4) + samples;
 }
-static std::string mp3(int frames) {      // 44,100 Hz, 128 kbit/s: 417 bytes and 26 ms each
-    std::string s;
-    for (int i = 0; i < frames; i++) s += std::string("\xff\xfb\x90\x00", 4) + std::string(413, '\0');
-    return s;
-}
 static std::string why_png(const std::string& f) { Picture p; return read_png(f, p); }
 static std::string why_sound(const std::string& f, double max = 10) { Audio a; return read_sound(f, max, a); }
 
@@ -76,7 +71,7 @@ int main() {
 
     // ---- sounds
     Audio a;
-    CHECK(read_sound(wav(8000, 1, 16, std::string(16000, '\x01')), 10, a).empty() && !a.mp3 && std::abs(a.seconds - 1) < 1e-6 && a.data.size() == 44 + 16000);
+    CHECK(read_sound(wav(8000, 1, 16, std::string(16000, '\x01')), 10, a).empty() && std::abs(a.seconds - 1) < 1e-6 && a.data.size() == 44 + 16000);
     CHECK(read_sound(wav(44100, 2, 24, std::string("\x00\x34\x12\x00\x00\x80", 6)), 10, a).empty() && a.data.substr(44) == std::string("\x34\x12\x00\x80", 4));
     CHECK(read_sound(wav(8000, 1, 8, std::string("\x80\xff\x00", 3)), 10, a).empty() && a.data.substr(44) == std::string("\0\0\0\x7f\0\x80", 6));
     const float samples[] = {1.0f, -7.0f, NAN};
@@ -93,24 +88,33 @@ int main() {
     CHECK(!why_sound(huge).empty());
     for (size_t i = 0; i < 44; i++) for (int v : {0, 0x7f, 0x80, 0xff}) { std::string bad = w; bad[i] = (char)v; why_sound(bad); }      // (no fault)
 
-    CHECK(read_sound(mp3(38), 10, a).empty() && a.mp3 && std::abs(a.seconds - 0.9927) < 1e-3 && a.data == mp3(38));
-    const std::string tag = std::string("ID3\x04\0\0\0\0\x01\x00", 10) + std::string(128, 'c');
-    CHECK(read_sound(tag + mp3(3) + "TAG" + std::string(125, ' '), 10, a).empty() && a.data == mp3(3));      // what is around the sound goes
-    CHECK(read_sound(mp3(3) + mp3(1).substr(0, 100), 10, a).empty() && a.data == mp3(3));
-    CHECK(why_sound(mp3(384)) == "longer than 10 seconds");
-    CHECK(!why_sound(mp3(3) + "MZ and a program").empty());
-    CHECK(!why_sound(std::string("ID3\x04\0\0\x7f\x7f\x7f\x7f", 10) + mp3(3)).empty());
-    CHECK(!why_sound(std::string("ID3\x04\0\0\xff\xff\xff\xff", 10) + mp3(3)).empty());
-    for (const std::string& f : {std::string(), std::string("x"), std::string("OggS"), std::string("fLaC"), std::string("\xff\xfb"), std::string("\xff\xff\xff\xff"), std::string("<html>")})
-        CHECK(!why_sound(f).empty());
+    for (const std::string& f : {std::string(), std::string("x"), std::string("OggS"), std::string("fLaC"), std::string("\xff\xfb"), std::string("\xff\xff\xff\xff"), std::string("<html>"), std::string("ID3\x04\0\0\0\0\0\0", 10)})
+        CHECK(why_sound(f) == "not a WAV sound");
+    // How loud: a tone of 1 kHz that is as loud as can be, out of both speakers, is 0 dB in BS.1770's measure
+    auto tone = [](int channels, double high, double hz) {
+        std::string t;
+        for (int i = 0; i < 48000 * channels; i++) t += le((uint16_t)(int16_t)std::lround(32767 * high * std::sin(6.283185307 * hz * (i / channels) / 48000)), 2);
+        return wav(48000, channels, 16, t);
+    };
+    auto db = [](double x) { return 20 * std::log10(x); };
+    for (int channels : {1, 2}) {
+        const Level l = level(tone(channels, 1, 997));
+        CHECK(l.peak > 0.99 && std::abs(db(l.moment) - 0.691) < 0.1 && std::abs(db(l.longer) - 0.691) < 0.1);
+    }
+    CHECK(std::abs(db(level(tone(1, 0.1, 997)).longer) - 0.691 + 20) < 0.1 && level(tone(1, 1, 4000)).moment > 1.3 * level(tone(1, 1, 300)).moment);
+    CHECK(level(wav(8000, 1, 16, "ab")).peak > 0 && level(wav(8000, 2, 16, std::string(4, '\0'))).longer == 0);
+    std::string quiet = tone(1, 0.01, 997);
+    const std::string as_it_was = quiet;
+    no_louder(quiet, {0.5, 0.2, 0.2});
+    CHECK(quiet == as_it_was);           // never turned up
 
     // ---- names of files
     for (const char* ok : {"icons/a.png", "Icons/Sub folder/B.PNG", "icons/J\xc3\xb6rg.png"}) CHECK(good_path(ok, true));
-    for (const char* ok : {"sounds/a.wav", "sounds/b/c.MP3"}) CHECK(good_path(ok, false));
+    for (const char* ok : {"sounds/a.wav", "sounds/b/c.WAV"}) CHECK(good_path(ok, false));
     for (const char* bad : {"", "a.png", "/icons/a.png", "icons/../a.png", "../icons/a.png", "icons/./a.png", "icons//a.png", "icons\\a.png", "C:/icons/a.png", "icons/a.png:b.png",
                             "icons/a.svg", "icons/a.exe", "icons/.png", "icons/b./a.png", "icons/.. /a.png", "https://example.com/a.png", "file:///icons/a.png", "icons/a\n.png", "sounds/a.png"})
         CHECK(!good_path(bad, true));
-    CHECK(!good_path("icons/a.wav", false) && !good_path("sounds/a.ogg", false) && !good_path("icons/" + std::string(300, 'a') + ".png", true));
+    CHECK(!good_path("icons/a.wav", false) && !good_path("sounds/a.ogg", false) && !good_path("sounds/a.mp3", false) && !good_path("icons/" + std::string(300, 'a') + ".png", true));
 
     // ---- a theme
     std::vector<std::string> notes;
@@ -118,11 +122,11 @@ int main() {
     const Read read = [&](const std::string& path, size_t max, std::string& out) -> std::string {
         reads++;
         if (path.find("none") != std::string::npos) return "the file isn't there";
-        out = path.ends_with(".png") ? png(32, 32) : path.ends_with(".mp3") ? mp3(500) : w;
+        out = path.ends_with(".png") ? png(32, 32) : path.find("long") != std::string::npos ? wav(8000, 1, 16, std::string(16000 * 13, 'x')) : w;
         return out.size() > max ? "too big" : "";
     };
     Media m = load(nlohmann::json::parse(R"({"icons":{"taskbar":"icons/a.png","tray":"icons/a.png","badge":"icons/none.png","home":5,"tray-unread":"../../x.png","shortcut":"icons/a.png","page-settings":"icons/page-settings.png"},
-        "sounds":{"message":"sounds/a.wav","mute":"sounds/long.mp3","ring":"sounds/long.mp3","startup":"sounds/a.wav"}})"), read, notes);
+        "sounds":{"message":"sounds/a.wav","mute":"sounds/long.wav","ring":"sounds/long.wav","startup":"sounds/a.wav"}})"), read, notes);
     CHECK(m.icon_count() == 2 && m.icons[TASKBAR] && m.icons[TASKBAR] == m.icons[TRAY] && !m.icons[BADGE] && !m.icons[HOME] && !m.icons[TRAY_UNREAD]);
     CHECK(m.sound_count() == 2 && m.sounds[MESSAGE] && !m.sounds[MUTE] && m.sounds[RING]);       // a ring may be longer
     CHECK(reads == 4);          // each file once

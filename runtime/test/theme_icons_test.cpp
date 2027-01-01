@@ -11,6 +11,8 @@ MH_STATUS cinder_enable_hook(void*, const char*) { return MH_OK; }
 extern "C" MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_OK; }
 extern "C" const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 bool tray_state_hook() { return true; }
+static std::shared_ptr<const Picture> g_home;
+void theme_home_set(std::shared_ptr<const Picture> p) { g_home = std::move(p); }
 static int g_asked = 0;
 void taskbar_overlay_hook() { g_asked++; }
 static void (*g_listener)(const theme_assets::Media&) = nullptr;
@@ -148,6 +150,8 @@ int main() {
     CHECK(badge_now() == kTheme);
 
     // Off: Discord's own are back, without Discord doing anything.
+    CHECK(!g_home);
+    { theme_assets::Media home; home.icons[theme_assets::HOME] = one(kTheme); const DWORD before = g_thread; g_listener(home); CHECK(g_home == home.icons[theme_assets::HOME] && g_thread == before); }
     g_listener({});
     CHECK(soon([&] { return window_icon(first, ICON_BIG) == kOwn && !SendMessageW(first, WM_GETICON, ICON_SMALL, 0) && tray_now() == kOwn && badge_now() == kOwn; }));
     CHECK(window_icon(other, ICON_BIG) == kOwn);
