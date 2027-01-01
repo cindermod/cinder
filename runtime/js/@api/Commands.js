@@ -57,9 +57,11 @@ export function registerCommand(command, plugin) {
 
 C.removed?.add(name => { for (const [id, c] of [...commands]) if (c.plugin === name || c.owner === name || C.isOf(c.command.execute, name)) unregisterCommand(id); });
 export function unregisterCommand(name) {
-    const had = commands.delete(name);
-    if (had) tellNames();
-    return had;
+    const entry = commands.get(name);
+    if (!commands.delete(name)) return false;
+    for (const run of [...readers]) if (run.entry === entry) readers.delete(run);
+    tellNames();
+    return true;
 }
 
 // Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel.
@@ -196,8 +198,9 @@ let connection = {};
 onAccountsChange(() => { if (!accountCertain()) connection = {}; });
 // A plugin can read the shared upload store after awaiting its own work.
 // Clearing that store on switch is not enough if a new login refills it
-// before the old reader returns. Track the active readers, never their files.
-let readers = 0, readerLogin, readerConnection;
+// before the old reader returns. Track the active readers ({ entry, login, connection }), never
+// their files. One whose command is taken away is no longer waited for: it may never return.
+const readers = new Set();
 const hasFiles = args => args.some(a => a.type === ApplicationCommandOptionType.ATTACHMENT || hasFiles(a.options ?? []));
 async function askForFiles(args, defs, command, added, current) {
     const T = ApplicationCommandOptionType;
@@ -251,12 +254,13 @@ C.runCommand = (text, channelId) => {
         // plugin may have been turned off while a dialog was open). Only the files this run added
         // are removed afterwards: another run in the channel may still be using its own.
         const added = [];
-        let reading = false;
-        const busy = () => readers && (readerLogin !== login || readerConnection !== started);
+        const run = { entry, login, connection: started };
+        const earlier = () => [...readers].find(r => r.login !== login || r.connection !== started);
         // An omitted optional file can still be read by execute().
         const acceptsFiles = hasFiles(command.options ?? []);
-        if (acceptsFiles && busy()) {
-            tellRefused(entry.owner, "Wait for the previous file command to finish, then try again.");
+        const before = acceptsFiles && earlier();
+        if (before) {
+            tellRefused(entry.owner, `Wait for /${before.entry.command.name} to finish, then try again. If it doesn't, turn its plugin off and on.`);
             return;
         }
         const r = await (acceptsFiles
@@ -264,11 +268,8 @@ C.runCommand = (text, channelId) => {
                 .then(ok => {
                     // Hold files locally until every picker has returned. An
                     // overlapping run can still own an option in this channel.
-                    if (!ok || !current() || busy()) return;
-                    readerLogin = login;
-                    readerConnection = started;
-                    readers++;
-                    reading = true;
+                    if (!ok || !current() || earlier()) return;
+                    readers.add(run);
                     for (const [name, upload] of added) {
                         if (!current()) return;
                         if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand))
@@ -278,7 +279,7 @@ C.runCommand = (text, channelId) => {
                     if (current()) return command.execute(args, ctx);
                 })
                 .finally(() => {
-                    if (reading && --readers === 0) readerLogin = readerConnection = undefined;
+                    readers.delete(run);
                     for (const [name, upload] of added)
                         if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
                 })
