@@ -9,6 +9,7 @@ A Discord update can turn more off until Cinder catches up.
 What is still missing:
 - Slash commands and keyboard shortcuts of plugins.
 - Icons and text that plugins put next to names and times.
+- On Discord Canary: NoPendingCount, NotificationVolume, RevealAllSpoilers, OverrideForumDefaults, SecretRingToneEnabler and DisableCallIdle stay off. A theme's own backgrounds for channels, direct messages and the Friends page don't show there either.
 
 # Good to know
 
