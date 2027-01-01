@@ -25,7 +25,7 @@ constexpr size_t kMaxWaiting = 64;    // notifications whose click still counts;
 constexpr size_t kMaxQueued = 64;     // not shown yet
 constexpr int kAnswerMs = 10 * 1000;  // the service may have to be started first
 
-struct Note { std::string title, body; std::function<void()> on_click; };
+struct Note { std::string title, body; std::function<void()> on_click; bool toast = true; };   // toast: in its place, without a service
 std::mutex g_mu;
 std::deque<Note> g_queue;
 int g_wake = -1;          // eventfd: something was queued
@@ -61,7 +61,7 @@ public:
             static bool said = false;   // (this thread only)
             if (!said) vp_log("notify: no notification service: %s", bus.error_kind().c_str());
             said = true;
-            if (toast_available()) toast_show(n.title.empty() || n.body.empty() ? n.title + n.body : n.title + ": " + n.body, 0);
+            if (n.toast && toast_available()) toast_show(n.title.empty() || n.body.empty() ? n.title + n.body : n.title + ": " + n.body, 0);
             return;
         }
         if (!n.on_click) return;
@@ -174,9 +174,7 @@ void notify_thread() {
     }
 }
 
-}  // namespace
-
-void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) {
+void queue(Note note) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_started) {
         g_wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -185,7 +183,12 @@ void cinder_notify(const std::string& title, const std::string& body, std::funct
         g_started = true;
     }
     if (g_queue.size() >= kMaxQueued) { vp_log("notify: too many at once, one was dropped"); return; }
-    g_queue.push_back({title, body, std::move(on_click)});
+    g_queue.push_back(std::move(note));
     uint64_t one = 1;
     if (write(g_wake, &one, sizeof one) < 0) {}
 }
+
+}  // namespace
+
+void cinder_notify(const std::string& title, const std::string& body, std::function<void()> on_click) { queue({title, body, std::move(on_click)}); }
+void cinder_notify_too(const std::string& title, const std::string& body) { queue({title, body, nullptr, false}); }

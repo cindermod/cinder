@@ -27,6 +27,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 
@@ -133,6 +134,7 @@ RanTool compile(const fs::path& work, const Tools& tools, size_t n) {
     t.env.push_back({"CINDER_VCVARS", utf8(fs::path(tools.path).make_preferred())});
 #else
     t.program = tools.path;
+    t.env.push_back({"TMPDIR", work.string()});   // (what a compiler that was ended leaves goes with the build's folder)
     t.args = {"-shared", "-O2", "-fno-optimize-sibling-calls", "-fPIC", "-std=c++20", "-fvisibility=hidden", "-pthread", "-I.", "-Ilinux", "native/glue.cpp"};
     for (size_t i = 0; i < n; i++) t.args.push_back("u" + std::to_string(i) + ".cpp");
     for (const char* a : {"-Wl,-z,defs", "-ldl", "-o", "plugin.so"}) t.args.push_back(a);
@@ -152,7 +154,9 @@ std::string first_lines(const std::string& s, int n) {
 Sources sources_in(const fs::path& folder) {
     Sources s;
     std::error_code ec;
-    if (fs::symlink_status(folder, ec).type() != fs::file_type::directory) return s;
+    const auto kind = fs::symlink_status(folder, ec).type();
+    if (kind != fs::file_type::directory && kind != fs::file_type::symlink) return s;
+    const bool link = kind == fs::file_type::symlink;   // (looked at only to say that it has C++)
     bool cpp = false;
     size_t bytes = 0, seen = 0;
     std::vector<std::pair<fs::path, std::string>> left{{folder, ""}};
@@ -180,6 +184,7 @@ Sources sources_in(const fs::path& folder) {
         ec.clear();
     }
     if (!cpp) return {};
+    if (link) return {{}, "Its folder is a link to another place. Put the folder itself into your plugins folder.", "", true};
     std::sort(s.files.begin(), s.files.end());
     std::string all;
     for (const auto& [name, text] : s.files) all += name + '\0' + std::to_string(text.size()) + '\0' + text;
@@ -248,14 +253,17 @@ Built build(const fs::path& dir, const std::vector<Header>& headers, const Tools
         // (one file each that includes it: two files of the same name in two folders are no trouble, nor is a name to the compiler's command line)
         if (source(path)) ok = ok && put(work.dir / ("u" + std::to_string(n++) + ".cpp"), "#include \"" + at + "\"\n");
     }
-    if (!ok) { b.errors = "The files for the compiler couldn't be written."; return b; }
+    if (!ok) { b.errors = "The files for the compiler couldn't be written. Check free space and permissions of Cinder's folder."; return b; }
     const RanTool r = compile(work.dir, tools, n);
     std::string library;
     if (!dev_files::read(work.dir / (std::string("plugin") + kLibrary), library) || library.empty() || r.code > 0 || r.too_long) {
         b.errors = short_errors(r.output, name);
         if (r.too_long) b.errors = "The compiler took more than 3 minutes and was stopped.";
         else if (!r.started) b.errors = "The compiler couldn't be started.";
-        else if (b.errors.empty()) b.errors = "The compiler stopped (" + std::to_string(r.code) + "). The last it said: " + last(r.output, 600);
+        else if (b.errors.empty()) {
+            const std::string said = last(r.output, 600);
+            b.errors = "The compiler stopped (" + std::to_string(r.code) + (said.find_first_not_of(" \r\n\t") == std::string::npos ? ") and said nothing." : "). The last it said: " + said);
+        }
         return b;
     }
     const std::string file = some_hex() + kLibrary;
@@ -265,11 +273,58 @@ Built build(const fs::path& dir, const std::vector<Header>& headers, const Tools
         fs::rename(work.dir / (std::string("plugin") + kLibrary), dir / file, ec);
         if (!ec) break;
     }
+#ifdef _WIN32
     if (ec) { b.errors = "The finished file couldn't be saved. Your virus scanner may have blocked it."; return b; }
+#else
+    if (ec) { b.errors = "The finished file couldn't be saved. Check free space and permissions of Cinder's folder."; return b; }
+#endif
     b.ok = true;
     b.file = file;
     b.sha = userplugins::sha256(library);
     return b;
+}
+
+#ifndef _WIN32
+std::string not_loaded(const fs::path& file, const std::string& said) {
+#ifdef ST_NOEXEC
+    struct statvfs disk{};
+    if (statvfs(file.parent_path().c_str(), &disk) == 0 && (disk.f_flag & ST_NOEXEC)) return "Cinder's folder is on a disk where no program may run (mounted with \"noexec\").";
+#endif
+    const size_t at = said.find(": ");   // ("<its path>: why")
+    return at == std::string::npos ? "" : "The system says: " + said.substr(at + 2) + ".";
+}
+bool on_path(const char* program, fs::path* at) {
+    const char* path = getenv("PATH");
+    std::istringstream dirs(path && *path ? path : "/usr/local/bin:/usr/bin:/bin");
+    for (std::string d; std::getline(dirs, d, ':');)
+        if (!d.empty() && d[0] == '/' && access((d + "/" + program).c_str(), X_OK) == 0) { if (at) *at = d + "/" + program; return true; }
+    return false;
+}
+std::string compiler_package() {
+    // (the same names as in patcher/linux.py PKGS, "cxx": test_pkg_hints.py)
+    constexpr const char* kPackages[][2] = {{"apt-get", "g++"}, {"pacman", "gcc"}, {"dnf", "gcc-c++"}, {"zypper", "gcc-c++"}};
+    for (const auto& [manager, package] : kPackages) if (on_path(manager)) return package;
+    return "";
+}
+#endif
+
+// Builds the small file and loads it.
+static void try_out(const fs::path& dir, const std::vector<Header>& headers, Tools& t) {
+    Sources s;
+    s.files = {{"native.cpp", "#include \"core/plugins.h\"\nstatic NativeHelper answer{\"CinderCompilerTest\", \"answer\", [](const nlohmann::json& a) { return nlohmann::json(a.at(0).get<int>() + 1); }, true};\n"}};
+    s.hash = "test";
+    const Built b = build(dir, headers, t, "CinderCompilerTest", s);
+    if (!b.ok) { t.why = first_lines(b.errors, 5); return; }
+    // Loaded and let go again: it has no hooks, and nothing of it is kept.
+#ifdef _WIN32
+    if (HMODULE m = LoadLibraryW((dir / b.file).c_str())) { t.headers = GetProcAddress(m, "cinder_plugin_load") != nullptr; FreeLibrary(m); }
+    if (!t.headers) t.why = "The test file was built but couldn't be loaded. Your virus scanner may have blocked it.";
+#else
+    if (void* m = dlopen((dir / b.file).c_str(), RTLD_NOW | RTLD_LOCAL)) { t.headers = dlsym(m, "cinder_plugin_load") != nullptr; dlclose(m); }
+    if (!t.headers) { const char* said = dlerror(); t.why = "The test file was built but couldn't be loaded. " + not_loaded(dir / b.file, said ? said : ""); }
+#endif
+    std::error_code ec;
+    fs::remove(dir / b.file, ec);
 }
 
 Tools find_tools(const fs::path& dir, const std::vector<Header>& headers) {
@@ -298,32 +353,26 @@ Tools find_tools(const fs::path& dir, const std::vector<Header>& headers) {
         for (fs::directory_iterator it(fs::path(root) / L"Include", ec), end; !ec && it != end; it.increment(ec))
             if (std::error_code e2; fs::is_regular_file(it->path() / L"um" / L"windows.h", e2)) t.sdk = true;
     if (!t.sdk) return t;
-#else
-    t.sdk = true;
-    std::error_code ec;
-    const char* path = getenv("PATH");
-    for (const char* name : {"g++", "clang++", "c++"}) {
-        std::istringstream dirs(path && *path ? path : "/usr/local/bin:/usr/bin:/bin");
-        for (std::string d; !t.compiler && std::getline(dirs, d, ':');)
-            if (!d.empty() && d[0] == '/' && access((d + "/" + name).c_str(), X_OK) == 0) t.compiler = true, t.name = name, t.path = d + "/" + name;
-    }
-    if (!t.compiler) return t;
-#endif
-    if (kUnavailable) return t;
-    Sources s;
-    s.files = {{"native.cpp", "#include \"core/plugins.h\"\nstatic NativeHelper answer{\"CinderCompilerTest\", \"answer\", [](const nlohmann::json& a) { return nlohmann::json(a.at(0).get<int>() + 1); }, true};\n"}};
-    s.hash = "test";
-    const Built b = build(dir, headers, t, "CinderCompilerTest", s);
-    if (!b.ok) { t.why = first_lines(b.errors, 5); return t; }
-    // Loaded and let go again: it has no hooks, and nothing of it is kept.
-#ifdef _WIN32
-    if (HMODULE m = LoadLibraryW((dir / b.file).c_str())) { t.headers = GetProcAddress(m, "cinder_plugin_load") != nullptr; FreeLibrary(m); }
-#else
-    if (void* m = dlopen((dir / b.file).c_str(), RTLD_NOW | RTLD_LOCAL)) { t.headers = dlsym(m, "cinder_plugin_load") != nullptr; dlclose(m); }
-#endif
-    if (!t.headers) t.why = "The test file was built but couldn't be loaded. Your virus scanner may have blocked it.";
-    fs::remove(dir / b.file, ec);
+    if (!kUnavailable) try_out(dir, headers, t);
     return t;
+#else
+    // The first that works: an old one can lack what Cinder's headers need, or be without its own library.
+    t.sdk = true;
+    std::set<fs::path> tried;
+    for (const char* name : {"g++", "clang++", "c++"}) {
+        Tools one;
+        one.sdk = true, one.name = name;
+        std::error_code ec;
+        if (!on_path(name, &one.path)) continue;
+        // ("c++" is mostly one of the two. Not asked of those: with ccache in PATH both are links to it.)
+        if (!tried.insert(fs::canonical(one.path, ec)).second && one.name == "c++") continue;
+        one.compiler = true;
+        if (!kUnavailable) try_out(dir, headers, one);
+        if (!t.compiler || one.ready()) t = std::move(one);
+        if (kUnavailable || t.ready()) break;
+    }
+    return t;
+#endif
 }
 
 // ---- what is remembered ----------------------------------------------------------------------------
@@ -495,8 +544,9 @@ void* open_library(const fs::path& file, const std::string& sha, std::string& pr
     }
     ok = ok && userplugins::sha256(bytes) == sha;
     void* m = ok ? dlopen(("/proc/self/fd/" + std::to_string(fd)).c_str(), RTLD_NOW | RTLD_LOCAL) : nullptr;
+    const char* said = ok && !m ? dlerror() : nullptr;
     if (fd >= 0 && !m) close(fd);   // (a loaded one stays open: the next library with this number would be taken for this one)
-    problem = !ok ? "The built file isn't the one that Cinder built." : m ? "" : "The system didn't load the built file.";
+    problem = !ok ? "The built file isn't the one that Cinder built." : m ? "" : "The system didn't load the built file. " + not_loaded(file, said ? said : "");
     return m;
 #endif
 }

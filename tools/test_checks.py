@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from types import SimpleNamespace
 from typing import Optional
@@ -731,8 +732,8 @@ def test_a_file_that_only_skips_is_red(monkeypatch, capsys, code, says, red):
 def test_native_plugin_numbers_reach_the_job_summary(monkeypatch, capsys):
     for name, result in (("translate_test", "738/738 passed, 136/136 plugins match, 172 files, 26544 lines, 83.0 ms/1k lines, first file 20 ms"),
                          ("user_native_test", "83/83 checks passed, 18/18 selected native plugins built, 33 native.cpp folders in total"),
-                         ("native_plugins_test", "6/6 checks passed, exit marker on every normal start"),
-                         ("user_await_test", "9/9 checks passed, user plugin await")):
+                         ("native_plugins_test", "7/7 checks passed, exit marker on every normal start"),
+                         ("user_await_test", "11/11 checks passed, user plugin await")):
         path = "runtime/test/" + name + ".cmd"
         log = f"green      {name:<28}   20.0 s  {result}\n1 green\n"
         assert checks.plugin_counts(path, log) == result
@@ -787,6 +788,53 @@ def test_what_failed_is_listed_when_the_time_is_over(monkeypatch, capsys):
     assert time.monotonic() - began < 15
     assert len(bad) == 2 and "stopped after" in bad[0] and "not started" in bad[1]
     assert "so far" in capsys.readouterr().out
+
+
+def test_sh_tests_run_side_by_side(monkeypatch, capsys):
+    """Three at once really overlap (each waits for two others), the log keeps its order, and a failure keeps its text."""
+    shell = [t for t, kind in checks.tests().items() if kind == "sh"][:6]
+    together, busy, most = threading.Barrier(3, timeout=20), [], []
+
+    def start(command, folder, seconds, meet=True):
+        busy.append(1)
+        most.append(len(busy))
+        if meet:
+            together.wait()
+        busy.pop()
+        return (1, "why it failed") if command[1] == sorted(shell)[1] else (0, "fine")
+
+    monkeypatch.setattr(checks, "why_not", lambda *args: None)
+    monkeypatch.setattr(checks, "start", start)
+    assert checks.run(shell, 1, at_once=3) == ([sorted(shell)[1]], [])
+    lines = capsys.readouterr().out.splitlines()
+    assert [x.split()[3] for x in lines if x.startswith(("ok ", "FAILED "))] == sorted(shell) and "why it failed" in lines
+    assert max(most) == 3
+    most.clear()
+    monkeypatch.setattr(checks, "start", lambda *a: start(*a, meet=False))
+    checks.run(shell, 1)
+    checks.run(["tools/test_checks.py", "tools/test_version.py"], 1, at_once=3)      # only sh tests
+    assert set(most) == {1}
+    assert len(checks.run(shell, 1, within=-1, at_once=3)[0]) == 6 and len(most) == 8      # the time was over
+    capsys.readouterr()
+
+
+def test_after_ctrl_c_no_other_test_starts(monkeypatch, capsys):
+    shell = [t for t, kind in checks.tests().items() if kind == "sh"][:20]
+    started = []
+
+    def start(command, folder, seconds):
+        started.append(command)
+        if len(started) == 1:
+            raise KeyboardInterrupt
+        time.sleep(0.2)
+        return 0, "fine"
+
+    monkeypatch.setattr(checks, "why_not", lambda *args: None)
+    monkeypatch.setattr(checks, "start", start)
+    with pytest.raises(KeyboardInterrupt):
+        checks.run(shell, 1, at_once=3)
+    assert len(started) < 10
+    capsys.readouterr()
 
 
 def test_a_failure_is_said_when_it_happens(monkeypatch, capsys, tmp_path):

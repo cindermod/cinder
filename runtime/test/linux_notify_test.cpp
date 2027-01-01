@@ -5,6 +5,7 @@
 // log, and both are found again.
 // Also the reader of D-Bus messages with damaged ones.
 // Run: runtime/test/linux_notify_test.sh (Linux only).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -155,10 +156,12 @@ int main(int argc, char** argv) {
     Daemon bus(dir);
 
     // ---- nobody shows notifications here
+    cinder_notify_too("Title", "The toast that says this is there");
     cinder_notify("Title", "Body", nullptr);
     cinder_notify("Title 2", "", nullptr);
     check("no service: shown as toasts", wait_for([] { std::lock_guard<std::mutex> lk(g_mu); return g_toasts.size() == 2; }) &&
                                              g_toasts[0] == "Title: Body" && g_toasts[1] == "Title 2");
+    check("... but not one that a toast has said", std::find(g_toasts.begin(), g_toasts.end(), "Title: The toast that says this is there") == g_toasts.end());
     check("... and said once in the log", g_logged.size() == 1 && g_logged[0].find("ServiceUnknown") != std::string::npos);
 
     // ---- a service that takes markup and clicks
