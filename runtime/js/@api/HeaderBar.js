@@ -8,7 +8,7 @@
 // plugins put theirs. Drawn by Cinder's slot "channel-toolbar" (ui/ui_inject.cpp, the site channel_toolbar).
 import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
 import { onAccountsChange } from "cinder/accounts";
-import { ChannelStore, accountCertain, currentLogin, onLoginLost, shownChannelId } from "cinder/stores";
+import { ChannelStore, accountCertain, currentLogin, onLoginLost, SelectedChannelStore } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
 
@@ -63,6 +63,9 @@ const retire = C.unowned(() => {
 onAccountsChange(retire);
 onLoginLost(retire);
 
+// The header is the open channel's. A thread beside it has one of its own, without these buttons.
+const openChannelId = () => SelectedChannelStore.getChannelId();
+
 let nextTarget = 0;
 function clickTarget(id, entry, channelId, login) {
     const old = targets.get(entry);
@@ -70,7 +73,7 @@ function clickTarget(id, entry, channelId, login) {
     const target = {
         revision: ++nextTarget, channelId, login,
         current: () => targets.get(entry) === target && accountCertain() && ChannelToolbarButtonMap.get(id) === entry
-            && enabled(id) && login === currentLogin() && shownChannelId() === channelId,
+            && enabled(id) && login === currentLogin() && openChannelId() === channelId,
     };
     targets.set(entry, target);
     return target;
@@ -78,7 +81,7 @@ function clickTarget(id, entry, channelId, login) {
 
 // The header's own renderer: no plugin's, even when the first button is added from one's start().
 const render = C.unowned(function render() {
-    const channelId = shownChannelId(), login = currentLogin();
+    const channelId = openChannelId(), login = currentLogin();
     const channel = accountCertain() ? ChannelStore.getChannel(channelId) : null;
     if (!channel) return null;
     const buttons = [];
