@@ -165,7 +165,8 @@ function W([string]$Text, [string]$Fg = '', [switch]$NoNewline) {
 function Say([string]$Text) { W $Text }
 
 # One redraw of the live list, put together and written in one go. While somebody has scrolled up, Windows Terminal before 1.25
-# keeps about a megabyte for every single write until they scroll down again (microsoft/terminal#20342): 13 GB in a first build.
+# can keep one to two megabytes for every write until they scroll down again, with its Direct2D renderer, as over Remote Desktop
+# (microsoft/terminal#20342): 13 GB in a first build. That fault is Terminal's. Fewer writes only slow it down.
 $script:Frame = $null; $script:FrameRow = 0; $script:FrameCol = 0
 $script:Sgr = @{ DarkRed = 31; DarkYellow = 33; Gray = 37; DarkGray = 90; Red = 91; Green = 92; Yellow = 93; White = 97 }
 function In-Frame([scriptblock]$Draw) {
@@ -183,13 +184,22 @@ function Can-Move {
     if ([Console]::IsOutputRedirected) { return $false }
     try { return [bool]$Host.UI.SupportsVirtualTerminal } catch { return $false }
 }
-# How long a redraw waits for the one before, in ms: longer where a Windows Terminal with that fault runs.
+# How long a redraw waits for the one before, in ms: longer where a Windows Terminal with that fault runs (Tick: longer still in
+# a long step).
 $script:Pace = 100
 function Get-Pace {
     foreach ($p in @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue)) {
-        try { $v = $p.MainModule.FileVersionInfo; if ($v.FileMajorPart -eq 1 -and $v.FileMinorPart -lt 25) { return 500 } } catch { return 500 }
+        try { $v = $p.MainModule.FileVersionInfo; if ($v.FileMajorPart -eq 1 -and $v.FileMinorPart -lt 25) { return 1000 } } catch { return 1000 }
     }
     return 100
+}
+# What each line of the step list shows, so that one that stays the same isn't written again. Same-Line also notes the new text.
+$script:Shown = @{}
+function Same-Line([string]$Line, [string]$Text) {
+    $now = "$(Get-Width) $Text"   # (another width: another cut and padding)
+    if ($script:Shown[$Line] -ceq $now) { return $true }
+    $script:Shown[$Line] = $now
+    return $false
 }
 # The cursor to the start of a line of the console.
 function Go-To([int]$Row) {
@@ -462,14 +472,14 @@ function Draw-Step([int]$I, [string]$Frame = '') {
         $max = (Get-Width) - 14
         if ($s.title.Length -gt $max) { $s.title = $s.title.Substring(0, $max - 3) + '...' }
     }
-    $line = $null
     if ($script:PlanTop -ge 0) {
+        if (Same-Line "step $I" "$($s.state) $Frame $($s.title) $($s.time)") { return }
         $save = if ($null -ne $script:Frame) { $script:FrameRow } else { [Console]::CursorTop }
         Go-To ($script:PlanTop + $I)
     }
     switch ($s.state) {
         'wait' { W ("  $($G.wait) " + $s.title) 'DarkGray' -NoNewline }
-        'run' { W ('  ' + $(if ($Frame) { $Frame } else { $G.arrow }) + ' ') 'DarkYellow' -NoNewline; W $s.title 'White' -NoNewline }
+        'run' { W ('  ' + $(if ($Frame) { $Frame } else { $G.arrow }) + ' ') 'DarkYellow' -NoNewline; W $s.title 'White' -NoNewline; W (' ' + $s.time) 'DarkGray' -NoNewline }
         'ok' { W ("  $($G.ok) ") 'Green' -NoNewline; W $s.title -NoNewline; W (' ' + $s.time) 'DarkGray' -NoNewline }
         'skip' { W ("  $($G.skip) " + $s.title + ' ' + $s.time) 'DarkGray' -NoNewline }
         'fail' { W ("  $($G.bad) " + $s.title) 'Red' -NoNewline; W (' ' + $s.time) 'DarkGray' -NoNewline }
@@ -483,9 +493,10 @@ function Draw-Step([int]$I, [string]$Frame = '') {
 
 function Status-Line([string]$Text) {
     if ($script:PlanTop -lt 0) { return }
-    Go-To ($script:PlanTop + $script:Steps.Count)
     $max = (Get-Width) - 5
     if ($Text.Length -gt $max) { $Text = $Text.Substring(0, $max) }
+    if (Same-Line 'status' $Text) { return }
+    Go-To ($script:PlanTop + $script:Steps.Count)
     W ('    ' + $Text.PadRight($max)) 'DarkGray' -NoNewline
     Go-To ($script:PlanTop + $script:Steps.Count)
 }
@@ -498,7 +509,8 @@ function Draw-Plan([string]$Title) {
         for ($i = 0; $i -le $script:Steps.Count; $i++) { W '' }
         $script:PlanTop = [Console]::CursorTop - $script:Steps.Count - 1
         if ($script:PlanTop -lt 0) { $script:PlanTop = 0 }
-        for ($i = 0; $i -lt $script:Steps.Count; $i++) { Draw-Step $i }
+        $script:Shown = @{}
+        In-Frame { for ($i = 0; $i -lt $script:Steps.Count; $i++) { Draw-Step $i } }
         Set-Cursor $false
     }
     $script:PlanExtra = 0
@@ -521,7 +533,7 @@ function Plan-Rows([int]$N) {
     $base = $script:PlanTop + $script:Steps.Count
     if ($N -gt $script:PlanExtra) {
         [Console]::SetCursorPosition(0, $base + $script:PlanExtra)
-        for ($i = $script:PlanExtra; $i -lt $N; $i++) { W '' }
+        for ($i = $script:PlanExtra; $i -lt $N; $i++) { W ''; $script:Shown.Remove("row $($i + 1)") }
         # the console may have scrolled to make room
         $script:PlanTop = [Math]::Max(0, [Console]::CursorTop - $script:Steps.Count - $N)
         $script:PlanExtra = $N
@@ -534,7 +546,7 @@ function Plan-Rows([int]$N) {
 
 # Plan-Row K PARTS: line K (from 1) under the status line, from (text, colour) pairs, cut to the width.
 function Plan-Row([int]$K, [string[]]$Parts = @()) {
-    if ($script:PlanTop -lt 0 -or $K -gt $script:PlanExtra) { return }
+    if ($script:PlanTop -lt 0 -or $K -gt $script:PlanExtra -or (Same-Line "row $K" ($Parts -join "`t"))) { return }
     Go-To ($script:PlanTop + $script:Steps.Count + $K)
     $room = (Get-Width) - 1
     for ($i = 0; $i + 1 -lt $Parts.Count -and $room -gt 0; $i += 2) {
@@ -685,8 +697,10 @@ function Scan-End {
     Log ("scan: $head" + $(if ($sc.opt) { "; optional missing: $($sc.opt)" }) + $(if ($sc.req) { "; required missing: $($sc.req)" }))
     if ($script:Fancy -and $script:PlanTop -ge 0) {
         Plan-Rows $rows.Count
-        for ($i = 0; $i -lt $rows.Count; $i++) { Plan-Row ($i + 1) $rows[$i] }
-        Status-Line ''
+        In-Frame {
+            for ($i = 0; $i -lt $rows.Count; $i++) { Plan-Row ($i + 1) $rows[$i] }
+            Status-Line ''
+        }
     } else {
         foreach ($r in $rows) {
             for ($i = 0; $i + 1 -lt $r.Count; $i += 2) { W $r[$i] $r[$i + 1] -NoNewline }
@@ -732,37 +746,41 @@ function Bar([long]$Done, [long]$Total, [double]$Speed) {
 function Run-Step([int]$I, [scriptblock]$Body) {
     $s = $script:Steps[$I]
     $s.state = 'run'
-    if (-not $script:Fancy) { W ("$($G.arrow) " + $s.title) 'DarkYellow' } else { Draw-Step $I }
+    if (-not $script:Fancy) { W ("$($G.arrow) " + $s.title) 'DarkYellow' } else { In-Frame { Draw-Step $I } }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $script:TickIndex = $I
     $script:TickWatch = $sw
+    $script:LastTick = 0
     $failed = $null
     try { & $Body | ForEach-Object { Log ([string]$_) } }
     catch { $failed = $_ }
     $s.time = '{0:N1}s' -f $sw.Elapsed.TotalSeconds
     if ($failed) {
         $s.state = 'fail'
-        Draw-Step $I
+        In-Frame { Draw-Step $I }
         Log ("error: " + $failed.Exception.Message)
         Fail ($s.title + ' failed: ' + $failed.Exception.Message)
     }
     $s.state = 'ok'
-    if (-not $script:Fancy) { W ("  $($G.ok) done ($($s.time))") 'Green' } else { Draw-Step $I }
+    if (-not $script:Fancy) { W ("  $($G.ok) done ($($s.time))") 'Green' } else { In-Frame { Draw-Step $I } }
 }
 
 function Skip-Step([int]$I, [string]$Why) {
     $script:Steps[$I].state = 'skip'; $script:Steps[$I].time = "($Why)"
-    if ($script:Fancy) { Draw-Step $I } else { W ("  $($G.skip) " + $script:Steps[$I].title + " ($Why)") 'DarkGray' }
+    if ($script:Fancy) { In-Frame { Draw-Step $I } } else { W ("  $($G.skip) " + $script:Steps[$I].title + " ($Why)") 'DarkGray' }
 }
 
-# Called from long work: moves the spinner of the running step (at most every $script:Pace ms).
-$script:LastTick = 0
+# Called from long work: moves the spinner and the time of the running step, at most every $script:Pace ms. With that fault in
+# Windows Terminal it's every 5 seconds once a step has run for 10.
+$script:LastTick = 0; $script:Spin = 0
 function Tick([string]$StatusText = $null) {
     if (-not $script:Fancy) { return }
     $ms = $script:TickWatch.ElapsedMilliseconds
-    if ($ms - $script:LastTick -lt $script:Pace) { return }
+    $wait = if ($script:Pace -gt 100 -and $ms -ge 10000) { 5000 } else { $script:Pace }
+    if ($ms - $script:LastTick -lt $wait) { return }
     $script:LastTick = $ms
-    $frame = $G.spin[[int]($ms / 100) % $G.spin.Count]
+    $frame = $G.spin[$script:Spin++ % $G.spin.Count]
+    $script:Steps[$script:TickIndex].time = '{0}s' -f [int][Math]::Floor($ms / 1000)
     In-Frame {
         Draw-Step $script:TickIndex $frame
         if ($null -ne $StatusText) { Status-Line $StatusText }
