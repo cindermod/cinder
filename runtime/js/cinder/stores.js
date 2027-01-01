@@ -31,6 +31,10 @@ const onlineCounts = new Map();  // guildId -> online members, from the member l
 let me = undefined;       // stays through a logout and the next login, until READY: currentLogin() says whether it holds
 let login = null;         // the login that is confirmed (currentLogin)
 let resuming = null;      // a resume was sent: the login it will be, as far as it is known
+let resumedSession;       // ... and the gateway session it is for
+// The login whose READY brought the lists here, or still brings them. A resume doesn't end that, as Discord
+// sends nothing twice: only the next login or a logout does (null).
+let listsOf = null;
 const authSessions = new Map();   // account -> the id_hash of this sign-in in Discord's list of devices
 const sessionUsers = new Map();   // gateway session -> its account's id, for resumes
 // Custom emoji and stickers by id, each { item, guild }: the servers' lists together have tens of thousands.
@@ -315,7 +319,7 @@ const STEP = 256;
 // a server's data_mode "partial" with only what changed), and a server in an outage has no lists at all.
 const allChannels = g => !g.unavailable && Array.isArray(g.channels) && (g.data_mode === undefined ? g.channels.length > 0 : g.data_mode === "full");
 const readyEntries = list => Array.isArray(list) ? list : Array.isArray(list?.entries) ? list.entries : [];
-const allListed = d => !!login && !d.partial && !d.read_state?.partial && Array.isArray(d.guilds)
+const allListed = d => !!listsOf && !d.partial && !d.read_state?.partial && Array.isArray(d.guilds)
     && !d.guilds.some(g => !g?.id || g.data_mode === "partial" && !sentAhead.has(g.id));
 function newConnection() { connection++; oldPeopleGo = false; }
 // The DMs and groups READY didn't name. READY_SUPPLEMENTAL can still bring some (lazy_private_channels), so they go after it.
@@ -328,11 +332,11 @@ export const relationshipsComplete = () => friendListComplete && accountCertain(
 // A partial sign-in can add groups but cannot prove that the others are gone.
 export const privateChannelsComplete = () => privateListComplete && accountCertain();
 let wholeReady = false;   // the last READY was a whole one (allListed)
-function* forgetGuildsBut(d, session) {
+function* forgetGuildsBut(d, lists) {
     const named = new Set(d.guilds.map(g => g?.id));
     for (const id of [...guilds.keys()]) {
         if (named.has(id) || sentAhead.has(id)) continue;
-        if (session !== login) return;
+        if (lists !== listsOf) return;
         forgetGuild(id);
         yield;
     }
@@ -645,8 +649,8 @@ function forgetRelationship(id) {
 
 // Keep the previous list visible while a reconnect is arriving in steps. Only a complete
 // list for the logged-in user can tell us who was removed while we were offline.
-function* refreshRelationships(d, session) {
-    if (!session || session !== login || !Array.isArray(d.relationships)) return;
+function* refreshRelationships(d, lists) {
+    if (!lists || lists !== listsOf || !Array.isArray(d.relationships)) return;
     const previous = relationships.size || ignored.size || nicknames.size;
     let complete = !d.partial && !d.relationships_partial;
     let seen = previous && complete ? new Set() : null;
@@ -661,7 +665,7 @@ function* refreshRelationships(d, session) {
         }
         if (++k % STEP === 0) {
             yield;
-            if (session !== login) return;
+            if (lists !== listsOf) return;
         }
     }
     if (!seen) return complete;
@@ -671,7 +675,7 @@ function* refreshRelationships(d, session) {
             if (!seen.has(id)) forgetRelationship(id);
             if (++k % STEP === 0) {
                 yield;
-                if (session !== login) return;
+                if (lists !== listsOf) return;
             }
         }
     }
@@ -983,8 +987,9 @@ const handlers = {
         C.dropLoginKeys?.();
         login = d.user?.id ? { id: String(d.user.id) } : null;
         if (login) authSessions.set(login.id, d.auth_session_id_hash);
-        const session = login;
-        resuming = null;
+        // A resume that left while this waited: RESUMED is next, and now it is known whose session that is.
+        resuming = login && mySessionId && mySessionId === resumedSession ? { id: login.id } : null;
+        const lists = listsOf = login;
         if (Array.isArray(d.guild_join_requests)) for (const r of d.guild_join_requests) noteJoinRequest(r, false, true);
         if (login && mySessionId) {
             if (sessionUsers.size >= 20) sessionUsers.delete(sessionUsers.keys().next().value);
@@ -996,7 +1001,7 @@ const handlers = {
         const observed = identifying;
         identifying = false;
         if (switched) for (const g of sentAhead.values()) {
-            if (session !== login) return;
+            if (lists !== listsOf) return;
             if (observed || d.guilds?.some(item => item?.id === g.id)) yield* putGuildSteps(g);
         }
         if (login) C.noticeAccount?.(login.id);   // (@api/Notices)
@@ -1009,7 +1014,7 @@ const handlers = {
         let k = 0;
         wholeReady = allListed(d);
         closedDMs = wholeReady && Array.isArray(d.private_channels) ? new Set(privateChannels.keys()) : null;
-        if (wholeReady) yield* forgetGuildsBut(d, login);
+        if (wholeReady) yield* forgetGuildsBut(d, lists);
         sentAhead.clear();
         for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
         for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
@@ -1018,7 +1023,7 @@ const handlers = {
             else putChannel(c);
             if (++k % STEP === 0) yield;
         }
-        const allFriends = yield* refreshRelationships(d, session);
+        const allFriends = yield* refreshRelationships(d, lists);
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
         for (const e of readyEntries(d.read_state)) {
@@ -1031,7 +1036,7 @@ const handlers = {
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
             if (++k % STEP === 0) yield;
         }
-        if (!session || session !== login) return;
+        if (!lists || lists !== listsOf) return;
         guildListComplete = wholeReady;
         friendListComplete = allFriends === true;
         if (hadJoins || pendingJoins.size) UserGuildJoinRequestStore.emitChange();
@@ -1065,31 +1070,31 @@ const handlers = {
         for (const p of d.merged_presences?.friends ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
         // Nobody says who went offline while you were: those who aren't in these lists, nor were heard of since READY.
-        if (login && Array.isArray(d.merged_presences?.friends) && Array.isArray(d.merged_presences.guilds)) for (const [uid, p] of presences) {
+        if (listsOf && Array.isArray(d.merged_presences?.friends) && Array.isArray(d.merged_presences.guilds)) for (const [uid, p] of presences) {
             if (p[HEARD] !== connection && uid !== me?.id) { presences.delete(uid); changed = true; }
             if (++k % STEP === 0) yield;
         }
         // A supplemental update can contain only guilds. Only a complete list,
         // including an explicit empty one, settles which DMs have gone.
         const lazy = d.lazy_private_channels;
-        if (login && Array.isArray(lazy)) {
-            const session = login;
+        if (listsOf && Array.isArray(lazy)) {
+            const lists = listsOf;
             let complete = !d.partial;
             for (const c of lazy) {
                 if (!c?.id) complete = false;
                 else putChannel(c);
-                if (++k % STEP === 0) { yield; if (session !== login) return; }
+                if (++k % STEP === 0) { yield; if (lists !== listsOf) return; }
             }
             if (closedDMs && complete) {
                 for (const id of closedDMs) {
                     forgetChannel(id);
-                    if (++k % STEP === 0) { yield; if (session !== login) return; }
+                    if (++k % STEP === 0) { yield; if (lists !== listsOf) return; }
                 }
                 privateListComplete = true;
                 closedDMs = null;
             }
         }
-        if (login && wholeReady) { oldPeopleGo = true; lookAtPeople(); }
+        if (listsOf && wholeReady) { oldPeopleGo = true; lookAtPeople(); }
         if (changed) presencesChanged();   // lists that are drawn already show it too
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
@@ -1186,6 +1191,7 @@ const handlers = {
         C.dropLoginKeys?.();
         if (login || resuming) login = resuming ?? { id: accountGen === 0 ? login.id : undefined };
         resuming = null;
+        resumedSession = undefined;
         if (!accountCertain()) pendingJoins.clear();
         else if (pendingJoins.size) UserGuildJoinRequestStore.emitChange();
         if (login?.id) C.noticeAccount?.(login.id);   // (@api/Notices)
@@ -1957,9 +1963,13 @@ export function onLoginLost(fn) {
     lostLogin.addChangeListener(fn);
     return () => lostLogin.removeChangeListener(fn);
 }
-const leaveLogin = next => {
-    sentAhead.clear();
-    identifying = false;
+const leaveLogin = (next, session) => {
+    if (!next) {   // (else the READY of the session that is resumed may still be waiting for its turn)
+        sentAhead.clear();
+        identifying = false;
+        listsOf = null;
+    }
+    resumedSession = session;
     const signedIn = !!login;
     login = null;
     C.dropLoginKeys?.();
@@ -1972,7 +1982,7 @@ const leaveLogin = next => {
     if (signedIn) lostLogin.emitChange();
 };
 watchGatewayDispatch("send:2", () => { leaveLogin(null); identifying = true; });
-watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
+watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }, d?.session_id));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
 const seePage = (body, { status }) => {
