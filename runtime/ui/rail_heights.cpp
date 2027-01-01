@@ -5,9 +5,8 @@
 //
 // So the first render of the server list with another part has the list forget its heights, as Discord does when the
 // density setting changes (Linux: scanner/src/finders/rail.rs, Windows: patcher/phxpatch.py _rail):
-// rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
-// Since 2.0.102305 the render writes to no place it is given: it is (RailView, window, cx) and returns what it made. Such a
-// build has rail_render_direct in place of rail_render.
+// rail_render(out, RailView, window, cx) runs before the list measures, and rail_remeasure(&RailView.list) forgets them. Since
+// canary 2.0.102307 it is (RailView, window, cx) and returns what it made: rail_render_direct in the map. The list is an Rc<RefCell<..>>, its borrow flag at +0x10.
 // cx is the RailView's Context, which says which view a changed part has to be drawn in. The App is the first thing in it.
 //
 // The server list is also the first thing drawn after the sign-in on every page. Cinder's own windows need the Window and
@@ -31,8 +30,8 @@ void modal_capture(void* window, void* app);                                    
 namespace {
 
 using RailRender = void* (*)(void* out, uint8_t* rail, void* window, void* cx);
-using RailRenderDirect = void* (*)(uint8_t* rail, void* window, void* cx);
 using ListRemeasure = void (*)(void* list);
+using RailRenderDirect = void* (*)(uint8_t* rail, void* window, void* cx);
 RailRender g_render = nullptr;
 RailRenderDirect g_render_direct = nullptr;
 ListRemeasure g_remeasure = nullptr;
@@ -78,7 +77,7 @@ void rail_heights_install() {
     const int64_t list = cinder_field_opt("rail_list", 0);
     g_remeasure = (ListRemeasure)cinder_symbol_opt("rail_remeasure");
     const bool direct = cinder_symbol_opt("rail_render_direct") != nullptr;
-    if (!g_remeasure || !(direct || cinder_symbol_opt("rail_render")) || list <= 0 || list > 0x4000) {
+    if (!g_remeasure || (!direct && !cinder_symbol_opt("rail_render")) || list <= 0 || list > 0x4000) {
         vp_log("server list: its heights are not found on this build, plugins' parts there may lie over an icon");
         return;
     }

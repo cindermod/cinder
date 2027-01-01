@@ -613,9 +613,11 @@ int main() {
             CHECK(r.late && r.ok && r.missed.size() == 5 && r.ms >= 100 && r.ms < 150.0);
         }
         // READY's limit stays well under the gateway's heartbeat interval (about 41 s), all waits included
-        CHECK(kReadyStartupWaitMs + kReadyLateLockMs + kGatewayReadyBudgetMs < 20000);
+        CHECK(kReadyStartupWaitMs + kReadyLateLockMs + kGatewayReadyBudgetMs + kGatewayReadyAgainMs < 21000);
         // also when INITIAL_GUILD and then READY, on the same task, each wait for the lock (only the first waits for the startup)
-        CHECK(kReadyStartupWaitMs + 2 * (kReadyLateLockMs + kGatewayReadyBudgetMs) < 30000);
+        CHECK(kReadyStartupWaitMs + 2 * (kReadyLateLockMs + kGatewayReadyBudgetMs + kGatewayReadyAgainMs) < 32000);
+        // and when IDENTIFY waited for the startup just before
+        CHECK(kIdentifyStartupWaitMs + kReadyStartupWaitMs + 2 * (kReadyLateLockMs + kGatewayReadyBudgetMs + kGatewayReadyAgainMs) < 38000);
         // after the startup's 10 s: longer than one plugin's start may take (more on Linux, core/js_budget.h)
 #ifdef __linux__
         CHECK(kReadyLateLockMs >= 2 * 3000);

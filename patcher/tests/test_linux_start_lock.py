@@ -42,7 +42,7 @@ class World:
         self.tmp = tmp
         os.makedirs(self.path("bin")), os.makedirs(self.path("data"), mode=0o700)   # (Cinder wants its folder private)
         for name, text in {"discord": DISCORD, "python": SCAN, "libcinder.so": "",
-                           "bin/notify-send": '#!/bin/sh\necho "notify $3" >>"$T/log"\n'}.items():
+                           "bin/notify-send": '#!/bin/sh\necho "notify $5" >>"$T/log"\n'}.items():
             self.write(name, text)
         self.write("result", "ok")
         saved, linux.START_WAIT = linux.START_WAIT, wait

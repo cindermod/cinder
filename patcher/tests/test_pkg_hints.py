@@ -48,6 +48,13 @@ def install_linux_sh(path):
                           env={"HOME": os.environ["HOME"], "PATH": path}).stdout.strip()
 
 
+def test_the_compiler_in_the_settings():
+    """The switch "Native code (C++)" names the same package (runtime/core/user_native.cpp compiler_package)."""
+    with open(os.path.join(REPO, "runtime", "core", "user_native.cpp"), encoding="utf-8") as f:
+        table = "".join(re.findall(r"kPackages\[\]\[2\] = \{(.*)\};", f.read()))
+    assert dict(re.findall(r'\{"([^"]+)", "([^"]+)"\}', table)) == {PM_EXE[pm]: linux.PKGS[pm]["cxx"] for pm in PM_EXE}
+
+
 def test_package_hints_agree():
     """linux.py PKGS/INSTALL_CMD, install.sh (pkg_hint, the prerequisites offer) and install-linux.sh
     name the same packages and the same command for each package manager."""

@@ -952,6 +952,10 @@ void modal_capture(void* window, void* app) {
 #endif
 }
 
+bool modal_any_open() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return !g_open_modals.empty();
+}
 bool modal_ready() { return handoff_ok() && g_open && g_key_new && (g_ws_ok || g_ws_type_ok); }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }

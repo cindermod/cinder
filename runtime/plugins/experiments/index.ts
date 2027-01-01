@@ -18,6 +18,7 @@
  * Server-side features stay unavailable.
  */
 
+import { onlyChanged } from "@api/Gateway";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
@@ -41,8 +42,9 @@ export default definePlugin({
     gateway: {
         READY(d: any) {
             selfId = d?.user?.id;
-            markStaff(d?.user);
-            return d;
+            if (!d?.user) return;
+            markStaff(d.user);
+            return onlyChanged([["user"]]);
         },
         USER_UPDATE(d: any) {
             if (selfId && d?.id === selfId) markStaff(d);

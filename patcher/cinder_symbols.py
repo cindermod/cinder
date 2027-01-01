@@ -184,7 +184,7 @@ GROUPS = [
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
-        ("rail_render_direct", "l", ""),               # 2.0.102305: in its place where it is (view, window, cx) -> what it made
+        ("rail_render_direct", "wl", ""),              # 2.0.102307 (Linux: 2.0.102305): in its place where it returns what it made
         ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
@@ -222,6 +222,7 @@ GROUPS = [
     ]),
     ("Inline decorations: message headers, member rows, DM rows, icons (ui/message_header.cpp, ui/member_row.cpp, ui/dm_row.cpp, ui/display_name.cpp, core/inline_icons.cpp)", [
         ("header_time_build", "wm", ""),
+        ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
         ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
         ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
@@ -229,6 +230,7 @@ GROUPS = [
         ("member_row_b", "wm", ""),
         ("member_row_c", "wm", ""),
         ("dm_row_render", "wm", ""),
+        ("dm_row_render_view", "w", ""),             # 2.0.102307: in its place, with the row and the DM in one
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
@@ -317,6 +319,7 @@ GROUPS = [
         ("gif_picker_view_store", "w", ""),            # an instruction, not a function
         ("gif_picker_chat_pick", "w", ""),             # gifPaste
         ("gif_tab_new", "w", ""),                      # 2.0.101989 on: the expression picker's GifTab
+        ("gif_tab_new_cx6", "w", ""),                  # 2.0.102307: in its place, where cx is argument 6
         ("gif_tab_view_store", "w", ""),               # an instruction, not a function
         ("gif_tab_load_favorites", "w", ""),           # GifTab::load_favorites(self, &Option<(String, bool)>, cx)
         ("relative_time_bucket", "w", ""),             # dontRoundMyTimestamps
@@ -341,6 +344,7 @@ GROUPS = [
         ("quick_reactions_take", "w", ""),
         ("quick_reactions_ret", "w", ""),              # a return address, not a function
         ("typing_dots_anim", "w", ""),                 # noTypingAnimation
+        ("typing_dots_anim_r9", "w", ""),              # 2.0.102307: in its place, with its spec in r9 instead of rdx
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink

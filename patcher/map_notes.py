@@ -103,6 +103,7 @@ FIELDS = {
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
     "ui_text_input_size": "leyline TextInput: size of a TextInput (0: not proven, text fields off)",
     "look_avatar_size": "mana Avatar: size of an Avatar, which stands for its whole layout (ui/user_look.cpp)",
     "look_name_size": "Discord's DisplayName: size of one, which stands for its whole layout (ui/user_look.cpp)",
@@ -161,6 +162,16 @@ INSTEAD = {("win", "x64"): {
     "message_menu_next": [("message_menu_collect",), ("message_menu_collect_direct",)],
     "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
     "message_menu_collect_direct": [("message_menu_collect",), ("message_menu_next",)],
+    "header_time_build": [("header_time_build_21",)],                                   # message_header.cpp
+    "header_time_build_21": [("header_time_build",)],
+    "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
+    "dm_row_render_view": [("dm_row_render",)],
+    "gif_tab_new": [("gif_tab_new_cx6",)],                                              # betterGifPicker
+    "gif_tab_new_cx6": [("gif_tab_new",)],
+    "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
+    "typing_dots_anim_r9": [("typing_dots_anim",)],
+    "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
+    "rail_render_direct": [("rail_render",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined
     "ui_switch_description": [("ui_switch_inner_description",)],
     "ui_switch_row": [("ui_child_switch",)],                                            # native_page.cpp, sw_row_built

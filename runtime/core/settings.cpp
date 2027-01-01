@@ -4,6 +4,7 @@
 #include "core/json_get.h"
 #include "core/log.h"
 #include "core/thread_name.h"
+#include "core/unsaved.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -497,6 +498,7 @@ void write_pending(std::unique_lock<std::mutex>& lk) {
         // (exit) tries at once.
         g_next_try = std::chrono::steady_clock::now() + std::chrono::seconds(std::min(60u, 1u << std::min(g_failures - 1, 6u)));
     }
+    if (!g_exiting) unsaved::tried(unsaved::kSettings, g_failures);
     g_inflight = json::object();
     g_inflight_drops.clear();
 }
@@ -774,6 +776,11 @@ std::string cinder_settings_warning() {
     return g_warning;
 }
 
+bool cinder_settings_paused() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_blocked;
+}
+
 bool cinder_settings_export(json& out) {
     std::unique_lock<std::mutex> lk(g_mu);
     if (g_path.empty() || !g_cv->wait_for(lk, std::chrono::seconds(2), [] { return !g_writing; })) return false;
@@ -859,6 +866,7 @@ bool cinder_settings_import(const json& backup) {
         g_mtime = mtime;
         g_write_failed = false;
         g_failures = 0;
+        unsaved::tried(unsaved::kSettings, 0);
         g_warning.clear();
         g_recovery.clear();
         g_using_defaults = false;
