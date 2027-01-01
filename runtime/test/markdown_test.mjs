@@ -141,7 +141,10 @@ const adversarial = {
     "||": k => "||a".repeat(k / 3), "`": k => "`a".repeat(k / 2), "mixed": k => "*_~[<|`".repeat(k / 7), "||\n": k => "||a\n".repeat(k / 4),
 };
 let salt = 0;
-const timeParse = text => { const t = performance.now(); Parser.parse(`${text} <t:${salt++}>`); return performance.now() - t; };
+// The processor time of this process: on a busy computer others get their turn in the middle of a long line, and hardly
+// ever in a short one. Windows counts it in steps of 16 ms, which is too coarse.
+const spent = () => { if (process.platform === "win32") return performance.now(); const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+const timeParse = text => { const t = spent(); Parser.parse(`${text} <t:${salt++}>`); return spent() - t; };
 // The best of a few runs of each, taken in turn. Other programs can only make a run slower, so a line that
 // looks slow is measured on; one that is quadratic stays so.
 function growth(make) {

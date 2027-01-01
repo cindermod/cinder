@@ -463,8 +463,8 @@ def test_a_test_that_copies_functions_of_the_script_notices_a_missing_one():
     took = {}
     for f in [*(ROOT / "install/tests").glob("*.ps1"), *(ROOT / f"launcher/tests/test_uninstall_{n}.py" for n in ("app", "matching"))]:
         text = f.read_text(encoding="utf-8-sig")
-        # The scan report tests copy their own pure helpers from check_defender.ps1.
-        if "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
+        # The scan report tests copy their own pure helpers from check_defender.ps1, and one test those of run_windows.ps1.
+        if f.name != "test_run_windows.ps1" and "install.ps1" in text.lower() and re.search(r"FunctionDefinitionAst\] -and \$\w+\.Name -eq", text):
             took[f.name] = text
     assert len(took) == 16 and "test_discord_startup.ps1" in took
     for name, text in took.items():

@@ -2739,7 +2739,11 @@ void credit_modal(DivBuf& root, size_t i) {
     }, buttons, false);
 }
 
+std::atomic<void (*)()> g_credits_cb{nullptr};
 void cinder_banner(DivBuf& root) {
+    static uint64_t told = 0;   // (the page is drawn again and again while it is open)
+    if (const uint64_t now = plat::now_ms(); now - told >= 1000)
+        if (auto* fn = g_credits_cb.load()) told = now, fn();
     DivBuf box, main;
     hrow(box, 16);
     st_box(box, card::kBack, 8, 16, 24);
@@ -4656,6 +4660,7 @@ std::string native_page_credit_ids() {
 #endif
     return ids;
 }
+void native_page_set_credits_listener(void (*fn)()) { g_credits_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.
 void native_page_setting_changed(const std::string& plugin, const std::string& key) { if (g_setting_cb) g_setting_cb(plugin, key); }

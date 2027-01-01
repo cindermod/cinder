@@ -10,7 +10,7 @@ def lasting_python():
     """The Python for the launcher: the system's when it can run Cinder. The one that runs the installer can be a project's
     venv, conda's or pyenv's, and is gone when that goes."""
     try:
-        good = subprocess.run([SYSTEM_PYTHON, "-c", "import argparse, json, ssl, sys, urllib.request; sys.exit(sys.version_info < (3, 9))"],
+        good = subprocess.run([SYSTEM_PYTHON, "-I", "-c", "import argparse, json, ssl, sys, urllib.request; sys.exit(sys.version_info < (3, 9))"],
                               stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         good = False
