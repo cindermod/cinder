@@ -327,6 +327,17 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
 
+## NoSystemBadge on Linux
+
+Needs an unread DM or mention (from the other account), a desktop with a tray, and for step 3 a dock or taskbar that shows
+numbers on icons (KDE Plasma's, Ubuntu's dock, Dash to Dock).
+1. Plugin off, unread: the tray icon has its unread mark, and the app's icon a number.
+2. Plugin on, restart, unread: the plain tray icon.
+3. And no number on the app's icon.
+4. Join a voice channel, mute, deafen: the tray still shows each of these.
+5. Plugin off, then one more unread message: mark and number are back.
+6. Plugin on with a theme that has tray icons of its own: unread shows the theme's plain icon, not its unread one.
+
 ## ImplicitRelationships
 Needs an account that talks to people it isn't friends with (a new one likely has no affinities).
 1. Open the plugin's settings: "Loading..." and then "Implicit — N" with rows of avatar, name and

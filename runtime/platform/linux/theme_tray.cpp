@@ -41,6 +41,7 @@ static_assert(offsetof(Loaded, w) == 0x18 && sizeof(Loaded) == 0x20);
 using Load = Loaded* (*)(Loaded* out, uint64_t state, uint64_t has_size, uint64_t size);
 Load g_orig = nullptr;
 std::atomic<bool> g_ok{false};
+std::atomic<int (*)(int)> g_shows{nullptr};  // NoSystemBadge's: the state to show in place of this one
 
 std::mutex g_mu;                            // all below
 Pic g_icons[kStates];
@@ -58,6 +59,7 @@ Pic pick(int state) {
 }
 
 Loaded* load_hook(Loaded* out, uint64_t state, uint64_t has_size, uint64_t size) {
+    if (auto shows = g_shows.load(std::memory_order_acquire)) state = (state & ~uint64_t(0xff)) | (uint8_t)shows((int)(state & 0xff));
     Loaded* r = g_orig(out, state, has_size, size);
     Pic pic;
     {
@@ -137,6 +139,11 @@ void media_changed(const Media& m) {
 void theme_icons_early() {
     g_ok = cinder_symbol_opt("tray_icon_load") && cinder_hook("tray_icon_load", (void*)&load_hook, (void**)&g_orig);
     if (!g_ok) vp_log("themes: icons: the tray's pictures aren't known on this Discord, its icon stays");
+}
+
+bool theme_icons_tray_shows(int (*shows)(int state)) {
+    if (g_ok) g_shows.store(shows, std::memory_order_release);
+    return g_ok;
 }
 
 void theme_icons_install() { themes_on_media(&media_changed); }

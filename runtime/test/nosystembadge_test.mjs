@@ -57,6 +57,8 @@ check("prehook stub saves rdx second (entry_rsp - 0x10)", /emit\(\{0x51, 0x52, 0
 
 check("logs once per session for each", [/g_logged_taskbar\.exchange\(true\)/.test(native), /g_logged_tray\.exchange\(true\)/.test(native)], [true, true]);
 check("forces no redraw", /request_redraw|refresh_windows|InvalidateRect|RedrawWindow/.test(native.replace(/^\s*\/\/.*$/gm, "")), false);
-check("Windows only, a no-op elsewhere", /#else\n\/\/ Linux and macOS: nothing yet/.test(native), true);
+// Linux has a side of its own (test/nosystembadge_native_test.cpp runs it); on macOS its two functions aren't looked for.
+check("a side for Linux, and nothing to hook on macOS", [/#else\n\/\/ \(macOS: neither function is found there yet/.test(native), /\("(?:tray_icon_load|app_badge_sum)", "\w*m/.test(decls)], [true, false]);
+check("app_badge_sum: looked up on Linux and declared there", [native.includes('cinder_symbol_opt("app_badge_sum")'), decls.includes('("app_badge_sum", "l", "")')], [true, true]);
 
 done();

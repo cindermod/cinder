@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include "core/plugins.h"
@@ -21,6 +22,7 @@ static int g_fail = 0, g_checks = 0;
 
 static std::string g_build = "linux-e2779f8468c8";
 static std::map<std::string, uint8_t*> g_symbols;
+static std::set<std::string> g_rewritten;   // ones another part of Cinder hooked before: their first bytes don't match the map any more
 static std::map<std::string, int64_t> g_fields;
 static std::string g_plugin;   // the one plugin there is
 static bool g_enabled = true;
@@ -42,7 +44,8 @@ void vp_log(const char* fmt, ...) {
 }
 const char* cinder_build() { return g_build.c_str(); }
 uint8_t* cinder_exe_base() { return (uint8_t*)1; }
-uint8_t* cinder_symbol_opt(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : it->second; }
+uint8_t* cinder_symbol_unchecked(const char* name) { auto it = g_symbols.find(name); return it == g_symbols.end() ? nullptr : it->second; }
+uint8_t* cinder_symbol_opt(const char* name) { return g_rewritten.count(name) ? nullptr : cinder_symbol_unchecked(name); }
 int64_t cinder_field(const char* name, int64_t) { auto it = g_fields.find(name); return it == g_fields.end() ? kNoField : it->second; }
 bool cinder_plugin_enabled(const char* plugin, bool) { return g_plugin == plugin && g_enabled; }
 unsigned cinder_settings_generation() { return g_gen; }

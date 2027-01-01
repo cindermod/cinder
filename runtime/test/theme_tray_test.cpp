@@ -57,6 +57,7 @@ int main(int, char** argv) {
     g_in_map = false;
     theme_icons_early();
     CHECK(!g_hook && *theme_icons_note(true, true, false));        // not on this Discord: nothing is hooked, and it says so
+    CHECK(!theme_icons_tray_shows([](int) { return 0; }));         // (NoSystemBadge hears it, too)
     g_in_map = true;
     theme_icons_early();
     theme_icons_install();
@@ -72,6 +73,10 @@ int main(int, char** argv) {
     CHECK(!telling());
     CHECK(shown(0) == 200 && shown(2) == 210 && shown(3) == 210 && shown(4) == 220 && shown(5) == 220);
     CHECK(shown(1) == 2 && shown(6) == 7 && shown(255) == 0);      // not in the theme, or no state at all: Discord's own
+    // NoSystemBadge has the unread state shown as the plain one: here the theme's, and below Discord's own.
+    auto shows = [](int state) { return state == 1 ? 0 : state; };
+    CHECK(theme_icons_tray_shows(shows));
+    CHECK(shown(1) == 200 && shown(0) == 200 && shown(2) == 210 && shown(6) == 7 && shown(255) == 0);
     m.icons[TRAY_SPEAKING] = plain(230);
     // What Discord gives back is only drawn over when it is a picture as expected.
     g_none = true;
@@ -115,6 +120,7 @@ int main(int, char** argv) {
     CHECK(!telling());                                             // not the tray's
     g_listener({});
     CHECK(over() && scrolls == 2 && last == 1);                    // off: Discord's own, at once
+    CHECK(shown(1) == 1);                                          // (the plain one for unread, as NoSystemBadge wants)
     // Nobody asks for a picture: a few times, then it stops.
     answers = false;
     g_listener(m);

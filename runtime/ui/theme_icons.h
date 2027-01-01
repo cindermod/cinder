@@ -12,6 +12,12 @@ void theme_icons_install();
 // taskbar: one for the taskbar or its badge.
 const char* theme_icons_note(bool any, bool tray, bool taskbar);
 
+#ifdef __linux__
+// For NoSystemBadge (plugins/noSystemBadge/native.cpp): the tray shows `shows(state)` in place of every state Discord asks
+// for (theirs are below), in its own pictures and a theme's. False when Discord's function isn't hooked.
+bool theme_icons_tray_shows(int (*shows)(int state));
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 // From NoSystemBadge's two hooks (plugins/noSystemBadge/native.cpp), the only ones in these functions. Its choice comes

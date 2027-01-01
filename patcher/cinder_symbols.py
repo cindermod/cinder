@@ -387,6 +387,7 @@ GROUPS = [
         ("message_requests_count", "w", ""),
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
         ("tray_icon_load", "wl", ""),                  # noSystemBadge
+        ("app_badge_sum", "l", ""),                    # Linux: the count on the launcher's icon
         ("jump_rejection_for_message", "wl", ""),      # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
@@ -500,6 +501,7 @@ LINUX_RUST_ONLY = (
     "typing_dots_anim",
     "typing_dots_anim_ret",
     "typing_dots_leaf_ret",
+    "app_badge_sum",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

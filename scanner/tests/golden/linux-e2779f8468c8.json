@@ -676,6 +676,10 @@
     "typing_dots_leaf_ret": {
       "rva": 359322243,
       "head": "89c5f30f114424140f28058ef50bec0f"
+    },
+    "app_badge_sum": {
+      "rva": 319510819,
+      "head": "55534883ec18488b07488b4f08488b57"
     }
   },
   "fields": {

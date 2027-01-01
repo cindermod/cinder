@@ -3,6 +3,7 @@
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod access;
+pub mod badge;
 pub mod clicks;
 pub mod clipboard;
 pub mod dms;
@@ -225,6 +226,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("typing_dots_anim", "typing_dots", typing_dots::symbol),
     ("typing_dots_anim_ret", "typing_dots", typing_dots::symbol),
     ("typing_dots_leaf_ret", "typing_dots", typing_dots::symbol),
+    ("app_badge_sum", "badge", badge::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -632,11 +634,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_173() {
+    fn symbols_are_unique_and_174() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 173);
+        assert_eq!(n.len(), 174);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 173);
+        assert_eq!(n.len(), 174);
     }
 }
