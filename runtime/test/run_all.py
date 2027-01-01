@@ -81,10 +81,10 @@ ELSEWHERE = {T + n for n in """
     linux_links_test
     update_mode_test update_quit_test
     message_popover_native_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
-    overrideforumdefaults_native_test painting_view_test chat_panes_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
+    chat_panes_test overrideforumdefaults_native_test page_gif_test painting_view_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test
     owned_body_test
     rest_request_test secretringtone_native_test seh_test smolstr_test spoilers_native_test symbols_test user_modules_test
-    entity_slot_test frame_wake_test ui_task_test plugin_texts_test
+    entity_slot_test frame_wake_test gif_frames_test ui_task_test plugin_texts_test
     safe_mode_test safe_mode_themes_test
     utf8_text_test wayland_keys_test
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test role_names_test replytimestamp_native_test

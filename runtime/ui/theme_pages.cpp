@@ -7,6 +7,7 @@
 #include <string>
 #include "MinHook.h"
 #include "ui/theme_pages.h"
+#include "ui/page_gif.h"
 #include "ui/page_picture.h"
 #include "core/inline_icons.h"
 #include "core/asset_overrides.h"
@@ -30,6 +31,16 @@ std::mutex g_mu;
 Pages g_now{};                       // of the themes that are on (g_mu)
 // their pictures, but not the login page's (g_mu). Never destroyed: nothing is given back while Discord ends
 auto& g_sources = *new std::array<std::shared_ptr<PageSource>, PAGES>{};
+
+std::shared_ptr<PageSource> source_of(const Picture& p) {
+    std::string why;
+    auto done = [file = p.file](const std::string& bad) { themes_page_picture(file, bad); };
+    if (p.kind == Picture::GIF) {
+        if (auto moving = page_source_gif(p.file, done, why)) return moving;
+        themes_page_picture(p.file, why, true);
+    }
+    return page_source_still(p.file, p.w, p.h, done);
+}
 
 // The login page's size, as far as it is known, and the one its picture was made for. Without a login picture nobody looks.
 PageSize g_login_page;                    // (g_mu)
@@ -174,8 +185,7 @@ void* __fastcall paint_image_hook(void* window, const float* area, const float* 
 void changed(const Pages& now) {
     std::array<std::shared_ptr<PageSource>, PAGES> sources{};
     for (int i = 0; i < PAGES; i++)
-        if (now[i].picture && i != LOGIN)
-            sources[i] = page_source_still(now[i].picture->file, now[i].picture->w, now[i].picture->h, [file = now[i].picture->file](const std::string& why) { themes_page_picture(file, why); });
+        if (now[i].picture && i != LOGIN) sources[i] = source_of(*now[i].picture);
     const LoginFrom from = themes_login_from();
     bool login;
     {

@@ -59,7 +59,7 @@ constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x69
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
 constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6, kBarTimer = 7, kRowsTimer = 8;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82, kMsgBar = WM_APP + 83;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82, kMsgBar = WM_APP + 83, kMsgView = WM_APP + 84;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -504,6 +504,7 @@ void refresh_open_modal(HWND hwnd);   // below
 void refresh_views(HWND hwnd);
 void refresh_channels(HWND hwnd);
 void refresh_bar(HWND hwnd);
+void refresh_single();
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgRefresh) {
@@ -518,6 +519,7 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgChannels) { refresh_channels(hwnd); return 0; }
     if (m == WM_TIMER && wp == kChannelsTimer) { KillTimer(hwnd, kChannelsTimer); refresh_channels(hwnd); return 0; }
     if (m == kMsgBar) { refresh_bar(hwnd); return 0; }
+    if (m == kMsgView) { refresh_single(); return 0; }
     if (m == WM_TIMER && wp == kBarTimer) { KillTimer(hwnd, kBarTimer); refresh_bar(hwnd); return 0; }
     if (m == kMsgWheel) {
         g_wheel_pending = false;
@@ -631,6 +633,17 @@ void refresh_bar(HWND hwnd) {
     g_bar_gate.begin(now);
     native_page_request_redraw();
 }
+// Single views (modal_redraw_view).
+SingleViews& g_redraw_views = *new SingleViews;
+std::atomic<bool> g_view_asked{false};
+void refresh_single() {
+    g_view_asked = false;
+    const std::vector<uint64_t> ids = g_redraw_views.take();
+    void* app = g_app.load();
+    if (!app || ids.empty()) return;
+    for (uint64_t id : ids) notify_view(app, std::atomic<uint64_t>(id));
+    native_page_request_redraw();
+}
 // Phoenix's own views too, with or without a modal (modal_refresh_views).
 void refresh_views(HWND hwnd) {
     const ULONGLONG now = GetTickCount64();
@@ -684,6 +697,7 @@ std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
+SingleViews& g_redraw_views = *new SingleViews;
 constexpr int kMaxFields = 64;
 uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
 int g_nfields = 0;
@@ -836,6 +850,7 @@ void frame_hook(void* self, void* opts) {
         if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
         if (g_rail_due.exchange(false)) notify_id(app, g_rail.load(std::memory_order_relaxed));
+        if (f.view) for (uint64_t id : g_redraw_views.take()) notify_id(app, id);
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
         else g_redraw_asked = true;
@@ -1047,6 +1062,14 @@ bool modal_refresh_views() {
 void modal_refresh_bar() {
     if (g_msg_hwnd && g_bar_gate.ask(true) && !PostMessageW(g_msg_hwnd, kMsgBar, 0, 0)) g_bar_gate.drop();
 }
+// From any thread: the view has to paint once more, and no other (ui/painting_view.h). False: not possible now.
+bool modal_redraw_view(uint64_t view) {
+    if (!view || !g_msg_hwnd || !g_notify || !g_app.load(std::memory_order_relaxed)) return false;
+    g_redraw_views.want(view);
+    if (g_view_asked.exchange(true) || PostMessageW(g_msg_hwnd, kMsgView, 0, 0)) return true;
+    g_view_asked = false;
+    return false;
+}
 // UI thread: the same in a while (RowsKey held a change of the member list's rows back).
 void modal_refresh_views_in(uint32_t ms) { if (g_msg_hwnd) SetTimer(g_msg_hwnd, kRowsTimer, ms, nullptr); }
 #endif
@@ -1114,6 +1137,14 @@ void modal_redraw_note_view(void* cx) {
 bool modal_redraw_pane() {
     if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_pane.load(std::memory_order_relaxed)) return false;
     g_redraw.want_pane();
+    g_wake.ask(GetTickCount64());
+    return true;
+}
+// The view has to paint once more, and no other (ui/painting_view.h). False: not possible now.
+bool modal_redraw_view(uint64_t view) {
+    if (!view || !g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed)) return false;
+    g_redraw_views.want(view);
+    g_redraw.want_view();
     g_wake.ask(GetTickCount64());
     return true;
 }

@@ -1021,7 +1021,7 @@ LoginFrom themes_login_from() {
     return g_login_from;
 }
 
-void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why) {
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why, bool still) {
     if (why.empty()) {
         modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });   // (a frame alone shows each view as it was)
         native_page_request_redraw();
@@ -1031,7 +1031,7 @@ void themes_page_picture(const std::shared_ptr<const std::string>& file, const s
     for (ThemeFile& f : g_files)
         for (int i = 0; i < theme_pages::PAGES; i++) {
             if (!f.c.pages[i].picture || (f.c.pages[i].picture->file != file && *f.c.pages[i].picture->file != *file)) continue;
-            const std::string note = theme_pages::picture_note(i, why);
+            const std::string note = theme_pages::picture_note(i, why, still);
             if (std::find(f.info.notes.begin(), f.info.notes.end(), note) != f.info.notes.end()) continue;
             f.info.notes.push_back(note);
             for (ThemeInfo& t : g_themes) if (t.file == f.info.file) t.notes.push_back(note);

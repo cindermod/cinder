@@ -152,10 +152,22 @@ bool inline_image_paint_in(void* window, const float* area, const float* b, cons
     g_painted.push_back(buf);
     return true;
 }
-void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why) {
+static std::string g_still;
+void themes_page_picture(const std::shared_ptr<const std::string>&, const std::string& why, bool still) {
     std::lock_guard<std::mutex> lk(g_done_mu);
+    if (still) { g_still = why; return; }
     g_said = why, g_done++;
     g_done_cv.notify_all();
+}
+// A GIF: one that plays shows its picture (here 100 x 200), one that can't be played is a still picture, and the card says why.
+static int g_played = 0;
+struct Playing : PageSource {
+    bool now(void* window, PageFrame& out) override { CHECK(window == (void*)9); g_played++; out = {(void*)0x1234, 0, 100, 200}; return true; }
+};
+std::shared_ptr<PageSource> page_source_gif(const std::shared_ptr<const std::string>& file, std::function<void(const std::string&)>, std::string& why) {
+    if (file->find("huge") == std::string::npos) return std::make_shared<Playing>();
+    why = "the GIF is larger than 1 x 1 pixels";
+    return nullptr;
 }
 static bool wait_done(int n) {
     std::unique_lock<std::mutex> lk(g_done_mu);
@@ -606,6 +618,18 @@ int main(int argc, char** argv) {
     CHECK(wait_done(23));
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
+
+    // A GIF: the one that plays, and the still picture where it can't.
+    auto gif_of = [&](const char* bytes) { Picture g = *picture(bytes, 0); g.kind = Picture::GIF; return std::make_shared<const Picture>(g); };
+    q[CHANNEL].picture = gif_of("moves");
+    g_tell(q);
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture 10,-30 100x200 in 100x100 r8; " && g_played == 1 && g_still.empty());
+    q[CHANNEL].picture = gif_of("huge");
+    g_tell(q);
+    CHECK(wait_done(24) && g_still == "the GIF is larger than 1 x 1 pixels");
+    area(2);
+    CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; " && g_played == 1);
 
     // The login picture follows the window: after it rested for two looks, once.
     {

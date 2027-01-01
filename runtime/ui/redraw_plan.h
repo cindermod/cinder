@@ -5,9 +5,12 @@
 // A whole-window redraw (gpui's force_render) renders and paints all of Phoenix again, which takes
 // tens of milliseconds even on a fast machine. So a change that only Cinder's own page or modal
 // shows asks for that view alone, and a whole-window redraw is for what may show anywhere.
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <initializer_list>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 struct RedrawFrame {
@@ -15,8 +18,9 @@ struct RedrawFrame {
     bool page = false;        // notify the view Cinder draws in (an open modal's Workspace, the settings view)
     bool front = false;       // notify only the front one of these: the modal's Workspace, else the settings view
     bool pane = false;        // notify the chat pane
+    bool view = false;        // notify the views that SingleViews has (a moving picture behind a page)
     bool workspace = false;   // notify the Workspace: any draw will do (what waits runs inside a render)
-    bool any() const { return window || page || front || pane || workspace; }
+    bool any() const { return window || page || front || pane || view || workspace; }
 };
 
 class RedrawPlan {
@@ -28,10 +32,11 @@ public:
     void want_page() { page_ = 1; }
     void want_front() { front_ = 1; }
     void want_pane() { pane_ = 1; }
+    void want_view() { view_ = 1; }
     void want_workspace() { workspace_ = kWorkspaceFrames; }
     // Any thread: whether a request still waits for a frame.
     bool waiting() const {
-        for (const auto* n : {&window_, &page_, &front_, &pane_, &workspace_})
+        for (const auto* n : {&window_, &page_, &front_, &pane_, &view_, &workspace_})
             if (n->load(std::memory_order_relaxed) > 0) return true;
         return false;
     }
@@ -46,6 +51,7 @@ public:
             f.page = take(page_);
             f.front = take(front_) && !f.page;   // the page's redraw includes it
             f.pane = take(pane_);
+            f.view = take(view_);
             f.workspace = take(workspace_);
             if (!f.any() && take(window_)) f.window = true;
         }
@@ -63,8 +69,25 @@ private:
         n.fetch_sub(1, std::memory_order_acq_rel);
         return true;
     }
-    std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
+    std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, view_{0}, workspace_{0};
     bool narrow_last_ = false;   // UI thread: the last frame redrew views only
+};
+
+// The views to paint again that Cinder only learns while they paint (modal_redraw_view). A handful: one for each window.
+class SingleViews {
+public:
+    void want(uint64_t id) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (std::find(ids_.begin(), ids_.end(), id) == ids_.end() && ids_.size() < 16) ids_.push_back(id);
+    }
+    std::vector<uint64_t> take() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return std::exchange(ids_, {});
+    }
+
+private:
+    std::mutex mu_;
+    std::vector<uint64_t> ids_;
 };
 
 // Which views (entity ids, 0: none) to notify for a page or front redraw. UI thread only.

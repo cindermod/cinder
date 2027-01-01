@@ -39,6 +39,8 @@ inline void clipboard_copy(const std::string& text, std::function<void(bool ok, 
 #endif
 // Whether one of this process's windows is the active one.
 bool app_focused();
+// Whether the system says to show less movement. Linux asks the desktop over D-Bus: not on the UI thread.
+bool reduced_motion();
 // Whether the pointer is over a window of this process: 1 yes, 0 no, -1 unknown this time, -2 this system can never tell.
 int pointer_inside();
 
