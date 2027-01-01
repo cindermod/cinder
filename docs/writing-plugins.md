@@ -377,7 +377,9 @@ lines say what the plugin needs that Cinder doesn't have. The reader behind them
 menu that you add is known by itself. By hand there is only `known.json`: names of Discord's gateway, of web pages and of
 Vencord, and which functions of Cinder's do something that people notice. Add a new one of those to `does`, or to `answers` when it only says how something went (a toast).
 Cinder has the same reader in the engine of its translator: `cinder_plugin_report` in `runtime/core/plugin_report.h`, on a thread of its
-own and only when a page asks.
+own and only when the question before a plugin runs, its page or the window that adds one asks. `runtime/core/report_words.h` turns
+what it found into the sentences people read there. A new feature of Cinder's needs words in its `kPlain` only when those of
+`FEATURES` in `runtime/js/cinder.js` are for people who write plugins.
 `<name>.zip` works like the folder `<name>`, with `index.tsx` at its top or in the one folder around everything. Cinder
 reads it in memory (`runtime/core/zip_read.cpp`), and a folder with the same name wins.
 The folder `runtime` open in an editor that knows TypeScript (VS Code does by itself) shows the parts of `definePlugin`, the

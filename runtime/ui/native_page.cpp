@@ -2876,6 +2876,20 @@ void add_plugin_notes(DivBuf& d, const PluginDef& p, float size) {
 // A name is one line on its card: a plugin's own can be as long as it likes.
 const char* shown_name(const PluginDef& p) { return pooled(plugin_notes::short_name(p.name)); }
 
+// What a plugin of the user's needs that Cinder doesn't have (core/report_words.h).
+void report_box(DivBuf& parent, const plugin_report::Words& w, const char* siblings = nullptr) {
+    DivBuf c;
+    card(c, 12, 4);
+    add_label(c, plugin_report::kTitle, 14, 600, g_look.text);
+    add_label(c, pooled(w.headline), 14, 600, g_look.text);
+    for (const std::string& l : w.reasons) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
+    if (!w.more.empty()) add_label(c, pooled(w.more), 14, 0, g_look.text);
+    for (const std::string& l : w.after) add_label(c, pooled(l), 14, 0, g_look.text);
+    if (siblings) add_label(c, pooled(std::string("This is about all plugins in its files, also ") + siblings + "."), 14, 0, g_look.text);
+    add_label(c, plugin_report::kNotSafety, 14, 0, g_look.text);
+    add_div(parent, c);
+}
+
 // A plugin's card in the grid: name, a cog (plugins with settings) or info icon, and the switch,
 // then the description.
 void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
@@ -2898,6 +2912,9 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    else if (!p.off && p.report_key)
+        if (const auto report = cinder_plugin_report(p.report_key, p.report_hash))
+            if (const std::string line = plugin_report::card_line(*report); !line.empty()) add_label(c, pooled(line), 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2958,10 +2975,12 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
         }
     }
     if (p.off) add_label(c, p.off, 14, 600, g_look.text);
-    if (p.note) {
-        std::istringstream lines(p.note);
-        for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    plugin_report::Words report;
+    if (p.report_key) {
+        report = plugin_report::words(cinder_plugin_report(p.report_key, p.report_hash));
+        report_box(c, report, p.siblings);
     }
+    if (p.note) for (const std::string& line : plugin_report::rest_of(p.note, report)) add_label(c, pooled(line), 14, 0, g_look.muted);
     if (p.live >= 0)
         add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
                    "Live reload: every change in its folder runs without asking, right after you save it.", {action(K_LIVE, i), p.revision});
@@ -3144,6 +3163,7 @@ void user_questions(DivBuf& root) {
         add_label(c, pooled(q.title), 20, 600, g_look.text);
         for (const std::string& l : q.intro) add_label(c, pooled(l), 14, 0, g_look.text);
         for (const std::string& l : q.important) add_label(c, pooled(l), 14, 600, g_look.text);
+        report_box(c, q.report);
         add_label(c, "Plugins from outside Cinder can", 14, 600, g_look.text);
         for (const std::string& l : q.can) add_label(c, pooled("\xE2\x80\xA2 " + l), 14, 0, g_look.text);
         add_label(c, pooled(q.trust), 14, 0, g_look.text);

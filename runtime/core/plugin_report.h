@@ -141,21 +141,35 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         all_.erase(id);
     }
+    // What this Cinder can do is known, or other than it was: every report is made anew when somebody asks for it. False: there was none.
+    bool again() {
+        std::lock_guard<std::mutex> lk(mu_);
+        todo_.clear();
+        round_++;
+        return !std::exchange(all_, {}).empty();
+    }
+    // One that was made before the plugin's files were in the folder.
+    void put(const std::string& id, Report r) {
+        std::lock_guard<std::mutex> lk(mu_);
+        all_[id] = std::move(r);
+    }
     // Reads until nothing waits. read(plugin) -> Report. done(): after each one, without the lock.
     template <class Read, class Done> void work(Read read, Done done) {
         for (;;) {
             std::pair<std::string, Plugin> one;
+            int round;
             {
                 std::lock_guard<std::mutex> lk(mu_);
                 if (todo_.empty()) { busy_ = false; return; }
                 one = std::move(todo_.front());
                 todo_.pop_front();
+                round = round_;
             }
             Report r;
             try { r = read(one.second); } catch (...) {}   // (no memory left: it is unread)
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                all_[one.first] = std::move(r);
+                if (round == round_) all_[one.first] = std::move(r);
             }
             done();
         }
@@ -165,6 +179,7 @@ private:
     std::mutex mu_;
     std::map<std::string, std::optional<Report>> all_;
     std::deque<std::pair<std::string, Plugin>> todo_;
+    int round_ = 0;
     bool busy_ = false;
 };
 

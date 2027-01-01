@@ -67,6 +67,17 @@ Cinder looks for files that call `definePlugin`. From a repository it saves only
 
 The preview of a zip from a direct link lists its code files. That zip gets the plugin's name, but is saved as it is, so it can contain other files too.
 
+### Will it work here? {since: 1.2.0}
+
+The question before a plugin runs, its page and the window of **Add from a Link** list what the plugin needs that Cinder doesn't have. Cinder reads the files for that and doesn't run them.
+
+- **It can't start here:** something is missing without which the code doesn't run.
+- **It most likely does nothing here:** it starts, but nothing that it would do is left.
+- **Some of what it needs isn't here:** it may do little or nothing. In a test with plugins made for Vencord, this was right for about half of them. The others did nothing.
+- **Cinder found nothing that's missing:** that's no promise. Cinder looks at names and doesn't try anything out.
+
+The list depends on your system and your version of Discord. It says nothing about whether a plugin is safe, so read the rest of the question too. If you make plugins, [the plugin check](/docs-vencord#see-what-s-missing) gives you the same list for every system.
+
 ### What a user plugin can't do
 
 - Its types aren't checked. Your editor does that.

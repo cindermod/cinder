@@ -25,6 +25,9 @@ static void check(const char* what, bool pass) {
     if (!pass) { bad++; printf("FAIL %s\n", what); }
 }
 
+// The page draws the questions, before any report is there.
+static std::vector<Shown> draw(Questions& q, int64_t at) { return q.drawn(at, [](const std::string&, const std::string&) { return plugin_report::Words{}; }); }
+
 int main() {
     {
         // Only simulate the notes and the UI decision. Nothing is launched.
@@ -727,18 +730,18 @@ int main() {
             Questions page;
             auto protects = [](const std::string&) { return std::string(); };
             page.set(z.l.questions(), protects);
-            const auto folder = page.drawn(1000).at(0);
+            const auto folder = draw(page, 1000).at(0);
             check("same edit in a zip shows the zip name", scan(true) && z.asks(key) && z.l.questions()[0]["file"] == "pair.zip" &&
                   page.set(z.l.questions(), protects));
-            const auto zip = page.drawn(3000).at(0);
+            const auto zip = draw(page, 3000).at(0);
             Shown answer;
             using Click = Questions::Click;
             check("an old click doesn't approve the other source", zip.id != folder.id && zip.hash == folder.hash &&
                   page.answer(folder.id, true, 3100, answer) == Click::None && page.answer(zip.id, true, 3100, answer) == Click::Soon);
             check("returning to the folder doesn't revive its old question", scan(false) && page.set(z.l.questions(), protects) &&
-                  page.drawn(5000).at(0).id != folder.id);
+                  draw(page, 5000).at(0).id != folder.id);
             check("back to the zip, the same answer still needs time to read", scan(true) && page.set(z.l.questions(), protects) &&
-                  page.answer(page.drawn(7000).at(0).id, true, 7000 + kReadMs, answer) == Click::Ok);
+                  page.answer(draw(page, 7000).at(0).id, true, 7000 + kReadMs, answer) == Click::Ok);
             check("the approved edit keeps the new target", z.say(key, true) && z.l.step().ok &&
                   z.l.item_of("Pair") == "pair.zip" && !z.l.link_of("Pair").empty());
         }
@@ -1312,20 +1315,20 @@ int main() {
         soon["key"] = "crash.js", soon["name"] = "Crash", soon["problem"] = "soon";
         check("question: something new", q.set(json::array({foo, bar}), protects) && !q.set(json::array({foo, bar}), protects));
         check("question: a yes before it was on the screen", q.answer(1, true, 99999, s) == Click::Soon);
-        const auto shown = q.drawn(1000);
+        const auto shown = draw(q, 1000);
         check("question: new and changed", shown.size() == 2 && shown[0].title == "Run foo.js?" && shown[1].title == "Bar has changed" && shown[0].important.empty() && shown[0].can.size() == 4 && !shown[0].trust.empty());
         check("question: what it replaces, and which protection goes", shown.size() == 2 && shown[1].important == std::vector<std::string>{
             "This replaces Cinder's own Guard (1.0.0) with 1.1.0. It protects file names. That protection then comes from this file.", "This replaces Cinder's own Other (1.0.0) with 2.0.0."});
-        q.drawn(2000);
+        draw(q, 2000);
         check("question: a yes needs a moment, a no doesn't", q.answer(shown[0].id, true, 2499, s) == Click::Soon && q.answer(shown[0].id, false, 1001, s) == Click::Ok && q.answer(shown[0].id, true, 2500, s) == Click::Ok);
         check("question: the answer is about these files", s.key == "foo.js" && s.hash == "11" && q.answer(77, true, 9999, s) == Click::None);
         check("question: the notice, once", q.news() == "2 items in your plugins folder need review. Decide under Plugins in Cinder's settings. The new code stays off until you allow it." && q.news().empty());
         q.set(json::array({bar}), protects);
-        q.drawn(9000);
+        draw(q, 9000);
         check("question: the next one moved up under the click: no yes to it yet", q.answer(shown[1].id, true, 9100, s) == Click::Soon && q.answer(shown[0].id, true, 99999, s) == Click::None);
         bar["sha256"] = "23";
         q.set(json::array({bar}), protects);
-        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
+        check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && draw(q, 1)[0].id != shown[1].id && q.news() == "Bar has changed. Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
         json pair = bar;
         pair["name"] = "One, Two", pair["multiple"] = true;
         const Shown both = shown_question(pair, protects);
@@ -1339,7 +1342,31 @@ int main() {
         pair["multiple"] = true, pair["problem"] = "soon";
         check("question: a crash disables the whole file", shown_question(pair, protects).title.rfind("bar (One, Two) is switched off", 0) == 0);
         q.set(json::array({soon}), protects);
-        check("question: a crash is said and not asked", q.drawn(1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
+        {   // whether it will work here, in the same card
+            Questions r;
+            std::map<std::string, std::optional<plugin_report::Report>> made;
+            auto of = [&](const std::string& key, const std::string& hash) { return plugin_report::words(made[key + hash]); };
+            r.set(json::array({foo, bar}), protects);
+            auto cards = r.drawn(1000, of);
+            check("question: no report yet, and it is asked all the same", cards.size() == 2 && cards[0].report.headline.rfind("Cinder is reading", 0) == 0 && r.answer(cards[0].id, true, 2500, s) == Click::Ok);
+            made["foo.js11"] = plugin_report::Report{"stops", {{"module", {"@api/Odd"}, 0, true}}, {}, {}};
+            cards = r.drawn(3000, of);
+            check("question: the report of these files", cards[0].report.headline == "It can't start here." && cards[0].report.reasons.size() == 1 && cards[1].report.headline.rfind("Cinder is reading", 0) == 0);
+            check("question: it came and moved the buttons: no yes before it was there to read, on any card", r.answer(cards[0].id, true, 4499, s) == Click::Soon && r.answer(cards[1].id, true, 4499, s) == Click::Soon &&
+                  r.answer(cards[0].id, false, 3001, s) == Click::Ok && r.answer(cards[0].id, true, 4500, s) == Click::Ok);
+            r.drawn(4600, of);
+            check("question: the same report again changes nothing", r.answer(cards[1].id, true, 4601, s) == Click::Ok);
+            for (const char* verdict : plugin_report::kVerdicts) {
+                made["foo.js11"] = plugin_report::Report{verdict, {}, {}, {}};
+                const Shown card = r.drawn(5000, of)[0];
+                check("question: what it could do and whom to trust are there with every verdict", card.can.size() == 4 && !card.trust.empty() && card.title == "Run foo.js?");
+            }
+            json other = foo;
+            other["sha256"] = "12";
+            r.set(json::array({other}), protects);
+            check("question: other files, another report", r.drawn(9000, of)[0].report.headline.rfind("Cinder is reading", 0) == 0);
+        }
+        check("question: a crash is said and not asked", draw(q, 1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }
 
     printf("%d/%d passed\n", all - bad, all);

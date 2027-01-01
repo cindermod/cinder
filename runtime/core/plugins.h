@@ -88,6 +88,8 @@ struct PluginDef {
     std::shared_ptr<const std::string> removal;
     const char* siblings = nullptr;   // names shown on the removal prompt
     const char* file = nullptr;   // a user plugin's file, folder or zip in the plugins folder
+    const char* report_key = nullptr;   // ... and for cinder_plugin_report (core/plugin_report.h)
+    const char* report_hash = nullptr;
     const char* cpp = nullptr;   // a user plugin with C++: what its page says about that (core/native_plugins.h), lines
     const char* cpp_button = nullptr;
     bool cpp_bad = false, cpp_ask = false;   // cpp_ask: cpp is the question before a build

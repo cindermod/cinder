@@ -10,6 +10,7 @@
 #include <vector>
 #include "json.hpp"
 #include "core/json_get.h"
+#include "core/report_words.h"
 
 namespace userplugins {
 
@@ -19,6 +20,7 @@ struct Shown {
     std::string title;
     std::vector<std::string> intro, important, can;
     std::string trust;
+    plugin_report::Words report;     // whether it will work here, for the page: drawn() adds it
     bool question = true;            // false: only says why something doesn't run, title is all of it
     bool operator==(const Shown& o) const { return id == o.id && title == o.title && important == o.important; }
 };
@@ -77,13 +79,21 @@ public:
         seen_.clear();   // (they stand in other places now: the second click of a double click is no yes to the next one)
         return true;
     }
-    // For the page, which draws them now.
-    std::vector<Shown> drawn(int64_t now_ms) {
-        std::lock_guard<std::mutex> lk(mu_);
+    // For the page, which draws them now. report_of(key, hash): what the report says by now. It never holds a question up.
+    template <class ReportOf> std::vector<Shown> drawn(int64_t now_ms, ReportOf report_of) {
         std::vector<Shown> out;
-        for (const Shown& s : list_) if (s.question) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            for (const Shown& s : list_) if (s.question) out.push_back(s);
+        }
+        for (Shown& s : out) s.report = report_of(s.key, s.hash);   // (without the lock: it has one of its own)
+        std::lock_guard<std::mutex> lk(mu_);
+        // (a report that has come moves the buttons below it, and is there to be read)
+        for (const Shown& s : out) if (const auto it = reported_.find(s.id); it != reported_.end() && !(it->second == s.report)) seen_.clear();
+        reported_.clear();
+        for (const Shown& s : out) {
+            reported_[s.id] = s.report;
             seen_.emplace(s.id, now_ms);
-            out.push_back(s);
         }
         return out;
     }
@@ -121,6 +131,7 @@ private:
     std::vector<Shown> list_;
     std::map<std::string, uint64_t> ids_;
     std::map<uint64_t, int64_t> seen_;   // when each was drawn first
+    std::map<uint64_t, plugin_report::Words> reported_;   // what the report said when it was drawn last
     std::map<uint64_t, bool> told_;
     uint64_t last_ = 0;
 };

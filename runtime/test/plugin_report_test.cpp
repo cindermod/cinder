@@ -1,6 +1,7 @@
 // core/plugin_report.h: the reader's answer into a Report, and who reads which plugin when. The reader itself: translate_test.cpp
 // (in Cinder's engine) and plugin_report_test.mjs. sh test/plugin_report_test.sh (from runtime).
 #include "core/plugin_report.h"
+#include "core/report_words.h"
 #include <cstdio>
 #include <functional>
 #include <thread>
@@ -23,6 +24,16 @@ static std::string flat(const Report& r) {
     return s;
 }
 static void is(const char* what, const std::string& text, const std::string& want) { const std::string got = flat(parse(text)); check(what, got == want, got); }
+
+// All that is on the screen, a line each.
+static std::string screen(const Words& w) {
+    std::string s = w.headline;
+    for (const std::string& l : w.reasons) s += "\n- " + l;
+    if (!w.more.empty()) s += "\n" + w.more;
+    for (const std::string& l : w.after) s += "\n" + l;
+    return s;
+}
+static void says(const char* what, const Report& r, const std::string& want) { const std::string got = screen(words(r)); check(what, got == want, got); }
 
 struct Answer { bool ok; std::string code; };
 struct Fake {   // a translate::Translator
@@ -110,6 +121,59 @@ int main() {
     check("then a new thread", reports.add("a\n1", Plugin{"1", "", "", {}, {}}));
     reports.forget("a\n1");
     check("forgotten, it can be asked for again", !reports.get("a\n1", ask) && ask);
+
+    reports.put("a\n4", Report{"some", {}, {}, {}});
+    check("one that the window about a download made is there at once", reports.get("a\n4", ask) && reports.get("a\n4", ask)->verdict == "some" && !ask);
+    check("the host is known now: all are made anew", reports.again() && !reports.get("a\n4", ask) && ask && reports.again() && !reports.again());
+    {
+        Reports turn;
+        turn.get("x", ask);
+        turn.add("x", Plugin{"1", "", "", {}, {}});
+        int reads = 0;
+        turn.work([&](const Plugin&) { reads++; turn.again(); return Report{}; }, [] {});
+        check("... also one that is being read then", reads == 1 && !turn.get("x", ask) && ask);
+        turn.add("x", Plugin{"1", "", "", {}, {}});
+        turn.again();
+        turn.work([&](const Plugin&) { reads++; return Report{}; }, [] {});
+        check("... and none that waits is read for nothing", reads == 1);
+    }
+
+    // ---- the words
+    check("before the report is there", screen(words(std::nullopt)) == "Cinder is reading its files. That can take a few seconds.");
+    const std::map<std::string, std::string> cinders = {{"text.messageHeader", "text and icons after the time of a message"}, {"menu.user", "entries in the menu of a user"}, {"commands", "run plugin slash commands when you submit them"}};
+    says("some: it may do nothing, and what it has", {"some", {{"patches", {}, 3, false}, {"event", {"VOICE_X", "RTC_Y"}, 4, false}}, {"menu.user", "commands", "settings"}, cinders},
+         "Some of what it needs isn't here. It may do little or nothing.\n- It changes Discord's web app in 3 places. The new app has none, so that does nothing.\n"
+         "- Events that don't come here: \u201cVOICE_X\u201d, \u201cRTC_Y\u201d and 4 more.\nCinder has what it needs for: entries in the menu of a user; slash commands; its settings.");
+    says("patches, and nothing but menus beside them", {"some", {{"patches", {}, 1, false}}, {"menu.user", "settings"}, cinders},
+         "Some of what it needs isn't here. It may do little or nothing.\n- It changes Discord's web app. The new app has none, so that does nothing.\nCinder has what it needs for: entries in the menu of a user; its settings.\n"
+         "Its menu entries can appear, but what they switch may be a change to the web app.");
+    says("clear is no promise", {"clear", {{"style", {}, 0, false}}, {"commands"}, cinders}, "Cinder found nothing that's missing.\n- It has styles for a web page. They do nothing here.\nWhether it does what it says, you'll see when it's on.");
+    says("nothing", {"nothing", {{"patches", {}, 2, false}}, {"settings"}, {}}, "It most likely does nothing here.\n- It changes Discord's web app in 2 places. The new app has none, so that does nothing.");
+    says("nothing, and no reason", {"nothing", {}, {}, {}}, "It most likely does nothing here.\nCinder found nothing in it that starts something here.");
+    says("stops", {"stops", {{"library", {"openpgp"}, 0, true}}, {"commands"}, cinders}, "It can't start here.\n- Libraries that aren't in its files. Only the person who made the plugin can add them: \u201copenpgp\u201d.");
+    says("unread", {"unread", {{"none", {}, 0, false}}, {}, {}}, "Cinder couldn't read all of it, so it can't tell.\n- There is no Vencord plugin in this file.");
+    const Report lacks{"some", {{"feature", {"text.messageHeader", "commands", "hook.Odd"}, 1, false}, {"patches", {}, 1, false}}, {}, cinders};
+    says("what this system can't do, in Cinder's words, and an id without words is only counted", lacks, "Some of what it needs isn't here. It may do little or nothing.\n"
+         "- Cinder can't do this on your computer right now: text and icons after the time of a message; slash commands and 2 more.\n- It changes Discord's web app. The new app has none, so that does nothing.");
+    Report full{"stops", {}, {}, {}};
+    for (const char* kind : kKinds) full.lines.push_back({kind, {}, 0, false});
+    Words w = words(full);
+    check("at most six, and how many more", w.reasons.size() == kReasons && w.more == "and 14 more" && w.after.empty(), w.more);
+    for (const char* kind : kKinds) {
+        const std::string one = reason(full, {kind, {}, 0, false}), named = reason(full, {kind, {"a.b"}, 2, false});
+        check("every kind has a sentence", one.size() > 15 && one.back() == '.' && named.back() == '.', kind);
+        check("... none of them promises something", named.find("works") == std::string::npos && named.find("safe") == std::string::npos && named.find("checked") == std::string::npos, named);
+        // What a name says can't be taken for Cinder's words: it is in quotes, behind them, and there is no more than one line.
+        if (const size_t at = named.find("a.b"); at != std::string::npos) check("... a name is in quotes behind Cinder's words", at > 20 && named.substr(at - 3, 9) == "\u201ca.b\u201d", named);
+        check("... on one line", named.find('\n') == std::string::npos);
+    }
+    check("the longest names still are a few lines", reason(full, {"module", std::vector<std::string>(kNames, std::string(kLongest, 'x')), kMore, true}).size() < 420);
+    w = words(lacks);
+    const std::string note = std::string("This replaces Cinder's own plugin. ") + kPatchNote + "\nNot available on Linux yet: text and icons after the time of a message\nNot available on Linux yet: something else\nDoesn't work with this version of Discord: run plugin slash commands when you submit them";
+    check("the page doesn't say the same twice", rest_of(note, w) == std::vector<std::string>{"This replaces Cinder's own plugin.", "Not available on Linux yet: something else"});
+    check("... and without a report says all of it", rest_of(note, words(std::nullopt)).size() == 4 && rest_of("", w).empty());
+    check("the line on its card", card_line({"clear", {}, {}, {}}).empty() && card_line({"unread", {}, {}, {}}).empty() && card_line({"stops", {}, {}, {}}).rfind("Can't start here", 0) == 0 &&
+          card_line({"nothing", {}, {}, {}}).rfind("Most likely does nothing", 0) == 0 && card_line({"some", {}, {}, {}}).rfind("Some of what it needs", 0) == 0);
 
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;

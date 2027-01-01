@@ -1923,18 +1923,15 @@ void user_questions_changed() {
 // What a plugin of the folder needs that this Cinder doesn't have (core/plugin_report.h): read when somebody asks for it, from a
 // copy of the files, on a thread that ends with it. Neither the start nor the JS lock waits for that.
 plugin_report::Reports& g_reports = *new plugin_report::Reports;   // (never destroyed: that thread can outlive this file's variables)
-void read_reports() {
+plugin_report::Report read_report(const plugin_report::Plugin& p) {
     std::string script, reader;
     source_of("translator.js", script);
     source_of("plugin_report.js", reader);   // (not in the engine that a start uses)
-    script += reader;
-    plat::start_thread(256 << 10, [script = std::move(script), host = host_info()] {
-        // An engine for each plugin: what one does to it is no other's business.
-        g_reports.work([&](const plugin_report::Plugin& p) {
-            translate::Translator t(script, plat::start_thread);
-            return plugin_report::read(t, p, host);
-        }, [] { post(refresh_plugin_pages); });
-    });
+    translate::Translator t(script + reader, plat::start_thread);   // (one for each plugin: what one does to it is no other's business)
+    return plugin_report::read(t, p, host_info());
+}
+void read_reports() {
+    plat::start_thread(256 << 10, [] { g_reports.work(read_report, [] { post(refresh_plugin_pages); }); });
 }
 // The user is told that a question waits, in Discord's notice bar. One notice at a time, over none of a plugin's: those wait
 // for it, and none of them takes its place.
@@ -2125,6 +2122,8 @@ void list_plugins(bool start) {
         }
         const native_plugins::View cpp = file.empty() ? native_plugins::View{} : native_plugins::view(file);
         std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + from + "\n" + cpp.text + "\n" + cpp.button;
+        const userplugins::Plugin* const read_for = file.empty() ? nullptr : g_user_plugins.read_for(name);
+        if (read_for) all += "\n" + read_for->key + "\n" + read_for->hash;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
@@ -2132,6 +2131,7 @@ void list_plugins(bool start) {
         d.name = keep(name);
         d.live = live;
         if (!from.empty()) d.link = keep(from);
+        if (read_for) d.report_key = keep(read_for->key), d.report_hash = keep(read_for->hash);
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
             d.removal = std::make_shared<const std::string>(removal);
@@ -2718,6 +2718,18 @@ json link_said(user_link::Got& got, bool update) {
         said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
     for (const auto& [key, paths] : {std::pair{"outside", &got.outside}, std::pair{"missing", &got.missing}})
         for (const auto& path : *paths) if (said[key].size() < 5) said[key].push_back(plugin_notes::short_text(path, 200, 0));
+    if (!got.problem.empty() || json_bool(said, "same")) return said;
+    // Whether it will work here, as the question before it runs says it: that one finds it made already.
+    const userplugins::Plugin files = user_link::as_installed(got, got.bytes);
+    plugin_report::Report report = read_report(plugin_report::take(files));
+    g_reports.put(files.key + '\n' + files.hash, report);
+    if (!said["outside"].empty() || !said["missing"].empty()) std::erase_if(report.lines, [](const auto& l) { return l.kind == "file"; });   // (the window names them)
+    const plugin_report::Words w = plugin_report::words(report);
+    json lines = w.reasons;
+    if (!w.more.empty()) lines.push_back(w.more);
+    for (const std::string& l : w.after) lines.push_back(l);
+    lines.push_back(plugin_report::kNotSafety);
+    said["report"] = {{"title", plugin_report::kTitle}, {"headline", w.headline}, {"lines", std::move(lines)}};
     return said;
 }
 json list_said(const user_link::Several& found) {   // (on the JS thread: it knows Cinder's own plugins)
@@ -2968,7 +2980,9 @@ static bool js_init(const std::filesystem::path& user_dir) {
 }
 
 // The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
-std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
+std::vector<userplugins::Shown> cinder_user_questions() {
+    return g_user_questions.drawn((int64_t)plat::now_ms(), [](const std::string& key, const std::string& hash) { return plugin_report::words(cinder_plugin_report(key, hash)); });
+}
 void cinder_user_answer(uint64_t id, bool yes) {
     // Keep the time of the click, but check the question on the loader thread. Its source may change while this waits.
     const auto clicked = (int64_t)plat::now_ms();
@@ -3062,6 +3076,7 @@ static EarlyEvents g_early_events;
 static void plugins_lack(bool later = false) {   // later: for the user's plugins that came or changed since
     const auto features = cinder_features::states();
     if (features.empty()) return;   // (macOS: its installs don't say what they came to yet)
+    if (!later && g_reports.again()) refresh_plugin_pages();   // (a page that was open before this was known)
     JsScope js(3000);
     const uint64_t t0 = plat::now_ms();
     const json lacks = json::parse(json_from_js(call_cinder("hostReady", {}, nullptr, g_host_ready)), nullptr, false);

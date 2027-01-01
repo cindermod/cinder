@@ -982,6 +982,13 @@ public:
         if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
         return out;
     }
+    // The files whose report (core/plugin_report.h) belongs on that plugin's page, or nullptr: none for what never runs.
+    const Plugin* read_for(const std::string& name) const {
+        auto it = by_name.find(name);
+        if (it == by_name.end()) return nullptr;
+        const Item& u = items[it->second];
+        return u.gone || !u.loses.empty() || !u.broken.empty() ? nullptr : &u.files;
+    }
     // A name alone can refer to a different file by the time a user clicks.
     // Reloaded items get a new position even when their name stays the same.
     std::string removal_key(const std::string& name) const {

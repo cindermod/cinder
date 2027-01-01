@@ -39,9 +39,9 @@ function download() {
     // The first frame already has the progress text and Cancel. Keep that click valid.
     if (!firstCheck || link.problem) redrawLink();
 }
-function show({ problem, list, files, name, same, from, commit, made, outside, missing }) {
+function show({ problem, list, files, name, same, from, commit, made, outside, missing, report }) {
     if (list) Object.assign(link, { problem, list, state: "list" });
-    else Object.assign(link, { problem, files, same, file: name, from, commit, made, outside, missing, open: new Map(), state: !problem ? "files" : link.list ? "list" : "address" });
+    else Object.assign(link, { problem, files, same, file: name, from, commit, made, outside, missing, report, open: new Map(), state: !problem ? "files" : link.list ? "list" : "address" });
 }
 C.linkDone = said => {
     if (link?.state !== "loading") return;
@@ -94,7 +94,7 @@ function LinkedFile({ f }) {
 }
 function LinkWindow({ close }) {
     if (!link) return null;
-    const { key, name, state, problem, files, same, file, from, commit, made, outside, missing } = link;
+    const { key, name, state, problem, files, same, file, from, commit, made, outside, missing, report } = link;
     const title = key ? `Update ${name}?` : state === "files" ? `Add ${file}?` : link.list ? "Which plugin do you want?" : link.zip ? "Add a plugin from a zip" : "Add a plugin from a link";
     const active = link;
     const finish = take => {
@@ -119,6 +119,9 @@ function LinkWindow({ close }) {
             h("span", {}, made ? `${files.length === 1 ? "This file is" : `These ${files.length} files are`} all that is saved. ${ASKS}` : `The preview shows recognized code files, not every file in an archive. ${ASKS}`),
             outside?.length > 0 && h("span", {}, `It also asks for files outside of its folder. They aren't added, so it may not start: ${outside.join(", ")}`),
             missing?.length > 0 && h("span", {}, `It also imports files that Cinder doesn't add, so it may not start: ${missing.join(", ")}`),
+            report && h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } },   // (core/report_words.h)
+                ...[report.title, report.headline].map(line => h("span", { style: { fontWeight: 600 } }, line)),
+                ...report.lines.map(line => h("span", {}, line))),
             key && h("span", {}, "This replaces the installed file and moves the previous file to userplugins-removed. If only the archive changed, the same code keeps running. If the code changed, the previous version stops even if you decline the update."),
             ...files.map(f => h(LinkedFile, { f })),
         ]) : [

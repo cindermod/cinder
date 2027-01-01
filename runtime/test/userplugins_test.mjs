@@ -820,6 +820,15 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     click(l, "Pet70"); await s.long();
     await said({ ...files, name: "Pet70.zip", missing: ["./gone", "./data.json"] });
     ok("... and that aren't there", words().includes("It also imports files that Cinder doesn't add, so it may not start: ./gone, ./data.json"));
+    ok("... and no word about what it needs, when the core says none", !words().includes("Will it work here?"));
+    click(l, "Back to the list"); await s.long();
+    click(l, "Pet70"); await s.long();
+    await said({ ...files, name: "Pet70.zip", report: { title: "Will it work here?", headline: "It can't start here.", lines: ["Parts of Node.js: \u201c<b>fs</b>\u201d.", "and 2 more", "Cinder can't tell if it's safe."] } });
+    {
+        const at = ["are all that is saved", "Will it work here?", "It can't start here.", "\u201c<b>fs</b>\u201d.", "and 2 more", "Cinder can't tell if it's safe.", "index.tsx"].map(t => words().indexOf(t));
+        ok("what it needs that Cinder doesn't have, in the core's words and above its files", at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), words());
+        ok("... with the same buttons", !!button("Review in Plugins") && !!button("Cancel"));
+    }
     click(l, "Review in Plugins"); await s.long();
     check("then Cinder's own page asks", calls.at(-2)[0] + calls.at(-1)[0], "takefetch");
 
