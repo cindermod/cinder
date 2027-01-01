@@ -254,6 +254,28 @@ C.preSend("files some", "1");
 check("... a message with files: asked again on the request, which knows them (Enter couldn't)",
     [rest("files some", { attachments: [{ id: "0", filename: "a.png" }] }).content, globalThis.dc.files], ["files some", 3]);
 
+// (where the core knows at Enter whether the message has files: preSend's third argument)
+const withFile = { attachments: [{ id: "0", filename: "a.png" }] };
+const filesRun = (atEnter, body) => {
+    reset();
+    const before = globalThis.dc.files;
+    C.preSend("files some", "1", atEnter);
+    return [rest("files some", body).content, globalThis.dc.files - before];
+};
+check("... known at Enter: asked once, with the files", filesRun("1", withFile), ["files some", 1]);
+check("... but the files went: asked again", filesRun("1"), ["files some (no files)", 2]);
+check("... none at Enter, and the request has some: asked again", filesRun("0", withFile), ["files some", 2]);
+check("... none, and there are none: asked once", filesRun("0"), ["files some (no files)", 1]);
+{
+    reset();
+    const was = { ...globalThis.dc.fguard };
+    Object.assign(globalThis.dc.fguard, { gate: false, saw: [] });
+    check("a protecting listener cancels because of the files: kept in the box at Enter", C.preSend("fguard it", "1", "1"), "CANCEL");
+    check("... without files it goes", C.preSend("fguard it", "1", "0"), "");
+    Object.assign(globalThis.dc.fguard, was);
+    reset();
+}
+
 // ---- a request that doesn't match (other text, other channel): everything on the request ---------
 reset();
 C.preSend("one text", "1");

@@ -272,6 +272,8 @@ GROUPS = [
         ("picker_enter", "w", ""),                     # Enter with a row of the "/" picker highlighted
         ("picker_move", "w", ""),
         ("composer_sticker_draft", "w", ""),           # ui/composer_sticker.cpp
+        ("staged_files", "w", ""),                     # the files of the message, asked for at Enter
+        ("staged_files_drop", "w", ""),
     ]),
     ("Navigation menus: plugin items in user, channel, server, emoji and search menus (ui/nav_menus.cpp)", [
         ("menu_user_build", "wlm", ""),

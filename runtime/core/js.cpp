@@ -3264,7 +3264,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // the listeners run on the request as on a core without this hook.
 // 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
 // while a protecting listener is still checking (preSend's "HOLD").
-int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+// files: whether the message has files (1, 0), -1 when that isn't known.
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id, int files) {
     if (!g_ctx) return 0;
     if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
@@ -3273,7 +3274,7 @@ int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id), files < 0 ? "" : files ? "1" : "0"}, &threw);
         if (r == "CANCEL") return 1;
         if (r == "HOLD") return 2;
     }

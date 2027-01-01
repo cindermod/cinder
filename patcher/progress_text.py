@@ -243,6 +243,8 @@ DESCRIPTIONS = {
     "picker_enter": "Enter in the command picker",
     "picker_move": "arrow keys in the command picker",
     "composer_sticker_draft": "the picked sticker's check",
+    "staged_files": "the files of your message",
+    "staged_files_drop": "the end of that list of files",
     "quick_reactions_list": "the quick reactions",
     "quick_reactions_take": "how many quick reactions show",
     "quick_reactions_ret": "the hover bar's quick reactions",

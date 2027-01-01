@@ -3580,8 +3580,9 @@
         // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
         // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
         // the box as it was, as does "HOLD" (a protecting listener is still checking); "" sends it.
-        preSend(text, channelId) {
-            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
+        // files: "1" when the message has files, "0" when it has none, else the core can't tell.
+        preSend(text, channelId, files) {
+            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId, files) : ""; }
             catch (e) { report("preSend", e); return ""; }
         },
         // preSend was cut off (over its time): "true" keeps the message in the box, when a plugin
