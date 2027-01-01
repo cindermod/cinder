@@ -19,13 +19,13 @@ enum class SessionAsk { unknown, none, all, cached };
 
 class ReadyWatch {
 public:
-    enum class State { waiting, seen, missed };
+    enum class State { waiting, seen, partial, missed };   // (partial: the last READY was)
     enum class Change {
         none,
         seen,            // the session's READY, complete
         partial,         // a READY whose IDENTIFY kept the cached versions (also of a later session)
         missed,          // the session began before the hooks: told once
-        seen_again,      // after a miss, a new session's READY, complete
+        seen_again,      // after a miss or a partial one, a new session's READY, complete
         partial_again,   // after a miss, a new session's READY, but partial
     };
 
@@ -35,13 +35,14 @@ public:
         if (t == "(no t)" || t.empty()) return Change::none;
         if (t == "READY") {
             const State was = state_;
-            state_ = State::seen;
+            const bool part = ask == SessionAsk::none || ask == SessionAsk::cached;
+            state_ = part ? State::partial : State::seen;
             without_initial_guild_ = was == State::waiting && !initial_guild_;
             initial_guild_ = false;
-            const bool part = ask == SessionAsk::none || ask == SessionAsk::cached;
             if (was == State::missed) return part ? Change::partial_again : Change::seen_again;
             if (was == State::waiting) return part ? Change::partial : Change::seen;
-            return part ? Change::partial : Change::none;   // a later session's READY
+            if (part) return Change::partial;   // a later session's READY
+            return was == State::partial ? Change::seen_again : Change::none;
         }
         if (state_ != State::waiting) return Change::none;
         // 2.0.101989 sends one INITIAL_GUILD before READY: still waiting for it.
