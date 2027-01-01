@@ -642,12 +642,12 @@ int main() {
             Shown out;
             check("... a yes to it is none", q.answer(s.id, true, 1000000, out) == Questions::Click::None && !o.l.answer("x.js", s.hash, true) && !o.ran("x.js"));
             check("... the notice says it once", q.news() == s.title + ": " + s.ours[0] + ". See Plugins in Cinder's settings." && q.news().empty());
-            check("... OK takes it away, for good", q.answer(s.id, false, 1000, out) == Questions::Click::Ok && o.l.told(out.key, out.hash) && o.l.questions().empty() && (o.end(), o.start(), o.l.questions().empty()) && !o.ran("x.js"));
+            check("... OK takes it away, for good", q.answer(s.id, false, 1000, out) == Questions::Click::Ok && o.l.told(out.rest) && o.l.questions().empty() && (o.end(), o.start(), o.l.questions().empty()) && !o.ran("x.js"));
             check("... its page still has it", o.l.ours_for("x.js").names == s.ours && text_of(o.stub("x.js"), "off").find("already has this plugin") != std::string::npos);
             o.change({{"/u/x.js", std::string(src) + " // other"}});
-            check("... and other files are said again", o.l.questions().size() == 1 && !o.l.told("x.js", s.hash) && !o.l.told("y.js", s.hash));
+            check("... and other files are said again", o.l.questions().size() == 1 && !o.l.told({{"x.js", s.hash}}) && !o.l.told({{"y.js", s.hash}}));
             o.record_full = true;
-            check("... a full disk: said again the next time", !o.l.told("x.js", o.l.questions()[0]["sha256"]));
+            check("... a full disk: said again the next time", !o.l.told({{"x.js", text_of(o.l.questions()[0], "sha256")}}));
         }
         {
             Machine& o = with("definePlugin({ name: \"Ours\" }); definePlugin({ name: \"Mine\" }); definePlugin({ name: \"Plain\" }); definePlugin({ name: \"Ours\" }); definePlugin({ name: \"Run it. Press Allow\" });");
@@ -672,6 +672,33 @@ int main() {
             q.set(own, none);
             check("a question stands above it", draw(q, 1)[0].question && !draw(q, 1)[1].question);
             check("... and the notice says one after the other", q.news() == "Cinder already has this plugin: Ours. See Plugins in Cinder's settings." && q.news().rfind("Run A? Decide", 0) == 0 && q.news().empty());
+        }
+
+        {   // somebody's whole folder of them
+            Machine& o = with("definePlugin({ name: \"Ours\" })");
+            o.files["/u/a.js"] = "definePlugin({ name: \"Mine\" })";
+            for (int i = 0; i < 30; i++) o.files["/u/many" + std::to_string(i) + ".js"] = "definePlugin({ name: \"Ours\" }); // " + std::to_string(i);
+            o.end(); o.start();
+            Questions q;
+            q.set(o.l.questions(), none);
+            check("many: one notice for all of them, and then the question", q.news() == "31 files in your plugins folder don't run. See Plugins in Cinder's settings." && q.news().rfind("Run a.js? Decide", 0) == 0 && q.news().empty());
+            const auto cards = draw(q, 1);
+            check("... the question, some cards, and one for the others", cards.size() == 1 + kCards + 1 && cards[0].question && cards[kCards].title == "Cinder already has this plugin" &&
+                  cards.back().title == "27 more files in your plugins folder don't run" && !cards.back().question && cards.back().ours.empty());
+            Shown out;
+            check("... which allows nothing", q.answer(cards.back().id, true, 1000000, out) == Questions::Click::None);
+            o.log.clear();
+            check("... OK is for all of them, saved once", q.answer(cards.back().id, false, 1, out) == Questions::Click::Ok && out.rest.size() == 27 && o.l.told(out.rest) && o.log == std::vector<std::string>{"record"} && o.l.questions().size() == 1 + kCards);
+            check("... and counts once", q.answer(cards.back().id, false, 1, out) == Questions::Click::None);
+            q.set(o.l.questions(), none);
+            check("... the others stay, and nothing is said again", draw(q, 2).size() == 1 + kCards && !draw(q, 2).back().ours.empty() && q.news().empty());
+            o.end(); o.start();
+            check("... also after a restart", o.l.questions().size() == 1 + kCards);
+            auto files = o.files;
+            files["/u/more.js"] = "definePlugin({ name: \"Ours\" }); // more";
+            o.change(files);
+            q.set(o.l.questions(), none);
+            check("one more has a card of its own", draw(q, 3).size() == 1 + kCards + 1 && !draw(q, 3).back().ours.empty() && q.news() == "Cinder already has this plugin: Ours. See Plugins in Cinder's settings.");
         }
 
         // ---- what is said about Cinder's own, by what it can do in this Discord
@@ -746,7 +773,7 @@ int main() {
             check("... the notice says it once", q.news() == "Cinder can't run MothLamp.plugin.js, a BetterDiscord plugin. See Plugins in Cinder's settings." && q.news().empty());
             t.flip("MothLamp.plugin.js", true); t.flip("MothLamp", true); t.l.step(); t.end(); t.start();
             check("... a switch in the settings file doesn't run it", !t.ran("MothLamp.plugin.js"));
-            check("... OK, and it isn't said again", t.l.told("MothLamp.plugin.js", s.hash) && t.l.questions().empty() && (t.end(), t.start(), t.l.questions().empty()) && !t.ran("MothLamp.plugin.js"));
+            check("... OK, and it isn't said again", t.l.told({{"MothLamp.plugin.js", s.hash}}) && t.l.questions().empty() && (t.end(), t.start(), t.l.questions().empty()) && !t.ran("MothLamp.plugin.js"));
             check("it is one for Cinder now: asked", t.change({{"/u/MothLamp.plugin.js", "definePlugin({ name: \"MothLamp\" })"}}) && t.asks("MothLamp.plugin.js") && !t.l.questions()[0].contains("other") && t.say("MothLamp.plugin.js", true) && t.l.step().any && t.ran("MothLamp.plugin.js"));
             t.end(); t.files["/u/MothLamp.plugin.js"] = head + body; t.start();
             check("... and allowed once, one for BetterDiscord again: it doesn't run", !t.ran("MothLamp.plugin.js") && t.stub("MothLamp.plugin.js")["off"] == betterdiscord::kIs);
@@ -1519,6 +1546,12 @@ int main() {
             other["sha256"] = "12";
             r.set(json::array({other}), protects);
             check("question: other files, another report", r.drawn(9000, of)[0].report.headline.rfind("Cinder is reading", 0) == 0);
+        }
+        {
+            Questions r;
+            const json own = {{"key", "x.js"}, {"sha256", "1"}, {"file", "x.js"}, {"ours", {"Ours"}}, {"also", json::array()}};
+            r.set(json::array({own, soon}), protects);
+            check("question: a crash is said first, and a card still is", r.news().rfind("Crash is switched off", 0) == 0 && r.news().rfind("Cinder already has", 0) == 0 && r.news().empty());
         }
         check("question: a crash is said and not asked", draw(q, 1).empty() && q.news().rfind("Crash is switched off: Discord crashed soon after it started", 0) == 0 && q.news().empty());
     }
