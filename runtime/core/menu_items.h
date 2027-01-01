@@ -6,8 +6,10 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
+#include "core/utf8_text.h"
 #include "json.hpp"
 
 // A string field, "" when it is missing or not a string.
@@ -77,15 +79,26 @@ inline MenuJsonItem menu_json_item(const nlohmann::json& it) {
     return item;
 }
 
+// Makes item.shown one that isn't in `taken` yet, and as long as Phoenix takes it (23 bytes).
+inline void menu_own_shown(MenuJsonItem& item, std::set<std::string>& taken) {
+    const std::string own = item.shown;
+    item.shown = utf8_cut(own, 23);
+    for (int n = 2; !taken.insert(item.shown).second; n++) item.shown = utf8_cut("~" + std::to_string(n) + own, 23);
+}
+
 // The items of a menu Phoenix builds natively (navMenu's answer, [{plugin, id, label, ...}]), in their
-// order: anything that isn't an item with a plugin and an id is left out, and no text throws.
+// order: anything that isn't an item with a plugin and an id is left out, and no text throws. Two entries can
+// have the same id. Phoenix gets a different one for each (shown), the same every time the menu is built.
 inline std::vector<MenuJsonItem> menu_json_nav_items(const std::string& text) {
     std::vector<MenuJsonItem> out;
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
     if (!j.is_array()) return out;
+    std::set<std::string> taken;
     for (const auto& it : j) {
         MenuJsonItem item = menu_json_item(it);
-        if (!item.plugin.empty() && !item.id.empty()) out.push_back(std::move(item));
+        if (item.plugin.empty() || item.id.empty()) continue;
+        menu_own_shown(item, taken);
+        out.push_back(std::move(item));
     }
     return out;
 }

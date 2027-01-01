@@ -96,7 +96,7 @@ u64 __fastcall text_hook(u64 parent, u64 env, u64 a3, u64 a4) {
 
 bool message_top_install(uint8_t* exe) {
     if (!exe) return false;
-    // Every function comes from the symbol map (Windows only for now).
+    // Every function comes from the symbol map (Windows and Linux; macOS has platform/mac/message_top_mac.cpp).
     uint8_t* target = cinder_symbol_opt("msg_text_build");
     if (!target) { vp_log("message top: msg_text_build not found on this build, elements above messages off"); return false; }
     g_props_id = cinder_field("content_props_message_id", 0x1f8);

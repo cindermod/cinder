@@ -136,7 +136,7 @@ void start() {
         g_check = nullptr;   // set again below only when this build's check is found and right
     }
     const char* build = cinder_build();
-    if (!cinder_build_compared()) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return; }
+    if (!cinder_build_compared_on_linux_too()) { vp_log("DisableCallIdle: off, the call idle check was not compared on %s", *build ? build : "this build"); return; }
     uint8_t* check = cinder_symbol_opt("voice_call_idle_check");
     if (!check) { vp_log("DisableCallIdle: call idle check not found on this build"); return; }
     if (!looks_right(check) || check[3] != kPhoenix) {
