@@ -10,9 +10,9 @@
 // ui/ui_inject.cpp), which only the main message box has (not the edit box), so isMainChat and
 // isAnyChat are always true. ChatBarButton's tooltip shows above the button on hover.
 // The bar is drawn again after a click, a state change (useState) and on any change.
-import { addSlotRenderer, removeSlotRenderer, owned } from "cinder/ui";
+import { addSlotProvider, addSlotRenderer, removeSlotProvider, removeSlotRenderer, owned } from "cinder/ui";
 import { onAccountsChange } from "cinder/accounts";
-import { ChannelStore, DraftStore, DraftType, PermissionStore, accountCertain, currentLogin, onLoginLost, shownChannelId } from "cinder/stores";
+import { ChannelStore, DraftStore, DraftType, PermissionStore, accountCertain, channelsOnScreen, currentLogin, onLoginLost, shownChannelId } from "cinder/stores";
 import { Settings } from "@api/Settings";
 import { Tooltip } from "@webpack/common";
 
@@ -77,7 +77,7 @@ function enabled(id) {
 
 // A button can move when the draft is cleared. Keep its click ids stable while the same
 // registration is in the same chat, and check again if a click arrives before a redraw.
-let targets = new WeakMap();
+let targets = new WeakMap();   // entry -> Map(bar -> target), the bar "" or that of one of two chats
 // A second account can connect and leave again before the next redraw, with the same login.
 const retireTargets = C.unowned(() => {
     targets = new WeakMap();
@@ -87,22 +87,23 @@ onAccountsChange(retireTargets);
 onLoginLost(retireTargets);
 
 let nextTarget = 0;
-function clickTarget(id, entry, channelId, login) {
-    const old = targets.get(entry);
+function clickTarget(id, entry, channelId, login, bar) {
+    if (!targets.has(entry)) targets.set(entry, new Map());
+    const mine = targets.get(entry), old = mine.get(bar);
     if (old && old.channelId === channelId && old.login === login) return old;
     const target = {
         revision: ++nextTarget, channelId, login,
-        current: () => targets.get(entry) === target && accountCertain()
+        current: () => targets.get(entry)?.get(bar) === target && accountCertain()
             && ChatBarButtonMap.get(id) === entry && enabled(id)
             && login === currentLogin() && shownChannelId() === channelId
             && PermissionStore.canSendMessages(ChannelStore.getChannel(channelId)),
     };
-    targets.set(entry, target);
+    mine.set(bar, target);
     return target;
 }
 
 // The bar's own renderer: no plugin's, even when the first button is added from one's start().
-const render = C.unowned(function render() {
+const renderBar = bar => {
     if (!accountCertain()) return null;
     const props = chatProps();
     if (!props || props.disabled) return null;
@@ -113,17 +114,24 @@ const render = C.unowned(function render() {
         const Button = entry.render;
         try {
             const el = C.runAs(C.ownerOf(Button), C.h, undefined, entry.component ?? Button, props);
-            if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button), clickTarget(id, entry, channelId, login)));
+            if (el != null && el !== false) buttons.push(owned(el, C.ownerOf(Button), clickTarget(id, entry, channelId, login, bar)));
         } catch (e) { C.report?.(`${id} chat bar button`, e); }
     }
     if (!buttons.length) return null;
     return { type: "div", props: { style: { display: "flex", gap: 8, marginRight: 8 }, children: buttons } };
+};
+const render = C.unowned(() => renderBar(""));
+// With a thread open beside its channel each chat has a bar of its own: a button shows its own chat's state.
+const bars = C.unowned(() => {
+    const ids = channelsOnScreen(), slots = new Map();
+    for (const id of ids.length > 1 ? ids : []) slots.set("chatbar-buttons:" + id, Object.assign(() => renderBar(id), { chat: id }));
+    return slots;
 });
 
 let on = false;
 function sync() {
-    if (ChatBarButtonMap.size && !on) { addSlotRenderer("chatbar-buttons", render); on = true; }
-    else if (!ChatBarButtonMap.size && on) { removeSlotRenderer("chatbar-buttons", render); on = false; }
+    if (ChatBarButtonMap.size && !on) { addSlotRenderer("chatbar-buttons", render); addSlotProvider(bars); on = true; }
+    else if (!ChatBarButtonMap.size && on) { removeSlotRenderer("chatbar-buttons", render); removeSlotProvider(bars); on = false; }
     else C.uiSchedule?.();
 }
 
