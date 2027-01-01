@@ -1806,6 +1806,7 @@ function Pwsh-Starts([string]$Exe, [int]$Wait = 30000) {
     return $false
 }
 
+# Runs a program that unpacks something (a decoder, tar).
 # Keep the original process handle as in Pwsh-Starts. A quick decoder can exit before
 # Windows PowerShell looks up the process again, leaving the installer with no exit code.
 function Invoke-Decoder([string]$Exe, [string[]]$Parts, [string]$Text, [string]$Out, [string]$Source = '') {
@@ -1970,7 +1971,8 @@ function Install-Phoenix([string]$Package) {
     New-Item -ItemType Directory -Force -Path $un | Out-Null
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
-    Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
+    # (not Start-Process: a small package is unpacked before Windows PowerShell has looked up the process again)
+    Invoke-Decoder $tarExe @('-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files') 'unpacking (tar)' ''
     if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
     $target = if ($script:OwnDir) { $script:OwnDir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
     if (-not $DryRun) { (Get-Place $target).Dispose() }   # (what is deleted below has to be in this very folder)
