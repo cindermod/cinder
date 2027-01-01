@@ -7,6 +7,7 @@ const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, pluginSettings: () => undefined,
     settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : undefined,
     openUrl: url => { opened.push(url); return /^(https?|spotify):/.test(url); },
+    iconMarker: () => "\u2009",   // (an icon can be drawn in text here, but not in a menu's row)
     navigate: path => { went.push(path); return true; },
     rest: (id, method, url, body) => { asked.push({ id, method, url, body }); return true; },
     nativeHelpers: plugin => plugin === "MessageLogger" ? '["historyIds"]' : "[]", nativeCall: () => '["7"]',
@@ -55,8 +56,8 @@ ok("a plugin can't change it for others", [N, N.native, N.csp, N.themes].every(O
 const bytes = (field, ...inside) => [field << 3 | 2, inside.flat().length, ...inside.flat()];
 const packed = (...status) => Buffer.from([...bytes(1, 8, 1), ...bytes(11, ...status)]).toString("base64");
 const invisible = packed(bytes(1, bytes(1, ...Buffer.from("invisible"))), bytes(3, 8, 1)), hides = packed(bytes(1, bytes(1, ...Buffer.from("dnd"))), bytes(3));
-const seen = { user: [], builtIn: [], subscribed: [], gateway: [] };
-C.definePlugin({ name: "OfCinder", authors: [], flux: { USER_SETTINGS_PROTO_UPDATE(e) { seen.builtIn.push(e.settings.proto); } }, gateway: { USER_SETTINGS_PROTO_UPDATE(d) { seen.gateway.push(d.settings.proto); } } });
+const seen = { user: [], builtIn: [], after: [], subscribed: [], gateway: [] };
+C.definePlugin({ name: "OfCinder", authors: [], start() { common.FluxDispatcher.subscribe("USER_SETTINGS_PROTO_UPDATE", e => { seen.after.push(e.settings.proto); }); }, flux: { USER_SETTINGS_PROTO_UPDATE(e) { seen.builtIn.push(e.settings.proto); } }, gateway: { USER_SETTINGS_PROTO_UPDATE(d) { seen.gateway.push(d.settings.proto); } } });
 C.beginUser();
 C.definePlugin({
     name: "OfTheUser", authors: [],
@@ -72,9 +73,23 @@ check("a user's plugin gets them unpacked", seen.user.splice(0).map(e => [e.type
     ["USER_SETTINGS_PROTO_UPDATE", true, { type: 1, proto: { status: { status: { value: "dnd" }, showCurrentGame: { value: false } } } }],
 ]);
 check("... its subscriber too", seen.subscribed.splice(0).map(p => p.status.status.value), ["invisible", "dnd"]);
-check("Cinder's own plugins still get the packed text", seen.builtIn.splice(0), [invisible, hides]);
+check("Cinder's own plugins still get the packed text", [seen.builtIn.splice(0), seen.after.splice(0)], [[invisible, hides], [invisible, hides]]);   // (after: once the user's plugin had its own)
 update(Buffer.from(bytes(1, 8, 1)).toString("base64")); update("%%"); update(Buffer.from([0x5a, 0x7f, 1]).toString("base64"));
-check("settings without a status, and broken ones", seen.user.splice(0).map(e => e.settings.proto), [{}, {}, { status: {} }]);
+check("settings without a status, and broken ones", seen.user.splice(0).map(e => e.settings.proto), [{}, {}, {}]);
+// Lengths that go beyond the end, of the message and of what is inside of it: read at once, and only what is there.
+const started = performance.now(), dnd = bytes(1, bytes(1, ...Buffer.from("dnd")));
+for (const [name, list, want] of [
+    ["a length of 1 GB", [0x5a, 0x80, 0x80, 0x80, 0x80, 4], {}],
+    ["one of 20 digits", [0x5a, ...Array(9).fill(0xff), 0x7f], {}],
+    ["one that never ends", [0x5a, ...Array(200).fill(0xff)], {}],
+    ["one inside of the status", bytes(11, dnd, [0x1a, 0x80, 0x80, 0x80, 0x80, 4]), { status: { status: { value: "dnd" } } }],
+    ["one that takes from what comes after the status", [...bytes(11, [0x0a, 7]), ...bytes(1, ...Buffer.from("dnd"))], { status: {} }],
+]) {
+    update(Buffer.from(list).toString("base64"));
+    check(`broken settings: ${name}`, seen.user.splice(0).map(e => e.settings.proto), [want]);
+    if (performance.now() - started > 1000) break;   // (the next one would take for ever)
+}
+ok("... and it takes no time", performance.now() - started < 1000, performance.now() - started);
 update(invisible, 2);
 check("the other kind of settings stays as it is", seen.user.splice(0).map(e => e.settings.proto), [invisible]);
 check("both forms say the same", [invisible, hides, packed()].map(p => [showCurrentGameOf(p), showCurrentGameOf(C.fluxForUser.USER_SETTINGS_PROTO_UPDATE({ settings: { type: 1, proto: p } }).settings.proto)]), [[true, true], [false, false], [undefined, undefined]]);

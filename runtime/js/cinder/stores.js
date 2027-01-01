@@ -894,7 +894,8 @@ function fromBase64(str) {
     }
     return out.subarray(0, n);
 }
-// Length-delimited fields of one protobuf message: [{ field, start, end }]. Other wire types are skipped.
+// Length-delimited fields of one protobuf message: [{ field, start, end }]. Other wire types are skipped. One that says it is
+// longer than its message is the end: it is broken, and nothing is read that isn't there.
 function protoFields(b, start = 0, end = b.length) {
     const out = [];
     let i = start;
@@ -904,7 +905,7 @@ function protoFields(b, start = 0, end = b.length) {
         if (wt === 0) varint();
         else if (wt === 1) i += 8;
         else if (wt === 5) i += 4;
-        else if (wt === 2) { const len = varint(); out.push({ field, start: i, end: i + len }); i += len; }
+        else if (wt === 2) { const len = varint(); if (!(len <= end - i)) break; out.push({ field, start: i, end: i + len }); i += len; }
         else break;
     }
     return out;
