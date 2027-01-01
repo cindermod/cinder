@@ -8488,10 +8488,10 @@ def sym_jump_rejection_for_message(img):
     pane (a reply or message link); on a rejection they open the dialog (0xa109e06, whose builder
     references UNBLOCK_TO_JUMP_TITLE) instead of navigating. 0xcd73120 on 2.0.101989. Found as the
     one function with that shape (_jump_rejection_shape) called by a function with a panic Location
-    in discord-desktop-chat's nav/pins.rs."""
-    path = _DESKTOP + "discord-desktop-chat/src\\nav\\pins.rs"
+    in discord-desktop-chat's nav/pins.rs, or nav/pins/pin_view.rs, where canary 2.0.102318 has pins' Jump."""
+    paths = [_DESKTOP + "discord-desktop-chat/src\\nav\\" + name for name in ("pins.rs", "pins\\pin_view.rs")]
     hits, seen = set(), {}
-    for f in _location_funcs_any(img, path):
+    for f in sorted({f for path in paths for f in _location_funcs_any(img, path)}):
         b, e = img.func_of(f)
         for i in img.disasm(b, e):
             if i.mnemonic != "call" or not i.op_str.startswith("0x"):
