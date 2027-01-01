@@ -362,7 +362,7 @@ own check before they ship.
 
 Canary 2.0.102218 (built on 25 December 2026) is what the next stable build of Discord for Linux is made from. The
 finders for 2.0.102204 missed 29 of its 128 functions and 17 of its 47 fields; now nothing is an error on either, nor on the
-newer Canary builds up to 2.0.102318. This list is about Linux only.
+newer Canary builds up to 2.0.102335. This list is about Linux only.
 
 - **Settings pages with a view of their own.** Experiments, Build Overrides and Developer Options, the pages Cinder
   borrows, have become views (`experiments::ExperimentsPage` and so on), as Account and Voice were before. A map from page to
@@ -460,7 +460,7 @@ newer Canary builds up to 2.0.102318. This list is about Linux only.
     any other mix is an error.
   - The builder of the channel menu has one argument more, in front of the last one (5 now).
   - The settings' state has 0x60 more bytes in front of the page (`settings_page_off`, `settings_prev_off`).
-- **Since 2.0.102318.** An item of the server menu has one more byte in front of its red one, which is at +0x541 now (+0x540
+- **Since 2.0.102310.** An item of the server menu has one more byte in front of its red one, which is at +0x541 now (+0x540
   on 2.0.102305). The item is as large as before, so its size alone says nothing. The map has the place, read from the build.
   What was at +0x541 and is "none" (0xff) in a new item is at +0x542. The other functions Cinder uses take and give the same as
   on 2.0.102305.
