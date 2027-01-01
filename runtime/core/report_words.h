@@ -164,10 +164,15 @@ inline std::vector<std::string> rest_of(const std::string& note, const Words& w)
     return out;
 }
 
-// The small line on its card among the other plugins, or "".
-inline std::string card_line(const Report& r) {
-    return r.verdict == "stops" ? "Can't start here: see its page" : r.verdict == "nothing" ? "Most likely does nothing here: see its page"
-         : r.verdict == "some" ? "Some of what it needs isn't here: see its page" : "";
+// The small line on its card among the other plugins, or "". `part`: what else Cinder knows about it. One that didn't start keeps that.
+// The line for a missing feature ("Works in part on ...: see its page") says too much about a plugin that nobody has tried.
+inline std::string card_line(const std::optional<Report>& r, const std::string& part = "") {
+    constexpr std::string_view kSee = ": see its page";
+    const bool sum = part.size() > kSee.size() && part.compare(part.size() - kSee.size(), kSee.size(), kSee) == 0;
+    if (!part.empty() && !sum) return part;
+    const std::string& v = r ? r->verdict : part;
+    return v == "stops" ? "Can't start here: see its page" : v == "nothing" ? "Most likely does nothing here: see its page"
+         : v == "some" || sum ? "Some of what it needs isn't here: see its page" : "";
 }
 
 }  // namespace plugin_report
