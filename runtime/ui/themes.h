@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "ui/login_first.h"
 #include "ui/theme_pages.h"
 
 // Themes: colour overrides for Phoenix's theme tokens, loaded from %LOCALAPPDATA%\Cinder\themes.
@@ -33,6 +34,8 @@ inline const ThemeInfo* theme_for_switch(const std::vector<ThemeInfo>& list, uin
 // theme resolver. Call once at startup, before Phoenix builds its first theme.
 bool themes_init(uint8_t* exe_base);
 bool themes_ready();
+// Where the login page's background is from, of the themes that are on. Any thread.
+LoginFrom themes_login_from();
 // The pages' own backgrounds of the themes that are on, for each page the one turned on last. fn is called with them now and after
 // every change, on any thread and with no lock of this file held. One listener.
 void themes_on_pages(void (*fn)(const theme_pages::Pages&));

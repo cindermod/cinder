@@ -12,6 +12,7 @@
 #include "core/wpath.h"
 #include "core/app_access.h"
 #include "core/asset_overrides.h"
+#include "ui/login_first.h"
 #include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
@@ -574,7 +575,7 @@ template <class F> static void start_step(const char* what, F&& run) {
 #ifndef __APPLE__
 // What has to be in before Phoenix draws its first frame. Every system's early start calls this (early_hooks, session_hooks),
 // and vp_main does when that didn't come to it: what is put in here is in on all of them. The themes are read later: until
-// then these pass everything on as it is. Once. Returns how many went in.
+// then these pass everything on as it is, but for the login picture. Once. Returns how many went in.
 static int first_frame_hooks() {
     static bool done = false;
     if (done) return 0;
@@ -583,6 +584,7 @@ static int first_frame_hooks() {
     cinder_hooks_begin("first frame");
     start_step("connecting screen", [] { loading_quotes_install(); });
     start_step("pictures", [] { asset_overrides_install(); });   // before Phoenix draws its icons
+    start_step("login picture", [] { login_first_load(); });     // the themes' own, kept from the last start
     start_step("tray icon", [] { theme_icons_early(); });        // before Phoenix makes it
     start_step("first frame", [&] { in = cinder_hooks_apply(); });
     return in;

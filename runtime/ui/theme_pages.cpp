@@ -18,6 +18,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/themes.h"
+#include "ui/login_first.h"
 #include <chrono>
 
 namespace theme_pages {
@@ -42,7 +43,11 @@ void changed(const Pages& now) {
         g_now = now;
         g_sources.swap(sources);
     }
-    if (login) asset_overrides_theme(kLoginPicture, login_picture(now[LOGIN]));
+    // The next start of Discord has it before the themes are read.
+    const LoginFrom from = themes_login_from();
+    if (!from.read) return;      // (this is called once before the themes are read: a picture kept from the last start stays)
+    const std::string svg = now[LOGIN].any() ? login_picture(now[LOGIN]) : "";
+    if (login_first_save(from, svg) || login) asset_overrides_theme(kLoginPicture, svg);
 }
 
 // The functions that draw the large area of a page. Each takes one colour of the theme for it and has a setter put that on an

@@ -157,6 +157,24 @@ int main() {
         CHECK(is(settings_cards(false, false, true), false, false));
     }
 
+    {   // a file that is to be gone: whoever comes last counts
+        const std::string path = (std::filesystem::temp_directory_path() / ("cinder-file-writer-test.gone." + std::to_string(getpid()))).string();
+        auto there = [&] { return std::filesystem::exists(path); };
+        auto make = [&] { if (FILE* f = fopen(path.c_str(), "w")) fclose(f); };
+        make();
+        cinder_file_remove(path);
+        CHECK(!cinder_file_pending(path, text) && cinder_files_flush() && !there());
+        cinder_file_remove(path);      // (not there: nothing to do)
+        CHECK(cinder_files_flush());
+        make();
+        cinder_file_remove(path);
+        cinder_file_put(path, "new");
+        CHECK(cinder_files_flush() && disk(path.c_str()).back() == "new");
+        cinder_file_put(path, "newer");
+        cinder_file_remove(path);
+        CHECK(cinder_files_flush() && !there() && !cinder_file_pending(path, text));
+    }
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

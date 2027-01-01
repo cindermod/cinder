@@ -74,7 +74,18 @@ const Entry* find(const Table* t, std::string_view path) {
     return it != t->entries.end() && it->path == path ? &*it : nullptr;
 }
 
+// Discord keeps the login picture that it gets first. So the log says when it asks, and for which one it is in time.
+void login_asked(const char* path, size_t len) {
+    static constexpr std::string_view login = "auth/welcome-background.svg";
+    static std::atomic<int> times{0};
+    if (len != login.size() || !path || std::string_view(path, len) != login || times.load(std::memory_order_relaxed) >= 3) return;
+    times.fetch_add(1, std::memory_order_relaxed);
+    if (asset_overridden(path, len)) vp_log("asset overrides: Discord asks for the login picture and gets another one");
+    else vp_log("asset overrides: Discord asks for the login picture and gets its own");
+}
+
 uint64_t* __fastcall hook_get(uint64_t* out, void* bundle, const char* path, size_t len) {
+    login_asked(path, len);
     if (!g_any.load(std::memory_order_relaxed) || !path || !len || len > kMaxPath) return g_orig(out, bundle, path, len);
     // Only the table lookup and the copy out of it hold the reader guard, not Phoenix's own lookup
     // (decompressing an asset), so a JS change waits for a copy at most.
@@ -201,6 +212,7 @@ bool asset_overrides_set(const std::string& json) {
 bool asset_overrides_theme(const std::string& path, const std::string& data) {
     if (!path_ok(path) || data.size() > kMaxData || !g_alloc) return false;
     std::lock_guard<std::mutex> lk(g_set_mu);
+    for (const Entry& e : g_theme) if (e.path == path && e.data == data) return g_on;      // (there already)
     std::erase_if(g_theme, [&](const Entry& e) { return e.path == path; });
     if (!data.empty()) g_theme.push_back({path, "", data});
     return g_on && publish();

@@ -32,6 +32,7 @@ struct Picture {
     int w = 0, h = 0;
     bool contain = false;                // all of it, and the page's colour beside it; else it covers the page
     double x = 0.5, y = 0.5;             // the point that stays where it is when the picture is cut, 0 to 1
+    std::string path;                    // its name in the theme (not compared)
     double dim = 0;                      // how much of the page's colour lies over the picture, 0 to 1
     bool operator==(const Picture& o) const {
         return kind == o.kind && w == o.w && h == o.h && contain == o.contain && x == o.x && y == o.y && dim == o.dim &&
@@ -212,6 +213,7 @@ inline std::string load_picture(const nlohmann::json& page, const Read& read, Fi
         file = std::make_shared<const std::string>(std::move(bytes));
     }
     p.file = file;
+    p.path = path;
     if (const std::string why = measure(*file, p); !why.empty()) return why;
     out = std::make_shared<const Picture>(std::move(p));
     return "";

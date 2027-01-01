@@ -46,8 +46,8 @@ colour shows all the same. If more than one theme sets a page, the one you turne
 Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours. With one of
 Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradient.
 
-Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
-off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.
+Discord keeps the login picture once it has drawn it, and it draws it before Cinder has read your themes. So the login page shows a
+theme that you turn on, change or turn off from the next start of Discord. Cards and fields on the login page take the shared colours.
 
 ### A picture behind a page
 

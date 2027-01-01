@@ -4,6 +4,10 @@
 #include "core/asset_overrides.cpp"
 #include "ui/theme_pages.cpp"
 #include "ui/page_picture.cpp"
+// The picture for the next start has a test of its own (test/login_first_test.cpp).
+static bool g_themes_read = true, g_login_kept = false;
+LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
+bool login_first_save(const LoginFrom&, const std::string&) { return std::exchange(g_login_kept, false); }
 #include <condition_variable>
 
 #include <cstdarg>
@@ -319,13 +323,15 @@ int main(int argc, char** argv) {
     g_orig = &own;
     asset_overrides_install();
     install();
-    CHECK(g_can == 0 && asset(kLoginPicture) == "Discord's" && g_log.find("login page's background is off: asset_embedded_get isn't in this build's map") != std::string::npos);
+    CHECK(g_can == 0 && g_log.find("login page's background is off: asset_embedded_get isn't in this build's map") != std::string::npos);
+    CHECK(asset(kLoginPicture) == "Discord's");
     g_in_map = true;
     install();              // the function is there, the hook isn't: the log doesn't blame the map
     CHECK(g_can == 0 && g_log.find("login page's background is off: Cinder's hook") != std::string::npos);
     asset_overrides_install();
     install();
-    CHECK(g_can == 1 << LOGIN && asset(kLoginPicture) == "Discord's" && g_log.find("login on, ") != std::string::npos);
+    CHECK(g_can == 1 << LOGIN && g_log.find("login on, ") != std::string::npos);
+    CHECK(asset(kLoginPicture) == "Discord's");
     Pages on{};
     on[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
     g_tell(on);
@@ -336,6 +342,14 @@ int main(int argc, char** argv) {
     on[LOGIN] = {0x102030ff};
     g_tell(on);
     CHECK(asset(kLoginPicture).find("#102030") != std::string::npos);
+    g_tell({});
+    CHECK(asset(kLoginPicture) == "Discord's");
+    // A picture kept from the last start stays until the themes are read, and goes then if none of them has one.
+    CHECK(asset_overrides_theme(kLoginPicture, "<svg kept/>"));
+    g_login_kept = true, g_themes_read = false;
+    install();
+    CHECK(asset(kLoginPicture) == "<svg kept/>");
+    g_themes_read = true;
     g_tell({});
     CHECK(asset(kLoginPicture) == "Discord's");
 
