@@ -1589,7 +1589,7 @@ fi
 if [ -n "$advice" ]; then
    printf '%s\\n' "$advice" >&2
    case "${{1:-}}" in
-      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
+      --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--scan-only|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h|--retry) exit 1 ;;
       --safe | --stock) shift ;;
    esac
    tell "Starting Discord without Cinder" "Run $cinder --status for help with your private data folder."
@@ -1606,7 +1606,7 @@ not_open() {{   # (linux.json can be damaged: this script still knows which Disc
 }}
 without=
 case "${{1:-}}" in
-   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+   --status|--version|--doctor|--phoenix|--phoenix=*|--rescan|--scan-only|--update|--update-now|--updates|--updates=*|--links|--links=*|--app-access|--app-access=*|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
    # Forget crashes at start and failed scans (launcher-state.json, runtime/stock), then start with Cinder.
    # (Not while a release is on trial: a crash more still has to bring the one before it back, linux_crash.py.)
    --retry)
