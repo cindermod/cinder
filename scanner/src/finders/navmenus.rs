@@ -72,8 +72,8 @@
 //!     with the list at the start of args and the emoji's image URL at +0x78 (where the runtime reads both). The
 //!     sticker picker uses the same builder, with another opener and other args. The opener boxes the menu's click
 //!     closure, menu_emoji_click(&captures, &id, app), which compares the id with "favorite", "copy" and the rest and
-//!     updates its EmojiPickerView. Looked for only where the runtime learns the record's layout from the map, so the
-//!     maps of older builds stay as they are.
+//!     updates its EmojiPickerView. Looked for in every build with records of 0x4b0 bytes or more: the picker shows this
+//!     menu there, and the chain above, which such a build can still have, shows nowhere.
 //!   - 2.0.102221 moved every part of these layouts: items of 0x270 bytes, records of 0x500, chain items of
 //!     0x130 with the element at +0xd8 and a menu value of 0xb8. Records are pushed with `lea rdi, [n + n*4];
 //!     shl rdi, 8` for the multiplication. The runtime tells the older layouts by their sizes; for any other
@@ -207,6 +207,8 @@ pub fn fields(s: &Scan) -> R<Fields> {
 /// up to 2.0.102220 have the last of each.
 const ITEMS: [u64; 3] = [0x210, 0x218, 0x220];
 const RECORDS: [u64; 3] = [0x488, 0x498, 0x4b0];
+/// The record the emoji picker's menu is made of at first (2.0.101989, 2.0.102204), its layout known too.
+const PICKER_RECORD: u64 = 0x4b0;
 const CHAINS: [(u64, u64, u64); 2] = [(0xe0, 0x30, 0xb0), (0xe8, 0x38, 0xb0)];   // item, slot, menu
 
 /// Where the parts of a user/channel item are: menu_item_*, on a build whose items the runtime doesn't know.
@@ -503,7 +505,7 @@ fn search(s: &Scan) -> R<NavMenus> {
     let role = role_menu(s, &chan);
     let guild = guild_menu(s);
     let picker = match &guild {
-        Ok(g) if RECORDS.contains(&g.size) => Err(Miss::Absent("menu_emoji_open: not looked for in a build with an older record".into())),
+        Ok(g) if g.size < PICKER_RECORD => Err(Miss::Absent("menu_emoji_open: the picker's menu is not made of records this old".into())),
         Ok(g) => picker_menu(s, g.item_new, g.size),
         Err(_) => Err(Miss::Error("menu_emoji_open: menu_guild_item_new not known".into())),
     };

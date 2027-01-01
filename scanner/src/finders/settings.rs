@@ -256,7 +256,7 @@ fn page_has_view(s: &Scan, t: &Settings) -> R<u64> {
 }
 
 /// The functions `ins` asks `f(&self.views, &page)` and, if they say yes, the settings `[vtable + 0x38](page)`;
-/// further on it passes the struct with the views in it (at + 0x48) to the function that makes the page's view.
+/// further on it passes the struct with the views in it (at + 0x48, or + 0x50 on Canary 2.0.102347) to the function that makes the page's view.
 fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
     let mut out = Vec::new();
     for (k, x) in ins.iter().enumerate() {
@@ -270,9 +270,9 @@ fn asked_for_a_view(ins: &[Ins]) -> Vec<u64> {
             .find_map(|y| rmatch(r"rdi, \[(r\w+) \+ (0x[0-9a-f]+)\]$", &y.op_str)) else { continue };
         let Some(asks) = (k + 1..ins.len().min(k + 20)).find(|&j| ins[j].mnemonic == "call") else { continue };
         if rmatch(r"qword ptr \[r\w+ \+ 0x38\]$", &ins[asks].op_str).is_none() || !tested(asks) { continue; }
-        let Some(at) = parse_int(&views[2]).and_then(|v| v.checked_sub(0x48)) else { continue };
-        let of = format!("rsi, [{} + {at:#x}]", &views[1]);
-        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && y.op_str == of) { out.push(f); }
+        let Some(views_at) = parse_int(&views[2]) else { continue };
+        let of = [0x48, 0x50].map(|in_it| format!("rsi, [{} + {:#x}]", &views[1], views_at - in_it));
+        if ins[asks..].iter().any(|y| y.mnemonic == "lea" && of.contains(&y.op_str)) { out.push(f); }
     }
     out
 }
@@ -535,6 +535,7 @@ mod tests {
     #[test]
     fn user_settings_ask_whether_a_page_has_a_view() {
         assert_eq!(asked_for_a_view(&code(BODY)), [0x700]);
+        assert_eq!(asked_for_a_view(&code(&BODY.replace("[rbx + 0xe8]", "[rbx + 0xf0]"))), [0x700]);   // Canary 2.0.102347
         for (what, with) in [
             ("mov byte ptr [rsi], al\n", ""),                       // not a page
             ("[rcx + 0x38]", "[rcx + 0x40]"),                       // something else is asked
