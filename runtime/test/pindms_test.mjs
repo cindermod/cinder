@@ -7,7 +7,7 @@
 // Run: node runtime/test/pindms_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
-import { R, bootCinder, bundle, check, done } from "./harness.mjs";
+import { R, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const stored = new Map(), uiSlots = new Map(), sent = [], menus = [];
 let enabled = true, held = false;
@@ -183,6 +183,8 @@ await click("✕");
 await press("user-context", "13", "Pin DMs");
 await click("Add Category");
 check("Add Category: Vencord's window for a new one", [windows().length, /New Category.*Create/s.test(shownText())], [1, true]);
+const order = JSON.stringify(windows()[0]);
+ok("the chosen colour is left of the swatches, as in Discord's colour picker", order.indexOf("#rrggbb") > 0 && order.indexOf("#rrggbb") < order.indexOf(`"bg":${0x1abc9cff}`));
 delayClose = true;
 const createClick = nodes(windows()[0]).find(x => x.click && text(x).trim() === "Create").click;
 C.uiClick(createClick, 0);
