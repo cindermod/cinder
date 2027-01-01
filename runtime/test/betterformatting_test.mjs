@@ -5,10 +5,12 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-let draft = "", canWrite = true;
+let draft = "", canWrite = true, now = 1000, menus = "yes";
+const slots = new Map();
 const replaced = [], copied = [], toasts = [], opened = [];
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true,
+    now: () => now, pluginEnabled: () => true, uiSet: (name, json) => { slots.set(name, json); },
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "linux", client: "phoenix", arch: "x64", states: { "menu.element": menus } }),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     draftText: () => draft,
     replaceDraftText: (expected, text, id) => { check("current destination", id, "200"); if (!canWrite) return canWrite; replaced.push([expected, text]); if (draft === expected) draft = text; return true; },
@@ -132,5 +134,16 @@ check("with digits in it", format("@bob ##1234##", on), `@bob ${wide("1234")}`);
 check("a name with its number stays as typed", format("@a^^b^^c#1234 ##hi##", on), `@a^^b^^c#1234 ${wide("hi")}`);
 check("a format that is off isn't applied inside another", format("##++ae++##", on), wide("++ae++"));
 check("one that is on is", format("##++ae++##", { ...on, leetFormat: true }), wide("43"));
+
+// ---- the button is only there for its menu
+const shown = () => {
+    C.uiSchedule(true);
+    for (let i = 0; i < 4; i++) { now += 300; C.tick(); }
+    return (slots.get("chatbar-buttons") ?? "").includes("Format message");
+};
+check("the button, where its menu can open", shown(), true);
+menus = "no"; C.hostChanged();
+check("none where it can't (Linux for now)", shown(), false);
+check("the wrappers work there too", format("##hi##", on), wide("hi"));
 
 done();

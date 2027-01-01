@@ -6,13 +6,13 @@
 //
 // Phoenix (2.0.101321) has its own counter in the composer, shown only in the last 10% of the limit
 // or past it (docs/research-text-injection.md, section 2):
-//   - counter_state (0xbdc9d4d)(out, count, max) fills the counter's props: +0 kind (1 = show the
-//     number, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max, +0x38 count, +0x40 flair.
+//   - counter_state (0xbdc9d4d)(out, count, max) fills the counter's props: +0 kind (0 = only the
+//     Nitro icon, 1 = show the number, 2 = no counter), +8 remaining, +0x28 upsell state, +0x30 max, +0x38 count, +0x40 flair.
 //     Show the counter even when the draft is empty.
 //   - counter_render (0x670234f)(props) formats the number inline and makes it a SmolStr with
 //     SmolStr::new (0xaefc9a9): its first SmolStr::new call is the number. While it runs, that one
 //     call gets "count/max" instead.
-// Colours stay Phoenix's (red past the limit).
+// Its colour, as Vencord's plugin: core/counter_color.h, set where the text is painted.
 //
 // 2.0.101652 inlines counter_state into its caller, counter_props (0x1147b275; 0xbdc9bd1 on
 // 2.0.101321)(out, text ptr, text len, max), which counts the draft's UTF-16 units itself and
@@ -29,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include "MinHook.h"
+#include "core/counter_color.h"
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
@@ -53,7 +54,7 @@ fn8_t g_state_orig = nullptr, g_render_orig = nullptr, g_props_orig = nullptr;
 int64_t g_remaining = 8, g_max = 0x30, g_count = 0x38, g_flair = 0x40, g_upsell = 0x28;
 
 
-thread_local char t_text[48];
+thread_local const char* t_text = "";
 thread_local bool t_armed = false;
 
 // A bare remaining count is misleading at zero. Keep the host behavior if formatting is unavailable.
@@ -68,9 +69,20 @@ bool enabled() {
 }
 
 // Show the number for a draft Phoenix shows no counter for (kind 2), as the near-the-limit
-// counter does.
+// counter does. Where Phoenix draws its Nitro icon instead of the number (kind 0: an account with Nitro past 2000
+// characters) or next to it, only the number stays, as Vencord's patch of the upsell does.
 void fill(uint8_t* out, u64 count, u64 max) {
-    if (!out || !max || max > INT64_MAX || count > max || *(u64*)out != 2 || !enabled()) return;
+    if (!out || !max || max > INT64_MAX) return;
+    const u64 kind = *(u64*)out;
+    if (kind > 2 || !enabled()) return;
+    if (kind != 2) {   // Phoenix filled the props itself
+        if (*(u64*)(out + g_max) != max || *(u64*)(out + g_count) != count) return;
+        *(u64*)out = 1;
+        out[g_upsell] = 0xff;
+        out[g_flair] = 0;
+        return;
+    }
+    if (count > max) return;
     *(u64*)out = 1;
     *(int64_t*)(out + g_remaining) = (int64_t)(max - count);
     out[g_upsell] = 0xff;   // no Nitro upsell
@@ -109,7 +121,7 @@ u64 __fastcall props_hook(ARGS8) {
     if (!logged.exchange(true)) vp_log("CharacterCounter: counter props (draft %llu bytes, limit %llu, kind %llu)",
                                        (unsigned long long)a3, (unsigned long long)a4, a1 ? (unsigned long long)*(u64*)a1 : 0ull);
     u64 count = 0;
-    if (a1 && *(u64*)a1 == 2 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
+    if (a1 && *(u64*)a1 <= 2 && enabled() && utf16_units((const uint8_t*)a2, a3, &count)) fill((uint8_t*)a1, count, a4);
     return r;
 }
 
@@ -117,9 +129,11 @@ u64 __fastcall render_hook(ARGS8) {
     const uint8_t* p = (const uint8_t*)a1;
     bool armed = false;
     if (p && *(const u64*)p == 1 && enabled()) {
-        snprintf(t_text, sizeof t_text, "%llu/%llu", (unsigned long long)*(const u64*)(p + g_count),
-                 (unsigned long long)*(const u64*)(p + g_max));
+        t_text = counter_color::show(*(const u64*)(p + g_count), *(const u64*)(p + g_max),
+                                     cinder_setting_bool("CharacterCounter", "colorEffects", true));
         t_armed = armed = true;
+    } else {
+        counter_color::hide();
     }
     u64 r = g_render_orig(PASS8);
     if (armed) t_armed = false;
