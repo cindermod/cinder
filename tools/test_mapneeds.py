@@ -385,12 +385,15 @@ def test_what_the_first_linux_release_may_not_know(allow, monkeypatch):
     assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's parts are
     m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled", "danger")})
     m["symbols"][rail], m["fields"]["rest_opts_size"] = m["symbols"][menu], 0x2e0
+    monkeypatch.setitem(mn.SINCE_SYMBOL, linux, {menu: None, rail: None})
+    monkeypatch.setitem(mn.SINCE, linux, {("rest_opts_size", 0x2e0): None})
     gone = mn.missing(m)
     assert set(gone) == {"menu", "modals", "requests"}
     assert gone["menu"].names == [f"{menu} (no released Cinder takes it yet)"] and gone["modals"].names == [f"{rail} (no released Cinder takes it yet)"]
     assert gone["requests"].names == ["rest_opts_size (a field: no released Cinder takes 0x2e0 yet)"]
-    monkeypatch.setitem(mn.SINCE_SYMBOL, linux, {menu: "1.2.0", rail: "1.2.0"})
-    monkeypatch.setitem(mn.SINCE, linux, {("rest_opts_size", 0x2e0): "1.2.0"})
+    monkeypatch.undo()
+    allow({})
+    assert mn.SINCE_SYMBOL[linux] == {menu: "1.2.0", rail: "1.2.0"} and mn.SINCE[linux] == {("rest_opts_size", 0x2e0): "1.2.0"}
     assert mn.missing(m) == {}
     m["cinder_min"] = "1.1.0"
     assert set(mn.missing(m)) == {"menu", "modals", "requests"}

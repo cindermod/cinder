@@ -145,8 +145,8 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            ("ui_text_input_size", 0x328): "0.96.0"}
          # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
          | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)},
-         # None until the first Cinder for Linux is out: its number, if it has this change, or the next one's
-         ("linux", "x64"): {("rest_opts_size", 0x2e0): None}}
+         # the first Cinder for Linux
+         ("linux", "x64"): {("rest_opts_size", 0x2e0): "1.2.0"}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
@@ -157,10 +157,9 @@ SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
                                   "ui_child_switch": "1.0.1"},
-                # None as in SINCE
-                ("linux", "x64"): {"message_menu_collect_direct": None,
+                ("linux", "x64"): {"message_menu_collect_direct": "1.2.0",
                                     # the server list's render has other arguments: older Cinders' windows wait for the first chat
-                                    "rail_render_direct": None}}
+                                    "rail_render_direct": "1.2.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
     ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
