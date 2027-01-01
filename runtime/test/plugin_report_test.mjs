@@ -126,10 +126,11 @@ for (const [what, line, code] of [["a module", "module @api/Nowhere", `import { 
     says(`stand-ins: ${what}`, `${types} ${code} export default definePlugin({ name: "a", start() { gone(); }, ${command} });`, ["some", line], { standIns: true });
     says(`stand-ins: ${what}, and a toast about it`, `${types} ${code} import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { gone(); showToast("x"); } });`, ["nothing", line], { standIns: true });
 }
-says("stand-ins: an icon is only drawn", `${types} import { EyeIcon } from "@components/Icons"; import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { showToast(<EyeIcon />); } });`, ["some", "module @components/Icons"], { standIns: true });
+says("stand-ins: an icon is only drawn", `${types} import { EyeIcon } from "@components/OtherIcons"; import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { showToast(<EyeIcon />); } });`, ["some", "module @components/OtherIcons"], { standIns: true });
 says("window.document, with a type", `start() { (window as any).document.title = "a"; }`, ["stops", "!page document"]);
 says("a name of its own is no page", `start() { const document = { title: "" }, x = { location: 1 }; document.title = "a"; return x.location; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
-says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["stops", "!constant IS_WEB"]);
+says("what Vencord's build puts in", `start() { if (BUILD_TIMESTAMP) return; }`, ["stops", "!constant BUILD_TIMESTAMP"]);
+says("... and what Cinder puts in too", `start() { if (IS_WEB) return; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
 
 // Ways in that are gone.
 says("only an event that doesn't come", `flux: { SPEAKING({ userId }) { showToast(userId); } }`, ["nothing", "event SPEAKING"]);
