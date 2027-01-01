@@ -62,7 +62,7 @@ export async function facts(root) {
     const node = [...own.matchAll(/first == "([\w-]+)"/g), ...(own.match(/for \(const char\* n : \{([^}]*)\}/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map(m => m[1]);
     if (node.length < 20) throw new Error("plugin-report: could not read node_module() in core/user_plugins.h");
     return {
-        modules, node, does: known.does, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
+        modules, node, does: known.does, answers: known.answers, gateway: known.gateway, differs: known.differs, quiet: known.quiet, elements: known.elements,
         empty: JSON.parse(run("JSON.stringify(Object.entries(__modules).flatMap(([id, m]) => Object.keys(m).filter(k => m[k] === undefined).map(k => id + '/' + k)))")),
         features: Object.fromEntries(Object.entries(table(core, "FEATURES")).map(([id, f]) => [id, f.what[0].toLowerCase() + f.what.slice(1)])),
         fields: table(core, "FIELD_FEATURES"), menus: table(core, "MENU_FEATURES"),

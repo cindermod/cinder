@@ -21,6 +21,7 @@ check("comments", top("a /* b ' ( */ // c `\n d"), ["a", "d"]);
 check("a pattern", top("a = /[/'\"`]\\/(/g.test(b)"), ["a", "=", "/[/'\"`]\\/(/g", ".", "test", ["(", "b"]]);
 check("a division", top("a = b / c; d = (e) / f / 2"), ["a", "=", "b", "/", "c", ";", "d", "=", ["(", "e"], "/", "f", "/", "2"]);
 check("a pattern after if (...)", top("if (a) /'/.test(b)")[2], "/'/");
+check("a pattern after a block", top("if (a) { b() } /'/.test(c)")[3], "/'/");
 check("a pattern after return", top("return /'/"), ["return", "/'/"]);
 check("a line for the shell", top("#!/usr/bin/env node '\na"), ["a"]);
 for (const [what, code] of [["a bracket too many", "a)"], ["one too few", "(a"], ["the wrong one", "(a]"], ["a text without an end", "'a"], ["a template without one", "`a${b"], ["a comment without one", "a /* b"]])
@@ -63,9 +64,67 @@ says("... behind a question", `start() { if (typeof document !== "undefined") do
 for (const [what, body] of [["one line after if", "if (x) document.title = 'a';"], ["one line after else", "if (x) a(); else document.title = 'a';"], ["one line after else if", "if (x) { a(); } else if (y) document.title = 'a';"],
     ["a return in a block before it", "if (x) { return; } document.title = 'a';"], ["a return after else", "if (x) { a(); } else { return; } document.title = 'a';"], ["a return in a line before it", "if (x) return; document.title = 'a';"],
     ["a return without semicolons", "if (x) return\nb()\ndocument.title = 'a'"], ["the second line without semicolons", "b()\nif (x) document.title = 'a'\nb()"],
-    ["a loop", "for (const a of b) document.title = 'a';"], ["catch without a name", "try { a(); } catch { document.title = 'a'; }"]])
+    ["a loop", "for (const a of b) document.title = 'a';"], ["a loop that waits", "for await (const a of b) document.title = 'a';"], ["catch without a name", "try { a(); } catch { document.title = 'a'; }"]])
     says(`... maybe: ${what}`, `start() { ${body} }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "page document"]);
 for (const body of ["if (x) { a(); } document.title = 'a';", "if (x) a(); document.title = 'a';", "if (document.hidden) return;", "if (x) a()\ndocument.title = 'a'", "p.catch(a)\ndocument.title = 'a'", "x && a()\nif (document.hidden) a()", "const b = a\ndocument.title = b"]) says(`... surely: ${body}`, `start() { ${body} }`, ["stops", "!page document"]);
+for (const [what, body] of [["&&", "x && document.title"], ["||", "x || document.title"], ["?", "const b = x ? document.title : 1"], ["typeof", "typeof document !== 'undefined' && document.title"],
+    ["typeof, without &&", "const b = [typeof document, document.title]"]])
+    says(`... maybe: behind ${what}`, `start() { ${body}; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "page document"]);
+
+// What goes wrong in an async function or a generator doesn't end the one who calls it: Cinder only notes the error then.
+const command = `commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, types = `import definePlugin from "@utils/types";`;
+for (const [what, start] of [["a method", "async start() { await x; document.title = 'a'; }"], ["an arrow", "start: async () => { document.title = 'a'; }"], ["a short arrow", "start: async () => document.title"], ["a function", "start: async function () { document.title = 'a'; }"],
+    ["one of its own methods", "start() { this.go(); }, async go() { document.title = 'a'; }"], ["one that it waits for", "async start() { await this.go(); }, async go() { document.title = 'a'; }"],
+    ["one that is called at once", "start() { (async () => { document.title = 'a'; })(); }"], ["a generator", "start() { this.go(); }, *go() { document.title = 'a'; }"]]) {
+    says(`async: ${what}, and a command`, `${start}, ${command}`, ["some", "page document"]);
+    says(`async: ${what}, and nothing else`, start, ["nothing", "page document"]);
+}
+says("async: a function of the file", `${types} async function go() { document.title = "a"; } export default definePlugin({ name: "a", start() { go(); }, ${command} });`, ["some", "page document"]);
+says("async: called at the top of the file", `${types} async function go() { document.title = "a"; }\ngo();\nexport default definePlugin({ name: "a", ${command} });`, ["some", "page document"]);
+says("async: by its name alone", `${types} const start = async () => { document.title = "a"; }; export default definePlugin({ name: "a", start, ${command} });`, ["some", "page document"]);
+says("... and what comes after it in there doesn't count", `${types} import { showNotification } from "@api/Notifications"; const go = async () => { document.title = "a"; }; export default definePlugin({ name: "a", patches: [{}], async start() { await go(); showNotification({ title: "a", body: "" }); } });`, ["nothing", "page document", "patches +1"]);
+says("... nor by its name alone", `${types} import { showNotification } from "@api/Notifications"; const start = async () => { document.title = "a"; showNotification({ title: "a", body: "" }); }; export default definePlugin({ name: "a", patches: [{}], start });`, ["nothing", "page document", "patches +1"]);
+says("a generator of the file", `${types} function* go() { document.title = "a"; } export default definePlugin({ name: "a", start() { go(); }, ${command} });`, ["some", "page document"]);
+says("... but it does when nobody waits for it", `${types} import { showNotification } from "@api/Notifications"; const go = async () => { document.title = "a"; }; export default definePlugin({ name: "a", patches: [{}], async start() { go(); showNotification({ title: "a", body: "" }); } });`, ["some", "page document", "patches +1"]);
+says("an async function that calls one that isn't", `start() { this.go(); }, go() { document.title = "a"; }, async other() {}, ${command}`, ["stops", "!page document"]);
+
+// Nobody writes a semicolon after a function, a class or an if, and some nowhere.
+const made = `export default definePlugin({ name: "a", ${command} });`;
+for (const [what, code] of [["a function, and it is called", "function go() { document.title = 'a'; }\ngo();"], ["a function", "function go() {}\ndocument.title = 'a';"], ["an exported one", "export function go() {}\ndocument.title = 'a';"], ["an async one", "async function go() {}\ndocument.title = 'a';"],
+    ["a class", "class A extends Object { a() {} }\ndocument.title = 'a';"], ["a function, then brackets", "function go() {}\n(() => { document.title = 'a'; })();"], ["a const", "const b = 1\ndocument.title = 'a'"], ["a call", "x()\ndocument.title = 'a'"], ["a block", "if (x) { y(); }\ndocument.title = 'a'"],
+    ["a name for it", "const b = (() => document.title)();"], ["a function at once", "const b = (function () { return document.title; })();"]])
+    says(`at the top of the file, after ${what}`, `${types}\n${code}\n${made}`, ["stops", "!page document"]);
+for (const [what, code] of [["one line after if", "if (x) document.title = 'a';"], ["one line after for", "for (const a of b) document.title = 'a';"], ["a function that nobody calls", "function go() { document.title = 'a'; }\nx();"], ["an async function at once", "const b = (async () => document.title)();"]])
+    says(`at the top of the file, maybe: ${what}`, `${types}\n${code}\n${made}`, [/go|const/.test(code) && !/for/.test(code) ? "clear" : "some", ...(/go|const b/.test(code) ? [] : ["page document"])]);
+says("a function that runs again and again, and no semicolon after it", `${types} import { sendMessage } from "@utils/discord";\nfunction go() { sendMessage("1", { content: "a" }); }\nsetInterval(go, 1000);\nexport default definePlugin({ name: "a", patches: [{}] });`, ["some", "patches +1"]);
+says("a division over two lines is one statement", `${types}\nconst a = 4 /\n  Number(2) in\n  {};\n${made}`, ["clear"]);
+
+// Something that only tells people how it went.
+const api = `${types} import { findOption, sendBotMessage } from "@api/Commands"; import { definePluginSettings } from "@api/Settings"; import { findByPropsLazy } from "@webpack"; import { showToast, Toasts } from "@webpack/common";
+    const Gone = findByPropsLazy("makeUpSomething"), settings = definePluginSettings({ on: { type: 3, description: "" }, last: { type: 0, description: "" } });`;
+const runs = (body, more = "patches: [{}]") => `${api} export default definePlugin({ name: "a", settings, ${more}, commands: [{ name: "a", execute(args, ctx) { ${body} } }] });`;
+for (const [what, body] of [["a message from a bot", "sendBotMessage(ctx.channel.id, { content: 'x' });"], ["a toast", "showToast('x');"], ["a toast by its other name", "Toasts.show({ message: 'x' });"], ["a value with a name", "const r = { content: 'x' }; return r;"],
+    ["one of two values", "return args.length ? { content: 'x' } : undefined;"], ["the second of two", "return args.length ? undefined : { content: 'x' };"], ["a setting, remembered", "settings.store.last = args[0]; showToast('x');"]])
+    says(`a command that answers with ${what}, and patches`, runs(body), ["some", "patches +1"]);
+says("a toast for an event, and patches", `${api} export default definePlugin({ name: "a", patches: [{}], flux: { MESSAGE_CREATE() { showToast("x"); } } });`, ["some", "patches +1"]);
+says("... but not when what it is about is gone", runs("Gone.makeUpSomething(); sendBotMessage(ctx.channel.id, { content: 'done' });"), ["nothing", "patches +1", "finder makeUpSomething"]);
+says("... nor when it says that a setting is on", runs("settings.store.on = !settings.store.on; sendBotMessage(ctx.channel.id, { content: 'on' });"), ["nothing", "patches +1"]);
+says("... with nothing missing that is no question", runs("settings.store.on = !settings.store.on; sendBotMessage(ctx.channel.id, { content: 'on' });", "tags: []"), ["clear"]);
+says("each command for itself", `${api} export default definePlugin({ name: "a", commands: [{ name: "a", execute() { Gone.makeUpSomething(); showToast("done"); } }, { name: "b", execute() { showToast("x"); } }] });`, ["some", "finder makeUpSomething"]);
+says("a name of its own that says nothing", `${types} const send = () => 1, native = () => 1, code = () => 1, open = () => 1; export default definePlugin({ name: "a", patches: [{}], onMessageClick() { send(); native(); code(); open(); } });`, ["nothing", "patches +1"]);
+says("native.ts of its own", `${types} const Native = VencordNative.pluginHelpers.a; export default definePlugin({ name: "a", patches: [{}], start() { Native.go(); } });`, ["some", "patches +1"], { files: { "native.ts": "export const go = () => 1;" } });
+
+// Parts of Cinder's that are empty or not known, in start().
+const emptyOne = found.empty.find(e => e.startsWith("@webpack/common/")) ?? found.empty[0], emptyName = emptyOne.slice(emptyOne.lastIndexOf("/") + 1);
+says("something of Cinder's that is empty", `${types} import { ${emptyName} } from "${emptyOne.slice(0, emptyOne.lastIndexOf("/"))}"; export default definePlugin({ name: "a", start() { ${emptyName}(); }, ${command} });`, ["stops", `!member ${emptyName}`]);
+says("a part that isn't there, in start()", `${types} import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", start() { UserStore.makeUpSomething(); }, ${command} });`, ["stops", "!member UserStore.makeUpSomething"]);
+
+// As if what is missing were there but did nothing.
+for (const [what, line, code] of [["a module", "module @api/Nowhere", `import { gone } from "@api/Nowhere";`], ["a name", "export gone", `import { gone } from "@utils/misc";`], ["another plugin", "plugin other", `import gone from "@plugins/other";`]]) {
+    says(`stand-ins: ${what}`, `${types} ${code} export default definePlugin({ name: "a", start() { gone(); }, ${command} });`, ["some", line], { standIns: true });
+    says(`stand-ins: ${what}, and a toast about it`, `${types} ${code} import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { gone(); showToast("x"); } });`, ["nothing", line], { standIns: true });
+}
+says("stand-ins: an icon is only drawn", `${types} import { EyeIcon } from "@components/Icons"; import { showToast } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { showToast(<EyeIcon />); } });`, ["some", "module @components/Icons"], { standIns: true });
 says("window.document, with a type", `start() { (window as any).document.title = "a"; }`, ["stops", "!page document"]);
 says("a name of its own is no page", `start() { const document = { title: "" }, x = { location: 1 }; document.title = "a"; return x.location; }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
 says("what Vencord's build puts in", `start() { if (IS_WEB) return; }`, ["stops", "!constant IS_WEB"]);
@@ -75,6 +134,7 @@ says("only an event that doesn't come", `flux: { SPEAKING({ userId }) { showToas
 says("... a name that Vencord writes otherwise", `flux: { PRESENCE_UPDATES() { this.go(); } }, go() {}`, ["nothing", "event PRESENCE_UPDATES"]);
 says("an event that comes, and does something", `import definePlugin from "@utils/types"; import { showNotification } from "@api/Notifications"; export default definePlugin({ name: "a", flux: { PRESENCE_UPDATE({ user }) { showNotification({ title: user.id, body: "" }); } } });`, ["clear"]);
 says("subscribed by hand", `import definePlugin from "@utils/types"; import { FluxDispatcher } from "@webpack/common"; const f = () => {}; export default definePlugin({ name: "a", start() { FluxDispatcher.subscribe("SPEAKING", f); } });`, ["nothing", "event SPEAKING"]);
+says("an event that means something else in Vencord", `flux: { USER_SETTINGS_PROTO_UPDATE() { this.go(); } }, go() {}`, ["nothing", "event USER_SETTINGS_PROTO_UPDATE"]);
 says("LOGOUT is missed by nobody", `flux: { LOGOUT() {} }, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["clear"]);
 says("an action of the web client", `import definePlugin from "@utils/types"; import { FluxDispatcher } from "@webpack/common"; export default definePlugin({ name: "a", onMessageClick() { FluxDispatcher.dispatch({ type: "MADE_UP_MODAL_OPEN" }); } });`, ["nothing", "action MADE_UP_MODAL_OPEN"]);
 says("a menu that isn't there", `contextMenus: { "made-up-context": () => {} }`, ["nothing", "menu made-up-context"]);
@@ -88,13 +148,15 @@ says("... and one that copies something", `
     export default definePlugin({ name: "a", patches: [{}], contextMenus: { "user-context": (children, { user }) => { children.push(<Menu.MenuItem id="a" label="A" action={() => copy(user.id)} />); } } });`, ["some", "patches +1"]);
 says("something looked for in the web client", `import definePlugin from "@utils/types"; import { findByPropsLazy } from "@webpack"; const Actions = findByPropsLazy("makeUpSomething"); export default definePlugin({ name: "a", onMessageClick() { Actions.makeUpSomething(); } });`, ["nothing", "finder makeUpSomething"]);
 says("... that Cinder has", `import definePlugin from "@utils/types"; import { findStoreLazy } from "@webpack"; const Users = findStoreLazy("UserStore"); export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: Users.getCurrentUser().id }) }] });`, ["clear"]);
-says("a part that Cinder's store doesn't have", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: UserStore.makeUpSomething() }) }] });`, ["some", "member UserStore.makeUpSomething"]);
+says("a part that Cinder's store doesn't have", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: () => ({ content: UserStore.makeUpSomething() }) }] });`, ["nothing", "member UserStore.makeUpSomething"]);
+says("... when it is only asked sometimes", `import definePlugin from "@utils/types"; import { UserStore } from "@webpack/common"; export default definePlugin({ name: "a", commands: [{ name: "a", execute: args => ({ content: args.length ? UserStore.makeUpSomething() : "" }) }] });`, ["some", "member UserStore.makeUpSomething"]);
 says("elements of a page", `renderMessageAccessory: () => <iframe src="https://example.com" />`, ["nothing", "element iframe"]);
 says("a field that Cinder doesn't use", `toolboxActions: { "Do it": () => {} }`, ["nothing", "field toolboxActions"]);
 says("code that it loads", `start() { fetch("https://example.com/a.js").then(r => r.text()).then(eval); }`, ["some", "code"]);
 says("no plugin at all", `export const a = 1; // definePlugin`, ["unread", "none"]);
 says("a file that couldn't be read", null, ["unread"]);
 says("... another one of it, and still a reason", `import { a } from "./b"; import c from "@api/Nowhere"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(c); } });`, ["stops", "!module @api/Nowhere"], { files: { "b.js": null } });
+says("... and no other reason", `import { a } from "./b"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", start() { a(); }, ${command} });`, ["unread"], { files: { "b.js": null } });
 says("fields that come from somewhere", `...other, patches: [{}]`, ["some", "patches +1"]);
 says("text, comments and patterns that look like code", "/* document.title */ start() { const a = `document ${`IS_WEB`} location`, b = /document\\.title`'/, c = \"document.cookie\"; return [a, b, c]; }, commands: [{ name: \"a\", execute: () => ({ content: \"hi\" }) }] // IS_WEB", ["clear"]);
 says("over files, with other names", `import { go as run } from "./lib"; import definePlugin from "@utils/types"; export default definePlugin({ name: "a", onMessageClick: () => run() });`, ["nothing", "page localStorage"], { files: { "lib/index.ts": `export { gone as go } from "./deep";`, "lib/deep.ts": `export function gone() { localStorage.setItem("a", "b"); }` } });
@@ -107,6 +169,8 @@ says("... or is missing in this Discord", send, ["nothing", "feature message.sen
 says("... or is there", send, ["clear"], states("yes"));
 says("... or is switched off", send, ["nothing", "feature message.send"], { host: { platform: "windows", off: { plugins: {}, features: { "message.send": "why" } } } });
 says("... or has no hook", send, ["nothing", "feature message.send"], { host: { platform: "windows", hookFeatures: { "message.send": false } } });
+says("... or says so in the older form", send, ["nothing", "feature message.send"], { host: { features: { "message.send": "no" } } });
+says("... which can say yes too", send, ["clear"], { host: { features: { "message.send": "yes" } } });
 says("one of two", send + `, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`, ["some", "feature message.send"], states("no"));
 check("the feature in Cinder's words", report(send, states("no")).words, { "message.send": found.features["message.send"] });
 check("what of it can work", report(send + `, commands: [{ name: "a", execute: () => ({ content: "hi" }) }]`).found.sort(), ["commands", "message.send"]);
@@ -138,6 +202,10 @@ for (const [path, feature] of Object.entries(known.does)) {
     const at = path.lastIndexOf("/"), [name, member] = path.slice(at + 1).split("."), inside = found.modules[path.slice(0, at)]?.[name];
     ok(`Cinder has ${path}`, inside !== undefined && (!member || inside.split(" ").includes(member)));
     ok(`... and the feature ${feature}`, !feature || !!found.features[feature]);
+}
+for (const path of known.answers) {
+    const at = path.lastIndexOf("/"), [name, member] = path.slice(at + 1).split("."), inside = found.modules[path.slice(0, at)]?.[name];
+    ok(`Cinder has ${path}`, inside !== undefined && (!member || inside.split(" ").includes(member)) && !(path in known.does));
 }
 for (const f of known.asks.split(" ")) ok(`Cinder uses the field ${f}`, !!found.fields[f] || found.hooks.includes(f));
 ok("the tables of cinder.js were found", found.fields.flux && found.menus["user-context"] && found.hooks.length > 3 && found.made.includes("CHANNEL_SELECT") && found.dead.includes("toolboxActions"));

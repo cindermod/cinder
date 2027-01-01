@@ -50,13 +50,23 @@ export const NAMES = 6, LONGEST = 48;
 const KEYWORDS = new Set(("break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null " +
     "of return static super switch this throw true try typeof undefined var void while with yield await async get set as from arguments").split(" "));
 const CONTROL = new Set(["if", "for", "while", "switch", "with", "catch"]);
-const DECLARES = new Set(["import", "export", "const", "let", "var", "function", "class", "async"]);
 // Words that go on with what stands before them. Any other one after a whole expression begins a new statement.
 const GOES_ON = new Set(["in", "instanceof", "of", "as", "from", "else", "catch", "finally", "extends"]);
-const controls = (list, i) => CONTROL.has(list[i]) && !dot(list[i - 1]);   // (and not promise.catch(...))
+const controls = (list, i) => CONTROL.has(list[i]) && !dot(list[i - 1]) || list[i] === "await" && list[i - 1] === "for";   // (and not promise.catch(...))
 const isGroup = t => typeof t === "object";
 const dot = t => t === "." || t === "?.";
 const words = text => new Set(text.split(" "));
+// Whether an expression can end with list[i], and whether a new statement begins at i although no semicolon is there.
+const VALUES = new Set(["this", "true", "false", "null", "undefined"]);
+const ended = (list, i) => isGroup(list[i]) ? !controls(list, i - 1) : quoted(list[i]) || /^(?:[\w$\u0080-\uffff]|\/.)/.test(list[i] ?? "") && (!KEYWORDS.has(list[i]) || VALUES.has(list[i]) || dot(list[i - 1]));
+const begins = (list, i) => word(list[i]) && !GOES_ON.has(list[i]) && ended(list, i - 1);
+// Whether the code from i on is a function: then it runs when it is called. And whether that only gives a promise or an
+// iterator: what goes wrong in there doesn't end the one who calls it.
+function isFunction(list, i) {
+    const at = list[i] === "async" ? i + 1 : i;
+    return list[at] === "function" || list[at + 1] === "=>" || isGroup(list[at]) && list[at].open === "(" && (list[at + 1] === "=>" || list[at + 1]?.open === "{");
+}
+const isLater = (list, i) => !!list.later || list[i] === "async" || list[i] === "function" && list[i + 1] === "*";
 
 // The names that a pattern ({ a, b: c = d, ...e }) or a list of parameters declares.
 function declares(list, out) {
@@ -83,17 +93,19 @@ function allDeclared(all) {
     return out;
 }
 
-// The statements of a file. Semicolons can be missing: what declares something begins a new one.
+// The statements of a file. Semicolons can be missing, and nobody writes one after the body of a function or class.
 function statements(top) {
     const out = [];
-    let from = 0;
+    let from = 0, head = true, body = false;   // head: nothing but words before "function" came yet. body: one is to come
     for (let i = 1; i <= top.length; i++) {
-        const prev = top[i - 1], t = top[i];
-        const starts = i === top.length || prev === ";" || typeof t === "string" && DECLARES.has(t) && !(t === "import" && (top[i + 1]?.open === "(" || dot(top[i + 1])))
-            && !(t === "async" && top[i + 1] !== "function") && (isGroup(prev) || quoted(prev) || /^[\w$/]/.test(prev) && !(KEYWORDS.has(prev) && !["true", "false", "null", "this", "undefined"].includes(prev)));
-        if (!starts) continue;
-        if (i > from) out.push(top.slice(from, top[i - 1] === ";" ? i - 1 : i));
+        const prev = top[i - 1];
+        if (head && !["export", "default", "async"].includes(prev)) { head = false; body = prev === "function" || prev === "class"; }
+        const closed = body && prev.open === "{";
+        if (i < top.length && prev !== ";" && !closed && !begins(top, i)) continue;
+        if (i > from) out.push(top.slice(from, prev === ";" ? i - 1 : i));
         from = i;
+        head = true;
+        body = false;
     }
     return out.filter(s => s.length);
 }
@@ -128,7 +140,7 @@ export function ownFile(from, spec, own, has) {
 const bare = object => Object.assign(Object.create(null), object);
 
 export function reader(given) {
-    const facts = { ...given, features: bare(given.features), fields: bare(given.fields), menus: bare(given.menus), does: bare(given.does) };
+    const facts = { ...given, features: bare(given.features), fields: bare(given.fields), menus: bare(given.menus), does: bare(given.does), answers: new Set(given.answers) };
     const pages = words(facts.globals.join(" ")), constants = words(facts.constants.join(" ")), elements = words(facts.elements);
     const events = new Set([...facts.gateway.split(" "), ...facts.made]), differs = words(facts.differs), quiet = words(facts.quiet);
     const dead = new Set(facts.dead), node = new Set(facts.node);
@@ -204,15 +216,22 @@ export function reader(given) {
 
         // What a piece of code uses, and what of that surely happens when it runs (straight), as short texts:
         //   "x" "x.y"  a name of this file, and what it takes from it. In straight, "()" after it: it is called.
-        //   "this.y", "page:x", "constant:x", "open", "code" (it runs text as code), "native", "own:x" (VencordNative.x), "tag:x", "send"
+        //   "this.y", "page:x", "constant:x", "open:", "code:" (it runs text as code), "native:", "own:x" (VencordNative.x), "tag:x"
+        //   "send:" (an answer with content), "reply:" (in a command that is one), "switch:" (a setting goes on or off)
         //   "find:findByProps:a|b", "sub:EVENT", "act:ACTION", "menu:id"
-        function uses(list, from, isFunction) {
-            const straight = new Set(), other = new Set(), guarded = new Set();
-            let own = isFunction;   // the body of the function itself is no other function's
-            const put = (text, sure) => (sure ? straight : other).add(text);
+        // In the answer: d is straight, a is the rest, w says that it is an async function or a generator, and has what of d it
+        // waits for.
+        function uses(list, from) {
+            const straight = new Set(), other = new Set(), guarded = new Set(), waits = new Set();
+            let own = isFunction(list, from);   // the body of the function itself is no other function's
+            const later = own && isLater(list, from);
+            const put = (text, sure, prev) => {
+                (sure ? straight : other).add(text);
+                if (sure && later && (prev === "await" || prev === "return")) waits.add(text);
+            };
             const texts = (group, k) => (isGroup(group) ? split(group, ",") : [])[k]?.filter(quoted).map(key) ?? [];
             function walk(l, i, sure) {
-                let now = sure, gone = false;   // gone: it may have returned before this
+                let now = sure, gone = false, asked = false;   // gone: it may have returned before this. asked: after a "?"
                 for (; i < l.length; i++) {
                     const t = l[i], prev = l[i - 1], next = l[i + 1];
                     if (isGroup(t)) {
@@ -226,10 +245,16 @@ export function reader(given) {
                                 block = control || prev === "else" || prev === "try" || prev === "catch";
                                 if (body || klass || block) inside = false;
                             }
-                            const answer = prev === "return" || l.open === "(" && l[i - 1] === undefined;
-                            if (answer && t.some((x, k) => (x === "content" || x === "embeds") && (k === 0 || t[k - 1] === ","))) put("send", now);
+                            if (t.some((x, k) => (x === "content" || x === "embeds") && (k === 0 || t[k - 1] === ","))) {
+                                if (prev === "return" || l.open === "(" && prev === undefined) put("send:", now);
+                                else if (["=", "?", "|", "&"].includes(prev) || prev === ":" && asked) put("reply:", now);
+                            }
                         }
+                        // (() => ...)() runs at once
+                        const was = own, atOnce = t.open === "(" && next?.open === "(" && isFunction(t, 0) && !isLater(t, 0);
+                        if (atOnce) own = true;
                         walk(t, 0, inside);
+                        if (atOnce) own = was;
                         if (block) {   // (no semicolon has to come after it)
                             if (t.includes("return") || t.includes("throw")) gone = true;
                             now = sure && !gone;
@@ -239,8 +264,8 @@ export function reader(given) {
                         }
                         continue;
                     }
-                    if (t === ";" || t === ",") { now = sure && !gone; continue; }
-                    if (t === "&" || t === "|" || t === "?") { now = false; continue; }
+                    if (t === ";" || t === ",") { now = sure && !gone; asked = false; continue; }
+                    if (t === "&" || t === "|" || t === "?") { now = false; asked ||= t === "?"; continue; }
                     if (t === "=>" && next?.open !== "{") {
                         if (own) own = false;
                         else {   // up to the end of the expression it returns
@@ -254,16 +279,16 @@ export function reader(given) {
                     }
                     if (t === "else" && next?.open !== "{" && next !== "if") { now = false; continue; }
                     if (!word(t) || dot(prev)) continue;
-                    if (!GOES_ON.has(t) && (isGroup(prev) ? !controls(l, i - 2) : prev !== undefined && !KEYWORDS.has(prev) && (quoted(prev) || /^[\w$]/.test(prev)))) now = sure && !gone;   // (without a semicolon)
+                    if (begins(l, i)) now = sure && !gone;   // (without a semicolon)
                     if (t === "typeof") { if (word(next)) { guarded.add(next); if (!dot(l[i + 2])) i++; } continue; }
-                    if (t === "this" && dot(next) && word(l[i + 2])) { put("this." + l[i + 2] + (now && l[i + 3]?.open === "(" ? "()" : ""), now); continue; }
+                    if (t === "this" && dot(next) && word(l[i + 2])) { put("this." + l[i + 2] + (now && l[i + 3]?.open === "(" ? "()" : ""), now, prev); continue; }
                     if (KEYWORDS.has(t)) continue;
                     if (l.open === "{" && (prev === undefined || prev === "," || ["async", "*", "get", "set", "static"].includes(prev))) {
                         if (next === ":") continue;                                           // the name of a field
                         if (next?.open === "(" && l[i + 2]?.open === "{") continue;   // or of a method
                     }
                     const member = dot(next) && word(l[i + 2]) ? l[i + 2] : "", call = l[i + (member ? 3 : 1)];
-                    if (t === "VencordNative" && !declared.has(t)) { put(member === "pluginHelpers" ? "native" : "own:" + member, false); continue; }
+                    if (t === "VencordNative" && !declared.has(t)) { put(member === "pluginHelpers" ? "native:" : "own:" + member, false); continue; }
                     if (t === "__cinder" && member === "h" && call?.open === "(") {
                         const tag = key(call[0]);
                         if (quoted(call[0]) && elements.has(tag)) put("tag:" + tag, false);
@@ -271,15 +296,15 @@ export function reader(given) {
                     }
                     if (["window", "globalThis", "self", "unsafeWindow"].includes(t) && !declared.has(t)) {
                         if (pages.has(member) || constants.has(member)) put((pages.has(member) ? "page:" : "constant:") + member, now && (call?.open === "(" || call === "."));
-                        else if (member === "open") put("open", false);
+                        else if (member === "open") put("open:", false);
                         continue;
                     }
                     if (t === "Intl" && member && member !== "Collator" && !declared.has(t)) { put("page:Intl." + member, now); continue; }
                     if (!declared.has(t) && !top.has(t)) {
                         if (pages.has(t)) put("page:" + t, now);
                         else if (constants.has(t)) put("constant:" + t, now);
-                        else if (t === "open" && next?.open === "(") put("open", false);
-                        else if (t === "eval" || t === "Function" && prev === "new") put("code", false);
+                        else if (t === "open" && next?.open === "(") put("open:", false);
+                        else if (t === "eval" || t === "Function" && prev === "new") put("code:", false);
                         continue;
                     }
                     if (call?.open === "(") {
@@ -300,24 +325,20 @@ export function reader(given) {
                         if (t === "addContextMenuPatch") for (const id of call[0]?.open === "[" ? call[0].filter(quoted).map(key) : texts(call, 0)) put("menu:" + id, false);
                     } else if (finders.has(t)) continue;
                     if (!top.has(t)) continue;
+                    if (member === "store" && dot(l[i + 3]) && l[i + 5] === "=" && ["!", "true", "false"].includes(l[i + 6])) put("switch:", now);
                     // (x.y?.() asks first whether it is there)
-                    put(t + (member && !dot(call) || member && call !== "?." ? "." + member : "") + (now && call?.open === "(" ? "()" : ""), now);
+                    put(t + (member && !dot(call) || member && call !== "?." ? "." + member : "") + (now && call?.open === "(" ? "()" : ""), now, prev);
                 }
             }
             walk(list, from, true);
             for (const x of guarded) for (const kind of ["page:", "constant:"]) if (straight.delete(kind + x)) other.add(kind + x);
             const d = [...straight], a = [...other].filter(x => !straight.has(x));
-            return { ...(d.length && { d }), ...(a.length && { a }) };
+            return { ...(d.length && { d }), ...(a.length && { a }), ...(later && { w: [...waits] }) };
         }
-        // Whether the code from `from` on is a function: then it runs when it is called.
-        const isFunction = (row, from) => {
-            let i = row[from] === "async" ? from + 1 : from;
-            return row[i] === "function" || row[i + 1] === "=>" || isGroup(row[i]) && row[i].open === "(" && (row[i + 1] === "=>" || row[i + 1]?.open === "{");
-        };
         const value = (rest, name) => {   // of a field: what stands after its name (tokens.mjs fields())
             if (!rest.length) return { d: [name + "()"], of: name };   // { start } is short for { start: start }
             if (rest.length === 1 && word(rest[0]) && !KEYWORDS.has(rest[0])) return { d: [rest[0] + "()"], of: rest[0] };
-            return uses(rest, 0, isFunction(rest, 0));
+            return uses(rest, 0);
         };
         const keys = object => [...fieldsOf(object)].filter(([k]) => typeof k === "string").slice(0, 200);
         const pluginObject = (call, unit) => {
@@ -328,6 +349,10 @@ export function reader(given) {
                 if (rest.length === 1 && (first?.open === "{" || first?.open === "[") && !first.length || ["undefined", "null", "false"].includes(first)) field.empty = 1;
                 if (name === "start" && rest.at(-1)?.open === "{" && !rest.at(-1).length) field.empty = 1;
                 if (name === "patches" && first?.open === "[") field.count = first.filter(x => x?.open === "{").length || 1;
+                if (name === "commands" && first?.open === "[") field.each = split(first, ",").filter(r => r.length).slice(0, 200).map(r => {
+                    const run = r.length === 1 && r[0].open === "{" ? fieldsOf(r[0]).get("execute") : undefined;
+                    return run ? value(run, "execute") : value(r[0] === "..." ? r.slice(1) : r, name);
+                });
                 if (["flux", "contextMenus"].includes(name) && first?.open === "{") field.keys = Object.fromEntries(keys(first).map(([k, r]) => [k, value(r, k)]));
                 plugin.fields[name] = field;
             }
@@ -342,7 +367,7 @@ export function reader(given) {
                 if (f) u.f = 1;
                 if (row.some((t, i) => (t === "definePluginSettings" || t === "withPrivateSettings") && isGroup(row[i + 1]))) u.s = 1;
                 if (row[from]?.open === "{" && row.length === from + 1) u.keys = Object.fromEntries(keys(row[from]).map(([k, r]) => [k, value(r, k)]));
-                Object.assign(u, uses(row, from, f));
+                Object.assign(u, uses(row, from));
             }
             out.units.push(u);
         }
@@ -459,6 +484,8 @@ export function reader(given) {
             return false;
         }
 
+        // Whether a missing name can be what the code is about. An icon or another component is only drawn.
+        const isDeed = (name, member) => !!member || !/^[A-Z]/.test(name);
         // Everything that code reaches from a list of uses. See: called with each use and where it stands.
         function reach(path, plugin, from, see) {
             const seen = new Set(), next = [[path, plugin, from]];
@@ -470,7 +497,7 @@ export function reader(given) {
                     const id = where + "\n" + plainText;
                     if (seen.has(id)) continue;
                     seen.add(id);
-                    if (plainText.includes(":") || plainText === "open" || plainText === "native" || plainText === "send" || plainText === "code") { see(plainText); continue; }
+                    if (plainText.includes(":")) { see(plainText); continue; }
                     const [name, member] = plainText.split(".");
                     if (name === "this") {
                         const field = p && Object.hasOwn(p.fields, member) ? p.fields[member] : undefined;
@@ -479,7 +506,11 @@ export function reader(given) {
                     }
                     let to = meaning(where, name);
                     if (to?.all) to = member ? exported(to.all, member) : undefined;
-                    if (!to) continue;
+                    if (!to) {
+                        // Only with standIns: otherwise the plugin stops.
+                        if (isDeed(name, member) && files[where].imports.some(([, names]) => Object.hasOwn(names, name))) see("gone:");
+                        continue;
+                    }
                     if (to.api) { see("api", to.api, to.name === "*" ? member ?? "*" : to.name, to.name === "*" ? undefined : member); continue; }
                     if (to.unit.p !== undefined) {   // another part of the plugin, by its name
                         const it = files[to.path].plugins[to.unit.p];
@@ -493,30 +524,38 @@ export function reader(given) {
                 }
             }
         }
-        // What surely happens when this code runs: the parts of a web page in it, which end it.
+        // What surely happens when this code runs: the parts of a web page in it, which end it. late: they only end an async
+        // function, and the one who called it goes on.
         function straight(path, plugin, from) {
-            const seen = new Set(), next = [[path, plugin, from]], out = new Set();
+            const seen = new Set(), next = [[path, plugin, from]], ends = new Set();
+            let late = !!from.w;
             while (next.length) {
                 const [where, p, u] = next.pop();
-                for (const text of u.d ?? []) {
-                    if (/^(page|constant):/.test(text)) { out.add(text); continue; }
-                    if (!text.endsWith("()") || seen.has(where + "\n" + text)) continue;
+                // (an async function that is only called ends nothing; { start } is that function itself)
+                const go = (path, plugin, to, text) => {
+                    if (to.w && u === from && from.of) late = true;
+                    else if (to.w && !u.w?.includes(text)) return;
                     seen.add(where + "\n" + text);
+                    next.push([path, plugin, to]);
+                };
+                for (const text of u.d ?? []) {
+                    if (/^(page|constant):/.test(text)) { ends.add(text); continue; }
+                    if (!text.endsWith("()") || seen.has(where + "\n" + text)) continue;
                     const [name, member] = text.slice(0, -2).split(".");
-                    if (name === "this") { if (p && Object.hasOwn(p.fields, member)) next.push([where, p, p.fields[member]]); continue; }
+                    if (name === "this") { if (p && Object.hasOwn(p.fields, member)) go(where, p, p.fields[member], text); continue; }
                     let to = meaning(where, name);
                     if (to?.all) to = member ? exported(to.all, member) : undefined;
                     if (to?.api) {
-                        if (facts.empty.includes(`${to.api}/${to.name}`)) { out.add(`member:${to.name}`); continue; }
+                        if (facts.empty.includes(`${to.api}/${to.name}`)) { ends.add(`member:${to.name}`); continue; }
                         const it = to.name === "*" ? undefined : member && inside(to.api, to.name);
-                        if (it && !it.has(member)) out.add(`member:${to.name}.${member}`);
-                    } else if (to?.unit?.f && !member) next.push([to.path, null, to.unit]);
+                        if (it && !it.has(member)) ends.add(`member:${to.name}.${member}`);
+                    } else if (to?.unit?.f && !member) go(to.path, null, to.unit, text);
                 }
             }
-            return out;
+            return { ends, late };
         }
         const stop = all => { for (const text of all) { const [kind, name] = text.split(":"); miss(kind, name, true); } };
-        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u));
+        for (const path of loaded) for (const u of files[path]?.units ?? []) if (!u.f && u.p === undefined) stop(straight(path, null, u).ends);
 
         // The ways in: what makes the plugin do something. strong: it changes something by itself.
         const ways = [];
@@ -539,6 +578,7 @@ export function reader(given) {
                 else if (name === "flux" && all) for (const [event, use] of Object.entries(all)) comes(event) ? way(where, p, use, facts.fields.flux) : noEvent(event);
                 else if (name === "contextMenus" && all) for (const [id, use] of Object.entries(all)) facts.menus[id] ? way(where, p, use, facts.menus[id]) : miss("menu", id);
                 else if (name === "contextMenus") way(path, p, field, []);
+                else if (name === "commands" && field.each) for (const use of field.each) way(path, p, use, facts.fields.commands);
                 else if (facts.fields[name]) way(path, p, field, facts.fields[name], !facts.asks.includes(name));
                 else if (facts.hooks.includes(name)) way(path, p, field, [], true);
                 else if (dead.has(name)) miss("field", name);
@@ -556,19 +596,24 @@ export function reader(given) {
             const gone = w.features.length > 0 && w.features.every(lacks);
             for (const f of w.features) if (lacks(f)) miss("feature", f);
             if (gone) continue;
-            const ends = straight(w.path, w.plugin, w.use);
-            if (w.kind === "start" && ends.size) { stop(ends); continue; }
+            const { ends, late } = straight(w.path, w.plugin, w.use);
+            if (w.kind === "start" && ends.size && !late) { stop(ends); continue; }
             if (w.kind !== "top") left++;
             for (const f of w.features) if (!lacks(f) && f !== "gateway.events") found.add(f);
-            let does = w.strong, web = false;
-            const effect = feature => { if (feature && lacks(feature)) miss("feature", feature); else { does = true; if (feature === "commands") found.add(feature); } };
+            let does = w.strong, web = false, answers = false, switches = false, lacking = false;
+            const lack = (kind, name) => { lacking = true; miss(kind, name); };
+            const effect = feature => { if (feature && lacks(feature)) lack("feature", feature); else { does = true; if (feature === "commands") found.add(feature); } };
             reach(w.path, w.plugin, w.use, (text, id, name, member) => {
                 if (text === "api") {
                     const at = `${id}/${name}`, it = member && inside(id, name);
-                    if (it && !it.has(member)) return miss("member", `${name}.${member}`);
-                    if (name !== "*" && !members[id].has(name) && facts.empty.includes(at)) return miss("member", name);
+                    if (it && !it.has(member)) return lack("member", `${name}.${member}`);
+                    if (name !== "*" && !members[id].has(name)) {
+                        if (facts.empty.includes(at)) lack("member", name); else if (isDeed(name, member)) lacking = true;
+                        return;
+                    }
                     const feature = facts.does[at] ?? (member && facts.does[`${at}.${member}`]);
-                    if (feature !== undefined) effect(feature);
+                    if (facts.answers.has(at) || member && facts.answers.has(`${at}.${member}`)) answers = true;
+                    else if (feature !== undefined) effect(feature);
                     else if (id.startsWith("cinder/") && !["cinder/electron", stores, "cinder/host"].includes(id)) does = true;   // (made for Cinder)
                     return;
                 }
@@ -576,17 +621,24 @@ export function reader(given) {
                 if (kind === "open") effect("links");
                 else if (kind === "native") { if (native) does = true; }
                 else if (kind === "send") does = true;
+                else if (kind === "reply") { if (w.features.includes("commands")) answers = true; }
+                else if (kind === "switch") switches = true;
                 else if (kind === "code") { does = true; miss("code", ""); }
-                else if (kind === "own") miss("page", "VencordNative" + (rest && "." + rest));
+                else if (kind === "gone") lacking = true;
+                else if (kind === "own") lack("page", "VencordNative" + (rest && "." + rest));
                 else if (kind === "page" || kind === "constant") miss(kind, rest);
                 else if (kind === "tag") { web = true; miss("element", rest); }
                 else if (kind === "sub") { if (rest !== "?" && !comes(rest)) noEvent(rest); }
                 else if (kind === "menu") { const f = facts.menus[rest]; if (!f) miss("menu", rest); else if (lacks(f)) miss("feature", f); else found.add(f); }
                 else if (kind === "act") {
                     if (events.has(rest) || facts.actions.includes(rest)) effect("gateway.inject");
-                    else if (rest !== "?" && !subscribed.has(rest)) miss("action", rest);
-                } else if (kind === "find" && finder(text) === false) miss("finder", rest.slice(rest.indexOf(":") + 1).split("|")[0]);
+                    else if (rest !== "?" && !subscribed.has(rest)) lack("action", rest);
+                } else if (kind === "find" && finder(text) === false) lack("finder", rest.slice(rest.indexOf(":") + 1).split("|")[0]);
             });
+            // A message from a bot or a toast says how it went. That is something that people notice, unless what it is about
+            // is missing (something looked for, an action, a part of Cinder's), or it only says that a setting of the plugin's is
+            // on or off: what that changes counts where the setting is used.
+            if (answers && !lacking && !switches) does = true;
             if (!does || ends.size || web && w.strong) continue;
             strong++;
             if (w.kind === "top") left++;

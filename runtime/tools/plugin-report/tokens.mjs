@@ -86,8 +86,9 @@ export const quoted = t => typeof t === "string" && /^["'`]/.test(t);
 export const word = t => typeof t === "string" && /^[A-Za-z_$\u0080-\uffff]/.test(t);
 export const key = t => quoted(t) ? t.slice(1, -1) : t;
 // The fields of an object: name -> what stands there. The name alone (a method, or one that is short for itself) has its
-// brackets, or nothing.
+// brackets, or nothing. later: the method is async or a generator.
 export const fields = object => new Map(split(object, ",").filter(row => row.length).map(row => {
-    while (row[1] !== ":" && row[1]?.open !== "(" && ["async", "*", "get", "set"].includes(row[0]) && row.length > 1) row.shift();
-    return [key(row[0]), row.slice(row[1] === ":" ? 2 : 1)];
+    let later = false;
+    while (row[1] !== ":" && row[1]?.open !== "(" && ["async", "*", "get", "set"].includes(row[0]) && row.length > 1) if (["async", "*"].includes(row.shift())) later = true;
+    return [key(row[0]), Object.assign(row.slice(row[1] === ":" ? 2 : 1), later && { later })];
 }));
