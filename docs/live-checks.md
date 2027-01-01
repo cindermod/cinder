@@ -223,6 +223,13 @@ write down what each one did.
    only the message request.
 5. Plugin off, restart: every badge as in step 1.
 
+## NoMaskedUrlPaste
+
+Windows and Linux. In the message box, nothing has to be sent.
+1. Plugin off: copy `https://example.com`, type a word, select it and paste. It becomes `[word](https://example.com)`.
+2. Plugin on: the same. The word is replaced by the link.
+3. Plugin on: select a word and paste text that isn't a link. The text replaces the word, as without the plugin.
+
 ## FakeProfileThemes
 1. On the other account, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
    bio ending in the invisible text it makes).

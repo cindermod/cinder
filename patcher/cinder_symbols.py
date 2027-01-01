@@ -373,7 +373,7 @@ GROUPS = [
         ("sound_send", "w", ""),
         ("voice_sound_play", "wl", ""),
         ("voice_sound_loop", "wl", ""),
-        ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
+        ("masked_link_paste", "wl", ""),               # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
         ("masked_link_domain_trusted_ret2", "w", ""),  # a return address, not a function (2.0.101989)
@@ -479,6 +479,7 @@ LINUX_RUST_ONLY = (
     "tray_icon_load",
     "paint_svg_inner",
     "app_access_answer",
+    "masked_link_paste",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

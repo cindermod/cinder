@@ -176,6 +176,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("context_menu_open", 14, false),
     ("voice_sound_play", 15, false),
     ("voice_sound_loop", 15, false),
+    ("masked_link_paste", 15, false),
     ("tray_icon_load", 15, false),
     ("clipboard_write", 16, false),
     ("clipboard_item_new", 16, false),
