@@ -684,9 +684,7 @@ std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 
 std::atomic<uint64_t> g_pane{0};   // the chat pane's (its bar holds the slot "chatbar-buttons"), 0: none yet
 std::atomic<uint64_t> g_rail{0};   // the server list's (the slot "serverlist-above"), 0: none yet
 std::atomic<bool> g_rail_due{false};
-constexpr int kMaxFields = 64;
-uint64_t g_fields[kMaxFields];      // Cinder's text fields' entity ids (UI thread only)
-int g_nfields = 0;
+std::unordered_set<uint64_t> g_fields;   // Cinder's text fields' entity ids (UI thread only)
 uint32_t g_ticks = 0, g_notifies = 0, g_field_notifies = 0, g_forced = 0, g_woken = 0;   // CINDER_DIAG
 
 // What waits for a frame or for the UI thread, and the wake for it. Never destroyed (its thread).
@@ -722,16 +720,10 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
     g_notify_app = app;
     g_notify(app, lo, hi);
     if (g_frame_diag) g_notifies++;
-    int n = g_nfields;
-    if (!n) return;
-    uint64_t id = (uint64_t)lo | (uint64_t)hi << 32;
-    for (int i = 0; i < n; i++) {
-        if (g_fields[i] != id) continue;
-        if (g_frame_diag) g_field_notifies++;
-        if (g_frame_hooked) { g_redraw.want_front(); g_wake.ask(GetTickCount64()); }
-        else notify_drawer(app);
-        return;
-    }
+    if (g_fields.empty() || !g_fields.contains((uint64_t)lo | (uint64_t)hi << 32)) return;
+    if (g_frame_diag) g_field_notifies++;
+    if (g_frame_hooked) { g_redraw.want_front(); g_wake.ask(GetTickCount64()); }
+    else notify_drawer(app);
 }
 
 // CINDER_DIAG: the time of every frame that draws (> 1 ms), in four kinds: Phoenix's own with no
@@ -1145,10 +1137,7 @@ void modal_redraw_note_rail(const void* cx) {
 void modal_redraw_watch_field(const void* entity) {
     uint64_t id;
     memcpy(&id, entity, 8);
-    for (int i = 0; i < g_nfields; i++)
-        if (g_fields[i] == id) return;
-    if (g_nfields < kMaxFields) g_fields[g_nfields++] = id;
-    else vp_log("redraw: more than %d text fields; typing in the newest redraws late", kMaxFields);
+    g_fields.insert(id);
 }
 #endif
 

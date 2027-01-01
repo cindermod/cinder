@@ -6,18 +6,21 @@
 // Run: runtime/test/plugin_texts_test.sh (Linux only)
 #include <windows.h>
 #include <malloc.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <string>
 #include <thread>
 #include <vector>
 #include "core/log.h"
 #include "core/platform.h"
+#include "core/plugins.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_scale.h"
@@ -124,10 +127,24 @@ static void drop(Element* e) {
     delete e;
 }
 
-// ---- text fields: one with the text in g_typed; text() makes a new string, as FieldState::text does
-static string g_typed;
-static void* field_state_new(void* out, void*, void*) { return memset(out, 1, 0x20); }
-static void* entity_map_get(void*, uint32_t, uint32_t) { return &g_typed; }
+// ---- text fields: the texts of them all, by their entities' numbers; text() makes a new string, as FieldState::text does
+static std::deque<string> g_field_texts;   // g_typed: the first one's
+static string& g_typed = g_field_texts.emplace_back();
+static uint32_t g_fields_made = 0;
+static void* field_state_new(void* out, void*, void*) {
+    memset(out, 0, 0x20);
+    *(uint32_t*)out = g_fields_made;
+    if (g_fields_made++) g_field_texts.emplace_back();
+    return out;
+}
+static void* entity_map_get(void*, uint32_t id, uint32_t) { return &g_field_texts[id]; }
+// App::update_entity with FieldState::set_value's closure: {&String, the entity, &done}
+struct SetValue { struct { size_t cap; const char* p; size_t n; }* text; const uint32_t* entity; uint8_t* done; };
+static void set_value_call() {}
+static void update_entity(void*, const void*, const char*, size_t, SetValue* env, const void*) {
+    g_field_texts[*env->entity].assign(env->text->p, env->text->n);
+    *env->done = 1;
+}
 static void* field_state_text(Str* out, string* f, void*) { smol_str_new(out, f->data(), f->size()); return out; }
 static void* text_input_new(uint8_t* out, const void*) { memset(out, 0, 0x310); out[kHolder] = 0xff; return out; }
 static void* text_input_placeholder(uint8_t* out, uint8_t* self, Str* s) {
@@ -138,6 +155,8 @@ static void* text_input_placeholder(uint8_t* out, uint8_t* self, Str* s) {
 static void* child_text_input(void* out, Div* self, uint8_t* input) { return child_str(out, self, (Str*)(input + kHolder)); }
 static void missing() { abort(); }
 
+// Phoenix in memory: all that is looked at there is the vtable of set_value's closure, at 0x10.
+static uint64_t g_exe[] = {0, 0, 0, 0x18, 8, 0, (uint64_t)&set_value_call};
 static bool g_old = false;   // a build without SmolStr::new
 uint8_t* cinder_symbol_opt(const char* name) {
     static const std::map<string, void*> f = {
@@ -149,6 +168,7 @@ uint8_t* cinder_symbol_opt(const char* name) {
         {"ui_field_state_new", (void*)&field_state_new}, {"ui_entity_map_get", (void*)&entity_map_get},
         {"ui_field_state_text", (void*)&field_state_text}, {"ui_text_input_new", (void*)&text_input_new},
         {"ui_text_input_placeholder", (void*)&text_input_placeholder}, {"ui_child_text_input", (void*)&child_text_input},
+        {"ui_update_entity", (void*)&update_entity}, {"ui_field_set_value_call", (void*)&set_value_call},
         {"rust_dealloc", (void*)&rust_dealloc}};
     if (!strcmp(name, "smol_str_new")) return g_old ? nullptr : (uint8_t*)&smol_str_new;
     auto it = f.find(name);
@@ -158,7 +178,8 @@ int64_t cinder_field_opt(const char* name, int64_t absent) {
     static const std::map<string, int64_t> f = {
         {"ui_style_box", kStyleBox}, {"ui_element_id", kElementId}, {"a11y_label", kLabel}, {"a11y_role", kRole},
         {"ui_switch_size", 0x260}, {"ui_switch_inner", 0x1f0}, {"ui_switch_slot", 0x248}, {"ui_button_size", 0x360},
-        {"ui_button_slot", 0x2e8}, {"ui_text_input_size", 0x310}};
+        {"ui_button_slot", 0x2e8}, {"ui_text_input_size", 0x310},
+        {"ui_field_set_value_vtable", 0x10}};
     auto it = f.find(name);
     return it == f.end() ? absent : it->second;
 }
@@ -166,7 +187,10 @@ int64_t cinder_field(const char* name, int64_t base) { return cinder_field_opt(n
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }   // ui/themes.cpp
 void ui_inject_add_hover(uint8_t*, uint64_t) {}
 bool ui_inject_hovered(uint64_t) { return false; }
-void modal_redraw_watch_field(const void*) {}
+static int g_watched = 0;
+void modal_redraw_watch_field(const void*) { g_watched++; }
+void native_page_modal_closed(const std::string& key);
+PluginList::PluginList() : rows(std::make_shared<const Records>()) {}
 namespace plat {   // for the notification log, which is read at the start
 void start_thread(size_t, std::function<void()>) {}
 std::filesystem::path data_dir() { return {}; }
@@ -245,11 +269,44 @@ static void one_line() {
     check("a text stays on one line when its plugin says so", theirs != 1 && first("{\"size\":12,\"nowrap\":1}") == 1);
 }
 
+// A window's text fields get new ids each time it opens
+static void fields_given_back() {
+    static int app[64], window;
+    native_tree_set_context(app, &window);
+    static std::vector<string> heard;
+    heard.clear();
+    native_tree_set_input_listener([](const string& id, const string& now) { heard.push_back(id + "=" + now); });
+    const auto field = [](const string& id, const string& v) { return "{\"t\":\"input\",\"id\":\"" + id + "\",\"ph\":\"p\"" + (v.empty() ? "" : ",\"v\":\"" + v + "\"") + "}"; };
+    const auto show = [&](const string& key, const string& tree) { native_tree_set_window(&key); draw(tree); native_tree_set_window(nullptr); };
+    const string keep = "keep";
+    show(keep, box(field("keep@1:0", "stays")));
+    const uint32_t before = g_fields_made, kept = before - 1;
+    bool right = true;
+    for (int i = 0; i < 100; i++) {
+        const string n = std::to_string(i);
+        show("w", box(field("w@" + n + ":0", "") + "," + field("w@" + n + ":1", "value " + n)));
+        std::vector<string> now(g_field_texts.begin() + before, g_field_texts.end());
+        std::sort(now.begin(), now.end());
+        right = right && now == std::vector<string>{"", "value " + n};
+        for (size_t f = before; f < g_field_texts.size(); f++) g_field_texts[f] += " typed";
+        show("w", box(field("w@" + n + ":0", "") + "," + field("w@" + n + ":1", "value " + n)));
+        right = right && heard.size() == 2;
+        heard.clear();
+        native_page_modal_closed("w");
+    }
+    check("100 openings of a window with two fields: two fields in all", g_fields_made == before + 2 && g_watched == (int)g_fields_made);
+    check("... each with its own text, and what was typed in the last window isn't in it", right);
+    check("another window that is open keeps its own", g_field_texts[kept] == "stays");
+    show(keep, box(field("keep@1:0", "stays")));
+    check("... also the next time it is drawn", g_fields_made == before + 2 && heard.empty());
+    native_page_modal_closed(keep);
+    native_tree_set_context(nullptr, nullptr);
+}
+
 int main(int argc, char** argv) {
     g_old = argc > 1 && !strcmp(argv[1], "old");
     printf("a build %s SmolStr::new\n", g_old ? "without" : "with");
-    static uint8_t exe[64];
-    check("the pretend Phoenix has what the elements need", native_page_init(exe));
+    check("the pretend Phoenix has what the elements need", native_page_init((uint8_t*)g_exe));
     if (g_bad) { printf("%s", g_log.c_str()); return 1; }
 
     zoom();
@@ -337,6 +394,7 @@ int main(int argc, char** argv) {
     native_tree_set_context(app, &window);
     draw(box("{\"t\":\"input\",\"id\":\"f\",\"ph\":\"p\"}"));
     check("... and not again by the next frame", heard.size() == 1);
+    fields_given_back();
     end_frame();
     check("none of all these texts is left in memory", g_live == 0);
     printf("\n%d/%d passed\n", g_n - g_bad, g_n);
