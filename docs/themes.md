@@ -35,7 +35,7 @@ colour shows all the same. If more than one theme sets a page, the one you turne
 
 | Page | What gets the background | Works |
 | --- | --- | --- |
-| `login` | the login page and the ones around it, in place of Discord's picture | on Windows |
+| `login` | the login page and the ones around it, in place of Discord's picture | on both systems |
 | `settings` | the page beside the menu of your settings | on both systems |
 | `plugins`, `themes` | Cinder's own pages there; without one they take that of `settings` | on both systems |
 | `channel` | a server's channel: the area beside the channel list | on both systems, not on Discord Canary yet |

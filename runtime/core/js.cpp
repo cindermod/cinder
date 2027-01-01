@@ -817,7 +817,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
     return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
-// only for now: the patcher finds asset_embedded_get only in the Windows build).
+// only for now: on Linux the hook is there for a theme's login page, and plugins' overrides aren't tried yet).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
 #if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;

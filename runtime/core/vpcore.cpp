@@ -797,7 +797,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The gateway hooks and Discord's requests first, as on Windows: what Discord sends (a login that isn't seen isn't
         // filtered) and what it receives (session_hooks has both in already), then the rest. Every plugin is compiled
         // below, and a READY that came before the hook would be lost to them until the next session.
-        if (hooks_allowed()) gateway_hooks(exe);
+        if (hooks_allowed()) {
+            gateway_hooks(exe);
+            asset_overrides_install();   // before the login page draws its picture
+        }
 #endif
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
