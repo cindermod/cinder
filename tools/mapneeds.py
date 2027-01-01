@@ -95,9 +95,11 @@ NEEDS = {
         "plugins": f"{LINUX_WIDGETS} {TEXT_FIELDS} #ui_field_set_value_vtable #ui_text_input_size",
         "version": f"ui_site_settings_footer {LINUX}",
         "text": "paint_line paint_svg #text_run_size",
-        "menu": "message_menu_entry_item+message_menu_collect #menu_ctx_message",
+        "menu": "message_menu_entry_item+message_menu_collect|"
+                "message_menu_entry_item+message_menu_collect_direct+#menu_item_label+#menu_item_id+#menu_item_icon+#menu_item_disabled+#menu_item_danger "
+                "#menu_ctx_message",
         "toasts": "toast_show theme_current smol_str_new",
-        "modals": f"{MODALS} window_request_frame",
+        "modals": f"{MODALS} window_request_frame rail_render_direct?rail_render_direct",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
         "events": EVENTS,
@@ -126,13 +128,13 @@ WIDGET_SIZES = {
     "ui_select_size": range(1, 0x4a1), "ui_select_slot": range(1, 0x4a1), "ui_select_option_size": range(1, 0x1001),
 }
 REQUEST_SIZES = {"rest_opts_size": (0x2a0, 0x2b8)}
-WIN_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
+NEW_REQUEST_SIZES = {"rest_opts_size": REQUEST_SIZES["rest_opts_size"] + (0x2e0,)}       # core/request_opts.h
 TAKES = {
-    ("win", "x64"): WIN_REQUEST_SIZES | WIDGET_SIZES | {
+    ("win", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {
         "ui_style_box": range(0x100, 0x1000, 8), "text_run_size": range(0x20, 0x81, 8),
         "ui_text_input_size": (0x310, 0x328),     # the proven TextInputs; 0 = the finder couldn't prove it
     },
-    ("linux", "x64"): REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
+    ("linux", "x64"): NEW_REQUEST_SIZES | WIDGET_SIZES | {"ui_text_input_size": (0x310, 0x328)},
     ("osx", "arm64"): REQUEST_SIZES,
 }
 # Values that only newer Cinders take: {(field, value): the first Cinder that does}. A map with one has to have that
@@ -142,7 +144,9 @@ SINCE = {("win", "x64"): {("rest_opts_size", 0x2e0): "0.96.0",
                            # an older Cinder takes every TextInput for 0x310 bytes
                            ("ui_text_input_size", 0x328): "0.96.0"}
          # an older Cinder has room for a Button of 0x360 bytes, and turns its pages off for a larger one
-         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)}}
+         | {("ui_button_size", size): "1.0.1" for size in range(0x361, 0x401)},
+         # the first Cinder for Linux
+         ("linux", "x64"): {("rest_opts_size", 0x2e0): "1.2.0"}}
 # The same for symbols: a function in a form that only newer Cinders hook has a name of its own.
 SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the staff pages are views of their own: older Cinders have no settings there
@@ -152,7 +156,10 @@ SINCE_SYMBOL = {("win", "x64"): {"settings_page_dispatch_closure": "1.0.1",
                                   # the only design of the notice bar there: older Cinders' notices are red and without a button
                                   "global_banner_new": "1.0.1",
                                   # without ui_switch_row, an older Cinder turns its settings pages off
-                                  "ui_child_switch": "1.0.1"}}
+                                  "ui_child_switch": "1.0.1"},
+                ("linux", "x64"): {"message_menu_collect_direct": "1.2.0",
+                                    # the server list's render has other arguments: older Cinders' windows wait for the first chat
+                                    "rail_render_direct": "1.2.0"}}
 # (part, bytes, whole): the part and that many bytes have to fit into the whole
 FITS = dict.fromkeys((("win", "x64"), ("linux", "x64")), (
     ("ui_switch_inner", 0, "ui_switch_size"), ("ui_switch_slot", 16, "ui_switch_size"),
@@ -208,6 +215,7 @@ NICE = {
     "ui_site_chatbar_apps ui_site_chatbar_emoji ui_site_chatbar_gif ui_site_chatbar_gift ui_site_chatbar_send ui_site_chatbar_sticker":
         "plugins' buttons next to the message box",
     "rest_encode_body": "plugins that change what Discord sends",
+    "rail_render rail_remeasure #rail_list": "a plugin's part below the Home button lies over the first server, and Cinder's windows wait for the first chat",
     "ui_site_rail_item #rail_items": "plugins' parts in the server list, and tooltips",
     "ui_site_typing": "plugins' parts next to the typing line",
     "ui_site_channel_toolbar": "plugins' buttons in the channel header",

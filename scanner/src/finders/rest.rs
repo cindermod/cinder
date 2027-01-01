@@ -10,11 +10,13 @@
 //!   - field tokio_context: where that Context is, as the offset from the thread pointer. The finder
 //!     checks its layout: {borrow count, current handle {tag, Arc}} and the thread-local's state byte at
 //!     +0x48 (0 or 1: usable), which is what the runtime reads.
-//!   - field rest_opts_size: sizeof(RequestOpts), from the fields rest_encode_body reads of its third
-//!     argument: the two layouts core/rest.cpp knows differ in one of them. Given only when an
-//!     unstarted request future also holds its arguments where the runtime puts them.
+//!   - field rest_opts_size: sizeof(RequestOpts), one of the three layouts core/rest.cpp knows. The fields
+//!     rest_encode_body reads of its third argument tell the oldest from the two newer ones, and the bytes
+//!     of the copy that a request future makes of its opts tell those apart. Given only when an unstarted
+//!     request future also holds its arguments where the runtime puts them.
 //!
 //! Every step must give exactly one answer, or the finder misses.
+use super::layout::family;
 use super::net;
 use super::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::dis::Ins;
@@ -22,9 +24,10 @@ use crate::miss;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// RequestOpts layouts core/rest.cpp knows: (size, the field only that layout is read at).
-const OPTS: [(i64, i64); 2] = [(0x2a0, 0x258), (0x2b8, 0x270)];
-/// The raw body and the multipart form, read in both.
+/// RequestOpts layouts core/rest.cpp knows: (size, a field rest_encode_body reads).
+/// 0x2e0 is Linux's since 2.0.102220 at the latest. It grew behind +0x280, which rest_encode_body doesn't read.
+const OPTS: [(i64, i64); 3] = [(0x2a0, 0x258), (0x2b8, 0x270), (0x2e0, 0x270)];
+/// The raw body and the multipart form, read in all.
 const OPTS_COMMON: [i64; 2] = [0x178, 0x1b0];
 
 /// An unstarted request future: (offset, bytes) of Method, &Client, path, &RequestOpts, Option<&Value>.
@@ -49,8 +52,43 @@ pub fn opts_size(s: &Scan) -> R<Fields> {
     if !(b..e).contains(&first) { miss!("rest_opts_size: the request future's first state is at {first:#x}, outside its poll"); }
     let args = arguments(&s.disasm(first, (first + 0x80).min(e))?);
     if args != BTreeSet::from(FUTURE) { miss!("rest_opts_size: an unstarted request future is read at {args:x?}"); }
-    let size = size_from(&s.lx_body(net::symbol(s, "rest_encode_body")?, None)?)?;
+    let size = match sizes_from(&s.lx_body(net::symbol(s, "rest_encode_body")?, None)?)?[..] {
+        [size] => size,
+        ref several => {
+            let copied = one(copied_opts(&s.disasm(first, e)?), "rest_opts_size: the size of the copy a request future makes of its opts")?;
+            one(several.iter().copied().filter(|&n| n == copied), &format!("rest_opts_size: known layouts of {copied:#x} bytes"))?
+        }
+    };
     Ok(vec![("rest_opts_size".into(), size)])
+}
+
+/// The bytes of RequestOpts, from where the request future clones what its argument at +0x30 points to and moves the
+/// copy into itself: `mov rsi, [self + K]; lea rdi, [rsp + D]; call clone; lea rsi, [rsp + D]; mov edx, size; ..; call memcpy`.
+/// `ins` starts at the first state, whose first moves say in which places of the future that pointer is kept (K).
+fn copied_opts(ins: &[Ins]) -> BTreeSet<i64> {
+    let load = |x: &Ins| rmatch(r"(r\w+), qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", &x.op_str).filter(|_| x.mnemonic == "mov")
+        .and_then(|m| Some((m[1].to_string(), m[2].to_string(), parse_int(&m[3])?)));
+    let Some(me) = ins.iter().find_map(|x| load(x).filter(|l| l.2 == 0x30)).map(|l| l.1) else { return BTreeSet::new() };
+    let mut places = BTreeSet::from([0x30]);
+    let mut held: BTreeSet<String> = BTreeSet::new();
+    for x in ins.iter().take_while(|x| x.mnemonic != "call" && !x.mnemonic.starts_with('j')) {
+        let Some((dst, src)) = x.op_str.split_once(", ") else { continue };
+        if let Some(m) = rmatch(r"qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]$", dst).filter(|m| m[1] == me && x.mnemonic == "mov") {
+            let at = parse_int(&m[2]).unwrap();
+            if held.contains(src) { places.insert(at); } else { places.remove(&at); }
+            continue;
+        }
+        if dst.contains('[') || matches!(x.mnemonic.as_str(), "cmp" | "test") { continue; }
+        if load(x).is_some_and(|l| l.1 == me && places.contains(&l.2)) { held.insert(dst.to_string()); }
+        else if let Some((r, _)) = family(dst) { held.remove(&r); }
+    }
+    ins.windows(5).filter_map(|w| {
+        let from = load(&w[0])?;
+        let to = w[1].op_str.strip_prefix("rdi, ").filter(|_| w[1].mnemonic == "lea")?;
+        (from.0 == "rsi" && from.1 == me && places.contains(&from.2) && w[2].mnemonic == "call" && to.starts_with("[rsp + ")
+            && w[3].mnemonic == "lea" && w[3].op_str == format!("rsi, {to}") && w[4].mnemonic == "mov")
+            .then(|| w[4].op_str.strip_prefix("edx, ").and_then(parse_int)).flatten()
+    }).collect()
 }
 
 /// (offset, bytes) of what the first state takes from the future before anything else: its first six
@@ -68,9 +106,9 @@ fn arguments(ins: &[Ins]) -> BTreeSet<(i64, u8)> {
     out
 }
 
-/// sizeof(RequestOpts): rest_encode_body(out, json, opts) keeps opts in a register of its own before
-/// its first call, and reads the fields through rdx until then and that register after.
-fn size_from(ins: &[Ins]) -> R<i64> {
+/// The sizes RequestOpts can have: rest_encode_body(out, json, opts) keeps opts in a register of its own
+/// before its first call, and reads the fields through rdx until then and that register after.
+fn sizes_from(ins: &[Ins]) -> R<Vec<i64>> {
     let call = ins.iter().position(|x| x.mnemonic == "call").unwrap_or(ins.len());
     let reg = one(ins[..call].iter().filter(|x| x.mnemonic == "mov")
         .filter_map(|x| rmatch(r"(rbx|rbp|r1[2-5]), rdx$", &x.op_str).map(|m| m[1].to_string())), "rest_opts_size: the opts register")?;
@@ -81,7 +119,8 @@ fn size_from(ins: &[Ins]) -> R<i64> {
         }
     }
     if let Some(o) = OPTS_COMMON.iter().find(|o| !reads.contains(o)) { miss!("rest_opts_size: rest_encode_body does not read its opts at {o:#x}"); }
-    one(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.0), "rest_opts_size: layouts matching rest_encode_body's reads")
+    one(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.1), "rest_opts_size: layouts matching rest_encode_body's reads")?;
+    Ok(OPTS.iter().filter(|l| reads.contains(&l.1)).map(|l| l.0).collect())
 }
 
 /// (try_set_current, the Context's offset from the thread pointer).
@@ -135,14 +174,33 @@ mod tests {
 
     #[test]
     fn the_opts_layout_is_the_one_whose_field_is_read() {
-        let with = |more: &[&str]| size_from(&code(&[&ENCODE[..], more].concat()));
-        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x270]"]).unwrap(), 0x2b8);
-        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x258]"]).unwrap(), 0x2a0);
+        let with = |more: &[&str]| sizes_from(&code(&[&ENCODE[..], more].concat()));
+        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x270]"]).unwrap(), [0x2b8, 0x2e0]);
+        assert_eq!(with(&["mov rax, qword ptr [r14 + 0x258]"]).unwrap(), [0x2a0]);
         assert!(with(&[]).is_err());
         assert!(with(&["mov rax, qword ptr [r14 + 0x258]", "mov rax, qword ptr [r14 + 0x270]"]).is_err());
         assert!(with(&["mov rax, qword ptr [rsp + 0x270]"]).is_err());   // not the opts
         assert!(with(&["mov rax, qword ptr [rdx + 0x270]"]).is_err());   // rdx is something else after a call
-        assert!(size_from(&code(&["mov r14, rdx", "call 0x1000", "mov rax, qword ptr [r14 + 0x270]"])).is_err());
+        assert!(sizes_from(&code(&["mov r14, rdx", "call 0x1000", "mov rax, qword ptr [r14 + 0x270]"])).is_err());
+    }
+
+    /// 2.0.102305's, shortened. On 2.0.102204 it is the same with other places and 0x2b8.
+    const COPY: [&str; 16] = ["mov rax, qword ptr [rbx + 0x18]", "mov rcx, qword ptr [rbx + 0x38]", "mov rdx, qword ptr [rbx + 0x30]",
+                              "mov qword ptr [rbx + 0x360], rcx", "mov qword ptr [rbx + 0x530], rax", "mov qword ptr [rbx + 0x538], rdx",
+                              "mov rcx, qword ptr [rbx + 0x538]", "mov qword ptr [rbx + 0x390], rcx", "mov r14, qword ptr [rax]", "jne 0x1000",
+                              "mov rsi, qword ptr [rbx + 0x390]", "lea rdi, [rsp + 0x100]", "call 0x2000", "lea rsi, [rsp + 0x100]", "mov edx, 0x2e0", "call 0x3000"];
+
+    #[test]
+    fn the_size_is_that_of_the_copy_the_future_makes() {
+        assert_eq!(copied_opts(&code(&COPY)), BTreeSet::from([0x2e0]));
+        for (i, other) in [(2, "mov rdx, qword ptr [rbx + 0x40]"),                 // the opts are somewhere else
+                           (6, "mov rcx, qword ptr [rbx + 0x360]"),                // another argument is kept there
+                           (7, "mov qword ptr [rbx + 0x390], rax"), (10, "mov rsi, qword ptr [rbx + 0x360]"),
+                           (10, "mov rsi, qword ptr [r14 + 0x390]"), (12, "nop"), (13, "lea rsi, [rsp + 0x108]"), (14, "mov edi, 0x2e0")] {
+            let mut c = COPY;
+            c[i] = other;
+            assert!(copied_opts(&code(&c)).is_empty(), "{other}");
+        }
     }
 
     const STATE0: [&str; 9] = ["mov rax, qword ptr [rbx + 0x18]", "movups xmm0, xmmword ptr [rbx + 0x20]", "mov rcx, qword ptr [rbx + 0x38]",

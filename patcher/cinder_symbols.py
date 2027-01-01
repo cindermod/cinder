@@ -75,7 +75,7 @@ GROUPS = [
         ("message_menu_entry_item", "wl", ""),         # 2.0.101989, Linux: the builder takes its 16-byte menu entry by reference
         ("message_menu_next", "w", ""),                # a build has this or message_menu_collect
         ("message_menu_collect", "wlm", ""),
-        ("message_menu_collect_direct", "w", ""),         # 2.0.102307: in its place where the builder gets ctx, not &ctx
+        ("message_menu_collect_direct", "wl", ""),        # 2.0.102307 (Linux 2.0.102221): in its place where the builder gets ctx, not &ctx
     ]),
     ("Settings: the Cinder category and its pages in Discord's settings (core/settings_entry.cpp)", [
         ("settings_sidebar", "wm", ""),
@@ -195,7 +195,7 @@ GROUPS = [
         ("kv_store_set", "l", ""),                     # platform/linux/open_channel.cpp
         ("a11y_node_set", "l", ""),                    # platform/linux/a11y_text.cpp
         ("rail_render", "wl", ""),                     # ui/rail_heights.cpp
-        ("rail_render_direct", "w", ""),               # 2.0.102307: in its place where it returns what it made
+        ("rail_render_direct", "wl", ""),              # 2.0.102307 (Linux: 2.0.102305): in its place where it returns what it made
         ("rail_remeasure", "wl", ""),
         ("footer_copy_text", "l", ""),
         ("footer_version_child_call", "l", ""),
@@ -311,8 +311,8 @@ GROUPS = [
         ("menu_chain_set_click", "wl", ""),
         ("menu_chain_push", "wl", ""),
         ("menu_chain_alloc", "l", ""),                 # Linux: __rust_alloc(size, align), where Windows has rc_alloc
-        ("menu_emoji_open", "w", ""),                  # the emoji menu of server menu records (2.0.101989)
-        ("menu_emoji_click", "w", ""),
+        ("menu_emoji_open", "wl", ""),                 # the emoji menu of server menu records (2.0.101989; Linux: since 2.0.102221)
+        ("menu_emoji_click", "wl", ""),
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
@@ -418,6 +418,7 @@ LINUX_RUST_ONLY = (
     "ui_child_switch",
     "message_menu_entry_item",
     "message_menu_collect",
+    "message_menu_collect_direct",
     "menu_user_build",
     "menu_user_collect",
     "menu_user_kind_build",
@@ -443,6 +444,8 @@ LINUX_RUST_ONLY = (
     "menu_chain_set_click",
     "menu_chain_push",
     "menu_chain_alloc",
+    "menu_emoji_open",
+    "menu_emoji_click",
     "toast_show",
     "ui_task_post",
     "app_update_end",
@@ -459,6 +462,7 @@ LINUX_RUST_ONLY = (
     "settings_page_subnav",
     "a11y_node_set",
     "rail_render",
+    "rail_render_direct",
     "rail_remeasure",
     "kv_store_set",
     "rust_panic_cleanup",
@@ -502,6 +506,23 @@ LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "window_view
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
+    # since 2.0.102221: the layouts of the menus' items
+    "menu_item_label",
+    "menu_item_id",
+    "menu_item_icon",
+    "menu_item_icon_2",
+    "menu_item_disabled",
+    "menu_item_danger",
+    "menu_record_label",
+    "menu_record_id",
+    "menu_record_disabled",
+    "menu_record_danger",
+    "menu_record_icon",
+    "menu_record_icon_2",
+    "menu_chain_item",
+    "menu_chain_slot",
+    "menu_chain_menu",
+    "menu_chain_icon_2",
     "listeners_mouse_move",
     "row_message_id",
     "window_modifiers",

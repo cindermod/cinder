@@ -24,7 +24,8 @@ menus. Each claim is marked **high** (read in the disassembly), **medium** (stro
   vtable at +0x18, label SmolStr +0xb0, id +0xc8, icon u16 +0x1e8 (0xffff = none), variant u8 +0x1fd.
   On other builds Cinder learns icon and variant from the menu itself: any two stock items whose icons are
   known by name prove the icon (`runtime/core/menu_item_style.h`), a red one the variant. The 0x220-byte item
-  of 2.0.101989 has them at +0x1f8 and +0x20e. A plugin item without an icon gets 0xffff, not its donor's.
+  of 2.0.101989 has them at +0x1f8 and +0x20e. Since 2.0.102221 (Linux) the map has every part's offset
+  (`runtime/core/menu_layout.h`). A plugin item without an icon gets 0xffff, not its donor's.
   - Source: the default template `0x81f846f` writes these fields relative to item+0x20.
   - **Default id is `None`**: the tag byte at +0xc8 is 0xff, not an inline length. (high)
 - Id setters: `0x6aaf818(out, item, ptr, len)` (message crate) and `0x135d621(out, item, String*)` (profile crate).
@@ -288,6 +289,9 @@ closure of our own.
 - **Cinder's items**: after the builder returns, `Item::new` + `.icon` + an RcBox of our own
   (`{1, 1, {magic, index, 0}}` from `0x64345c`) with our vtable (`drop` no-op, size 0x18, align 8,
   all three call slots dispatch by index) + `menu.item`. Phoenix frees the RcBox as its own.
+- **Since 2.0.101989 the picker shows another menu**, a list of the server menu's records. The picker builds it and
+  calls `menu_emoji_open(out, window, &args)`: the list at the start of `args`, the image URL at +0x78. A click goes to
+  `menu_emoji_click(&captures, &id, app)`. On Linux Cinder uses them since 2.0.102221.
 
 ## 9. The role menu (implemented, checked live)
 

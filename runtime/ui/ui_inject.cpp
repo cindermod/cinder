@@ -176,7 +176,8 @@ const Site kSites[] = {
     // Not on 2.0.101989 (a frame region): there the slot and the right-click layer go into its cards
     // (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
-    // The typing indicator row under the composer (chat/typing.rs).
+    // The typing indicator row under the composer (chat/typing.rs; Linux since 2.0.102251: the component's
+    // own function, which makes the row's node an element).
     {"typing", "typing-above", "typing-below", nullptr},
     // The User Settings sidebar's footer (nav/settings/user/footer.rs: build info, Privacy Policy,
     // Terms of Service, More): the Settings plugin's "Cinder <version> (<hash>)" goes under it,

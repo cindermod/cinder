@@ -334,7 +334,7 @@ fn mouse_move_vec(moves: &BTreeMap<i64, BTreeSet<u64>>, down: i64) -> Option<i64
 /// `_lx_request_frame_force`: the force_render byte of RequestFrameOptions, from the per-frame
 /// closure (window_request_frame).
 pub fn request_frame_force(s: &Scan) -> R<Fields> {
-    let f = super::modal::find(s)?.window_request_frame;
+    let f = super::modal::window_request_frame(s)?;
     let ins = s.lx_body(f, Some(0x800))?;
     let cleared: BTreeSet<String> = ins.iter().filter(|x| x.mnemonic == "mov")
         .filter_map(|x| rmatch(r"^byte ptr \[r\w+ \+ (0x[0-9a-f]+)\], 0$", &x.op_str).map(|m| m[1].to_string()))

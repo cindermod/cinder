@@ -107,6 +107,7 @@ LookupFn g_lookup_orig = nullptr;
 alignas(8) uint8_t g_ws[0x20];   // under g_mu
 std::atomic<uint64_t> g_ws_id{0};   // its entity id (first 8 bytes), for notify_drawer without g_mu
 std::atomic<bool> g_ws_ok{false};
+bool g_ws_hooked = false;   // Phoenix's lookup is hooked
 
 // Before Phoenix's first workspace action Cinder has no handle from the lookup, so it finds the
 // Workspace entity itself (on the UI thread, between frames). On 2.0.101321 App keeps its entities
@@ -965,7 +966,7 @@ bool modal_any_open() {
     std::lock_guard<std::mutex> lk(g_mu);
     return !g_open_modals.empty();
 }
-bool modal_ready() { return handoff_ok() && g_open && (g_ws_ok || g_ws_type_ok); }
+bool modal_ready() { return handoff_ok() && g_open && g_key_new && (g_ws_ok || g_ws_type_ok); }
 bool modal_request_open(const std::string& key) { return modal_ready() && request(true, key); }
 bool modal_request_close(const std::string& key) { return request(false, key); }
 void modal_set_closed_listener(void (*fn)(const std::string& key)) { g_closed_listener = fn; }
@@ -974,9 +975,9 @@ void modal_set_drawn_listener(void (*fn)(const std::string& key)) { g_drawn_list
 void* modal_key_new() { return (void*)g_key_new; }
 
 // Runs fn on the UI thread between frames (like modal open/close: not inside a render), with the
-// window's Workspace handle (borrowed), the App and the Window.
+// window's Workspace handle (borrowed), the App and the Window. False when this build has no way to get them.
 bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> fn) {
-    if (!handoff_ok() || !fn) return false;
+    if (!handoff_ok() || !fn || !(g_ws_hooked || g_ws_ok || g_ws_type_ok)) return false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_requests.push_back({false, std::string(), std::move(fn), GetTickCount64() + 2000});
@@ -1147,16 +1148,23 @@ void modal_redraw_watch_field(const void* entity) {
 }
 #endif
 
-// Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws).
+// Hooks Phoenix's workspace lookup to learn the Workspace handle (see g_ws). False: modals stay off. On Linux
+// each part stands on its own: redraws go on without the lookup or the key constructor.
 bool modal_install() {
     uint8_t* exe = cinder_exe_base();
     if (!exe) return false;
-    uint8_t* p = cinder_symbol_opt("workspace_lookup");
-    if (!p) { vp_log("modal: workspace lookup not found on this build, modals off"); return false; }
-    find_ws_type(p);
-    MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
-    if (st == MH_OK) st = cinder_enable_hook(p);
-    vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    if (uint8_t* p = cinder_symbol_opt("workspace_lookup")) {
+        find_ws_type(p);
+        MH_STATUS st = MH_CreateHook(p, (void*)&lookup_hook, (void**)&g_lookup_orig);
+        if (st == MH_OK) st = cinder_enable_hook(p);
+        g_ws_hooked = st == MH_OK;
+        vp_log("modal: lookup hook @ +%#llx: %s", (unsigned long long)(p - exe), MH_StatusToString(st));
+    } else {
+        vp_log("modal: workspace lookup not found on this build, modals off");
+#ifdef _WIN32
+        return false;
+#endif
+    }
     uint8_t* kn = cinder_symbol_opt("smol_str_new");
     g_key_new = (KeyNewFn)kn;
     if (!kn) vp_log("modal: key constructor not found on this build, modals off");
@@ -1164,8 +1172,7 @@ bool modal_install() {
     g_refresh = (RefreshFn)cinder_symbol_opt("app_refresh_windows");
     g_notify = (NotifyFn)cinder_symbol_opt("ui_app_notify");
     if (const char* d = getenv("CINDER_DIAG"); d && *d == '1') g_frame_diag = true;
-    if (st == MH_OK && kn && cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig))
-        g_frame_hooked = true;
+    if (cinder_hook("window_request_frame", (void*)&frame_hook, (void**)&g_frame_orig)) g_frame_hooked = true;
     else vp_log("modal: frame hook not installed, modals off");
     if (g_frame_hooked) ui_task_install(&on_wake);
     int64_t force = cinder_field("request_frame_force", kNoField);
@@ -1177,5 +1184,5 @@ bool modal_install() {
            g_force_off >= 0 ? "on" : "off (request_frame_force not found)", typing ? "on" : "off (ui_app_notify not hooked)");
     if (!g_frame_hooked) return false;
 #endif
-    return st == MH_OK && kn;
+    return g_ws_hooked && kn;
 }
