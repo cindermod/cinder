@@ -17,6 +17,20 @@ Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it
 works inside: [themes-research.md](themes-research.md).
 
+## An example with everything
+
+`python runtime/tools/example-theme.py FOLDER` makes the theme **Embers**, as a folder and as `Embers.ctheme`. Everything in it is
+drawn or calculated by that program, so you can take any part of it as a start for your own theme. Its `theme.json` has this, in
+the order of the sections below:
+
+| In `theme.json` | What it shows |
+| --- | --- |
+| `pages` | `login` has a gradient, `settings` a colour and `friends` a picture with `fit`, `focus` and `dim` |
+| `base`, `colors` | six colours for Discord's dark themes. Only two of the five large backgrounds are in it: Cinder fills in the others |
+| `icons` | the Home button, the taskbar, the badge and all six pictures for the tray |
+| `sounds` | all ten sounds |
+| `boost` | a character, what flies around it, and the boost row |
+
 ## A page's own background
 
 `pages` in a theme.json (or a plain .json theme) gives one page a background of its own. It goes before the shared colours and
@@ -222,6 +236,21 @@ One animation is enough: Cinder lets it come out of each corner of the message a
   animation, the plugin's is shown.
 - Turning the theme on or off counts from the next time the animation starts. Where the card says so, it takes a restart of Discord.
 - Only the looks change: what a click does stays Discord's.
+
+## Themes on macOS
+
+No part of a theme works on macOS yet, and Cinder has no Themes page there. Read from the code, not tried on a Mac:
+
+| Part | On macOS |
+| --- | --- |
+| Colours, and the ones a theme forgot | not built. The theme that is on is found in Discord, its colours aren't |
+| Backgrounds of pages, and pictures behind them | not built, no page is found. What draws a picture is found |
+| Login page | not built, the place where Discord reads its picture isn't found |
+| Home button | not built. What draws an icon is found |
+| Taskbar, badge and tray | not built |
+| Sounds | not built, no place is found |
+| Boost character and boost row | not built, no place is found |
+| `.ctheme` packages | the reader is built, nothing uses it for themes |
 
 ## Limits for icons and sounds
 
