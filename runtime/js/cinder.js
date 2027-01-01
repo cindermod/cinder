@@ -696,6 +696,10 @@
             decode(buf) {
                 if (buf == null) return "";
                 const b = buf instanceof Uint8Array ? buf : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf);
+                // The desktop core does it at once (core/js_bytes.h). Here 250 KB take 150 ms, and a plugin that answers
+                // Discord's request with them (GifProviderSwitcher's search) is cut off before that.
+                const text = N.utf8Text?.(b);
+                if (typeof text === "string") return text;
                 let out = "";
                 for (let i = 0; i < b.length;) {
                     let c = b[i++], n = 0;
