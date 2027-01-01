@@ -58,7 +58,7 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6, kRowsTimer = 7;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6, kRowsTimer = 8;
 constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
@@ -1038,6 +1038,7 @@ void modal_refresh_views_in(uint32_t ms) { if (g_msg_hwnd) SetTimer(g_msg_hwnd, 
 #ifndef _WIN32
 // The lists' own views are only told on Windows so far; the caller asks for a frame instead.
 void modal_note_member_list(uint64_t) {}
+void modal_refresh_views_in(uint32_t) {}
 void modal_note_channel_list(uint64_t) {}
 bool modal_redraw_channels() { return false; }
 // native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
