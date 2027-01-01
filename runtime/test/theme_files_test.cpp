@@ -329,6 +329,32 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
         CHECK(got == bases);
     }
 
+    // Variables in variables, and a value of 1000 characters, which is the longest that var() puts in. A longer one is left out: a
+    // theme that asks for it on each of its lines would take minutes to read.
+    {
+        auto colour = [&](const std::string& css) -> uint32_t {
+            ThemeInfo info;
+            Compiled c;
+            load_css(":root { " + css + " }", info, c);
+            return info.colours == 1 && c.over[0].size() == 1 ? c.over[0][0].second : 0;
+        };
+        auto long_value = [](size_t n) { const std::string a = "rgb(1,", b = "2, 3)"; return a + std::string(n - a.size() - b.size(), ' ') + b; };
+        CHECK(colour("--c: #102030; --b: var(--c); --a: var(--b); --text-default: var(--a);") == 0x102030ff);
+        CHECK(colour("--b: #102030; --text-default: var(--gone, var(--b));") == 0x102030ff);
+        CHECK(colour("--a: " + long_value(1000) + "; --text-default: var(--a);") == 0x010203ff);
+        CHECK(colour("--a: " + long_value(1001) + "; --text-default: var(--a);") == 0);
+        CHECK(colour("--a: " + long_value(1001) + "; --b: var(--a); --text-default: var(--b);") == 0);
+        std::string slow = ":root{--b:" + std::string(2 << 20, 'x') + ";";
+        while (slow.size() < (4 << 20) - 20) slow += "--brand:var(--b);";
+        ThemeInfo info;
+        Compiled c;
+        const clock_t began = clock();
+        load_css(slow + "}", info, c);
+        const double took = double(clock() - began) / CLOCKS_PER_SEC;
+        printf("a theme of 4 MB with a long value: %.2f s\n", took);
+        CHECK(info.colours == 0 && took < 5);      // (of this thread's work; on a slow machine and with the sanitizers, too)
+    }
+
     // A colour that Discord draws with for the length of one call: a theme that changes meanwhile finds the table as it was.
     {
         uint32_t table[2] = {0x101010ff, 0x202020ff};
