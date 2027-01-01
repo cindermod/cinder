@@ -204,7 +204,8 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("boost_peek_lottie", "theme_media", theme_media::symbol),
     ("boost_row_lottie", "theme_media", theme_media::symbol),
     ("tray_icon_load", "theme_media", theme_media::symbol),
-    ("paint_svg_inner", "text", text::symbol),
+    ("tile_paint", "theme_media", theme_media::symbol),
+    ("tile_paint_5", "theme_media", theme_media::symbol),
     ("app_access_answer", "gate", gate::symbol),
     ("msg_text_build", "message_top", message_top::symbol),
     ("ui_node_new_node", "message_top", message_top::symbol),
@@ -631,11 +632,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_173() {
+    fn symbols_are_unique_and_174() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 173);
+        assert_eq!(n.len(), 174);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 173);
+        assert_eq!(n.len(), 174);
     }
 }

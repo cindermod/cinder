@@ -136,8 +136,8 @@ colours as a plain `Dusk.json` file.
 ## Icons in a theme
 
 A theme folder or a `.ctheme` can also have pictures for the Home button, for Discord's icon in the taskbar, its badge and its icon in the tray. It
-needs no colours: one picture is a theme, too. They work on Windows. On Linux
-the tray's work too, and the Home button's not yet. The taskbar icon and its badge can't be changed on Linux.
+needs no colours: one picture is a theme, too. They work on Windows and Linux,
+except for two: the taskbar icon and its badge can't be changed on Linux.
 
 ```json
 {
@@ -173,8 +173,10 @@ the tray's work too, and the Home button's not yet. The taskbar icon and its bad
   one was turned on changes with the next unread message.
 - On Linux the tray changes at once on desktops that show Discord's icon through the session bus, such as KDE, and GNOME with
   an extension for it. In an older X11 tray it changes the next time Discord's own icon does.
-- The Home button keeps its click, its colour under the mouse and its number of unread messages. Where your picture can be seen
-  through, the button's own colour shows.
+- The Home button keeps its click and its number of unread messages, with the gap around it. A picture that fills the button
+  hides its colours, also the one under the mouse. Where less than three quarters of your picture are solid, such as a sign on
+  nothing, the button's own colour shows around it. If you chose an app icon in Discord (with Nitro), the button shows that
+  one, and a theme's picture stays away. The Themes page says so.
 - With the plugin NoSystemBadge there is no badge and no `tray-unread`, as without a theme.
 
 ## Sounds in a theme

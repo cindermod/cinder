@@ -246,10 +246,11 @@ GROUPS = [
         ("dm_list_keys", "w", ""),                   # DM rows with a header above them get taller (ui/dm_row.cpp)
         ("dm_list_heights", "w", ""),
         ("paint_svg", "wlm", ""),
-        ("paint_svg_inner", "wl", ""),                # what Discord's own icons call; paint_svg is the small wrapper around it
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wlm", ""),
+        ("tile_paint", "wl", ""),                      # a theme's picture on the Home button (ui/theme_home.cpp)
+        ("tile_paint_5", "wl", ""),                    # canary 2.0.102335: in its place, with 5 arguments instead of 8
         ("paint_quad", "wl", ""),                       # for pictures behind a page; nothing uses it yet
         ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
@@ -481,7 +482,8 @@ LINUX_RUST_ONLY = (
     "boost_peek_lottie",
     "boost_row_lottie",
     "tray_icon_load",
-    "paint_svg_inner",
+    "tile_paint",
+    "tile_paint_5",
     "app_access_answer",
     "msg_text_build",
     "ui_node_new_node",

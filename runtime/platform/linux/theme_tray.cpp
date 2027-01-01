@@ -9,7 +9,8 @@
 // is told of a scroll by nothing: after any call the library behind it asks for the picture anew and tells the desktop if it
 // is another one. Discord does nothing for a scroll. In the X11 tray a change shows with the next state.
 //
-// The taskbar's icon and badge are the desktop's own: it takes them from Discord's menu entry and from a number.
+// The Home button's picture goes on to ui/theme_home.cpp. The taskbar's icon and badge are the desktop's own: it takes them
+// from Discord's menu entry and from a number.
 #include "ui/theme_icons.h"
 #include <unistd.h>
 #include <atomic>
@@ -26,6 +27,7 @@
 #include "core/thread_name.h"
 #include "platform/linux/dbus.h"
 #include "ui/theme_assets.h"
+#include "ui/theme_home.h"
 #include "ui/themes.h"
 
 namespace {
@@ -119,6 +121,7 @@ void tell() {
 
 // The themes that are on have these now (any thread, one call at a time).
 void media_changed(const Media& m) {
+    theme_home_set(m.icons[HOME]);
     std::lock_guard<std::mutex> lk(g_mu);
     bool other = false;
     for (int i = 0; i < kStates; i++) {
