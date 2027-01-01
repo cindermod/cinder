@@ -36,7 +36,7 @@ PageSize g_login_page;                    // (g_mu)
 LoginFrom g_login_from;                   // which theme g_now has it from (g_mu)
 bool g_login_page_seen = false;           // from the last start or from a window (g_mu)
 std::atomic<bool> g_login_shown{false};   // a theme has a background for it
-int g_login_top = -1;                     // where Discord painted its login picture last; -1: not since it started (UI thread)
+int g_login_top = -1;                     // the lowest place where Discord's login picture began; -1: not painted since it started (UI thread)
 std::mutex g_login_mu;                    // one picture is made at a time, never held while one is unpacked; taken before g_mu and the themes' own
 
 // The login page's picture goes to Discord as the file it is, and into the next start. So it is unpacked once before: one that isn't
@@ -180,6 +180,8 @@ void look_at_window(void* window, bool login) {
     }
 }
 
+// The place only goes down until Discord is closed: a strip over the page that somebody closes is back at the next start, and that is
+// when a picture made now is seen. Discord keeps the one that it drew first.
 // Discord paints a picture, whichever (UI thread). Its arguments as core/inline_icons.cpp has them.
 using PaintImage = void*(__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t);
 PaintImage g_paint_image = nullptr;
@@ -189,7 +191,7 @@ void* __fastcall paint_image_hook(void* window, const float* area, const float* 
     if (g_login_shown.load(std::memory_order_relaxed) && asset_login_asked() && area && area[2] >= 900) {
         float w = 0, h = 0;
         if (native_page_window_size(window, w, h))
-            if (const int top = login_top(area, w, h); top >= 0) g_login_top = top, login = true;
+            if (const int top = login_top(area, w, h); top >= 0) g_login_top = (std::max)(g_login_top, top), login = true;
     }
     look_at_window(window, login);      // (here, too: not every map has paint_quad)
     const PaintImage next = g_paint_image_too.load(std::memory_order_acquire);

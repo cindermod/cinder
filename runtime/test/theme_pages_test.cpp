@@ -727,12 +727,18 @@ int main(int argc, char** argv) {
         CHECK(is({1280, 672, 80}));
         Sleep(400);
         CHECK(g_kept_for_next == before_look + 3);
-        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
-        CHECK(is({1280, 720}));
-        paints(0, 0, 1280, 752), look(1280, 752), look(1280, 752);      // without the strip it can go up to the window's edge
-        CHECK(is({1280, 752, 0}));
-        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
-        CHECK(is({1280, 720}));
+        // Somebody closes the strip. It's there again at the next start, which is when the picture is seen: it keeps its shape.
+        paints(0, 32, 1280, 720), look(1280, 752), paints(0, 0, 1280, 752), look(1280, 752);
+        Sleep(400);
+        CHECK(is({1280, 672, 80}) && g_kept_for_next == before_look + 3);
+        look(1920, 1040);
+        CHECK(is({1920, 960, 80}));
+        // A start without it, where the page can go up to the window's edge.
+        g_login_top = -1;
+        paints(0, 0, 1920, 1040);
+        CHECK(is({1920, 1040, 0}));
+        g_login_top = -1;
+        paints(0, 32, 1920, 1008);
         look(1920, 1040), look(1920, 1040);
         CHECK(is({1920, 1008}));
         // What else wants to see the pictures gets them all, and calls Discord's own.
