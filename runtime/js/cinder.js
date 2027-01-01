@@ -2676,7 +2676,7 @@
             return true;
         }
         if (refusable(key)) {
-            console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
+            console.warn(`[${o}] http ${key}: ${why}; refused, as ${o} protects ${what}`);
             stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
@@ -2684,7 +2684,9 @@
         return false;
     }
     // A host that can't stop a request (the desktop core) still replaces its body: a message that
-    // must not go is sent as "{}" instead, which Discord answers with an error (400, "Cannot send an
+    // must not go is answered with "{}". On Windows the core then lets Phoenix's own encoding fail, so
+    // no request is made (core/http_refuse.h). Where it can't, "{}" goes out, as the rest of this says:
+    // Discord answers it with an error (400, "Cannot send an
     // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
@@ -2907,7 +2909,7 @@
             // protecting one that failed has said so already (protectFailed).
             if (refusable(job.key)) {
                 const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
-                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
+                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused`);
                 if (by) stopToast(job.key, `${shownName(by)} cancelled it`);
                 idle(job);
                 return REFUSED;
@@ -3505,7 +3507,7 @@
         // was still due (holdFallback): the note says why.
         httpCutOff(key) {
             if (!refusable(key)) return "";
-            console.warn(`http ${key}: the plugins took too long to check it; refused (an empty body, which Discord turns down)`);
+            console.warn(`http ${key}: the plugins took too long to check it; refused`);
             stopToast(key, "the plugins took too long to check it");
             return "";
         },

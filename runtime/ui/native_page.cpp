@@ -78,6 +78,7 @@ extern char** environ;
 #include "ui/user_look.h"
 #include "core/symbols.h"
 #include "ui/themes.h"
+#include "ui/theme_icons.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
 #include "ui/ui_scale.h"
@@ -3241,12 +3242,17 @@ void build_themes(DivBuf& root) {
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    std::vector<ThemeInfo> list = themes_list();
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
     space(root, 20);
     DivBuf sec;
     section(sec, "Local Themes");
     quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
                         {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    std::vector<ThemeInfo> list = themes_list();
     if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
     DivBuf grid;
     stack(grid, 12);
@@ -3268,8 +3274,10 @@ void build_themes(DivBuf& root) {
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
-            info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            if (t.colours || !t.icons) info += std::to_string(t.colours) + (t.colours == 1 ? " colour" : " colours");
+            if (t.icons) info += (t.colours ? ", " : "") + std::to_string(t.icons) + (t.icons == 1 ? " icon" : " icons");
             for (const std::string& n : t.notes) info += ", " + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
             add_label(c, pooled(info), 12, 0, g_look.muted);
             add_div(r, c);
         }

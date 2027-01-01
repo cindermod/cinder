@@ -535,23 +535,30 @@ animated "pulse-gradient" in that place instead. [M]
 
 ## 7. The large background of each page
 
-Read from Linux Stable 2.0.102204 (the functions there have the source file's name in their panic messages). [H] unless it says
-otherwise.
+Linux Stable 2.0.102204: seen there on 1 January 2027 with a theme that gives each of these colours its own bright one, in plain
+Dark. The settings of a server are also read from the code. [H] unless it says otherwise. Windows is still to be checked.
 
 | Page | How Discord draws its background |
 | --- | --- |
-| Window frame, server list | `app-frame-background` |
-| Channel list | `background-base-lowest` |
-| Chat | `chat-background`, next to areas in `background-base-lower` |
+| Title bar, server list, the column with the channels or direct messages | `background-base-lowest` |
+| Channel: its header, the chat, the member list | `background-base-lower` |
+| Direct message, Friends with the side for Active Now, Discover | `background-base-lower` |
+| Message box, the profile beside a direct message | `chat-background-default` |
+| Account panel, cards on Friends and Discover | `background-base-low` |
+| Voice channel with people in it | black (`#000000`), no colour of the theme; the tiles are `background-base-lower` |
 | Your settings: the menu | `background-base-lower` (the workspace's `nav/settings_kit.rs`) |
-| Your settings: the page beside it | its header that stays at the top is `background-base-low` (the kit's `settings/sticky.rs`); the page itself [M] the same |
+| Your settings: the page beside it | `background-base-low`, also its header that stays at the top (the kit's `settings/sticky.rs`) |
 | Settings of a server or channel: the menu | `background-base-lowest` (one frame for both, in `nav/settings_kit.rs`) |
 | Settings of a server or channel: the page beside it | `background-base-low` (the same frame) |
-| Discover, forum cards, inbox, pickers | `background-base-low`, in about 190 places |
+| Forum cards, inbox, pickers | `background-base-low`, in about 190 places (from the code) |
 | Login, and the other pages before you sign in | the picture `auth/welcome-background.svg` over `background-base-lowest` |
 | Cards on the login page | `background-surface-high`, `background-base-lower`, `background-base-lowest` |
 
 Cinder's own pages in the settings have no background of their own: they lie on the page of your settings.
+
+`chat-background` and `app-frame-background` were on none of these pages, whatever their names say. With one of Nitro's colour
+themes on, Discord paints its gradient in place of the large areas of a channel, a direct message, Friends and Discover (the title
+bar, server list and left column too). A theme then only changes the cards, menus and settings.
 
 ## Appendix: functions and data (2.0.101321)
 
