@@ -452,6 +452,20 @@ names and files that finders go by are gone.
 - **GIF picker.** The handler uses the insert flag's register for something else after the callback has the flag, on a path that never
   gets to the flag's test.
 
+## What changes on Windows in canary 2.0.102335
+
+- **Emoji autocomplete.** The search takes what to search for, (0, channel id) or (1, server id), where it took a channel's id, so all
+  arguments behind it are one further: the row limit is the 11th. `emoji_query` passes a channel. The second caller (since 2.0.102318)
+  passes a server and is left alone. The older hook would clear the wrong argument, so this form is `emoji_search_scoped`.
+- **Emoji menu.** The picker's menu is made of the server menu's records, as since 2.0.101989 (`menu_emoji_open`, `menu_emoji_click`).
+  The older chain (`menu_emoji_build`, `menu_chain_*`) is not found any more, and isn't needed there.
+- **The author's name.** What makes the name above a message gets the name and its colour in other structs. The colour and plugins'
+  author names stay off there (`kComparedNameColor` in `runtime/core/compared_builds.h`).
+- **PinDMs.** The order of the DM list is one large function now, which works on the whole state, for an event. The key of a channel is made
+  the same way (0xdfde3a0). No function was found that sorts the list again and says whether it changed
+  (`dm_order_rebuild`), so after a pin nothing would move the channel. `dm_sort_key`, `dm_order_update` and `dm_order_rebuild` are
+  absent and the plugin stays off.
+
 ## Discord's own updates
 
 Discord installs each new Phoenix build as `%LOCALAPPDATA%\Discord\phoenix-<ver>` (the Electron
