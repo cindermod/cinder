@@ -11043,6 +11043,32 @@ def sym_message_deleted_remove(img):
     return _one(hits, "message_deleted_remove")
 
 
+def sym_member_list_rows(img):
+    """What makes the list out of the server's member list's rows: (out, key, the key's length, count, heights), with the
+    key "member-list-rows". The list keeps the rows it has while its key stays the same, whatever draws it anew
+    (runtime/ui/member_row.cpp gives it another one). The first call copies the key, so Cinder's only has to last that long."""
+    import re
+    key = "member-list-rows"
+
+    def makes_list(f):
+        """Only the member list calls it (canary 2.0.102310 has the same text for an id as well, made by a function of
+        thousands of callers), with five arguments, and the key goes on to its first call untouched."""
+        if len(_call_sites(img, f)) != 1 or _stack_args(img, f) != 5:
+            return False
+        head = list(img.disasm(*img.func_of(f)))[:40]
+        n = next((n for n, x in enumerate(head) if x.mnemonic == "call"), 0)
+        return n > 0 and not any(re.match(r"(rdx|edx|r8|r8d),", x.op_str) for x in head[:n])
+
+    called = set()
+    for site in {site for at in img.strings(key) for site in img.refs(at)}:
+        ins = list(img.disasm(site, min(img.func_of(site)[1], site + 0x40)))
+        n = next((n for n, x in enumerate(ins) if x.mnemonic == "call"), 0)
+        if n and ins[0].op_str.startswith("rdx, ") and ins[n].op_str.startswith("0x") and \
+                ("mov", f"r8d, {len(key):#x}") in {(x.mnemonic, x.op_str) for x in ins[:n]}:
+            called.add(int(ins[n].op_str, 16))
+    return _one({f for f in called if makes_list(f)}, "member_list_rows")
+
+
 def _channel_row(img):
     """What builds one row of a server's channel list, two calls above channel_list_item, and where it gets the list's
     view from. It upgrades a WeakEntity first (`lea rsi, [out]; mov rcx, rsi; call upgrade; cmp dword ptr [rsi], 0`) and
@@ -11095,6 +11121,7 @@ DERIVED_FIELDS["channel_row_view"] = lambda img: _channel_row(img)["view"]
 
 SYMBOLS.append(("ui_app_notify", sym_ui_app_notify, "discord.exe"))
 SYMBOLS.append(("member_list_view", sym_member_list_view, "discord.exe"))
+SYMBOLS.append(("member_list_rows", sym_member_list_rows, "discord.exe"))
 SYMBOLS.append(("channel_list_row", sym_channel_list_row, "discord.exe"))
 SYMBOLS.append(("message_deleted_remove", sym_message_deleted_remove, "discord.exe"))
 SYMBOLS.append(("hover_bar_quick", sym_hover_bar_quick, "discord.exe"))

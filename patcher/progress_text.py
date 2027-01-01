@@ -197,6 +197,7 @@ DESCRIPTIONS = {
     "header_time_build_21": "the message timestamp",
     "header_author_name": "the message author's name",
     "member_list_view": "the member list",
+    "member_list_rows": "the member list's rows",
     "member_list_child_call": "the place above the member list",
     "member_list_child": "the place above the member list",
     "user_panels_child_node_call": "the account panel's cards",
