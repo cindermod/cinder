@@ -1,9 +1,10 @@
 // Every state of a login and every event that can arrive in it, for plugins that add an activity of
 // their own to your presence (cinder/activities, activitySharing). Used by the plugins' tests:
-//   await sharingTable({ C, check, answers, flush, added, login, toggle, tick })
+//   await sharingTable({ C, check, answers, flush, added, login, toggle, two, wait, tick })
 // answers: { value, held }: what GET settings-proto/1 answers (null: no settings); while held is a list,
 // the answers wait in it. added(status): whether the activity is in the presence that goes out.
-// login(op): the activities in what goes out with op 2 or 6. toggle(): the plugin off and on. tick(): what makes the plugin ask again.
+// login(op): the activities in what goes out with op 2 or 6. toggle(): the plugin off and on.
+// two(on): a second account is connected too, until two(false). wait(ms): so much time goes by. tick(): what makes the plugin ask again.
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 export const ON = b64([0x5a, 4, 0x1a, 2, 0x08, 1]), OFF = b64([0x5a, 2, 0x1a, 0]), SILENT = b64([0x5a, 0]);
 // Settings that can't be read. The last ones are whole base64, but not these settings.
@@ -16,7 +17,7 @@ export const BROKEN = {
 };
 const OFF_THEN_NOTHING = b64([0x5a, 2, 0x1a, 0, 0x5a, 0]);   // the status twice: they count as one
 
-export async function sharingTable({ C, check, answers, flush, added, login, toggle, tick = async () => { } }) {
+export async function sharingTable({ C, check, answers, flush, added, login, toggle, two, wait, tick = async () => { } }) {
     const event = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
     const ready = (proto, user = "1") => event("READY", { ...(user ? { user: { id: user } } : {}), guilds: [], ...(proto === undefined ? {} : { user_settings_proto: proto }) });
     const update = (proto, partial, type = 1) => event("USER_SETTINGS_PROTO_UPDATE", { settings: { type, proto }, partial });
@@ -24,6 +25,7 @@ export async function sharingTable({ C, check, answers, flush, added, login, tog
     // This client itself changes the settings, and Discord's answer to that.
     const save = (proto, id = 1) => C.http("req:PATCH /users/@me/settings-proto/:id", `/users/@me/settings-proto/${id}`, 0, JSON.stringify({ settings: proto }));
     const saved = (proto, status = 200) => C.http("res:PATCH /users/@me/settings-proto/:id", "/users/@me/settings-proto/1", status, JSON.stringify(status === 200 ? { settings: proto } : { message: "no" }));
+    const other = on => { two(on); C.accountsChanged(); };
     const release = async () => { const all = answers.held ?? []; answers.held = null; for (const f of all) f(); await flush(); };
 
     // Each state, the column that says what the events do in it, and how to get there.
@@ -74,6 +76,12 @@ export async function sharingTable({ C, check, answers, flush, added, login, tog
         ["... answered, then an update: off",    "--", "--", "--", "--", "--", () => { save(OFF); saved(OFF); update(OFF, true); }],
         ["... then a login is sent, answered",   "--", "--", "--", "--", "--", () => { save(OFF); login(2); saved(ON); }],
         ["... then READY: on",                   "++", "++", "++", "++", "++", () => { save(OFF); ready(ON); }],
+        ["... sent twice, answered once",        "--", "--", "--", "--", "--", () => { save(OFF); save(OFF); saved(OFF); wait(9000); }],
+        ["... and 10 s later",                   "--", "--", "-?", "-?", "-?", () => { save(OFF); save(OFF); saved(OFF); wait(10_000); }],
+        ["... and sent again after 9 s",         "--", "--", "--", "--", "--", () => { save(OFF); wait(9000); save(OFF); wait(9000); }],
+        ["... and it failed, 10 s ago",          "--", "--", "-?", "-?", "-?", () => { save(OFF); wait(10_000); }],
+        ["... and turned on again meanwhile",    "--", "--", "-?", "-?", "-?", () => { save(OFF); save(OFF); saved(OFF); save(ON); saved(ON); wait(10_000); }],
+        ["... then another one signs in",        "--", "--", "--", "--", "--", () => { save(OFF); login(2); wait(10_000); }],
         ["turned on by this client",             "--", "--", "-?", "++", "--", () => { save(ON); saved(ON); }],
         ["this client changes something else",   "--", "--", "-?", "++", "--", () => { save(SILENT); saved(ON); }],
         ["this client changes other settings",   "--", "--", "-?", "++", "--", () => save(OFF, 2)],
@@ -85,6 +93,16 @@ export async function sharingTable({ C, check, answers, flush, added, login, tog
         ["READY: another account, no settings",  "-?", "-?", "-?", "-?", "-?", () => ready(undefined, "2")],
         ["READY without a user",                 "--", "--", "--", "--", "--", () => ready(ON, null)],
         ["RESUMED",                              "--", "-?", "-?", "-?", "-?", () => event("RESUMED", {})],
+        ["another account connects",             "--", "--", "--", "--", "--", () => other(true)],
+        ["... then an update: on",               "--", "--", "--", "--", "--", () => { other(true); update(ON, false); }],
+        ["... then READY: on",                   "--", "--", "--", "--", "--", () => { other(true); ready(ON); }],
+        ["... then RESUMED",                     "--", "--", "--", "--", "--", () => { other(true); event("RESUMED", {}); }],
+        ["... then turned off and on",           "--", "--", "--", "--", "--", () => { other(true); toggle(); }],
+        ["... and leaves",                       "--", "--", "-?", "-?", "-?", () => { other(true); other(false); }],
+        ["... then an update: on, and it leaves", "--", "--", "-?", "-?", "-?", () => { other(true); update(ON, false); other(false); }],
+        ["... then READY: on, and it leaves",    "-?", "-?", "-?", "-?", "-?", () => { other(true); ready(ON); other(false); }],
+        ["... then RESUMED, and it leaves",      "--", "-?", "-?", "-?", "-?", () => { other(true); event("RESUMED", {}); other(false); }],
+        ["... then turned on, and it leaves",    "--", "--", "-?", "-?", "-?", () => { other(true); toggle(); other(false); }],
         ["a login is sent",                      "--", "--", "--", "--", "--", () => login(2)],
         ["a login is sent, then a late: on",     "--", "--", "--", "--", "--", () => { login(2); update(ON, true); }],
         ["a login is sent, then a late RESUMED", "--", "--", "--", "--", "--", () => { login(2); event("RESUMED", {}); }],
@@ -121,8 +139,35 @@ export async function sharingTable({ C, check, answers, flush, added, login, tog
             await release(); await tick(); await flush();
             got.push(sign(now) + sign(added()) + sign(added("invisible")) + login(6).length + login(2).length);
             wanted.push(want.replace("?", sign(says === ON)) + "-00");
+            two(false);
         }
         check(`${state}; ${name}`, got, wanted);
     }
+    // A question that was out while another account connected: its answer can be that one's.
+    for (const leaves of [false, true]) {
+        ready(ON);
+        answers.held = [];
+        answers.value = ON;
+        event("RESUMED", {});
+        await flush();
+        other(true);
+        if (leaves) other(false);
+        answers.held.shift()();
+        await flush(); await tick(); await flush();
+        check(`resumed, another account connects${leaves ? " and leaves" : ""}, then the answer comes`, added(), false);
+        answers.value = OFF;
+        if (!leaves) other(false);
+        await release(); await tick(); await flush();
+        check("... and once it has left, Discord's answer to a new question counts", added(), false);
+    }
+    // An answer after Cinder gave up on it: Discord is asked once more.
+    ready(ON);
+    answers.held = null;
+    answers.value = ON;
+    save(OFF); wait(10_000); await flush(); await tick(); await flush();
+    check("turned off, no answer: what Discord says", added(), true);
+    answers.value = OFF;
+    saved(OFF); await flush(); await tick(); await flush();
+    check("... then the answer after all: Discord is asked again", added(), false);
     answers.held = null;
 }
