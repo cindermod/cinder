@@ -75,6 +75,7 @@ int64_t cinder_field(const char*, int64_t v) { return v; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
+void cinder_message_drawn(uint64_t) {}
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
 static uint8_t g_thunk[64];

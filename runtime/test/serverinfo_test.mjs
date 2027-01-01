@@ -137,6 +137,8 @@ use(item("10"));
 await settle();
 await settle();
 const [banner, owner] = images();
+const line = nodes(JSON.parse([...slots].filter(([k, v]) => k.startsWith("modal:") && v).at(-1)[1])).find(n => n.dir === "row" && text(n).startsWith("Server Owner") && text(n).includes("Created At"));
+check("three details to a row, as in Vencord", [line.c.length, text(line).includes("Joined At"), text(line).includes("Vanity Link")], [3, true, false]);
 const avatar = "https://cdn.discordapp.com/guilds/10/users/21/avatars/a_server.webp?size=";
 check("server avatar in the overview", image(owner), [avatar + "128&animated=true", 20, 20]);
 C.uiClick(owner.click, 0);

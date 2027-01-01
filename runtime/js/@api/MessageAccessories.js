@@ -7,8 +7,8 @@
 // Vencord: src/api/MessageAccessories.tsx. Elements under a message (below its text and
 // attachments), e.g. Translate's translation or MessageLinkEmbeds' embeds.
 // On Phoenix they are drawn by Cinder's UI slots (cinder/ui.js, ui/ui_inject.cpp): every message
-// row has a slot "message:<id>", filled for the messages of the open channel. They line up with
-// the message text, as Discord's do.
+// row has a slot "message:<id>", filled for the messages of the open channel that are on screen and for its
+// newest. They line up with the message text, as Discord's do.
 // Cinder: an accessory added with { top: true } (MessageLogger's edit history) is drawn above the
 // message text instead, under the author, where Vencord's MessageLogger draws it: the slot
 // "message-top:<id>" (ui/message_top.cpp, platform/mac/message_top_mac.cpp). Until that slot has
@@ -20,7 +20,10 @@ export const accessories = new Map();   // identifier -> { render, position, top
 const N = globalThis.__native;
 const C = globalThis.__cinder;
 
-const MESSAGES = 80;      // the open channel's newest messages get accessories
+// Every pass asks every plugin about each message, under the JS lock that Discord's own drawing can wait for, and there is
+// one a second. So not all of an open channel's (up to 500): those drawn last, and the newest for the rest.
+const MESSAGES = 80;
+const DRAWN = 50;         // so many of them by what was drawn last: what is on screen and a few screens around it
 const KEPT = 3;           // so many channels that were left keep theirs
 const TEXT_INSET = 72;    // a message's text starts this far from the row's left edge
 
@@ -57,6 +60,7 @@ const provide = C.unowned(function provide() {
     if (!accessories.size) return new Map();
     // (a thread beside the open channel has messages of its own)
     const open = channelsOnScreen();
+    looked = new Set();
     for (const id of open) {
         const now = slotsOf(id);
         left.delete(id);
@@ -67,10 +71,27 @@ const provide = C.unowned(function provide() {
     return new Map([...left.values()].flatMap(slots => [...slots]));
 });
 
+const drawn = () => (N?.drawnMessages?.() ?? []).slice(0, DRAWN);
+let looked = new Set();   // the messages of the last pass, by id
+
+// The newest have theirs before they are drawn; the older ones when Discord draws them. What was drawn last comes at the
+// end, so a plugin that loads something for one message after the other (MessageLinkEmbeds) begins with what is on screen.
+function messagesOf(channel) {
+    const all = MessageStore.getMessages(channel).toArray();
+    if (all.length <= MESSAGES) return all;
+    const list = new Set(drawn().map(id => MessageStore.getMessage(channel, id)).filter(Boolean));
+    for (let i = all.length - 1; i >= 0 && list.size < MESSAGES; i--) list.add(all[i]);
+    return [...list].reverse();
+}
+// One was drawn that the last pass left out. Scrolling in the newest messages never starts a pass.
+const drawnAnew = () => channelsOnScreen().some(channel => drawn().some(id => !looked.has(id) && MessageStore.getMessage(channel, id)));
+C.messagesDrawn = () => { if (accessories.size) C.uiSchedule?.(false, "MESSAGES_DRAWN"); };
+
 function slotsOf(channel) {
-    const out = new Map(), list = MessageStore.getMessages(channel).toArray().slice(-MESSAGES);
+    const out = new Map(), list = messagesOf(channel);
     const topSlot = !!N?.messageTopSlot?.(), all = sorted();
     for (const message of list) {
+        looked.add(message.id);
         const props = { message, channel: ChannelStore.getChannel(message.channel_id), compact: false };
         const items = [], top = [];
         for (const [key, accessory] of all) {
@@ -97,7 +118,7 @@ function slotsOf(channel) {
 // accessory can show a message of another channel), and what a plugin with an accessory handles itself. A plugin
 // that has something new to show by itself asks for it, and once a second they are looked at anyway.
 let handled = new Set();
-const changes = (type, d) => handled.has(type) || type.startsWith("MESSAGE_") &&
+const changes = (type, d) => type === "MESSAGES_DRAWN" ? drawnAnew() : handled.has(type) || type.startsWith("MESSAGE_") &&
     (type === "MESSAGE_UPDATE" || type.startsWith("MESSAGE_DELETE") || !d?.channel_id || channelsOnScreen().includes(d.channel_id));
 
 let on = false, topWanted = false;

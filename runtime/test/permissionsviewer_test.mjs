@@ -49,6 +49,10 @@ check("lowest role first for a member", labels(), ["@everyone", "Trail", "Pilot"
 click("10", "guild-context");
 await settle();
 check("server order is unchanged", labels(), ["Pilot", "Trail", "Creek", "@everyone"]);
+const titles = words(modal()).filter(s => /^[A-Z][a-z]/.test(s));
+check("permissions in Discord's own order, as Vencord lists them",
+    titles.slice(titles.indexOf("Create Invite")).filter((_, i) => [0, 5, 6, 12, 13, 27, 39, 52].includes(i)),
+    ["Create Invite", "Manage Server", "Change Nickname", "View Audit Log", "View Channels", "Add Reactions", "Connect", "Create Events"]);
 click("90", "channel-context");
 await settle();
 ok("unknown overwrites are retained", shown().includes("Unknown Role") && shown().includes("Unknown User"));

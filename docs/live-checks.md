@@ -21,12 +21,6 @@ only for the onboarding data. To confirm it, join a server that has onboarding (
   subtitle replaces the spinner, with no fixed 3 s wait as on the web client.
 - If it does wait a fixed time, the row goes back to todo with what was seen.
 
-## CopyUserURLs
-1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
-   menu ends with "Copy User URL" with the link icon.
-2. Click it and paste somewhere: `<https://discord.com/users/ID>`, with the angle brackets, and
-   that user's ID.
-
 ## FriendInvites
 Phoenix's command picker does not list these: type them in full and send.
 1. `/create friend invite`: a message only you see: `discord.gg/<code> · Expires: <when> ·

@@ -34,7 +34,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 
 | Plugin | Status | What it does | Notes |
 |---|:-:|---|---|
-| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option. On 2.0.101989 the menu comes from a layer over the account row: it opened there in a test build at 100 % scaling, the profile it opens is not checked live yet |
+| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option. On 2.0.101989 the menu comes from a layer over the account row: it opened there in a test build at 100 % scaling. The full profile opens (live, 2.0.102170); Vencord: the small one |
 | AddAttachments | ✅ | Allows you to add new attachments while editing messages | Vencord's button over your messages (Windows; elsewhere in the message menu) with a file picker; no paste |
 | AlwaysAnimate | ❌ | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |
@@ -71,7 +71,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | CopyEmojiMarkdown | ✅ | Copy a custom emoji as Discord markdown from the emoji picker menu. | "Copy Emoji Markdown" in the emoji picker's menu (custom emoji), with the Copy icon; checked live (the pasted text renders as the emoji). Needed the builder-chain menu support in `ui/nav_menus.cpp` (navId "expression-picker") |
 | CopyFileContents | ✅ | Copy the contents of a text attachment from the message menu. | Ported |
 | CopyUserMention | ✅ | Adds a 'Copy User Mention' option to the user context menu. | Not in Vencord: from Equicord. User menu item; not checked live yet |
-| CopyUserURLs | ✅ | Adds a 'Copy User URL' option to the user context menu. | Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Not checked live yet |
+| CopyUserURLs | ✅ | Adds a 'Copy User URL' option to the user context menu. | Vencord's "Copy User URL" at the end of the user menu (members, avatars, DM list), copying `<https://discord.com/users/ID>`, with Phoenix's Link icon (Vencord's LinkIcon). Checked live (Windows, 2.0.102170) |
 | CrashHandler | 🚫 | Utility plugin for handling and possibly recovering from crashes without a restart | React crash recovery |
 | CustomCommands | ✅ | Allows you to create custom slash commands / tags | Use tags as slash commands. The `/tags create` command opens a dialog. Verify the dialog and tag replies in Discord. |
 | CustomIdle | ⚠️ | Allows you to set the time before Discord goes idle (or disable auto-idle) | Windows: your minutes (0: never) go into Phoenix's idle timer; a short time also starts phone notifications earlier. Linux and macOS: only 0. No "remain in idle". The timer is not checked live yet |
@@ -184,7 +184,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ServerListIndicators | ✅ | Add online friend count or server count in the server list | Ported |
 | Settings | 🧩 | Adds Settings UI and debug info | Cinder's own settings pages, plus the Cinder version row in the footer |
 | ShikiCodeblocks | ⚠️ | Apply VS Code theme colours to Discord's built-in code highlighting. | Theme colours on Phoenix's tokens, theme background at bgOpacity, light themes too, a preview in the settings; no language icons |
-| ShowAllMessageButtons | ✅ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
+| ShowAllMessageButtons | ✅ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras; unlike Vencord, the quick reactions and "…" stay (Vencord: Delete in place of "…") |
 | ShowConnections | ✅ | Choose Connections in a message menu to see the author's public linked accounts. | Ported |
 | ShowHiddenChannels | ✅ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
 | ShowHiddenThings | ⚠️ | Show member timeouts in chat and paused invites in the server menu. | Timeouts; paused invites as a greyed out row in the server menu, not a tooltip (not checked live yet). Mod view needs a UI hook |

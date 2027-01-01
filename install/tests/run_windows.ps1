@@ -292,7 +292,28 @@ function Write-Hanging($P, [string[]]$Before) {
         Get-Content -LiteralPath (Join-Path $d.FullName 'install.log') -Tail 14 -ErrorAction SilentlyContinue | ForEach-Object { "  | $(Clean-Log $_)" }
     }
 }
-foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
+# A run whose process crashed (exit code 0xC0000005 and the like, not an answer of install.ps1).
+function Test-Crash([int]$Code) { $Code -lt 0 -and ('{0:X8}' -f $Code) -match '^C' }
+# Whether install.ps1 can't have been what crashed: .NET recorded the crash with what was running, no native call of
+# install.ps1 is in any record, and the run had not made its folder yet. Anything else counts as install.ps1's.
+function Test-ShellCrash([string[]]$Records, [int]$Folders) {
+    [bool](-not $Folders -and ($Records -match 'CoreCLR Version|Framework Version') -and -not ($Records -match 'CinderInstall|CinderRemover'))
+}
+# What Windows wrote down about the crash of that process (it can take a few seconds)
+function Get-CrashRecords([int]$Id, [datetime]$Since) {
+    for ($i = 0; $i -lt 10; $i++) {
+        $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', '.NET Runtime'; StartTime = $Since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -eq '.NET Runtime' -or $_.Message -match "(?i)\b0x0*$('{0:x}' -f $Id)\b" })   # (.NET's don't name the process)
+        if ($all.ProviderName -contains '.NET Runtime') { break }
+        Start-Sleep -Seconds 1
+    }
+    $all | ForEach-Object { $_.Message }
+}
+$again = @{}
+$queue = New-Object Collections.Generic.Queue[string]
+foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) { $queue.Enqueue($name) }
+while ($queue.Count) {
+    $name = $queue.Dequeue()
     $there = @(Get-Item -Path $workFolders | ForEach-Object FullName)
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
     $env:CINDER_TEST_SCREEN = $screen
@@ -304,6 +325,7 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
     # Windows' own PowerShell must not get PowerShell 7's module folders: it can't load those modules (no Get-FileHash). A person's doesn't
     $modules = $env:PSModulePath
     if ($shellName -like 'powershell*') { Remove-Item env:PSModulePath }
+    $since = Get-Date
     $p = Start-Process $shellExe -ArgumentList $argv -PassThru -WindowStyle Minimized -ErrorAction Stop
     $env:PSModulePath = $modules
     # back to how it was (CINDER_TEST_SCAN is set for every run)
@@ -313,6 +335,23 @@ foreach ($name in $(if ($Only) { $Only } else { @($runs.Keys) })) {
     $limit = if ($name -eq 'win-live') { 600000 } else { 180000 }
     if (-not $p.WaitForExit($limit)) { Write-Hanging $p $there; $p.Kill(); "{0,-18} TIMED OUT" -f $name; $fail++; continue }
     "{0,-18} exit {1}{2}" -f $name, $p.ExitCode, $(if (-not $Quiet) { "  $screen" })
+    if (Test-Crash $p.ExitCode) {
+        $records = @(Get-CrashRecords $p.Id $since)
+        $left = @(Get-Item -Path $workFolders | Where-Object { $_.FullName -notin $there })
+        "  | the process crashed (0x{0:X8}). Windows' records of it: {1}, folders it had made: {2}" -f $p.ExitCode, $records.Count, $left.Count
+        $records -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 40 | ForEach-Object { "  | $(Clean-Log $_)" }
+        Write-Hanging $p $there   # the end of its log
+        # $shellName itself crashed before install.ps1 did anything: once more, so that the tests say something about install.ps1
+        if (-not $again[$name] -and (Test-ShellCrash $records $left.Count)) {
+            $again[$name] = $true
+            "::warning::$shellName crashed by itself before install.ps1 began ($name). That run is made once more."
+            $first = New-Object Collections.Generic.Queue[string]
+            $first.Enqueue($name)
+            foreach ($n in $queue) { $first.Enqueue($n) }   # (now: a later run may need what this one leaves)
+            $queue = $first
+            continue
+        }
+    }
     if ($p.ExitCode -ne [int]$wantExit[$name]) { $fail++ }
 }
 if ($Only) { exit $fail }
