@@ -524,6 +524,7 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
             inner = trim(inner);
             if (inner.rfind("--", 0) == 0) inner = inner.substr(2);
             auto it = vars.find(inner);
+            if (it != vars.end() && it->second.size() > 1000) return std::string();
             v = v.substr(0, p) + (it != vars.end() ? it->second : fallback) + v.substr(e + 1);
         }
         return v;
