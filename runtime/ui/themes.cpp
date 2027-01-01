@@ -27,6 +27,7 @@
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
@@ -82,7 +83,10 @@ std::atomic<int> g_start{S_LOOK};
 
 // What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
 // off happens on Discord's UI thread, which must not wait for the disk.
-struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
+struct Compiled {
+    std::vector<std::pair<int, uint32_t>> over[kBases];
+    theme_pages::Pages pages{};   // pages with a background of their own, the same for every base
+};
 struct ThemeFile { ThemeInfo info; Compiled c; };
 std::vector<ThemeFile> g_files;
 
@@ -382,9 +386,10 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.notes.push_back("theme.json needs a name");
             return;
         }
-        if (j.contains("pages") || j.contains("icons") || j.contains("sounds"))
-            info.notes.push_back("only the shared colours of this theme are supported");
+        if (j.contains("icons") || j.contains("sounds"))
+            info.notes.push_back("icons and sounds are not supported yet");
     }
+    if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
     if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
@@ -666,8 +671,20 @@ std::vector<ThemeFile> read_files() {
     return files;
 }
 
+void (*g_on_pages)(const theme_pages::Pages&) = nullptr;   // g_mu
+theme_pages::Pages g_pages_now{};                          // of the themes that are on (g_mu)
+void tell_pages() {
+    static std::mutex one;                                 // one call at a time, each with the newest (taken before g_mu)
+    std::lock_guard<std::mutex> only(one);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const auto now = g_pages_now;
+    const auto fn = g_on_pages;
+    lk.unlock();
+    if (fn) fn(now);
+}
+
 // Enabled themes in the order they were turned on; later ones win.
-void choose() {
+void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
     const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
     g_themes.clear();
@@ -676,12 +693,16 @@ void choose() {
         g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
     }
     for (auto& over : g_file_over) over.clear();
+    g_pages_now = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
+            if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
+                for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].set()) g_pages_now[i] = f.c.pages[i];
+            }
     compose();
 }
+void choose() { choose_locked(); tell_pages(); }
 
 void load_all() {
     static std::mutex one;   // (Reload Themes clicked twice)
@@ -907,6 +928,11 @@ bool themes_init(uint8_t* /*exe*/) {
 }
 
 bool themes_ready() { return g_ready; }
+
+void themes_on_pages(void (*fn)(const theme_pages::Pages&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_pages = fn; }
+    tell_pages();
+}
 
 // Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
 static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {

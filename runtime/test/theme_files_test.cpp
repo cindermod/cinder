@@ -163,7 +163,7 @@ int main() {
     CHECK(!g_file_over[2].empty() && g_file_over[2].back().second == 0xffaa77ff);
     CHECK(by.at("dawn.ctheme").name == "Day" && by.at("dawn.ctheme").enabled);
     CHECK(by.at("dawn.ctheme").colours == 1);
-    CHECK(note("dawn.ctheme", "only the shared colours of this theme are supported"));
+    CHECK(note("dawn.ctheme", "icons and sounds are not supported yet"));
     CHECK(!g_file_over[0].empty() && g_file_over[0].back().second == 0xee8844ff);
 
     // Moving both themes out restores the earlier dark theme, including on midnight.
@@ -195,6 +195,44 @@ int main() {
         for (const auto& over : c.over) got += over.empty() ? '0' : '1';
         if (got != bases) printf("\"%s\" colours %s, not %s\n", selector.c_str(), got.c_str(), bases.c_str());
         CHECK(got == bases);
+    }
+
+    // Pages with a background of their own: for each page the theme that was turned on last, and nothing in safe mode or when off.
+    {
+        static theme_pages::Pages now;
+        themes_on_pages([](const theme_pages::Pages& p) {
+            CHECK(g_mu.try_lock());     // nothing of this file is held
+            g_mu.unlock();
+            now = p;
+        });
+        theme_pages::g_can = theme_pages::kDone;
+        ThemeFile a, b;
+        for (auto [t, colour] : {std::pair{&a, "#102030"}, std::pair{&b, "#405060"}}) {
+            load_json(std::string(R"({"name":"One","pages":{"login":{"background":")") + colour + "\"}}}", t->info, t->c, true);
+            CHECK(t->info.colours == 1 && t->info.notes.empty());
+            t->info.file = colour;
+        }
+        const auto files = g_files;
+        const auto enabled = g_enabled;
+        g_enabled = nlohmann::json::array();
+        g_files = {a, b};
+        g_ready = true;
+        themes_set_enabled("#405060", true);
+        CHECK(now[theme_pages::LOGIN].from == 0x405060ff);
+        themes_set_enabled("#102030", true);
+        CHECK(now[theme_pages::LOGIN].from == 0x102030ff);
+        g_safe_mode = SafeMode::Asked;
+        choose();
+        CHECK(!now[theme_pages::LOGIN].set());
+        g_safe_mode = SafeMode::Off;
+        themes_set_enabled("#102030", false);
+        CHECK(now[theme_pages::LOGIN].from == 0x405060ff);
+        themes_set_enabled("#405060", false);
+        CHECK(!now[theme_pages::LOGIN].set());
+        theme_pages::g_can = 0;
+        g_files = files;
+        g_enabled = enabled;
+        g_on_pages = nullptr;
     }
 
     // The large backgrounds a theme forgot get the colour of the nearest one it has; what somebody set stays as it is.
