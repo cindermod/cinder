@@ -813,6 +813,76 @@ void read_servers(const std::string& t, const std::string& frame) {
     }
 }
 
+// A newer version d of the cached message c: taken in, with the text before it in the history. Gives the message as Phoenix
+// should get it, null when Discord's own will do. loaded: it came with a channel's messages, and Phoenix has Discord's text
+// from there, so the history can only be drawn.
+json take_update(const std::string& id, Cached* c, json& d, bool loaded = false) {
+    const bool kept = keep_attachments(c, d);
+    // What Phoenix should get, null when Discord's own will do.
+    auto pass = [&] { return kept ? d : json(); };
+    if (!d.contains("content") || !d["content"].is_string()) {
+        // embed unfurl etc.: merge so the cached copy stays current
+        for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
+        note_gone(id, c->full);
+        changed(id, *c);
+        return pass();
+    }
+    std::string before = c->original, after = d["content"].get<std::string>();
+    json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
+    for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
+    note_gone(id, c->full);
+    changed(id, *c);
+    if (before == after) return pass();
+    c->original = after;
+    // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
+    // the content any more unless the fallback below writes it again.
+    c->full.erase("_cinder_in_content");
+    if (ignored(c->full) || !log_edits()) return pass();
+    json rec = {{"type", "edit"}, {"at", now_iso()}, {"id", id}, {"channel_id", str(d, "channel_id")},
+                {"before", before}, {"after", after}, {"message", trim(c->full)}};
+    if (d.contains("edited_timestamp")) rec["edited_timestamp"] = d["edited_timestamp"];
+    emit(rec);
+    g_stats.edits_logged++;
+    // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
+    json& hist = c->full["_cinder_history"];
+    if (!hist.is_array()) hist = json::array();
+    // Vencord's firstEditTimestamp: when the oldest logged version was written (the message's
+    // own time unless it had been edited before Cinder saw it).
+    if (hist.empty() && !c->full.contains("_cinder_first_edit"))
+        c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
+    json at = d.value("edited_timestamp", json());
+    hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
+    const size_t most = g_kept_weight < kMaxKept ? kMaxVersions : kFewVersions;
+    if (hist.size() > most) {   // the oldest go, and the next one was written when the last of them was replaced
+        const auto first = hist.end() - (ptrdiff_t)most;
+        c->full["_cinder_first_edit"] = (first - 1)->value("timestamp", json());
+        hist.erase(hist.begin(), first);
+    }
+    changed(id, *c);
+    // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
+    // edit box starts from the stored content, so history there would be sent to Discord with
+    // the next edit. The editsInContent fallback (off by default) writes it into other people's
+    // messages only, which the user cannot edit.
+    if (loaded || !history_in_content(c->full)) return pass();
+    c->full["_cinder_in_content"] = true;
+    json nd = d;
+    nd["content"] = content_for(id, c, false);
+    return nd;
+}
+
+// Discord's own times, "2026-12-14T02:00:00.123000+00:00", the fraction only where there is one. Anything else says nothing.
+bool edited_later(const json& a, const json& b) {
+    auto utc = [](const json& t) -> std::string {
+        if (!t.is_string()) return {};
+        const std::string& s = t.get_ref<const std::string&>();
+        const size_t end = s.find_first_of("Z+-", 19);
+        if (end == std::string::npos || (s.compare(end, std::string::npos, "Z") && s.compare(end, std::string::npos, "+00:00"))) return {};
+        return s.substr(0, end);
+    };
+    const std::string newer = utc(a), older = utc(b);
+    return !newer.empty() && newer > older && (b.is_null() || !older.empty());
+}
+
 // inject: frames to hand Phoenix after this one (on_bulk_delete).
 std::string process(const std::string& t, json& frame, std::vector<std::string>& inject, bool can_inject) {
     json& d = frame["d"];
@@ -831,63 +901,12 @@ std::string process(const std::string& t, json& frame, std::vector<std::string>&
             if (d.contains("content") && d.contains("author")) put(id, d);
             return {};
         }
-        const bool kept = keep_attachments(c, d);
-        // The frame as Phoenix should get it, "" when Discord's own will do.
-        auto pass = [&](const json& nd, bool changed) -> std::string {
-            if (!changed) return {};
-            json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", clean(nd)}};
-            if (frame.contains("s")) out["s"] = frame["s"];
-            g_stats.frames_rewritten++;
-            return out.dump(-1, ' ', false, json::error_handler_t::replace);
-        };
-        if (!d.contains("content") || !d["content"].is_string()) {
-            // embed unfurl etc.: merge so the cached copy stays current
-            for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
-            note_gone(id, c->full);
-            changed(id, *c);
-            return pass(d, kept);
-        }
-        std::string before = c->original, after = d["content"].get<std::string>();
-        json prev_edited = c->full.value("edited_timestamp", json());   // when `before` was written
-        for (auto it = d.begin(); it != d.end(); ++it) c->full[it.key()] = it.value();
-        note_gone(id, c->full);
-        changed(id, *c);
-        if (before == after) return pass(d, kept);
-        c->original = after;
-        // Discord's text goes to Phoenix as it is (the frame passes through), so no history is in
-        // the content any more unless the fallback below writes it again.
-        c->full.erase("_cinder_in_content");
-        if (ignored(c->full) || !log_edits()) return pass(d, kept);
-        json rec = {{"type", "edit"}, {"at", now_iso()}, {"id", id}, {"channel_id", str(d, "channel_id")},
-                    {"before", before}, {"after", after}, {"message", trim(c->full)}};
-        if (d.contains("edited_timestamp")) rec["edited_timestamp"] = d["edited_timestamp"];
-        emit(rec);
-        g_stats.edits_logged++;
-        // Vencord's makeEdit: the old text, stamped with the time of the edit that replaced it.
-        json& hist = c->full["_cinder_history"];
-        if (!hist.is_array()) hist = json::array();
-        // Vencord's firstEditTimestamp: when the oldest logged version was written (the message's
-        // own time unless it had been edited before Cinder saw it).
-        if (hist.empty() && !c->full.contains("_cinder_first_edit"))
-            c->full["_cinder_first_edit"] = prev_edited.is_string() ? prev_edited : c->full.value("timestamp", json());
-        json at = d.value("edited_timestamp", json());
-        hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
-        const size_t most = g_kept_weight < kMaxKept ? kMaxVersions : kFewVersions;
-        if (hist.size() > most) {   // the oldest go, and the next one was written when the last of them was replaced
-            const auto first = hist.end() - (ptrdiff_t)most;
-            c->full["_cinder_first_edit"] = (first - 1)->value("timestamp", json());
-            hist.erase(hist.begin(), first);
-        }
-        changed(id, *c);
-        // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
-        // edit box starts from the stored content, so history there would be sent to Discord with
-        // the next edit. The editsInContent fallback (off by default) writes it into other people's
-        // messages only, which the user cannot edit.
-        if (!history_in_content(c->full)) return pass(d, kept);
-        c->full["_cinder_in_content"] = true;
-        json nd = d;
-        nd["content"] = content_for(id, c, false);
-        return pass(nd, true);
+        const json now = take_update(id, c, d);
+        if (now.is_null()) return {};
+        json out = {{"t", "MESSAGE_UPDATE"}, {"op", 0}, {"d", clean(now)}};
+        if (frame.contains("s")) out["s"] = frame["s"];
+        g_stats.frames_rewritten++;
+        return out.dump(-1, ' ', false, json::error_handler_t::replace);
     }
     if (t == "MESSAGE_DELETE")
         return on_delete(frame, str(d, "id"), str(d, "channel_id"), d.value("guild_id", json()));
@@ -922,19 +941,20 @@ static bool (*g_injector)(const std::string& frame) = nullptr;
 static bool (*g_can_inject)() = nullptr;
 static bool can_inject() { return g_injector && g_can_inject && g_can_inject(); }
 
+// What comes from Discord cannot set private cache flags or seed edit history.
+static void drop_private(json& d) {
+    for (auto it = d.begin(); it != d.end();)
+        if (it.key().starts_with("_cinder_")) it = d.erase(it);
+        else ++it;
+}
+
 static std::string handle_locked(const std::string& t, json& frame, std::vector<std::string>& inject, bool injects) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
         g_stats.parse_errors++;
         return {};
     }
-    // Gateway fields cannot set private cache flags or seed edit history.
-    if (t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE") {
-        auto& d = frame["d"];
-        for (auto it = d.begin(); it != d.end();)
-            if (it.key().starts_with("_cinder_")) it = d.erase(it);
-            else ++it;
-    }
+    if (t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE") drop_private(frame["d"]);
     try { return process(t, frame, inject, injects); }
     catch (const json::exception&) { g_stats.parse_errors++; return {}; }
 }
@@ -1286,7 +1306,16 @@ void msglog_remember(const json& messages, bool direct) {
     for (const json& m : messages) {
         if (!m.is_object()) continue;
         std::string id = str(m, "id");
-        if (id.empty() || find(id)) continue;   // the gateway's copy (with its edit history) wins
+        if (id.empty()) continue;
+        if (Cached* c = find(id)) {
+            // The gateway's copy, with its edit history, wins. Only an edit nobody told of (the plugin was off, or the computer
+            // asleep) is taken in, or a delete would put the older text back.
+            if (c->full.value("_cinder_deleted", false) || !edited_later(m.value("edited_timestamp", json()), c->full.value("edited_timestamp", json()))) continue;
+            json d = m;
+            drop_private(d);
+            try { take_update(id, c, d, true); } catch (const json::exception&) { g_stats.parse_errors++; }
+            continue;
+        }
         show(str(m, "channel_id"));             // opened or scrolled through: not the first to go, however old they are
         put(id, m, direct);
         g_stats.cached++;
