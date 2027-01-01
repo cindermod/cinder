@@ -194,8 +194,8 @@ static void name_icons() {
         now = zoom;
         g_ui_spacing = [](uint8_t token) { return token * now; };
         boxes.clear();
-        InlineGlyph far{0, 10, 30, 100};
-        CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &far, 1, 40, g_exe, g_exe, nullptr) == 1);
+        InlineGlyph wide{0, 10, 30, 100};
+        CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &wide, 1, 40, g_exe, g_exe, nullptr) == 1);
         CHECK(boxes.size() == 1 && boxes[0][2] == 14 * zoom && boxes[0][3] == 14 * zoom);
     }
     g_ui_spacing = nullptr;
