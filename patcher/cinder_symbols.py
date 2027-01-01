@@ -336,6 +336,7 @@ GROUPS = [
         ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
+        ("emoji_search_scoped", "w", ""),              # 2.0.102335: in its place, for a channel or a server
         ("emoji_rows_drop", "w", ""),
         ("reply_quote", "wm", ""),                     # replyTimestamp
         ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it

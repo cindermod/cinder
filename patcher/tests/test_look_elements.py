@@ -25,7 +25,7 @@ INTO_ANY = {L.AVATAR: (
     "48 8d 54 24 28 48 89 f1 e8 ?? ?? ?? ?? 48 89 f0 48 81 c4 98 04 00 00 5f 5e c3 "
 )}
 TEXT, RDATA, END = 0x1000, 0x9000, 0xa000
-OLD, NEW = (0x180, 0x110), (0x1c0, 0x118)
+OLD, NEW, NEWER = (0x180, 0x110), (0x1c0, 0x118), (0x1c8, 0x10118)
 
 
 class Sec:
@@ -102,10 +102,10 @@ def make(sizes=OLD, **other):
         "moving": (L.AVATAR_SETTERS[1].format(size=le(avatar)), True, ()),
         "id": (L.AVATAR_ID_SETTER[avatar], True, ()),
         "avatar_render": (f"55 80 ba {le(L.AVATAR_SCALE[avatar])} 0d 48 8d 05 ?? ?? ?? ?? {L.AVATAR_ID_READ[avatar]} 00 5d c3", True, (table,)),
-        "name_any": (INTO_ANY[L.NAME].format(size=le(name)), True, (0, names[L.NAME])),
+        "name_any": (INTO_ANY[L.NAME].format(size=le(name & 0xffff)), True, (0, names[L.NAME])),
         "name_new": (L.NAME_NEW[name], False, ()),
         "name_render": (f"55 8a 98 {le(font)} 8a 88 {le(animate)} 8a 88 {le(effect)} 66 83 b8 {le(weight)} 01 "
-                        "44 8b 70 78 f3 0f 10 78 7c 44 8b 70 70 f3 0f 10 70 74 5d c3", True, ()),
+                        f"{L.NAME_READS[name][1]} 44 8b 70 70 f3 0f 10 70 74 5d c3", True, ()),
         "pictures_body": ("55 " + L._hex(L.PICTURES_OUT) + " 5d c3", True, ()),
     }
     at = {"fonts": font_table}
@@ -136,12 +136,32 @@ AVATAR = {"look_avatar_new", "look_avatar_into_any", "look_avatar_size"}
 NAME = {"look_name_new", "look_name_into_any", "look_name_size"}
 
 
-@pytest.mark.parametrize("sizes", [OLD, NEW])
-def test_both_layouts_are_found(sizes):
+@pytest.mark.parametrize("sizes", [OLD, NEW, NEWER])
+def test_every_layout_is_found(sizes):
     img, at = make(sizes)
     assert found(img) == {
         "look_avatar_new": at["avatar_new"], "look_avatar_into_any": at["avatar_any"], "look_pictures": at["pictures"],
         "look_name_new": at["name_new"], "look_name_into_any": at["name_any"], "look_avatar_size": sizes[0], "look_name_size": sizes[1]}
+
+
+# The Avatar's other into_any on 2.0.102335: it moves the struct and names it in `out`, and boxes nothing
+IN_PLACE = ("56 48 83 ec 20 48 89 ce 48 81 c1 40 03 00 00 41 b8 {size} e8 ?? ?? ?? ?? 48 8d 05 ?? ?? ?? ?? 48 89 86 08 05 "
+            "00 00 48 c7 86 10 05 00 00 25 00 00 00 48 89 f0 48 83 c4 20 5e c3").format(size="c8 01 00 00")
+
+
+def test_the_element_that_is_not_boxed():
+    boxed = INTO_ANY[L.AVATAR].format(size="c8 01 00 00")
+    img, at = make(NEWER, avatar_any=[IN_PLACE, boxed])
+    assert found(img)["look_avatar_into_any"] == at["avatar_any"]
+    img, _ = make(NEWER, avatar_any=IN_PLACE)
+    assert found(img)["look_avatar_into_any"] is None
+
+
+def test_the_two_names_of_one_size():
+    img, _ = make(NEWER, name_new=[L.NAME_NEW[0x118], L.NAME_NEW[0x10118]])
+    assert found(img)["look_name_new"] is None
+    img, _ = make(NEW, name_new=L.NAME_NEW[0x10118])              # the render of the one, the constructor of the other
+    assert found(img)["look_name_size"] is None
 
 
 def twice(code):
@@ -210,7 +230,7 @@ def test_the_runtime_knows_the_same_layouts():
     header = open(os.path.join(os.path.dirname(L.__file__), "..", "runtime", "ui", "user_look_layout.h"), encoding="utf-8").read()
 
     def inside(pattern):
-        m = re.search(pattern, header)
+        m = re.search(pattern, header, re.S)
         assert m, pattern
         return m[1]
 
@@ -220,7 +240,7 @@ def test_the_runtime_knows_the_same_layouts():
     assert rows("kAvatars") == {size: (at, L.AVATAR_ID[size]) for size, at in L.AVATAR_SCALE.items()}
     # kNames: weight, loops, animate, effect, font; NAME_FIELDS: font, animate, effect, weight
     assert {s: (r[4], r[2], r[3], r[0]) for s, r in rows("kNames").items()} == L.NAME_FIELDS
-    assert set(L.AVATAR_NEW) == set(L.AVATAR_SCALE) == set(L.AVATAR_ID) == set(L.AVATAR_ID_SETTER) == set(L.AVATAR_ID_READ) and set(L.NAME_NEW) == set(L.NAME_FIELDS)
+    assert set(L.AVATAR_NEW) == set(L.AVATAR_SCALE) == set(L.AVATAR_ID) == set(L.AVATAR_ID_SETTER) == set(L.AVATAR_ID_READ) and set(L.NAME_NEW) == set(L.NAME_FIELDS) == set(L.NAME_READS)
     sizes = [int(n) for n in inside(r"kSizes\[\] = \{(.*?)\}").split(",")]
     assert L.SIZES == L.struct.pack("<13f", *sizes)
     assert L.FONTS == bytes(int(n) for n in inside(r"kFonts\[\] = \{(.*?)\}").split(","))

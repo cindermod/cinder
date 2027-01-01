@@ -223,9 +223,11 @@ static void all() {
         CHECK(phoenix() && g_protects == 0 && logged("off, the ring's roll was not compared on"));
         CHECK(ring(true, true) == false && phoenix());
     }
-    reset("phoenix-2.0.102170");   // compared as well
-    cinder_install_native_patches(true);
-    CHECK(secret() || snow());
+    for (const char* b : {"phoenix-2.0.102170", "phoenix-2.0.102335"}) {   // compared as well
+        reset(b);
+        cinder_install_native_patches(true);
+        CHECK(secret() || snow());
+    }
     reset("phoenix-2.0.101989", false);
     cinder_install_native_patches(true);
     CHECK(logged("was not found on this build") && ring(true, true) == false && phoenix());

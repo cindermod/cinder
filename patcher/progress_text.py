@@ -339,6 +339,7 @@ DESCRIPTIONS = {
     "voice_call_idle_check": "the idle DM call check",
     "emoji_query": "the emoji search",
     "emoji_search": "the emoji autocomplete search",
+    "emoji_search_scoped": "the emoji autocomplete search",
     "emoji_rows_drop": "the emoji autocomplete row cleanup",
     "reply_quote": "the reply preview",
     "reply_quote_b": "the reply preview, second copy",
