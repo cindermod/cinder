@@ -17,6 +17,7 @@ import argparse, contextlib, json, os, shutil, sys, time, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phxpatch
 import buildinfo
+import map_notes
 import progress_text
 from buildinfo import DEFAULT_SOURCE, DEFAULT_RUNTIME
 
@@ -241,7 +242,8 @@ def build_from_map(m, where, src, dst, name, runtime, step, app_access=False, ac
         return rc
     print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
           + ", ".join(f"{k} {v}" for k, v in done.items()))
-    stale = record["patch_map"]["not_looked_for"]
+    # One that another function in the map stands in for costs nothing (an older Discord has the older one of a pair).
+    stale = [n for n in record["patch_map"]["not_looked_for"] if not map_notes.reason(n, m)]
     if stale:
         print(f"this patch map was made before Cinder looked for {len(stale)} Discord function(s), so what needs "
               "them stays off, even when it is turned on in the settings. Cinder looks for a refreshed map by itself.")
