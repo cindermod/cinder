@@ -47,7 +47,7 @@ PageSize g_login_page;                    // (g_mu)
 LoginFrom g_login_from;                   // which theme g_now has it from (g_mu)
 bool g_login_page_seen = false;           // from the last start or from a window (g_mu)
 std::atomic<bool> g_login_shown{false};   // a theme has a background for it
-int g_login_top = -1;                     // where Discord painted its login picture last; -1: not since it started (UI thread)
+int g_login_top = -1;                     // the lowest place where Discord's login picture began; -1: not painted since it started (UI thread)
 std::mutex g_login_mu;                    // one picture is made at a time, never held while one is unpacked; taken before g_mu and the themes' own
 
 // The login page's picture goes to Discord as the file it is, and into the next start. So it is unpacked once before: one that isn't
@@ -135,16 +135,39 @@ void look_at_login() {
     }
 }
 
-// UI thread, while Discord paints: whether its window has another shape now than the login picture. Once a second, and only when
-// it has been the same for two looks, so not while somebody drags its edge.
-void look_at_window(void* window) {
+PageSize g_login_last{0, 0, 0};           // what the last look at the window saw (g_mu)
+bool g_login_rests = false;               // the thread below runs (g_mu)
+int g_login_rest = 1500;                  // ms. More than the second between two looks while Discord paints
+
+// The thread: the login picture is made again once the window has kept its size for a moment, so not while somebody drags its edge.
+// It doesn't wait for Discord to paint again: a login page that nobody touches is painted once.
+void wait_for_rest() {
+    for (;;) {
+        PageSize seen;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            seen = g_login_last;
+        }
+        Sleep(g_login_rest);
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (seen.w != g_login_last.w || seen.h != g_login_last.h || seen.top != g_login_last.top) continue;
+        g_login_rests = false;
+        if (same_shape(seen, g_login_page)) return;
+        g_login_page = seen;
+        break;
+    }
+    cinder_no_throw("themes: the login picture", [] { make_login(true); });
+}
+
+// UI thread, while Discord paints: whether its window has another shape now than the login picture. Once a second, and whenever
+// Discord paints that picture (login), because the next time can be long after.
+void look_at_window(void* window, bool login) {
     static uint64_t next = 0;
-    static PageSize last{0, 0, 0};
     if (!g_login_shown.load(std::memory_order_relaxed)) return;
     static LargeWindow large;
     const uint64_t now = plat::now_ms();
     large.paints(window, now);
-    if (now < next) return;
+    if (!login && now < next) return;
     next = now + 1000;
     float w = 0, h = 0;
     PageSize is;
@@ -156,27 +179,32 @@ void look_at_window(void* window) {
     }
     if (!login_size(w, h, top, is)) return;
     if (!large.is(window, (long long)is.w * is.h, now)) return;
-    const bool rests = is.w == last.w && is.h == last.h && is.top == last.top;
-    last = is;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!rests || same_shape(is, g_login_page)) return;
-        g_login_page = is;
+        g_login_last = is;
+        if (g_login_rests || same_shape(is, g_login_page)) return;
+        g_login_rests = true;
     }
-    plat::start_thread(0, [] { cinder_no_throw("themes: the login picture", [] { make_login(true); }); });
+    if (!cinder_no_throw("themes: the login picture", [] { plat::start_thread(0, &wait_for_rest); })) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_login_rests = false;
+    }
 }
 
+// The place only goes down until Discord is closed: a strip over the page that somebody closes is back at the next start, and that is
+// when a picture made now is seen. Discord keeps the one that it drew first.
 // Discord paints a picture, whichever (UI thread). Its arguments as core/inline_icons.cpp has them.
 using PaintImage = void*(__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t);
 PaintImage g_paint_image = nullptr;
 std::atomic<PaintImage> g_paint_image_too{nullptr};
 void* __fastcall paint_image_hook(void* window, const float* area, const float* image, const float* radii, void* arc, size_t frame, uint8_t grey) {
+    bool login = false;
     if (g_login_shown.load(std::memory_order_relaxed) && asset_login_asked() && area && area[2] >= 900) {
         float w = 0, h = 0;
         if (native_page_window_size(window, w, h))
-            if (const int top = login_top(area, w, h); top >= 0) g_login_top = top;
+            if (const int top = login_top(area, w, h); top >= 0) g_login_top = (std::max)(g_login_top, top), login = true;
     }
-    look_at_window(window);      // (here, too: not every map has paint_quad)
+    look_at_window(window, login);      // (here, too: not every map has paint_quad)
     const PaintImage next = g_paint_image_too.load(std::memory_order_acquire);
     return (next ? next : g_paint_image)(window, area, image, radii, arc, frame, grey);
 }
@@ -309,7 +337,7 @@ void paint_page_picture(void* window, uint8_t* quad, int page, u64 c, u64 d) {
     g_paint_quad(window, quad, c, d);
 }
 u64 __fastcall paint_quad_hook(void* window, uint8_t* quad, u64 c, u64 d) {
-    look_at_window(window);
+    look_at_window(window, false);
     uint32_t mark;
     memcpy(&mark, quad + kInQuad + 0x44, 4);
     if ((mark & ~0xffu) != kMark || (mark & 0xff) >= PAGES) return g_paint_quad(window, quad, c, d);

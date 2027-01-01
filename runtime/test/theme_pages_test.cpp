@@ -631,8 +631,9 @@ int main(int argc, char** argv) {
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; " && g_played == 1);
 
-    // The login picture follows the window: after it rested for two looks, once.
+    // The login picture follows the window: once it has kept its size for a moment, also when Discord doesn't paint again.
     {
+        g_login_rest = 100;
         Pages l{};
         l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
         g_tell(l);
@@ -724,35 +725,44 @@ int main(int argc, char** argv) {
             CHECK(!w.is(&a, 800, 23999) && w.is(&a, 800, 24000) && !w.is(&b, 800, 24001));      // it was closed: the smaller one counts
         }
         int before_look = g_kept_for_next;
-        look(1280, 800), look(1280, 800), look(1290, 800), look(1290, 800);
-        look(1920, 1040);                         // somebody drags its edge
-        look(1900, 1030), look(300, 200), look(0, 0);
-        Sleep(50);
+        look(1280, 800), look(1290, 800);
+        look(1920, 1040);                         // somebody drags its edge, and back again
+        look(1900, 1030), look(300, 200), look(0, 0), look(1280, 800);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look && is({}));
-        look(1920, 1040), look(1920, 1040);
+        for (float w = 1400; w < 1900; w += 50) look(w, 1040), Sleep(20);        // (longer than it has to rest)
+        CHECK(g_kept_for_next == before_look);
+        look(1920, 1040);                         // one look is enough: nothing is painted after it
         CHECK(is({1920, 1008}) && g_kept_for_next == before_look + 1);
         look(1920, 1040), look(1920, 1040);
-        Sleep(50);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 1);
         // A strip over the page takes some of its height. Discord paints its picture below it, and from then on Cinder knows.
         auto paints = [&](float x, float y, float w, float h) {
             const float at[4] = {x, y, w, h};
             CHECK(((void* (__fastcall*)(void*, const float*, const float*, const float*, void*, size_t, uint8_t))g_hooked_image)((void*)9, at, at, at, (void*)8, 7, 1) == (void*)66);
         };
-        look(1280, 752), look(1280, 752);
+        look(1280, 752);
         CHECK(is({1280, 720}) && g_kept_for_next == before_look + 2);
-        paints(0, 80, 1280, 672), paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        paints(100, 80, 1000, 672), paints(0, 0, 40, 40);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 2);
-        look(1280, 752), look(1280, 752), look(1280, 752);
+        paints(0, 80, 1280, 672);                 // once, right after a look, and then the page rests
         CHECK(is({1280, 672, 80}));
-        Sleep(50);
+        Sleep(400);
         CHECK(g_kept_for_next == before_look + 3);
-        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
-        CHECK(is({1280, 720}));
-        paints(0, 0, 1280, 752), look(1280, 752), look(1280, 752);      // without the strip it can go up to the window's edge
-        CHECK(is({1280, 752, 0}));
-        paints(0, 32, 1280, 720), look(1280, 752), look(1280, 752);
-        CHECK(is({1280, 720}));
+        // Somebody closes the strip. It's there again at the next start, which is when the picture is seen: it keeps its shape.
+        paints(0, 32, 1280, 720), look(1280, 752), paints(0, 0, 1280, 752), look(1280, 752);
+        Sleep(400);
+        CHECK(is({1280, 672, 80}) && g_kept_for_next == before_look + 3);
+        look(1920, 1040);
+        CHECK(is({1920, 960, 80}));
+        // A start without it, where the page can go up to the window's edge.
+        g_login_top = -1;
+        paints(0, 0, 1920, 1040);
+        CHECK(is({1920, 1040, 0}));
+        g_login_top = -1;
+        paints(0, 32, 1920, 1008);
         look(1920, 1040), look(1920, 1040);
         CHECK(is({1920, 1008}));
         // What else wants to see the pictures gets them all, and calls Discord's own.
