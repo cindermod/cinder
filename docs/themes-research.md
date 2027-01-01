@@ -524,6 +524,35 @@ build.
 
 ---
 
+## 6. Before you sign in
+
+The hook on the resolver goes in when Discord starts, and no step of it needs an account. So a theme's shared colours also count
+on the login page and the ones around it. [M], read from the code, not seen live yet.
+
+What they can't reach there is the large background. The login page lies on `background-base-lowest`, but Discord draws the
+picture `auth/welcome-background.svg` over all of it, in the picture's own colours. [H] While Discord connects it can draw an
+animated "pulse-gradient" in that place instead. [M]
+
+## 7. The large background of each page
+
+Read from Linux Stable 2.0.102204 (the functions there have the source file's name in their panic messages). [H] unless it says
+otherwise.
+
+| Page | How Discord draws its background |
+| --- | --- |
+| Window frame, server list | `app-frame-background` |
+| Channel list | `background-base-lowest` |
+| Chat | `chat-background`, next to areas in `background-base-lower` |
+| Your settings: the menu | `background-base-lower` (the workspace's `nav/settings_kit.rs`) |
+| Your settings: the page beside it | its header that stays at the top is `background-base-low` (the kit's `settings/sticky.rs`); the page itself [M] the same |
+| Settings of a server or channel: the menu | `background-base-lowest` (one frame for both, in `nav/settings_kit.rs`) |
+| Settings of a server or channel: the page beside it | `background-base-low` (the same frame) |
+| Discover, forum cards, inbox, pickers | `background-base-low`, in about 190 places |
+| Login, and the other pages before you sign in | the picture `auth/welcome-background.svg` over `background-base-lowest` |
+| Cards on the login page | `background-surface-high`, `background-base-lower`, `background-base-lowest` |
+
+Cinder's own pages in the settings have no background of their own: they lie on the page of your settings.
+
 ## Appendix: functions and data (2.0.101321)
 
 | RVA | Callers | What | Conf. |
