@@ -32,6 +32,7 @@ struct Got {
     bool made = false;        // of files that were picked out of others: files is all that is in it
     std::vector<std::string> outside{};   // files it asks for that aren't in its folder
     std::vector<std::string> missing{};   // imports of its own files that aren't in it
+    bool cpp = false;         // it has C++, which doesn't run
     bool github = false;      // from there: then the commit is shown, or that it isn't known
     std::string commit{};     // ... that the files are of
     bool by_commit = false;   // the address has a commit in it, not a branch or a tag
@@ -157,6 +158,7 @@ inline Got take(const std::string& url, const std::string& name, const FetchResu
         for (const std::string& f : z.names()) if (!z.read(f, g.files[f])) break;
         if (!z.problem().empty()) return no("Cinder can't use this zip: " + z.problem());
         g.index = z.index();
+        g.cpp = z.cpp();
     }
     g.bytes = r.body;
     const std::string key = g.key(), own = "/u/" + key.substr(0, key.find('/') + 1);
@@ -180,7 +182,7 @@ struct Several {
         user_pick::Packed p = files->pack(all[i], installed);
         if (!p.problem.empty()) { g.problem = std::move(p.problem); return g; }
         if (!address.url.empty()) g.url = address.remember(tried, all[i].at(), !all[i].folder);
-        g.name = std::move(p.name), g.bytes = std::move(p.bytes), g.index = std::move(p.index), g.files = std::move(p.files), g.outside = std::move(p.outside), g.missing = std::move(p.missing);
+        g.name = std::move(p.name), g.bytes = std::move(p.bytes), g.index = std::move(p.index), g.files = std::move(p.files), g.outside = std::move(p.outside), g.missing = std::move(p.missing), g.cpp = p.cpp;
         g.from = from, g.made = true;
         if (address.github()) g.github = true, g.commit = files->commit(), g.by_commit = by_commit;
         if (const std::string at = all[i].at(); !at.empty()) g.from += (all[i].folder ? ", folder " : ", file ") + at;

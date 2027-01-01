@@ -159,7 +159,7 @@ std::string Zip::open(Kind kind) {
         } else if (is_code(path) && !of_macos(path)) {
             files_.emplace(path, e);
             if (several) written_.emplace(path, name);
-        }
+        } else if (path.substr(path.rfind('/') + 1) == "native.cpp") cpp_.insert(path);
     }
     if (at != stop) return kDamaged;
 
@@ -203,6 +203,8 @@ std::vector<std::string> Zip::written() const {
 }
 bool Zip::has(const std::string& path) const { return files_.count(root_ + lower(path)) > 0; }
 bool Zip::twice(const std::string& path) const { return twice_.count(lower(path)) > 0; }
+
+bool Zip::cpp(const std::string& folder) const { return cpp_.count(root_ + lower(folder) + "native.cpp") > 0; }
 
 bool Zip::read(const std::string& path, std::string& out) {
     if (!problem_.empty()) return false;

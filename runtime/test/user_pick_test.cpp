@@ -277,6 +277,17 @@ static std::string installed(const std::string& name, const std::string& bytes) 
     return d.keys.empty() ? "" : userplugins::collect(d.folder, d.keys[0], d.read).hash;
 }
 
+static void cpp() {
+    const std::string both = repository({{"cat/index.ts", plugin("Cat")}, {"cat/Native.cpp", "int main;"}, {"dog/index.ts", plugin("Dog")}, {"dog/parts/native.cpp", ""}, {"dog/other.cpp", ""}, {"native.cpp", ""}, {"fish.ts", plugin("Fish")}});
+    const Got cat = asked("github.com/alice/pets/tree/HEAD/cat", both).got;
+    check("C++ beside the index file: said, and not in the file that is made", cat.cpp && names(cat) == "index.ts" && cat.bytes.find("int main;") == std::string::npos, names(cat));
+    check("... not that of another folder", !asked("github.com/alice/pets/tree/HEAD/dog", both).got.cpp);
+    check("... nor for a single file", !asked("github.com/alice/pets/blob/HEAD/fish.ts", both).got.cpp);
+    const Got kept = asked("https://example.com/cat.zip", zip({{"cat/index.ts", plugin("Cat")}, {"cat/native.cpp", "int main;"}})).got;
+    check("... of a zip that is kept as it came", kept.cpp && names(kept) == "index.ts", names(kept));
+    check("... without any", !asked("https://example.com/cat.zip", zip({{"cat/index.ts", plugin("Cat")}, {"cat/a/native.cpp", ""}})).got.cpp);
+}
+
 static void commits_of() {
     const std::string first(40, 'a'), second = "0123456789abcdef0123456789abcdef01234567", sha256(64, 'c');
     const std::vector<File> cat{{"cat/index.tsx", plugin("Cat", "import \"./Paw\"; import \"purr\";")}, {"cat/Paw.ts", "1"}, {"cat/purr.js", ""}, {"cat/native.ts", ""}, {"dog.ts", plugin("Dog")}};
@@ -434,6 +445,7 @@ int main() {
     addresses();
     finds();
     packs();
+    cpp();
     commits_of();
     answers();
     printf("%d/%d passed\n", all - bad, all);

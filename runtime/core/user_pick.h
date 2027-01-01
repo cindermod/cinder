@@ -33,6 +33,7 @@ struct Packed {
     std::map<std::string, std::string> files;   // all that is in it
     std::vector<std::string> outside;           // files it asks for that are there, but not in its folder
     std::vector<std::string> missing;           // ... and its imports that lead to no file with code
+    bool cpp = false;                           // a native.cpp lies beside its index file, which isn't in it
 };
 
 // Whether a file calls definePlugin(...). Vencord's own function of that name isn't a plugin.
@@ -264,6 +265,7 @@ public:
             if (read.size() != used.size()) return no("This plugin has files whose names Cinder can't put together. Copy its files into your plugins folder yourself.");
         }
         out.outside.assign(outside.begin(), outside.end());
+        out.cpp = one.folder && zip_.cpp(top_ + dir);
         out.missing = missing(p, [&](const std::string& path) { const std::string l = userplugins::lower_name(path); return l.compare(0, all.size(), all) == 0 && paths_.count(l.substr(all.size())) > 0; });
         return out;
     }

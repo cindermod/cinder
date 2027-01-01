@@ -64,7 +64,7 @@ The same `native.cpp` works in both places.
 
 ### C++ in the userplugins folder {since: 1.1.0}
 
-This requires Cinder 1.1.0 for Windows on an x64 processor. It only works for a plugin in a folder, not for one in a zip.
+This requires Cinder 1.1.0 for Windows on an x64 processor. It only works for a plugin in a folder, not for one in a zip. From version 1.2.0, the window where you add a plugin from a link or a zip says when C++ was left out.
 
 1. Turn on **Development mode** in Cinder's settings, then **Native code (C++)** below it.
 2. The switch needs a compiler and says what is missing. Use Visual Studio or its Build Tools with "Desktop development with C++". Cinder never installs one.

@@ -2767,7 +2767,7 @@ json link_said(user_link::Got& got, bool update) {
     } else if (got.problem.empty()) got.problem = user_add::taken(g_user_dir, name);
     user_link::tie(got);
     json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", update && got.problem.empty() && got.previous == got.bytes}, {"files", json::array()},
-                 {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}, {"missing", json::array()}};
+                 {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"cpp", got.cpp}, {"outside", json::array()}, {"missing", json::array()}};
     for (const auto& [path, source] : got.files)
         said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
     for (const auto& [key, paths] : {std::pair{"outside", &got.outside}, std::pair{"missing", &got.missing}})

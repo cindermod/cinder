@@ -819,7 +819,11 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     click(l, "Back to the list"); await s.long();
     click(l, "Pet70"); await s.long();
     await said({ ...files, name: "Pet70.zip", missing: ["./gone", "./data.json"] });
-    ok("... and that aren't there", words().includes("It also imports files that Cinder doesn't add, so it may not start: ./gone, ./data.json"));
+    ok("... and that aren't there", words().includes("It also imports files that Cinder doesn't add, so it may not start: ./gone, ./data.json") && !words().includes("C++"));
+    click(l, "Back to the list"); await s.long();
+    click(l, "Pet70"); await s.long();
+    await said({ ...files, name: "Pet70.zip", missing: ["./gone", "./data.json"], cpp: true });
+    ok("C++ that is left out", words().includes("It has C++ code. Cinder left that out."));
     click(l, "Review in Plugins"); await s.long();
     check("then Cinder's own page asks", calls.at(-2)[0] + calls.at(-1)[0], "takefetch");
 

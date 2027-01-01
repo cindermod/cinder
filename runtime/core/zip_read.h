@@ -31,6 +31,8 @@ public:
     std::vector<std::string> written() const;
     bool has(const std::string& path) const;
     bool twice(const std::string& path) const;
+    // Whether a native.cpp lies beside the plugin's index file; Several: in this folder ("pets/"). It is never read.
+    bool cpp(const std::string& folder = "") const;
     // What stands behind the list of files: in a repository's zip from GitHub, the commit it was made of.
     const std::string& comment() const { return comment_; }
     void allow(size_t max_bytes) { left_ = max_bytes; }   // from now on, over every read()
@@ -43,7 +45,7 @@ private:
     size_t left_;
     std::map<std::string, Entry> files_;   // the code in it, by its path in lower case
     std::map<std::string, std::string> written_;   // Several: that path -> as it is written there
-    std::set<std::string> twice_;
+    std::set<std::string> twice_, cpp_;   // (cpp_: each native.cpp, as in files_)
 };
 
 uint32_t crc32(const std::string& s);
