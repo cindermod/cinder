@@ -66,9 +66,6 @@ def versions(source):
     return buildinfo.installed_versions(source)
 
 
-channel_of = buildinfo.channel_of
-
-
 def map_dirs(out):
     """Folders a patch map is looked for in (after $CINDER_MAP_URL, before the hosted map tree):
     the release's maps folder (next to Cinder.exe, or the checkout's maps/) and <out>/maps, which
@@ -293,7 +290,11 @@ def try_map(source, out, name, src):
         lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
         if lacks:
             raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
-    expect = buildinfo.win_discord(source, name)
+    try:
+        expect = buildinfo.win_discord(source, name)
+    except buildinfo.UnknownChannel as e:
+        print(f"patch map: {e}")
+        return None, None
     # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
     m, where, why = mapapply.find_map(expect, map_dirs(out), accept=accept, hosted=True,
                                       cache_dir=os.path.join(out, "maps"))
