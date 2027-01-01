@@ -124,6 +124,18 @@ def mode_now(cfg):
     return U.mode_of(cfg, "auto")
 
 
+SAID = {"auto": "Cinder installs new versions by itself when Discord starts",
+        "notify": "Cinder tells you about new versions and installs them when you say so",
+        "off": "Cinder doesn't look for new versions by itself any more"}
+
+
+def show_mode(root, lx):
+    """`cinder --updates` alone."""
+    mode = mode_now(config(U.Paths(root)))
+    print(f"{SAID[mode]} (updates: {mode}). To change that: {command(root, lx)} --updates auto, notify or off")
+    return 0
+
+
 def set_mode(root, mode):
     paths = U.Paths(root)
     if mode not in U.MODES:
@@ -131,9 +143,7 @@ def set_mode(root, mode):
     cfg = config(paths)
     cfg["updates"] = mode
     U.write_json(paths.config, cfg)
-    _log({"auto": "Cinder installs new versions by itself when Discord starts",
-          "notify": "Cinder tells you about new versions and installs them when you say so",
-          "off": "Cinder doesn't look for new versions by itself any more"}[mode] + f" (updates: {mode})")
+    _log(f"{SAID[mode]} (updates: {mode})")
     return 0
 
 
@@ -300,6 +310,12 @@ def wish_of(st):
 def wanted_here(st):
     """The user asked for the release update.json names (not an earlier one, nor another build)."""
     return bool(st.get("wanted")) and bool(st.get("wanted_for")) and st.get("wanted_for") == wish_of(st)
+
+
+def lets_in(mode, st):
+    """Whether the release update.json names goes in at a start: in mode "off" only when `cinder --update-now` asked for it
+    while the mode was "off" already (st["wanted"] is that word then). A yes from before "off" doesn't count."""
+    return mode == "auto" or wanted_here(st) and (mode != "off" or st["wanted"] == "off")
 
 
 def drop_unwanted(paths, st):
@@ -578,10 +594,10 @@ def _tick(root, lx, paths, opener, now, tell, request):
     # says now may not be what was on screen: a check can change it meanwhile). A wish for another
     # release or build than update.json names goes.
     bind = fresh = False
-    if req in ("install", "restart") and mode != "off":
+    if req in ("install", "restart") and (mode != "off" or newest):
         if scope or newest:
             fresh = True   # (tested against update.json after this round's check, which may be its first)
-            st["wanted"] = True
+            st["wanted"] = "off" if mode == "off" else True   # (lets_in)
             if scope:
                 st["wanted_for"] = scope
             else:
@@ -601,7 +617,7 @@ def _tick(root, lx, paths, opener, now, tell, request):
     due = req != "restart" and (req is not None or last is None or now - last >= CHECK_EVERY
                                 or ("discord" not in st and st.get("state") != "failed")
                                 or now < last or (st.get("state") == "failed" and now - last >= RETRY_EVERY))
-    if (mode == "off" and req != "check") or not due:
+    if (mode == "off" and req != "check" and not bind) or not due:
         st["mode"] = mode
         drop_unwanted(paths, st)   # (a yes for another release than update.json names: no check to wait for)
         U.save_state(paths, st)   # (also its age: the launcher script asks again after CHECK_EVERY)
@@ -611,7 +627,7 @@ def _tick(root, lx, paths, opener, now, tell, request):
         st["wanted_for"] = wish_of(st)
         U.save_state(paths, st)
     drop_unwanted(paths, st)   # the check may have found another release or build
-    if m and st.get("state") == "available" and not st.get("error") and (mode == "auto" or wanted_here(st)):
+    if m and st.get("state") == "available" and not st.get("error") and lets_in(mode, st):
         try:
             stage(paths, m, fbase, opener)
         except Exception as e:   # a broken download: again at the next interval
@@ -643,15 +659,13 @@ def want(root, lx, opener=None, tell=None):
     if st is None:
         print("Cinder: update request queued. Another updater is busy. Check again later.")
         return 1
-    if st.get("mode") == "off":
-        print(f"Cinder: updates are off. Enable them with {command(root, lx)} --updates notify.")
-        return 1
     if st.get("state") == "staged":
         print(f"Cinder {st.get('latest')} is ready: it goes in the next time Discord starts.")
     elif st.get("state") == "idle" and not st.get("error"):
         print(f"Cinder {st.get('current')} is up to date.")
     else:
         print(f"Cinder: {st.get('error') or st.get('state')}")
+        return 1
     return 0
 
 
@@ -939,11 +953,11 @@ def _due(paths, now, restart_for=None):
         os.utime(paths.state, (0, 0))
         return None
     mode = mode_now(config(paths))
-    if mode == "off":
+    if mode == "off" and not lets_in(mode, st):
         return None
     if restart_for and tuple(restart_for) == (s["version"], s["build"]):
         return s
-    if (mode == "notify" and not wanted_here(st)) or U.held_off(st, st["latest"], now):
+    if not lets_in(mode, st) or U.held_off(st, st["latest"], now):
         return None
     return s
 

@@ -350,10 +350,12 @@ def test_staff_pages_with_views_of_their_own_need_a_newer_cinder(allow, monkeypa
     new = "settings_page_has_view"
     m = a_map(channel="canary")
     m["symbols"][new], m["cinder_min"] = {"rva": "0x1000", "head": "00" * 16}, "9999.0.0"
-    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
-    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "1.1.0"})
     assert mn.missing(m) == {}
-    m["cinder_min"] = "1.0.1"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["settings"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.undo()
+    allow({})
+    m["cinder_min"] = "1.1.0"
     assert set(mn.missing(m)) == {"settings"}
 
 
@@ -364,10 +366,12 @@ def test_a_message_menu_that_hands_over_its_context_needs_a_newer_cinder(allow, 
     m["fields"].update({f"menu_item_{part}": 0x100 for part in ("label", "id", "icon", "disabled")})
     assert set(mn.missing(m)) == {"menu"}                       # it doesn't say where an item's red is
     m["fields"]["menu_item_danger"] = 0x100
-    assert mn.missing(m)["menu"].names == [f"{new} (no released Cinder takes it yet)"]
-    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: "1.1.0"})
     assert mn.missing(m) == {}
-    m["cinder_min"] = "1.0.1"
+    monkeypatch.setitem(mn.SINCE_SYMBOL, ("win", "x64"), {new: None})
+    assert mn.missing(m)["menu"].names == [f"{new} (no released Cinder takes it yet)"]
+    monkeypatch.undo()
+    allow({})
+    m["cinder_min"] = "1.1.0"
     assert set(mn.missing(m)) == {"menu"}
 
 

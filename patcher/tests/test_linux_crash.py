@@ -173,6 +173,24 @@ def test_a_new_release_is_on_trial_until_a_start_has_lasted():
         assert state(h.root)["trial"] == TRIAL
 
 
+def test_the_first_crash_after_an_update_is_said_once():
+    with temp_root() as h:
+        calls, tell = told()
+        on_trial(h.root)
+        for rc in (0, 128 + 15, 128 + 9, 1):                                 # closed by the user, or from outside
+            assert linux.exited(h.root, KEY, rc, 2, tell) == 0 and not calls, rc
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1, calls
+        assert calls[0][0] == "Discord closed right after Cinder's update" and "Open Discord again" in calls[0][1]
+        linux.exited(h.root, KEY, 0, 2, tell)                                 # closed, and one more that is the first of a row
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 1
+        on_trial(h.root)                                                      # the next update
+        assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 2
+        # not for a patch map on trial, another Discord or a start without an update before it
+        for trial in ({"trial": {"key": KEY, "map": "ab" * 32, "since": 1}}, {"trial": {**TRIAL, "key": "another"}}, {}):
+            linux.save_state(h.root, trial)
+            assert linux.exited(h.root, KEY, 139, 2, tell) == 0 and len(calls) == 2, trial
+
+
 def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
     import linux_update
     with temp_root() as h:
@@ -182,7 +200,7 @@ def test_a_release_that_cannot_be_taken_back_goes_on_with_plugins_off():
             on_trial(h.root)
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == 0 and not asked
             assert linux.exited(h.root, KEY, 139, 1, told()[1]) == linux.EXIT_SAFE
-            assert asked == [(TRIAL, "Discord closed 2 times right after starting with it")]
+            assert asked == [({**TRIAL, "told": True}, "Discord closed 2 times right after starting with it")]
             assert linux.exited(h.root, KEY, 139, 1, told()[1], safe=True) == linux.EXIT_STOCK and len(asked) == 2
             def fails(*a, **k):
                 raise PermissionError("app.prev")

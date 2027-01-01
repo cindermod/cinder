@@ -21,7 +21,7 @@ public:
     const std::string* keep(std::string text, uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         bytes_ += text.size();
-        frames_.push_back({std::move(text), now_ms});
+        frames_.push_back({std::move(text), now_ms, now_ms});
         if (frames_.size() > kFrames) drop();
         drop_old(now_ms);
         return &frames_.back().text;
@@ -30,18 +30,19 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         drop_old(now_ms);
     }
-    // Discord gets this frame once more: whether it is still there, and then it stays for as long as a new one.
-    bool again(const std::string* text, uint64_t now_ms) {
+    // Discord gets this frame, which it got at seen_ms, once more: whether it is still there, and then it stays for as long as
+    // a new one. A frame that was kept after that is another one at the address of one that was dropped.
+    bool again(const std::string* text, uint64_t seen_ms, uint64_t now_ms) {
         std::lock_guard<std::mutex> lk(mu_);
         for (auto f = frames_.rbegin(); f != frames_.rend(); ++f)
-            if (&f->text == text) { f->at = now_ms; return true; }
+            if (&f->text == text && f->made <= seen_ms) { f->at = now_ms; return true; }
         return false;
     }
     size_t bytes() { std::lock_guard<std::mutex> lk(mu_); return bytes_; }
     size_t count() { std::lock_guard<std::mutex> lk(mu_); return frames_.size(); }
 
 private:
-    struct Frame { std::string text; uint64_t at; };
+    struct Frame { std::string text; uint64_t at, made; };
     void drop() { bytes_ -= frames_.front().text.size(); frames_.pop_front(); }
     void drop_old(uint64_t now_ms) {
         while (bytes_ > kBytes && now_ms - frames_.front().at > kMs) drop();
