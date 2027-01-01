@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import contextlib, hashlib, json, logging, logging.handlers, os, re, stat, sys
+import contextlib, functools, hashlib, json, logging, logging.handlers, os, re, stat, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and the runtime sits next to Cinder.exe.
@@ -80,7 +80,23 @@ def _site(m):
     return m[0][:len(m[0]) - len(rest)] + _SITE.match(rest)[1]
 
 
+@functools.lru_cache(maxsize=None)
+def _own_home(home):
+    """[(pattern, what takes its place)] for the user's own home folder on Linux. It can be anywhere, and its name can have a space
+    in it, where the rules for all others would end. The same as clean_log in install/install.sh."""
+    found = []
+    for at in dict.fromkeys((os.path.realpath(home), home)) if home else ():
+        at = at.rstrip("/")
+        if at.startswith("/") and "\n" not in at:
+            near = at[:at.rindex("/") + 1]
+            found.append((re.compile(re.escape(at) + "(?![0-9A-Za-z_])"), (near if near.endswith("/home/") else "") + "~"))
+    return found
+
+
 def clean_log(text):
+    if sys.platform.startswith("linux"):
+        for folder, instead in _own_home(os.environ.get("HOME")):
+            text = folder.sub(lambda _: instead, text)
     text = _ADDRESS.sub(_site, text)
     for folder in _FOLDERS:
         text = folder.sub(r"\1~", text)

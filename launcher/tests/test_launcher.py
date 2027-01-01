@@ -3278,7 +3278,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            part = source[source.index("clean_log() {"):source.index("say() { printf")]
+            part = source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")]
             script = part + 'log=said.txt action=install\nfor state_dir in "$PWD/a/Cinder" "$PWD/b/Cinder" "$PWD/b/Cinder"; do keep_run_log 0; done\n' \
                 'mkdir dry; ln said.txt dry/log; dry_run=1 CINDER_TEST_LOG="$PWD/dry/log"; keep_run_log 0; CINDER_TEST_LOG="$PWD/dry/new"; keep_run_log 0\n'
             (root / "run.sh").write_bytes(script.encode())
@@ -3328,7 +3328,7 @@ def test_the_installers_know_their_own_logs(tmp_path):
         (tmp_path / "said.txt").write_text("a line\n")
         if shell == sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
-            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + "for f in " + " ".join(names) +
+            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + source[source.index("folded() {"):source.index("# asked ")] + "for f in " + " ".join(names) +
                 f'; do log_start "$f"; done\necho NOW\nlog=said.txt action=install state_dir="$PWD/home{ran}/Cinder"; keep_run_log 0\n').encode())
             r = sp.run([shell, "run.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
         else:
@@ -3375,6 +3375,41 @@ def test_the_installers_clean_their_logs_the_same_way(tmp_path):
         ran += 1
     if not ran:
         raise unittest.SkipTest("neither sh nor PowerShell")
+
+
+def test_the_own_home_folder_is_never_in_a_log(tmp_path, monkeypatch):
+    """Whatever its name is: with a space, somewhere else, or with characters that sed and re give a meaning."""
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("Linux only")
+    import re
+    import subprocess as sp   # the real one
+    source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+    (tmp_path / "clean.sh").write_text(re.search(r"^clean_log\(\) \{\n.*?^\}\n", source, re.S | re.M)[0] + "HOME=$1\nclean_log\n")
+    env = dict(os.environ)
+    link, real = tmp_path / "link me", tmp_path / "far away" / "some one"
+    real.mkdir(parents=True)
+    link.symlink_to(real)
+    homes = {"/home/some one": "/home/~", "/home/one": "/home/~", "/var/home/some one": "/var/home/~", "/srv/people/some one": "~", "/root": "~",  # private-check: ok, made up
+             "/home/some one/": "/home/~", "/srv/s\u00f6me \u00f6ne": "~",  # private-check: ok, made up
+             r"/srv/a!b&c [x] (y)+*?.^${1,2}|\z\1": "~", "/home/a!&\\1 b]": "/home/~", str(link): "~"}  # private-check: ok, made up
+    for home, short in homes.items():
+        monkeypatch.setenv("HOME", home)
+        at = home.rstrip("/")
+        lines = {f"saved {at}/.local/share/cinder/install.log": f"saved {short}/.local/share/cinder/install.log",
+                 f'open("{at}"): no such folder': f'open("{short}"): no such folder', f"in {at}": f"in {short}",
+                 f"PATH={at}/bin:{at}/b:/usr/bin": f"PATH={short}/bin:{short}/b:/usr/bin", f"{at}{at}/x": f"{short}{short}/x",
+                 f"file://{at}/x": "file://", "nothing of it": "nothing of it"}
+        if home == str(link):
+            lines[f"in {real}/x"] = "in ~/x"
+        assert [buildinfo.clean_log(line) for line in lines] == list(lines.values()), home
+        ran = sp.run(["sh", str(tmp_path / "clean.sh"), home], env=env, input="".join(line + "\n" for line in lines).encode(), capture_output=True)
+        assert ran.stdout.decode().splitlines() == list(lines.values()) and not ran.stderr, (home, ran.stderr)
+    for home, line in (("/root", "/rootfs/x"), ("/", "/usr/bin/x"), ("", "/usr/bin/x"), ("some", "some thing"), ("/a\nb", "/a and b")):
+        monkeypatch.setenv("HOME", home)
+        ran = sp.run(["sh", str(tmp_path / "clean.sh"), home], env=env, input=line.encode() + b"\n", capture_output=True)
+        assert buildinfo.clean_log(line) == line == ran.stdout.decode().rstrip("\n") and not ran.stderr, (home, ran)
+    monkeypatch.delenv("HOME")
+    assert buildinfo.clean_log("/usr/bin/x") == "/usr/bin/x"
 
 
 # ---------------------------------------------------------------- PTB and canary

@@ -3109,6 +3109,24 @@ def remove_parts(root, entries):
                 keep.drop_parts(own_backup(root, folder), n)
 
 
+def keep_discord_record(root, owned):
+    """install.conf goes on saying which Discord Cinder downloaded, as long as that is there: install.sh asks about it then, and
+    deletes only what it put there. Nothing else of an install stays in it."""
+    try:
+        keep.put(os.path.join(root, "install.conf"), f"phoenix_owned={owned}\n")
+        return True
+    except OSError as e:
+        log(f"could not note in {root} which Discord Cinder downloaded: {e}")
+        return False
+
+
+def installer_uninstall(root):
+    """The command that takes away what this program leaves to install.sh."""
+    get, shell = INSTALL_COMMAND.rsplit("| ", 1)
+    where = "" if root == default_data_dir() else f"CINDER_DATA_DIR={shlex.quote(root)} "
+    return f"{get}| {where}{shell} -s -- --uninstall"
+
+
 def uninstall(root, purge, force):
     problem = unsafe_base(root)
     if problem:
@@ -3196,7 +3214,8 @@ def uninstall(root, purge, force):
         restore_autostart(launcher)   # (after the launcher: a Discord that still runs, with --force, points the entry at it as long as it is there)
     if proven:
         mark(root)   # (linux.json goes now, and the first try to write it can have failed)
-    remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
+    recorded = bool(owned) and not by_installer and (bool(keep) or keep_discord_record(root, owned))
+    remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else {"install.conf"} if recorded else set()), left)
     remove_parts(root, names)
     remove_empty(root)   # what is still in them is the user's
     # The proof goes last, and only when no file is left. With one of the user's still there, a second uninstall or a new
@@ -3232,8 +3251,8 @@ def uninstall(root, purge, force):
     log("uninstalled; Phoenix itself was never modified" if not keep else
         "Cinder is removed, but not everything it changed was put back (above); Phoenix itself was never modified")
     if owned:
-        log(f"the copy of Discord's app the one-line installer downloaded stays in {owned} "
-            "(delete that folder to remove it)")
+        log(f"the copy of Discord's app that Cinder downloaded stays in {owned}. "
+            + ("To remove that too: " + installer_uninstall(root) if recorded else "Delete that folder to remove it."))
     return 1 if keep and not by_installer else 0   # (install.sh says itself what its list still holds)
 
 
