@@ -73,7 +73,7 @@ function send(method, opts) {
     if (form) ({ bytes: body, contentType } = globalThis.__cinderEncodeForm(form));
     else body ??= JSON.stringify(opts.body);
     const owner = C.currentOwner(), go = () => request(method, url, body, contentType, owner, opts.refused);
-    return isLookup(method, url) ? lookup(url, go) : go();
+    return isLookup(method, url) ? lookup(url, go, opts.clicked === true) : go();
 }
 
 function request(method, url, body, contentType, owner, refused) {

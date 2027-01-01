@@ -102,6 +102,7 @@ NEEDS = {
         "modals": f"{MODALS} window_request_frame rail_render_direct?rail_render_direct",
         # routes build their request themselves there, so its future's size stands for rest_request
         "requests": "rest_future_poll rest_future_drop bytes_static_clone tokio_enter #tokio_context #rest_future_size #rest_opts_size",
+        "events": EVENTS,
     },
     ("osx", "arm64"): {
         "settings": f"{ENTRY} settings_set_page settings_category_table settings_page_dispatch_table #settings_page_off",
@@ -117,7 +118,7 @@ NEEDS = {
     },
 }
 # Features a system doesn't have yet, by the symbol that nothing looks for there. With a finder for it, the feature belongs in NEEDS.
-NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get", "events": "gateway_ws_next"},
+NOT_YET = {("linux", "x64"): {"notices": "shown_notice_get"},
            ("osx", "arm64"): {"modals": "modal_open"}}
 # A field can be there with a value that the runtime refuses: {field: the values it takes}, as it checks them. The upper
 # limits of the sizes are the runtime's own buffers (win_dims and lx_dims in ui/native_page.cpp).

@@ -40,6 +40,9 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // c
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
 bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb);   // core/js.cpp
 void* modal_app();   // ui/modal.cpp
+#ifdef _WIN32
+bool modal_refresh_views();
+#endif
 
 namespace {
 
@@ -316,6 +319,30 @@ std::atomic<bool> g_color_failed{false};
 struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
 std::unordered_map<std::string, ColorEntry> g_colors;   // "id:colored:name" -> answer (under g_mu)
 
+// JS was busy when a name asked for a colour it has no current one for: drawn again soon, or it would keep the old one
+// until something else draws the chat. All names share the tries, which an answer gives back; those of one moment are one.
+struct ColorRetry {
+    static constexpr int kTries = 5;
+    static constexpr ULONGLONG kMomentMs = 100;
+    bool missed(ULONGLONG now) {
+        if (!tries || now - last >= kMomentMs) {
+            if (tries >= kTries) return false;
+            tries++;
+            last = now;
+        }
+        return true;
+    }
+    int tries = 0;
+    ULONGLONG last = 0;
+} g_color_retry;   // (under g_mu)
+
+void draw_names_again() {
+#ifdef _WIN32
+    if (modal_refresh_views()) return;   // (at most every half second, however many ask)
+#endif
+    native_page_request_redraw();
+}
+
 int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     std::string key = std::to_string(id) + (colored ? ":1:" : ":0:") + name;
     ULONGLONG now = GetTickCount64();
@@ -327,12 +354,18 @@ int32_t author_color_for(u64 id, const std::string& name, bool colored) {
     int32_t rgb = -1;
     uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
     bool asked = cinder_js_author_color(id, name, colored, &rgb);
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (rgb == -2) return -1;   // author not known yet: ask again next time
+    std::unique_lock<std::mutex> lk(g_mu);
     if (!asked) {
         auto it = g_colors.find(key);
-        return it != g_colors.end() ? it->second.rgb : -1;
+        const int32_t last = it != g_colors.end() ? it->second.rgb : -1;
+        const bool current = it != g_colors.end() && it->second.gen == gen;   // only old: good enough until the next frame
+        const bool again = !current && g_color_retry.missed(now);
+        lk.unlock();
+        if (again) draw_names_again();
+        return last;
     }
+    g_color_retry.tries = 0;
+    if (rgb == -2) return -1;   // author not known yet: ask again next time
     if (g_colors.size() >= kMaxCache) g_colors.clear();
     g_colors[key] = {rgb, now, gen};
     return rgb;
@@ -416,7 +449,7 @@ bool message_author_name_install() {
     if (!exe || !g_dealloc) return false;
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
-    g_color_on = cinder_build_compared();   // where argument 4 was compared
+    g_color_on = cinder_name_color_compared();   // where argument 4 was compared
     if (g_color_on && !reads_name_color(target)) {   // looked at before the hook changes its first bytes
         g_color_on = false;
         vp_log("header: the author name producer reads its colour in another way, plugin author colours off");

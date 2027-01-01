@@ -1974,6 +1974,7 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         os.chmod(phoenix, 0o755)
         runtime = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
         write(os.path.join(root, "runtime", "libcinder.so"), b"\x7fELF")
+        write(os.path.join(root, "runtime", "vp-symbols.json"), "{}")
         write(os.path.join(root, "runtime", "stamp"), linux.stamp(phoenix, runtime))
         write(os.path.join(root, "install.sh"), "#!/bin/sh\nexit 0\n")
         write(os.path.join(root, "update.json"), json.dumps({"state": "staged"}, indent=1))

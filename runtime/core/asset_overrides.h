@@ -24,5 +24,10 @@ void asset_overrides_install();
 // contents>"}}, every one at once (they replace the JS ones before; the native ones stay). True
 // when the hook is on and took every one (a left-out one is logged with the reason).
 bool asset_overrides_set(const std::string& json);
+// A theme's own file for `path` (ui/theme_pages.cpp), or "" for none. A plugin's override of the same path goes before it.
+// Any thread. False when the hook isn't on or the change could not be applied.
+bool asset_overrides_theme(const std::string& path, const std::string& data);
+// Whether a file of Discord's is read from somewhere else now. Any thread, takes no lock.
+bool asset_overridden(const char* path, size_t len);
 // Whether the hook is on.
 bool asset_overrides_active();

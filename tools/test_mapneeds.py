@@ -107,12 +107,11 @@ def runtime_asks(platform):
             with open(os.path.join(RUNTIME, "core/menu_layout.h"), encoding="utf-8") as src:
                 out |= {"#" + n for n in re.findall(r'"(menu_[a-z0-9_]+)"', for_platform(src.read(), platform))}
     # The files with the gateway have much more: only what puts events into it, and vpcore.cpp's table of paint hooks.
-    if platform != "linux":
-        with open(os.path.join(RUNTIME, "core/vpcore.cpp" if platform == "win" else MAC + "gateway_mac.cpp"), encoding="utf-8") as src:
-            text = src.read()
-        out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
-        if platform == "win":
-            out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
+    with open(os.path.join(RUNTIME, MAC + "gateway_mac.cpp" if platform == "osx" else "core/vpcore.cpp"), encoding="utf-8") as src:
+        text = src.read()
+    out |= {"#" * (n == "ws_message_tag") + n for n in re.findall(r'"(gateway_ws_next|ws_message_tag)"', text)}
+    if platform == "win":
+        out |= set(re.findall(r'"([a-z_]+)"', re.search(r'const char\* names\[\d+\] = \{("text_paint"[^}]*)\}', text)[1]))
     return out
 
 

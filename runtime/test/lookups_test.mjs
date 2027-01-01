@@ -144,7 +144,7 @@ console.warn = warn;
 
 // ---- kept over a restart
 await pass(1000);
-check("the pause is on disk, without anybody's id", /"cinder-lookups-pause":"?\{\\*"until\\*":\d{13},\\*"step\\*":\d\}/.test(saved) && !/"(1|3|4)\d"/.test(saved), true);
+check("the pause is on disk, without anybody's id", /"cinder-lookups-pause":"?\{\\*"until\\*":\d{13},\\*"step\\*":\d,\\*"status\\*":403\}/.test(saved) && !/"(1|3|4)\d"/.test(saved), true);
 
 // ---- an hour without a refusal: from the start
 answer = url => [200, { id: url.split("/")[2], username: "alice" }];
@@ -161,6 +161,44 @@ console.warn = warn;
 check("the shortest pause again", [await late, /for 60 s$/.test(warned[0])], [403, true]);
 await pass(60_000);
 count();
+
+// ---- a person's click during the pause: one try for somebody who wasn't refused in it
+const click = id => got(RestAPI.get({ url: `/users/${id}/profile`, clicked: true }));
+console.warn = () => { };
+const background = got(UserUtils.getUser("52"));
+await pass(1000);
+check("the background is refused", [await background, count()], [403, ["/users/52"]]);
+answer = url => [200, { id: url.split("/")[2], username: "alice" }];
+const clicked = click("53");
+await pass(1000);
+check("a click on somebody else still works", [await clicked, count()], [200, ["/users/53/profile"]]);
+const samePerson = click("52"), plugin = got(get("54", "/profile"));
+await pass(1000);
+check("not for who was refused, and not without a click", [await samePerson, await plugin, count()], ["paused", "paused", []]);
+answer = () => [403, { code: 40001, message: "Unauthorized" }];
+const no1 = click("55");
+await pass(1000);
+check("a refused click", [await no1, count()], [403, ["/users/55/profile"]]);
+await pass(200_000);
+const no2 = click("55"), no3 = got(RestAPI.get({ url: "/users/55", clicked: true })), no4 = click("52");
+await pass(1000);
+check("... gets no second try, nor does who was refused before", [await no2, await no3, await no4, count()], [403, "paused", "paused", []]);
+await pass(2 * 3_600_000);
+answer = () => [429, { retry_after: 100 }];
+const limited = got(get("56", "/profile"));
+await pass(1000);
+const tooMany = click("57");
+await pass(1000);
+check("too many requests: a click waits as well", [await limited, await tooMany, count()], [429, "paused", ["/users/56/profile"]]);
+await pass(2 * 3_600_000);
+answer = () => [0];
+const offline = got(get("58", "/profile"));
+await pass(1000);
+const cut = click("59");
+await pass(1000);
+check("no answer: a click waits as well", [await offline, await cut, count()], [0, "paused", ["/users/58/profile"]]);
+await pass(60_000);
+console.warn = warn;
 
 // ---- a profile that this account may not see is about that person only
 answer = url => url === "/users/70/profile" ? [403, { code: 50001, message: "Missing Access" }] : [200, { id: "71", username: "alice" }];

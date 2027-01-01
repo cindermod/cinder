@@ -29,6 +29,7 @@
 #include "ui/ui_inject.h"
 #include "ui/hover_colors.h"
 #include "ui/tooltip.h"
+#include "core/drawn_messages.h"
 #include "core/log.h"
 #include "core/settings.h"
 #include "core/hook_batch.h"
@@ -72,6 +73,7 @@ std::shared_ptr<const nlohmann::json> slot(const char* name) {
 
 void on_press(uint64_t id, int button, uint64_t) {
     if (native_page_press(id, button)) return;   // the settings pages' own links
+    native_tree_report_typing();
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
@@ -249,19 +251,45 @@ void chat_decorate(void* sret) {
 // The message box text (Vencord's DraftStore), read while the chat bar is built: the builders get
 // (out, &ChatPaneView, _, &Window, &Context), the same view pane_send gets. Its composer is the
 // Entity<RichTextState> at +0x1830; Entity::read(handle, &App) gives the state, whose text is the
-// String {cap, ptr, len} at +0x30 (docs/composer-submit-research.md). The bar is rebuilt as the
-// text changes (the send button follows it), so this stays current.
+// String {cap, ptr, len} at +0x30, +0x50 from canary 2.0.102318 on (docs/composer-submit-research.md).
+// The bar is rebuilt as the text changes (the send button follows it), so this stays current.
 using EntityReadFn = uint8_t* (*)(const void* handle, void* app);
 EntityReadFn g_entity_read = nullptr;
 std::mutex g_draft_mu;
 std::string g_draft;
 void (*g_draft_listener)(bool empty) = nullptr;
-constexpr size_t kStateText = 0x30, kHandleTypeId = 0x10;
+constexpr size_t kHandleTypeId = 0x10;
+size_t g_state_text = 0x30;        // where that String is, from state_text_at
 size_t g_pane_composer = 0x1830;   // from the symbol map's fields (2.0.101652: +0x1848)
 // The RichTextState TypeId Entity::read checks against (its pcmpeqb operand). The handle at
 // pane+0x1830 carries its type's TypeId at +0x10, so a different pane layout is caught here and
 // Cinder stays off, instead of Entity::read panicking on a wrong handle.
 const uint8_t* g_composer_type = nullptr;
+
+// Where RichTextState keeps its text, from RichTextState::set_text, which first compares the new text with it:
+//   mov r8, [rdi+len]; cmp [rbp+new len], r8; jne; mov rcx, [rbp+new ptr]; mov rdx, [rdi+ptr]; call memcmp; test eax, eax
+// The same instructions on 2.0.102170 and on canary 2.0.102318 to 2.0.102346. -1: not there, or not exactly once.
+int state_text_at(const uint8_t* set_text) {
+    constexpr int kLook = 0x200, kShape = 24;
+    int at = -1;
+    SEH_TRY {
+        for (int i = 0; i + kShape <= kLook; i++) {
+            const uint8_t* p = set_text + i;
+            if (memcmp(p, "\x4c\x8b\x47", 3) || memcmp(p + 4, "\x4c\x39\x45", 3) || p[8] != 0x75 || memcmp(p + 10, "\x48\x8b\x4d", 3)
+                || memcmp(p + 14, "\x48\x8b\x57", 3) || p[18] != 0xe8 || p[23] != 0x85) continue;
+            const int len = p[3], ptr = p[17];
+            if (at >= 0 || len >= 0x80 || ptr != len - 8 || ptr < 8) return -1;
+            at = ptr - 8;
+        }
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    return at;
+}
+
+// The releases up to 2.0.102170 have it at +0x30, whatever set_text looks like there.
+bool state_text_known(const char* build) {
+    int n = 0;
+    return sscanf(build, "2.0.%d", &n) == 1 && n >= 101321 && n <= 102170;
+}
 
 // The text behind an &Entity<RichTextState>. False when the handle isn't one, or on a fault.
 bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* len) {
@@ -269,8 +297,8 @@ bool read_text_raw(const uint8_t* handle, void* app, const char** ptr, size_t* l
         if (!g_composer_type || memcmp(handle + kHandleTypeId, g_composer_type, 16) != 0) return false;
         uint8_t* st = g_entity_read(handle, app);
         if (!st) return false;
-        *ptr = *(const char**)(st + kStateText + 8);
-        *len = *(const size_t*)(st + kStateText + 16);
+        *ptr = *(const char**)(st + g_state_text + 8);
+        *len = *(const size_t*)(st + g_state_text + 16);
         return *len == 0 || (*ptr && *len < (1u << 20));
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -396,6 +424,7 @@ void read_draft(void* pane, uint64_t cx) {
     size_t n = 0;
     if (!read_draft_raw(pane, cx, &p, &n)) {
         g_entity_read = nullptr;
+        cinder_feature_try("composer.text", [] { return false; });   // (health.json and the plugins' pages say it too)
         vp_log("ui: the message box is not where Cinder expects it on this build (or faulted), DraftStore off");
         return;
     }
@@ -417,6 +446,7 @@ void read_draft(void* pane, uint64_t cx) {
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef _WIN32
 bool modal_refresh_views();                     // ui/modal.cpp
+void modal_refresh_bar();                       // ui/modal.cpp
 #endif
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
@@ -440,6 +470,7 @@ namespace {
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
 std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
 std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
+std::atomic<bool> g_channel_again{false};   // ui_inject_channel_again
 
 bool g_pane_layout_bad = false;   // UI thread only
 
@@ -471,7 +502,8 @@ uint64_t read_channel(const uint8_t* pane) {
         return 0;
     }
     if (!plausible_snowflake(id)) return 0;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
+    const bool again = g_channel_again.exchange(false);
+    if (id == g_pane_channel.load(std::memory_order_relaxed) && !again) return id;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
@@ -928,6 +960,7 @@ static void redraw_slot(const std::string& name, bool from_event) {
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
 #elif defined(_WIN32)
+    if (name.starts_with("message-popover")) { modal_refresh_bar(); return; }
     // The server list has to render to make room for it (ui/rail_heights.cpp); a forced frame draws it as it was.
     // The member list's view keeps what it built until it is told.
     if ((name == "serverlist-above" || name == "memberlist-above") && modal_refresh_views()) return;
@@ -962,7 +995,9 @@ void ui_inject_hover_end() {
 }
 
 void ui_inject_message(void* sret, uint64_t id) {
-    if (g_message_slots.load() <= 0 || !id) return;
+    if (!id) return;
+    cinder_message_drawn(id);
+    if (g_message_slots.load() <= 0) return;
     char name[40];
     snprintf(name, sizeof name, "message:%llu", (unsigned long long)id);
     decorate(sret, nullptr, name);
@@ -1027,6 +1062,8 @@ void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
+// The listener is told the channel the next time the pane is drawn, also when it is the one it was told last.
+void ui_inject_channel_again() { g_channel_again.store(true); }
 void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     g_channel_listener.store(fn);
     // Report the pane's channel until it stops changing: a change on the UI thread racing this can
@@ -1161,8 +1198,13 @@ bool ui_inject_install(uint8_t* exe) {
             if (memcmp(p + k, "\x66\x0f\x74\x05", 4) == 0) g_composer_type = p + k + 8 + *(int32_t*)(p + k + 4);
         if (composer < 0) g_composer_type = nullptr;
         else g_pane_composer = (size_t)composer;
-        g_entity_read = g_composer_type ? (EntityReadFn)p : nullptr;
-        if (!g_entity_read) vp_log("ui: entity_read_rich_text not found on this build, DraftStore off");
+        const uint8_t* set_text = cinder_symbol_opt("rich_text_set_text");
+        const int at = set_text ? state_text_at(set_text) : -1;
+        const bool known = at >= 0 || state_text_known(cinder_build());
+        g_state_text = at >= 0 ? (size_t)at : 0x30;
+        if (!known) vp_log("ui: where the message box keeps its text is not known on this build");
+        g_entity_read = g_composer_type && known ? (EntityReadFn)p : nullptr;   // (the pane's channel needs only the type)
+        if (!g_entity_read) vp_log("ui: the message box can't be read on this build, DraftStore off");
     }
     {
         struct Fn { const char* sym; void** out; };

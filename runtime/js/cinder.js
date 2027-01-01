@@ -129,7 +129,7 @@
     // list against core/js.cpp, and against contract.json where that file is.
     const FEATURES = Object.fromEntries([
         ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
-        ["settings.backup", "settingsBackup settingsFlush", "A copy of the settings in a file, before an import changes them, and whether they were saved after it"],
+        ["settings.backup", "settingsBackup settingsFlush settingsImport", "A copy of the settings in a file, before an import changes them, whether they were saved after it, and a whole backup taken back"],
         ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
         ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
         ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
@@ -167,7 +167,7 @@
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
         ["slot.channelToolbar", "", "Buttons at the top of a channel"],
-        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.message", "messageTopSlot drawnMessages", "Elements under a message, or above its text"],
         ["slot.messagePopover", "messagePopoverWant", "Buttons in the bar over a message under the mouse"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.memberList", "", "Elements above the member list"],
@@ -1113,6 +1113,30 @@
     const USER_SECURITY = "Not checked by Cinder. It can read your messages and act as you.";
     const USER_PRIVACY = "Doesn't say what it does with your data.";
     const NOTES = 5, NOTE_LENGTH = 140;
+    // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
+    // user's own plugin, so its page says that first, and also when it says nothing about privacy.
+    // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
+    // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
+    const notesIn = (p, field, first) => {
+        const out = first ? [first] : [];
+        let had;
+        try {
+            const list = p[field];
+            if (!Array.isArray(list)) return null;
+            had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
+            for (let i = 0; i < had && out.length < NOTES; i++) {
+                const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
+                if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
+                out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
+            }
+        } catch { return null; }
+        return out.length || !had ? out : null;
+    };
+    const saysOf = p => {
+        const own = fromUser.has(p.name);
+        return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
+            security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
+    };
     let defining = null, usersOnly = false;
     let replaces = new Map();   // Cinder's own plugins that this file may replace: the user's answer named them (core/user_plugins.h)
     function definePlugin(p) {
@@ -1896,10 +1920,12 @@
     // Registration through the two APIs above already invalidates cached rows. A hook on
     // definePlugin does not go through either API. Remember it until stop, even if stop()
     // removes the hook before we can ask again.
+    // userColor counts here too: it colours names in the member list, and nothing else tells the list.
+    const changesRows = p => drawsRows(p) || can(p, "userColor");
     const rowPlugins = new WeakSet();
     pluginHooks.add({
         start(p) {
-            if (!drawsRows(p)) return;
+            if (!changesRows(p)) return;
             rowPlugins.add(p);
             N.decorationsChanged?.();
         },
@@ -2052,12 +2078,14 @@
                 const at = sink.indexOf(tip, sink.iconStart);
                 if (at >= 0) sink.splice(at, 1);
             }
-            return marker;
+            // The time's text is so small that an icon as wide as one of its letters has neither its size nor a gap: another half one.
+            return wideIcons && marker.endsWith("\u2009") ? marker + "\u2002" : marker;
         }
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
         return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
     }
+    let wideIcons = false;   // in a message's device icons
     let spoken = "";   // the label that iconOf last gave instead of an icon
 
     // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
@@ -2648,7 +2676,7 @@
             return true;
         }
         if (refusable(key)) {
-            console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
+            console.warn(`[${o}] http ${key}: ${why}; refused, as ${o} protects ${what}`);
             stopToast(key, `${shownName(o)} (protects ${what}) ${why}`, then);
             return true;
         }
@@ -2656,7 +2684,9 @@
         return false;
     }
     // A host that can't stop a request (the desktop core) still replaces its body: a message that
-    // must not go is sent as "{}" instead, which Discord answers with an error (400, "Cannot send an
+    // must not go is answered with "{}". On Windows the core then lets Phoenix's own encoding fail, so
+    // no request is made (core/http_refuse.h). Where it can't, "{}" goes out, as the rest of this says:
+    // Discord answers it with an error (400, "Cannot send an
     // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
@@ -2879,7 +2909,7 @@
             // protecting one that failed has said so already (protectFailed).
             if (refusable(job.key)) {
                 const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
-                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
+                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused`);
                 if (by) stopToast(job.key, `${shownName(by)} cancelled it`);
                 idle(job);
                 return REFUSED;
@@ -3055,7 +3085,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, onByDefault, saysOf, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).
@@ -3148,30 +3178,6 @@
                 const name = `${p.name}.${key}`;
                 if (!oddTypes.has(name)) { oddTypes.add(name); console.warn(`[Cinder] plugin ${p.name}: its setting ${key} isn't shown, its type isn't one of OptionType`); }
                 return -1;
-            };
-            // What a plugin says about privacy and security: the sentences, for its place in the list. Nobody checked a
-            // user's own plugin, so its page says that first, and also when it says nothing about privacy.
-            // The list is read by its indexes: its own map() or iterator could be the plugin's. At most NOTES texts of NOTE_LENGTH
-            // characters. core/plugin_notes.h has the last word on all of this. null: no list, or nothing in it is a text.
-            const notesIn = (p, field, first) => {
-                const out = first ? [first] : [];
-                let had;
-                try {
-                    const list = p[field];
-                    if (!Array.isArray(list)) return null;
-                    had = Math.min(list.length, 50);   // (somebody's Proxy can say any length)
-                    for (let i = 0; i < had && out.length < NOTES; i++) {
-                        const n = list[i], said = `${(typeof n === "string" ? n : n?.text) ?? ""}`.slice(0, 1000).replace(/\s+/g, " ").trim();
-                        if (said === first || !/[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/u.test(said)) continue;
-                        out[out.length] = said.length > NOTE_LENGTH ? said.slice(0, NOTE_LENGTH - 3).replace(/[\ud800-\udbff]$/, "") + "..." : said;
-                    }
-                } catch { return null; }
-                return out.length || !had ? out : null;
-            };
-            const saysOf = p => {
-                const own = fromUser.has(p.name);
-                return { privacy: notesIn(p, "privacy") ?? (own ? [USER_PRIVACY] : []),
-                    security: notesIn(p, "security", own ? USER_SECURITY : undefined) ?? (own ? [USER_SECURITY] : []) };
             };
             // Vencord's webpack patches: a plugin made for Discord's web app can have them, and nothing here applies them.
             const patchesWeb = p => { try { return Array.isArray(p.patches) && p.patches.length > 0; } catch { return false; } };
@@ -3501,7 +3507,7 @@
         // was still due (holdFallback): the note says why.
         httpCutOff(key) {
             if (!refusable(key)) return "";
-            console.warn(`http ${key}: the plugins took too long to check it; refused (an empty body, which Discord turns down)`);
+            console.warn(`http ${key}: the plugins took too long to check it; refused`);
             stopToast(key, "the plugins took too long to check it");
             return "";
         },
@@ -3576,8 +3582,9 @@
         // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
         // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
         // the box as it was, as does "HOLD" (a protecting listener is still checking); "" sends it.
-        preSend(text, channelId) {
-            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
+        // files: "1" when the message has files, "0" when it has none, else the core can't tell.
+        preSend(text, channelId, files) {
+            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId, files) : ""; }
             catch (e) { report("preSend", e); return ""; }
         },
         // preSend was cut off (over its time): "true" keeps the message in the box, when a plugin
@@ -3862,7 +3869,8 @@
                     if (key === "platform-indicator" && o === "PlatformIndicators" && hostPlatform() === "windows") {
                         // Keep the timestamp fallback until the host has handled a mouse move.
                         tips.iconStart = hoverReady === "1" ? tips.length : -1;
-                        try { add(key, fn, o); } finally { tips.iconStart = undefined; }
+                        wideIcons = true;
+                        try { add(key, fn, o); } finally { tips.iconStart = undefined; wideIcons = false; }
                     } else add(key, fn, o);
                 }
                 for (const p of plugins) if (can(p, "renderMessageDecoration")) add(p.name, q => p.renderMessageDecoration(q), p.name);

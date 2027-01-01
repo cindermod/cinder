@@ -72,9 +72,12 @@ uint8_t* cinder_symbol_opt(const char* name) {
     return g_builders.count(name) ? (uint8_t*)&button_stub : nullptr;
 }
 int64_t cinder_field(const char*, int64_t v) { return v; }
+static const char* g_build = "2.0.102344";
+const char* cinder_build() { return g_build; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 uint8_t* cinder_exe_base() { return nullptr; }
 bool cinder_plugin_enabled(const char*, bool d) { return d; }
+void cinder_message_drawn(uint64_t) {}
 bool cinder_setting_bool(const char*, const char*, bool d) { return d; }
 unsigned cinder_settings_generation() { return 1; }
 static uint8_t g_thunk[64];
@@ -102,6 +105,7 @@ void modal_redraw_note_pane(void*) {}
 bool message_top_install(uint8_t*) { return true; }
 bool native_page_ready() { return g_ready_stub; }
 bool native_page_press(uint64_t, int) { return false; }
+void native_tree_report_typing() {}
 bool native_page_hover(uint64_t, bool) { return false; }
 void native_page_request_redraw() {}
 void native_page_request_page_redraw() {}
@@ -191,6 +195,59 @@ static void chat_bar() {
     CHECK(bars_with_slot({"gift", "send"}) == 3 && writes());
     cinder_features_not_in({(void*)&button_stub});     // queued, and then not written
     CHECK(!ui_inject_site_on("chatbar") && !ui_inject_can_write_draft());
+}
+
+// The message box's text: where RichTextState keeps it is read from set_text's own code. The bytes are Discord's.
+static uint8_t g_state[0x100];
+static uint8_t* state_stub(const void*, void*) { return g_state; }
+static void message_box() {
+    // Entity::read: its start and its TypeId check (pcmpeqb xmm0, [rip+0x40]).
+    static uint8_t read[0x100] = {0x56,0x57,0x48,0x83,0xec,0x48,0x48,0x8d,0x42,0x28,0x8b,0x11,0x44,0x8b,0x41,0x04};
+    memcpy(read + 0x39, "\x66\x0f\x74\x05\x40\x00\x00\x00", 8);
+    memset(read + 0x81, 0xab, 16);
+    static uint8_t set_text[0x200], pane[0x2000];
+    memcpy(pane + 0x1830 + kHandleTypeId, read + 0x81, 16);
+    static const char typed[] = "hello";
+    static void* app = nullptr;
+    const auto code = [](uint8_t ptr, int at) {
+        const uint8_t c[] = {0x4c,0x8b,0x47,(uint8_t)(ptr + 8),0x4c,0x39,0x45,0x10,0x75,0x15,0x48,0x8b,0x4d,0x08,0x48,0x8b,0x57,ptr,0xe8,1,2,3,4,0x85,0xc0};
+        memcpy(set_text + at, c, sizeof c);
+    };
+    // Discord's text is at `at` in the state; what Cinder reads ("-": the message box is off).
+    const auto reads = [&](const char* build, size_t at) -> std::string {
+        g_build = build;
+        memset(g_state, 0xff, sizeof g_state);
+        const char* ptr = typed;
+        const size_t len = sizeof typed - 1;
+        memcpy(g_state + at + 8, &ptr, 8);
+        memcpy(g_state + at + 16, &len, 8);
+        g_syms = {{"entity_read_rich_text", read}, {"rich_text_set_text", set_text}};
+        g_composer_type = nullptr;
+        g_draft.clear();
+        ui_inject_install(nullptr);
+        CHECK(g_composer_type == read + 0x81);        // the open channel is read either way
+        if (!g_entity_read) return "-";
+        g_entity_read = &state_stub;
+        read_draft(pane, (uint64_t)&app);
+        return g_entity_read ? ui_inject_draft() : "-";
+    };
+    memset(set_text, 0x90, sizeof set_text);
+    code(0x58, 165);
+    CHECK(reads("2.0.102344", 0x50) == "hello");
+    CHECK(reads("2.0.102344", 0x20) == "-");          // not there after all: off, and said so
+    CHECK(cinder_features::states()["composer.text"].state == "missing");
+    code(0x58, 300);
+    CHECK(reads("2.0.102344", 0x50) == "-");          // twice: not taken
+    memset(set_text, 0x90, sizeof set_text);
+    code(0x38, 162);
+    CHECK(reads("2.0.102170", 0x30) == "hello");
+    memset(set_text, 0x90, sizeof set_text);          // other code: only on the releases that were checked
+    CHECK(reads("2.0.101652", 0x30) == "hello");
+    CHECK(reads("2.0.102999", 0x30) == "-" && reads("", 0x30) == "-");
+    g_syms.clear();
+    g_entity_read = nullptr;
+    g_composer_type = nullptr;
+    g_logs.clear();
 }
 
 // child(node, child) -> node: what it got, and the node moved on.
@@ -319,6 +376,7 @@ int main() {
 
     node_places();
     chat_bar();
+    message_box();
 
     printf("accountpanel_native_test: %d checks, %d failed\n", g_checks, g_bad);
     return g_bad ? 1 : 0;

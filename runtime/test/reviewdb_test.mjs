@@ -165,6 +165,7 @@ offline = false;
 check("user menu: View Reviews", menu("user-context", "42").map(i => i.label), ["View Reviews"]);
 check("a profile's ... menu: View Reviews", menu("user-profile-actions", "42").map(i => i.label), ["View Reviews"]);
 check("server menu: View Reviews", menu("guild-context", "77").map(i => i.label), ["View Reviews"]);
+check("View Reviews has Vencord's icon", [menu("user-context", "42")[0].icon, menu("guild-context", "77")[0].icon], ["WindowLaunch", "WindowLaunch"]);
 
 // ---- the modal
 toasts.length = 0;
@@ -206,7 +207,7 @@ close(modal);
 C.menuAction("ReviewDB", `guild-context|${menu("guild-context", "77")[0].id}`);
 await settle();
 modal = slotOf("modal:");
-check("no reviews: Vencord's placeholder (server)", [t().includes("Forge's Reviews"), t().includes("Looks like nobody reviewed this server yet.")], [true, true]);
+check("no reviews: Vencord's placeholder (server)", [t().includes("Forge's Reviews"), t().includes("Looks like nobody reviewed this server yet. You could be the first!")], [true, true]);
 close(modal);
 C.menuAction("ReviewDB", `user-context|${menu("user-context", "66")[0].id}`);
 await settle();

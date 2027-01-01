@@ -189,7 +189,7 @@ const devContextCallback = (children: any[], { id }: { id: string; }) => {
 
 // Vencord shows the profile Discord has loaded. Phoenix keeps that one to itself, so it is asked for once more.
 async function viewProfile(user: any, guildId?: string) {
-    const profile = await fetchUserProfile(user.id, guildId ? { guild_id: guildId } : undefined);
+    const profile = await fetchUserProfile(user.id, guildId ? { guild_id: guildId } : undefined, { clicked: true });
     if (profile) openViewRawModal(cloneObject(profile), "Profile");
     else showToast({ text: "Couldn't load this profile.", variant: "critical" });
 }

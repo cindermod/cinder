@@ -6,7 +6,7 @@
 
 // The preview under the settings (Vencord: settingsAboutComponent, HighlighterContainer isPreview). Plugins can't have
 // text highlighted by Phoenix, so this example is split into Phoenix's classes by hand and drawn in the colours that
-// native.cpp gives them.
+// index.ts gives them.
 import { Paragraph } from "@components/Paragraph";
 
 // The classes, in the order of CLASS_SCOPES (index.ts).
@@ -20,7 +20,7 @@ const EXAMPLE: [T, string][][] = [
     [[T.Plain, "}"]],
 ];
 
-export interface Look { colors: (string | null)[]; background: number | null; }
+export interface Look { colors: (string | null)[]; background: number | null; tokens: Record<string, number>; }
 
 const css = (rgba: number) => "#" + rgba.toString(16).padStart(8, "0");
 

@@ -1,7 +1,8 @@
 """What a patch map says for people: why a symbol isn't in it (its "not_in_this_build"), and the one-line
 notes of the commented debug copy (<name>.debug.jsonc).
 
-Only the tools that make, sign and publish maps read this; the installer and the runtime never do. Sources:
+The tools that make, sign and publish maps read this, and update.py for what it says about a map from before Cinder
+looked for a function. What is installed never depends on it. Sources:
 runtime/ (what stands in for a symbol), docs/phoenix-binary-analysis.md (patches), docs/discord-updates.md,
 fields.py and phxpatch.py (fields), progress_text.DESCRIPTIONS (symbols).
 """
@@ -101,6 +102,7 @@ FIELDS = {
     "ui_button_variant": "mana Button: offset of the variant byte",
     "ui_select_size": "leyline Select: size of a Select",
     "sound_ring_tag": "sound thread: the tag of the call ring's command (NotificationVolume); a map without it: 1 << 63",
+    "voice_sound_bytes": "call sounds: how voice_sound_play gets a sound's bytes, 1 a Cow<[u8]>*, 2 pointer and length (a theme's sounds)",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_text_area_rows": "leyline TextArea: its least and most number of rows (two Option<u8>)",
@@ -174,6 +176,13 @@ INSTEAD = {("win", "x64"): {
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
     "typing_dots_anim_r9": [("typing_dots_anim",)],
+    "emoji_search": [("emoji_search_scoped",)],                                         # noServerEmojis
+    "emoji_search_scoped": [("emoji_search",)],
+    "menu_emoji_build": [("menu_emoji_open", "menu_emoji_click")],                      # nav_menus.cpp, list
+    "menu_chain_icon": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_item_new": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_push": [("menu_emoji_open", "menu_emoji_click")],
+    "menu_chain_set_click": [("menu_emoji_open", "menu_emoji_click")],
     "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
     "rail_render_direct": [("rail_render",)],
     "ui_switch_label": [("ui_switch_inner_label",)],                                    # native_page.cpp, sw_label_inlined

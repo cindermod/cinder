@@ -53,6 +53,7 @@
 #include "core/log.h"
 #include "plugins/messageLogger/render.h"
 #include "ui/tooltip.h"
+#include "ui/ui_scale.h"
 #include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
@@ -123,6 +124,9 @@ int selector_at(const uint8_t* v, size_t n) {
 // kind, *tip the tooltip text's slot (-1: none). An image marker followed by an EM SPACE is an
 // image inside Phoenix's own text (*fit): it is fitted into the room the spaces take, as icons are,
 // instead of drawing at its own size. *room: the trailing space is there (the marker is wider).
+// An icon in the small text of a message's time has an EN SPACE after that one (js/cinder.js messageDecoration): wide_marker.
+constexpr char kEnSpace[] = "\xE2\x80\x82";
+bool wide_marker(const uint8_t* t, size_t i, size_t len) { return memcmp(t + i + len - 3, kEnSpace, 3) == 0; }
 int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool* fit, int* tip, bool* room, uint32_t* generation) {
     if (i + 7 > n || t[i] != 0xE2 || t[i + 1] != 0x80 || (t[i + 2] != 0x83 && t[i + 2] != 0x87)) return -1;
     *img = t[i + 2] == 0x87;
@@ -139,7 +143,11 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     *tip = *img ? -1 : selector_at(t + e, n - e);
     if (*tip >= 0) e += 4;
     *fit = *room = false;
-    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) { e += 3; *room = true; }
+    if (e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x89) {
+        e += 3;
+        *room = true;
+        if (!*img && e + 3 <= n && memcmp(t + e, kEnSpace, 3) == 0) e += 3;
+    }
     else if (*img && e + 3 <= n && t[e] == 0xE2 && t[e + 1] == 0x80 && t[e + 2] == 0x83) { e += 3; *room = *fit = true; }
     *len = e - i;
     return slot;
@@ -147,6 +155,7 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
 
 struct Draw { float b[4]; int slot; float hsla[4]; bool img; int tip; uint32_t generation; };
 constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size against the marker's room
+constexpr float kWideOverLine = 1.4f;   // ... of a wide one: higher than the small text, as Vencord's 20 px beside a 12 px time
 
 // Images (Vencord's <img>): fetched from their URL, decoded with WIC and handed to gpui's
 // Window::paint_image as an Arc<RenderImage> that Cinder owns (its strong count never reaches 0).
@@ -216,7 +225,7 @@ bool dimensions(int slot, uint32_t generation, Dimensions& size) {
     std::lock_guard<std::mutex> lock(g_mu);
     auto& m = g_imgs[slot];
     if (m.generation != generation || !m.arc) return false;
-    size = {m.w, m.h};
+    size = {m.w * ui_scale(), m.h * ui_scale()};
     image_policy::touch(m, g_access);
     return true;
 }
@@ -342,8 +351,8 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         Slot* s = g_slots[slot];
         // Slightly wider than the marker's room and up to the line's height, as Vencord's icons
         // are bigger than the text around them (message headers: the time's small font).
-        float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
-        if (s->size > 0) size = (std::min)(size, s->size);
+        float size = (std::min)(adv * kIconOverAdv, lh * (wide_marker(t, i, mlen) ? kWideOverLine : kIconOverLine));
+        if (s->size > 0) size = (std::min)(size, s->size * ui_scale());
         if (size < 4) { i += mlen - 1; continue; }
         Draw& d = out[got];
         d.b[0] = x + (x0 - row_x) + (adv - size) / 2;
@@ -861,7 +870,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         } else {
             Slot* sl = g_slots[slot];
             float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
-            if (sl->size > 0) size = (std::min)(size, sl->size);
+            if (sl->size > 0) size = (std::min)(size, sl->size * ui_scale());
             if (size < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - size) / 2;
             // Some name fonts give THIN SPACE another full em. Start at the
@@ -897,6 +906,44 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
 }
 
 namespace {
+
+#ifdef _WIN32
+// The RenderImage for pixels (BGRA, tw x th, from the process' heap): Phoenix never frees either. Null: the pixels stay the caller's.
+uint8_t* make_image(uint8_t* px, uint32_t tw, uint32_t th, uint64_t id) {
+    const size_t len = (size_t)tw * th * 4;
+    size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
+    uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
+    if (!a) return nullptr;
+    *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
+    *(uint64_t*)(a + 0x08) = 1;            // weak
+    uint8_t* d = a + 0x10;
+    if (sh) {   // the first field: an Arc of nothing, never freed either
+        static uint64_t* unit = [] {
+            uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
+            if (u) { u[0] = 1ull << 40; u[1] = 1; }
+            return u;
+        }();
+        if (!unit) { HeapFree(GetProcessHeap(), 0, a); return nullptr; }
+        *(uint64_t**)d = unit;
+    }
+    if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
+        *(uint8_t*)(d + 0x50 + sh) = 2;
+        *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
+        *(float*)(d + 0x138 + sh) = 1.0f;
+    }
+    *(uint64_t*)(d + 0xf0 + sh) = id;
+    *(uint64_t*)(d + 0xf8 + sh) = 1;
+    uint8_t* fm = d + 0x100 + sh;
+    *(uint64_t*)(fm + 0x00) = len;
+    *(uint8_t**)(fm + 0x08) = px;
+    *(uint64_t*)(fm + 0x10) = len;
+    *(uint32_t*)(fm + 0x18) = tw;
+    *(uint32_t*)(fm + 0x1c) = th;
+    *(uint64_t*)(fm + 0x20) = 0x10d01;
+    *(uint64_t*)(fm + 0x28) = 1ull << 32;
+    return a;
+}
+#endif
 
 // Decodes PNG/JPEG/GIF (first frame)/BMP with WIC into BGRA at most `max_w` x `max_h` (aspect kept),
 // and builds the RenderImage. Worker thread.
@@ -936,36 +983,8 @@ uint8_t* decode_image(const std::string& bytes, int max_w, int max_h, uint64_t i
         uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
         if (!px) break;
         if (FAILED(cv->CopyPixels(nullptr, tw * 4, (UINT)len, px))) { HeapFree(GetProcessHeap(), 0, px); break; }
-        size_t sh = g_ri_shift > 0 ? (size_t)g_ri_shift : 0;
-        uint8_t* a = (uint8_t*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 0x150 + sh);
+        uint8_t* a = make_image(px, tw, th, id);
         if (!a) { HeapFree(GetProcessHeap(), 0, px); break; }
-        *(uint64_t*)(a + 0x00) = 1ull << 40;   // strong: never reaches 0, so Phoenix never frees it
-        *(uint64_t*)(a + 0x08) = 1;            // weak
-        uint8_t* d = a + 0x10;
-        if (sh) {   // the first field: an Arc of nothing, never freed either
-            static uint64_t* unit = [] {
-                uint64_t* u = (uint64_t*)HeapAlloc(GetProcessHeap(), 0, 16);
-                if (u) { u[0] = 1ull << 40; u[1] = 1; }
-                return u;
-            }();
-            if (!unit) { HeapFree(GetProcessHeap(), 0, a); HeapFree(GetProcessHeap(), 0, px); break; }
-            *(uint64_t**)d = unit;
-        }
-        if (g_ri_shift >= 0) {   // as RenderImage::new leaves them
-            *(uint8_t*)(d + 0x50 + sh) = 2;
-            *(uint32_t*)(d + 0xe4 + sh) = 0xffffffffu;
-            *(float*)(d + 0x138 + sh) = 1.0f;
-        }
-        *(uint64_t*)(d + 0xf0 + sh) = id;
-        *(uint64_t*)(d + 0xf8 + sh) = 1;
-        uint8_t* fm = d + 0x100 + sh;
-        *(uint64_t*)(fm + 0x00) = len;
-        *(uint8_t**)(fm + 0x08) = px;
-        *(uint64_t*)(fm + 0x10) = len;
-        *(uint32_t*)(fm + 0x18) = tw;
-        *(uint32_t*)(fm + 0x1c) = th;
-        *(uint64_t*)(fm + 0x20) = 0x10d01;
-        *(uint64_t*)(fm + 0x28) = 1ull << 32;
         pixels = px;
         solid = image_policy::solid_disc(px, tw, th);
         arc = a;
@@ -1056,6 +1075,35 @@ static bool image_ok(const std::string& url, float w, float h, float& radius) {
 
 static std::string image_key(const std::string& url, float w, float h, float radius) {
     return url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+}
+
+bool inline_images_available() { return g_paint_image != nullptr; }
+
+void* inline_image_make(const uint8_t* bgra, int w, int h) {
+#ifdef _WIN32
+    if (!g_paint_image || !bgra || w < 1 || h < 1 || w > 512 || h > 512) return nullptr;
+    static std::atomic<uint64_t> made{0};
+    const size_t len = (size_t)w * h * 4;
+    uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, len);
+    if (!px) return nullptr;
+    memcpy(px, bgra, len);
+    uint8_t* image = make_image(px, (uint32_t)w, (uint32_t)h, (1ull << 41) + ++made);   // never the number of a downloaded one
+    if (!image) HeapFree(GetProcessHeap(), 0, px);
+    return image;
+#else
+    (void)bgra; (void)w; (void)h;
+    return nullptr;
+#endif
+}
+
+bool inline_image_paint(void* window, const float* bounds, float radius, void* image) {
+    if (!g_paint_image || !image) return false;
+    InterlockedIncrement64((volatile LONG64*)image);   // paint_image takes one
+    const float radii[4] = {radius, radius, radius, radius};
+    void* err = g_paint_image(window, bounds, bounds, radii, image, 0, 0);
+    if (!err) return true;
+    (*(void (**)(void*))*(void**)err)(err);
+    return false;
 }
 
 bool inline_image_ready(const std::string& url, float w, float h, float radius) {

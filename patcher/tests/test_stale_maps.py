@@ -12,6 +12,7 @@ import pytest
 
 import buildinfo
 import cinder_symbols
+import map_notes
 import map_pubkey
 import mapapply
 import update
@@ -140,6 +141,15 @@ def test_a_stale_map_is_used_at_once_and_said(built):
     assert info["patch_map"]["not_looked_for"] == ["brand_new"]
     assert "made before Cinder looked for 1 Discord function" in log and "[brand_new] feature off until then" in log
     assert "scanning Discord locally" not in log
+
+
+@pytest.mark.parametrize("instead, said", [("gateway_peek", False), ("not_there", True)])
+def test_a_function_another_one_stands_in_for_is_not_called_off(instead, said, request, monkeypatch):
+    """An older Discord has the older one of a pair: the newer one isn't missed."""
+    monkeypatch.setitem(map_notes.INSTEAD["win", "x64"], "brand_new", [(instead,)])
+    build, log = request.getfixturevalue("built")
+    assert ("feature off until then" in log) == ("made before Cinder looked for" in log) == said
+    assert json.loads((build / "build.json").read_text())["patch_map"]["not_looked_for"] == ["brand_new"]   # a newer map is still taken
 
 
 def test_refresh_build(built, tmp_path, monkeypatch):
@@ -403,8 +413,10 @@ def test_a_program_that_is_none_and_a_discord_not_there_yet(tmp_path, monkeypatc
     monkeypatch.setenv("CINDER_MAP_URL", "off")
     source, name = tmp_path / "Discord", f"phoenix-{BUILD}"
     put(tmp_path / "out" / "maps", fitting(b"no program"))
+    source.mkdir()
+    (source / ".cinder-phoenix").write_text("2.0.1\nstable\n")
     assert update.map_fits(str(source), str(tmp_path / "out"), name)          # to be downloaded: checked again then
-    (source / name).mkdir(parents=True)
+    (source / name).mkdir()
     for data in (b"no program", b"MZ" + b"\0" * 58 + b"\xff" * 4):
         put(tmp_path / "out" / "maps", fitting(data))
         (source / name / "Discord.exe").write_bytes(data)
@@ -416,6 +428,8 @@ def test_a_required_symbol_nobody_looked_for_refuses_the_map(tmp_path, monkeypat
     monkeypatch.setattr(cinder_symbols, "DECLS", cinder_symbols.DECLS[:-1] + [("brand_new", "w", "w")])
     put(tmp_path / "maps", old_map())
     monkeypatch.setenv("CINDER_MAP_URL", "off")
+    (tmp_path / "Discord").mkdir()
+    (tmp_path / "Discord" / ".cinder-phoenix").write_text("2.0.1\nstable\n")
     source = str(tmp_path / "Discord")
     assert update.try_map(source, str(tmp_path), f"phoenix-{BUILD}", "") == (None, None)
     assert "made before Cinder needed brand_new" in capsys.readouterr().out

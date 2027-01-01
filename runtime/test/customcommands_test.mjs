@@ -48,7 +48,7 @@ const C = bootCinder({
 
 // A tag saved under the plugin's old name (MessageTags), as a Vencord settings import may have it.
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));
-const [{ default: Plugin, addTag, removeTag, parseTagArguments }, { FluxDispatcher }, { renderAll }, { registerCommand, unregisterCommand }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui", "@api/Commands"]);
+const [{ default: Plugin, addTag, removeTag, parseTagArguments }, { FluxDispatcher }, { addSlotRenderer, renderAll }, { registerCommand, unregisterCommand }] = await bundle(["plugins/customCommands/index.tsx", "@webpack/common", "cinder/ui", "@api/Commands"]);
 C.sync();
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [] } }));
 
@@ -118,6 +118,35 @@ type(modal, "Hello {{user}}! I am feeling {{mood = great}}.", "HEY {{who = all}}
 check("dialog: detected arguments", text(tree(modal)).includes("— who (default: all)"), true);
 click(modal, "Create");
 check("dialog: Create saves the tag and closes", [tags().shout, slotOf("modal:")], [{ name: "shout", message: "HEY {{who = all}}\\nok" }, undefined]);
+
+// Save right after the last letter: no render in between
+await run("/tags create");
+tick();
+modal = slotOf("modal:");
+type(modal, "greet", "quick");
+type(modal, "Hello {{user}}! I am feeling {{mood = great}}.", "line fou");
+const create = nodes(tree(modal)).filter(x => x.click && text(x).trim() === "Create").pop().click;
+C.uiInput(input(modal, "Hello {{user}}! I am feeling {{mood = great}}.").id, "line four");
+C.uiClick(create, 0);
+tick();
+check("dialog: Create takes the letters typed just before it", tags().quick?.message, "line four");
+await run("/tags delete quick");
+
+// A list that the text filters: the row that was clicked is meant, not the one that takes its place
+{
+    const picked = [], rows = ["ab", "b", "bc"];
+    let filter = "";
+    const slot = "test:filter";
+    addSlotRenderer(slot, () => ({ type: "div", props: { children: [
+        { type: "input", props: { id: "filter-test", value: filter, onChange: e => { filter = e.target.value; } } },
+        ...rows.filter(r => r.startsWith(filter)).map(r => ({ type: "div", props: { onClick: () => picked.push(r), children: r } })),
+    ] } }));
+    tick();
+    const first = nodes(tree(slot)).find(x => x.click && text(x) === "ab").click;
+    C.uiInput(nodes(tree(slot)).find(x => x.t === "input").id, "b");
+    C.uiClick(first, 0);
+    check("a click right after typing in a filter: the row that was there", picked, ["ab"]);
+}
 r = await run("/shout");
 check("new tag works at once (\\n is a new line)", r.sent, ["HEY all\nok"]);
 

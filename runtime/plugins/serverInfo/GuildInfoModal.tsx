@@ -151,7 +151,7 @@ function ServerInfoTab({ guild }: { guild: any; }) {
     const joinedAt = field(guild, "joinedAt", "joined_at");
     const vanity = field(guild, "vanityURLCode", "vanity_url_code");
     // Vencord counts GuildChannelStore's channels: the ones you can see (all of them with
-    // ShowHiddenChannels), threads not included.
+    // ShowHiddenChannels), threads not included. Vencord shows one less, taking off a category Discord no longer counts.
     const showHidden = Settings.plugins.ShowHiddenChannels?.enabled;
     const channels = Object.values(ChannelStore.getMutableGuildChannelsForGuild(guild.id) ?? {})
         .filter((c: any) => !c.isThread?.() && (showHidden || PermissionStore.can(PermissionsBits.VIEW_CHANNEL, c))).length;
@@ -169,17 +169,17 @@ function ServerInfoTab({ guild }: { guild: any; }) {
         "Roles": roles.length ? String(roles.filter(role => role.id !== guild.id).length) : "?",
     };
 
-    // Vencord's grid: two pairs to a row.
+    // Vencord's grid: three pairs to a row.
     const pairs = Object.entries(Fields);
     const rows = [] as (typeof pairs)[];
-    for (let i = 0; i < pairs.length; i += 2) rows.push(pairs.slice(i, i + 2));
+    for (let i = 0; i < pairs.length; i += 3) rows.push(pairs.slice(i, i + 3));
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {rows.map(row => (
                 <div style={{ display: "flex", flexDirection: "row", gap: 16 }}>
                     {row.map(([name, node]) => (
-                        <div style={{ display: "flex", flexDirection: "column", width: 360 }} key={name}>
+                        <div style={{ display: "flex", flexDirection: "column", width: 240 }} key={name}>
                             <Heading className={Margins.bottom8}>{name}</Heading>
                             {typeof node === "string" ? <span>{node}</span> : node}
                         </div>

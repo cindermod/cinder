@@ -30,6 +30,7 @@
 #include "core/request_opts.h"
 #include "core/guarded.h"
 #include "core/rest.h"
+#include "core/rest_sent.h"
 #include "core/http_url.h"
 #include "core/platform.h"
 #include "core/symbols.h"
@@ -161,7 +162,7 @@ bool set_body(uint8_t* o, const std::string& body, const std::string& content_ty
     if (!vt) return false;
     auto q = [o](size_t off, uint64_t v) { memcpy(o + off, &v, 8); };
     // The content type is a String {cap 0 (never freed), ptr, len}: our static text, or the job's
-    // own (it outlives the request).
+    // own (send() keeps it, and the body, as long as Discord may read them).
     q(0x178, 0);
     if (content_type.empty()) {
         q(0x180, (uint64_t)kJson);
@@ -275,7 +276,8 @@ bool send(Job& j) {
     uint8_t* opts = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, g_opts_size);
     if (!opts) return finished(j, 0, {}, "out of memory");
     default_opts(opts);
-    if (!j.body.empty() && !set_body(opts, j.body, j.content_type)) {
+    auto sent = std::make_unique<RestSent>(RestSent{std::move(j.body), std::move(j.content_type)});
+    if (!sent->body.empty() && !set_body(opts, sent->body, sent->content_type)) {
         HeapFree(GetProcessHeap(), 0, opts);
         return finished(j, 0, {}, "no body support");
     }
@@ -291,12 +293,18 @@ bool send(Job& j) {
     }
     if (turn != ChangeTurn::go) {
         HeapFree(GetProcessHeap(), 0, opts);
-        if (turn == ChangeTurn::wait) return false;
+        if (turn == ChangeTurn::wait) {
+            j.body = std::move(sent->body);
+            j.content_type = std::move(sent->content_type);
+            return false;
+        }
         return finished(j, 0, {}, kRestHeld);
     }
+    static RestSentKept& kept = *new RestSentKept;   // (the worker's only. Never freed, as the queue)
     uint8_t* fut = safe_request(&client, method, j.path, opts);
     if (!fut) {
         g_broken = true;
+        kept.over(std::move(sent), 0, GetTickCount64());
         vp_log("rest: rest_request faulted, REST off");
         return finished(j, 0, {}, "request failed");
     }
@@ -339,6 +347,7 @@ bool send(Job& j) {
     }
     if (ok && !safe_free(fut)) { g_broken = true; vp_log("rest: freeing a request faulted, REST off"); }
     HeapFree(GetProcessHeap(), 0, opts);   // after the future: it borrowed opts
+    kept.over(std::move(sent), status, GetTickCount64());
     vp_log("rest: method %d %s -> %d, %zu bytes%s%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str(), detail.c_str());
     return finished(j, status, std::move(body), std::move(error));

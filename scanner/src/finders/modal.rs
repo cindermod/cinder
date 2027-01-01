@@ -6,6 +6,10 @@
 //!
 //! Since 2.0.102240 there is one more way to open a modal, a hook at a slot of its own, whose openers
 //! get a key that is already made. They have nothing to say about smol_str_new.
+//!
+//! The same table has the opener of right-click menus (context_menu_open, cinder-scan only): open(&WeakEntity<Workspace>
+//! (rdi), key: SmolStr (rsi), x (xmm0), y (xmm1), items: Vec (rdx), &mut App (rcx)), key and items moved in. The
+//! slot is not the same on every build, so it is read from the role menu (menu_role_open), which opens that way.
 use super::util::{esc, one, rip_target, rmatch, rsearch, Miss, Scan, R};
 use crate::dis::Ins;
 use crate::miss;
@@ -20,6 +24,7 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "workspace_lookup" => workspace_lookup(s),
         "smol_str_new" => smol_str_new(s),
         "window_request_frame" => window_request_frame(s),
+        "context_menu_open" => context_menu_open(s),
         _ => Err(Miss::Error(format!("_linux_modal has no {name}"))),
     }
 }
@@ -175,6 +180,38 @@ pub fn window_request_frame(s: &Scan) -> R<u64> {
     Ok(*r)
 }
 
+/// What the role menu hands its own (workspace, key, items, x, y) to, from the hook table.
+fn context_menu_open(s: &Scan) -> R<u64> {
+    let role = super::navmenus::symbol(s, "menu_role_open")?;
+    let Some(slot) = menu_slot(&s.lx_body(role, None)?, openers(s)?.getter) else {
+        miss!("context_menu_open: menu_role_open {role:#x} does not call a hook with (workspace, key, x, y, items, App)");
+    };
+    let Some(&open) = table(s)?.get(&slot) else { miss!("context_menu_open: slot {slot:#x} not stored by the table builder") };
+    Ok(open)
+}
+
+/// The hook table's slot called with (rdi as it came, key, xmm0 and xmm1 as they came, items, what the table was asked
+/// of).
+fn menu_slot(ins: &[Ins], getter: u64) -> Option<u64> {
+    let op = |m: &str, ops: &str| ins.iter().position(|x| x.mnemonic == m && x.op_str == ops);
+    let kept = |arg: &str, to: &str| ins.iter().take(16).find_map(|x| {
+        let m = if x.op_str.starts_with("dword") { "movss" } else { "mov" };
+        (x.mnemonic == m).then(|| rmatch(&format!("{to}, {arg}$"), &x.op_str).map(|c| c[1].to_string())).flatten()
+    });
+    let (reg, mem) = (r"(rbx|rbp|r1[2-5])", r"(dword ptr \[rsp(?: \+ \w+)?\])");
+    let (ws, x, y) = (kept("rdi", reg)?, kept("xmm0", mem)?, kept("xmm1", mem)?);
+    let got = op("call", &super::util::hex(getter))?;
+    let app = ins[..got].iter().rev().find(|i| i.op_str.starts_with("rdi, ")).and_then(|i| rmatch(r"rdi, (r\w+)$", &i.op_str).map(|m| m[1].to_string()))?;
+    let (hook, slot) = ins[got..].iter().find_map(|i| (i.mnemonic == "mov").then(|| rmatch(r"(r\w+), qword ptr \[rax \+ (0x[0-9a-f]+)\]$", &i.op_str)).flatten()
+        .map(|m| (m[1].to_string(), m[2].to_string())))?;
+    let call = got + ins[got..].iter().position(|i| i.mnemonic == "call" && i.op_str == hook)?;
+    let args = &ins[got + ins[got..call].iter().rposition(|i| i.mnemonic == "call")?..call];
+    let has = |m: &str, ops: String| args.iter().any(|i| i.mnemonic == m && i.op_str == ops);
+    let made = |r: &str| args.iter().any(|i| i.mnemonic == "lea" && i.op_str.starts_with(&format!("{r}, [rsp")));
+    (has("mov", format!("rdi, {ws}")) && made("rsi") && made("rdx") && has("mov", format!("rcx, {app}"))
+        && has("movss", format!("xmm0, {x}")) && has("movss", format!("xmm1, {y}"))).then(|| super::util::parse_int(&slot).unwrap() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +241,35 @@ mod tests {
         assert!(!makes_smol_str(&with(7, "mov r15, rcx")));                // another argument
         assert!(!makes_smol_str(&with(8, "mov rbx, rsi")));
         assert!(!makes_smol_str(&with(26, "nop")));                        // the text isn't copied
+    }
+
+    /// 2.0.102204's.
+    const ROLE: &[&str] = &["sub rsp, 0x68", "mov r14, rdx", "movss dword ptr [rsp + 0xc], xmm1", "movss dword ptr [rsp + 8], xmm0", "mov rbx, rsi",
+        "mov r12, rdi", "mov r15, qword ptr [rcx]", "mov bpl, 1", "mov rdi, r15", "call 0x1000", "test rax, rax", "je 0x90",
+        "mov r13, qword ptr [rax + 0x6c0]", "lea rdi, [rsp + 0x30]", "call 0x2000", "lea rdi, [rsp + 0x10]", "call 0x3000",
+        "lea rdx, [rsp + 0x30]", "lea rsi, [rsp + 0x50]", "mov rdi, r12", "movss xmm0, dword ptr [rsp + 8]", "movss xmm1, dword ptr [rsp + 0xc]",
+        "mov rcx, r15", "call r13", "ret"];
+
+    #[test]
+    fn a_menu_is_opened_with_what_the_role_menu_got() {
+        let slot = |at: usize, line: &str| {
+            let mut l = ROLE.to_vec();
+            l[at] = line;
+            menu_slot(&lines(&l), 0x1000)
+        };
+        assert_eq!(slot(0, ROLE[0]), Some(0x6c0));
+        assert_eq!(slot(12, "mov r13, qword ptr [rax + 0x6e0]"), Some(0x6e0));
+        assert_eq!(slot(9, "call 0x4000"), None);                              // another table
+        assert_eq!(slot(20, "movss xmm0, dword ptr [rsp + 0xc]"), None);       // y for x
+        assert_eq!(slot(22, "mov rcx, rbx"), None);                            // not App
+        assert_eq!(slot(18, "mov rsi, r14"), None);                            // no key made here
+        assert_eq!(slot(23, "call r12"), None);                                // the hook isn't called
+    }
+
+    fn lines(l: &[&str]) -> Vec<Ins> {
+        l.iter().enumerate().map(|(i, l)| {
+            let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+            Ins { address: i as u64, size: 1, mnemonic: m.into(), op_str: o.into() }
+        }).collect()
     }
 }

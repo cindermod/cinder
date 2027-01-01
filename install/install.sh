@@ -487,11 +487,53 @@ cols() {
 banner() {
    [ -n "$tty_out" ] || { say "Cinder installer for Discord plugins"; return; }
    printf '\n'
-   printf '   %s    )%s\n' "$c_flame" "$c_reset"
-   printf '   %s   ) \\%s    %sCinder%s\n' "$c_flame" "$c_reset" "$c_bold$c_ember" "$c_reset"
-   printf '   %s  / ) (%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
-   printf '   %s  \\(_)/%s   %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
+   if [ -n "$color" ] && [ -n "$unicode" ]; then
+      logo "$1"
+   else
+      printf '   %s     (  .%s\n' "$c_flame" "$c_reset"
+      printf '   %s   . )\\%s\n' "$c_flame" "$c_reset"
+      printf '   %s  (\\/  )%s     %sCinder%s\n' "$c_ember" "$c_reset" "$c_bold$c_ember" "$c_reset"
+      printf '   %s / /\\ \\ \\%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
+      printf '   %s \\ \\_/ /%s    %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
+      printf '   %s  `---`%s\n' "$c_bad" "$c_reset"
+   fi
    printf '\n'
+}
+
+# Cinder's ember (install/linux-pkg/dev.inimi.Cinder.svg), with the text beside it: two rows of the grid in one line, the upper one
+# as the color of a half block and the lower one as the color behind it. install.ps1 has the same grid.
+logo() {
+   lg_sub=$1 lg_n=0
+   set -- ........f... .....e...... .....ee..... .....eee.... .....eeee..e ..d..eeedd.. .ddd.eedddd. .ddd.dddddd. \
+      ccddddfdddcc cccdddffdccc ccccfdfffccc bccffffffccb bccggggggccb .bcgghhggcb. .abcghhgcba. ..aabccbaa..
+   while [ $# -ge 2 ]; do
+      lg_up=$1 lg_low=$2 lg_line='   '
+      shift 2
+      while [ -n "$lg_up" ]; do
+         logo_color "${lg_up%"${lg_up#?}"}"; lg_a=$lg_c
+         logo_color "${lg_low%"${lg_low#?}"}"; lg_b=$lg_c
+         case "$lg_a,$lg_b" in
+            ,) lg_line="$lg_line " ;;
+            *,) lg_line="$lg_line${esc}[38;5;${lg_a}m▀$c_reset" ;;
+            ,*) lg_line="$lg_line${esc}[38;5;${lg_b}m▄$c_reset" ;;
+            *) lg_line="$lg_line${esc}[38;5;${lg_a};48;5;${lg_b}m▀$c_reset" ;;
+         esac
+         lg_up=${lg_up#?} lg_low=${lg_low#?}
+      done
+      case $lg_n in
+         3) lg_line="$lg_line   $c_bold${c_ember}Cinder$c_reset" ;;
+         4) lg_line="$lg_line   plugins for Discord's new desktop app" ;;
+         5) lg_line="$lg_line   $c_dim$lg_sub$c_reset" ;;
+      esac
+      printf '%s\n' "$lg_line"
+      lg_n=$((lg_n + 1))
+   done
+}
+logo_color() {
+   case $1 in
+      a) lg_c=124 ;; b) lg_c=160 ;; c) lg_c=202 ;; d) lg_c=208 ;; e) lg_c=214 ;; f) lg_c=220 ;; g) lg_c=228 ;; h) lg_c=230 ;;
+      *) lg_c= ;;
+   esac
 }
 
 # cinder_cmd: what starts Cinder in this user's terminal (Linux): `cinder`, or its full path when the folder
@@ -778,7 +820,7 @@ full_disk() {
       fd_kb=$(room "$fd_d") && [ "$fd_kb" -lt 1024 ] && { printf 'the disk with %s is full. %s' "$(tilde "$fd_d")" "$fd_do"; return 0; }
    done
    [ -n "${1:-}" ] || return 1
-   fd_own=$(python3 -c 'import locale, os; locale.setlocale(locale.LC_ALL, ""); print(os.strerror(28))' 2>/dev/null)
+   fd_own=$(python3 -I -c 'import locale, os; locale.setlocale(locale.LC_ALL, ""); print(os.strerror(28))' 2>/dev/null)
    tail -n "+$(($1 + 1))" "$log" | grep -qF "No space left on device
 [Errno 28]
 (os error 28)${fd_own:+
@@ -2505,7 +2547,7 @@ linux_phoenix_build() {
 # JSON had to escape (a quote, a backslash, not ASCII) needs python3; without it install.conf's comes next.
 json_last_phoenix() {
    jl=$(sed -n 's/^ *"phoenix": *"\([^"\\]*\)",\{0,1\} *$/\1/p' "$state_dir/linux.json" 2>/dev/null | head -n 1)
-   [ -n "$jl" ] || [ ! -f "$state_dir/linux.json" ] || jl=$(python3 -c 'import json, os, sys
+   [ -n "$jl" ] || [ ! -f "$state_dir/linux.json" ] || jl=$(python3 -I -c 'import json, os, sys
 sys.stdout.buffer.write(os.fsencode(json.load(open(sys.argv[1]))["phoenix"]))' "$state_dir/linux.json" 2>/dev/null)
    printf '%s' "$jl"
 }
@@ -2853,10 +2895,11 @@ unbrotli_cmd() {
    else return 1; fi
 }
 
-# py_has_brotli: python3 can import brotli. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
+# py_has_brotli: python3 can import brotli. Like PY_UNBROTLI not from the folder this was started in (-c looks there first), but
+# without -I, which would miss a module of `pip install --user`. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
 py_has_brotli() {
    if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_PY_BROTLI:-}" ]; then [ "$CINDER_TEST_PY_BROTLI" = 1 ]; return; fi
-   python3 -c 'import brotli' 2>/dev/null
+   python3 -c 'import sys; sys.path[:] = [p for p in sys.path if p]; import brotli' 2>/dev/null
 }
 
 # needs_brotli_venv: this run downloads Discord and nothing but a venv can decode it (no brotli
@@ -2911,15 +2954,15 @@ brotli_python() {
    bp_venv=$(brotli_venv) || { echo "could not make a folder for a Python venv" >&2; return 1; }
    bp_py=$bp_venv/bin/python
    echo "setting up a Python venv in $bp_venv for brotli" >&2
-   python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
+   python3 -I -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
    printf '%s\n' "$BROTLI" >"$bp_venv/brotli.txt" &&
-      "$bp_py" -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes --no-deps -r "$bp_venv/brotli.txt" >&2 ||
+      "$bp_py" -I -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --require-hashes --no-deps -r "$bp_venv/brotli.txt" >&2 ||
       { echo "could not get Python's brotli module from PyPI" >&2; return 1; }
    printf '%s' "$bp_py"
 }
 
 # stdin to stdout through Python's brotli module; fails on a truncated stream.
-PY_UNBROTLI='import sys, brotli
+PY_UNBROTLI='import sys; sys.path[:] = [p for p in sys.path if p]; import brotli
 d = brotli.Decompressor()
 while True:
     b = sys.stdin.buffer.read(1 << 20)
@@ -3926,9 +3969,9 @@ pf_missing() {
    miss=
    need python3 || miss=" python3"
    if need python3; then
-      python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
+      python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
    fi
-   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
+   if needs_brotli_venv && ! { need python3 && python3 -I -c 'import venv, ensurepip' 2>/dev/null; }; then
       miss="$miss brotli"
    fi
    need tar || miss="$miss tar"

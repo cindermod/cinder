@@ -35,7 +35,7 @@ uint8_t* cinder_symbol_opt(const char* name) { auto i = g_symbols.find(name); re
 int64_t cinder_field_opt(const char* name, int64_t absent) { auto i = g_fields.find(name); return i == g_fields.end() ? absent : i->second; }
 int cinder_js_run_command(const std::string&, uint64_t) { return 0; }
 bool cinder_js_too_long_command(const std::string&) { return false; }
-int cinder_js_pre_send(const std::string&, uint64_t) { return 0; }
+int cinder_js_pre_send(const std::string&, uint64_t, int) { return 0; }
 void cinder_set_composer_at_enter(bool) {}
 bool cinder_js_refuse_send(const std::string&, uint64_t) { return false; }
 bool cinder_js_has_command(const std::string& t) { return t == "/preview" || t.rfind("/preview ", 0) == 0; }

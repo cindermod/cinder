@@ -4,8 +4,8 @@ Fake assets (shaped like install/tests/make_fixtures.py's), a real run of releas
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
 import testguard
 testguard.start_alone()   # before the code under test works out its paths
-import base64, contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
-import plistlib, tempfile, threading, types, zipfile
+import base64, contextlib, filecmp, functools, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
+import plistlib, tempfile, threading, time, types, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -32,9 +32,16 @@ EXPORTS = sorted(release.check_linux_abi.EXPORTS)
 SCANNER = linux_elf(make_fixtures.ELF_X64 + release.mapplatforms.SOURCE_MARK + (release.mapplatforms.scanner_source(REPO) or "").encode())
 
 
+@functools.cache
+def linux_sources():
+    """The files that the Linux bundle has from the repository, as they are in this commit."""
+    sources = {n: os.path.relpath(path, REPO).replace(os.sep, "/") for n, path in make_manifest.linux_patcher().items()}
+    sources |= {"LICENSE": "LICENSE", "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"}
+    return {n: subprocess.run(["git", "-C", REPO, "show", f"HEAD:{path}"], capture_output=True, check=True).stdout for n, path in sources.items()}
+
+
 def linux_extras():
-    files = {"LICENSE": b"license", "THIRD_PARTY_NOTICES.md": b"notices", "cinder-scan": SCANNER}
-    return files | {n: b"# fixture\n" for n in make_manifest.linux_patcher() if n != "patcher/linux.py"}
+    return {"cinder-scan": SCANNER} | linux_sources()
 
 
 def sha(data):
@@ -146,7 +153,7 @@ def fake_dist(root, names=NAMES, built=None, qjs=QJS):
                 z.writestr("VERSION", built + "\n")
         elif name == "cinder-linux-x86_64.tar.gz":
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
-                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs) + make_fixtures.version_js(built)), ("patcher/linux.py", b"# fake\n"),
+                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs) + make_fixtures.version_js(built)),
                                 ("VERSION", f"{built}\n".encode())):
                     if n == "libcinder.so":
                         data = linux_elf(data, library=True)
@@ -242,8 +249,7 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
     dist.mkdir()
     bundle = dist / "cinder-linux-x86_64.tar.gz"
     out, dl = tmp_path / "out", tmp_path / "dl"
-    members = {**linux_extras(), "libcinder.so": linux_elf(library=True), "patcher/linux.py": b"# fake\n",
-               "VERSION": BUILT.encode()}
+    members = {**linux_extras(), "libcinder.so": linux_elf(library=True), "VERSION": BUILT.encode()}
     for bad, replacement in (("cinder-scan", None), ("cinder-scan", b"text"), ("libcinder.so", b""),
                              ("patcher/linux.py", None), ("cinder-scan", "link"), ("cinder-scan", "duplicate"),
                              ("patcher/buildinfo.py", None), ("patcher/mapapply.py", None), ("patcher/updater.py", None), ("VERSION", None),
@@ -253,9 +259,11 @@ def test_incomplete_linux_assets_stop_before_output(tmp_path):
                              ("libcinder.so", linux_elf(library=True, machine=183)),
                              ("cinder-scan", linux_elf(interp=True)), ("cinder-scan", linux_elf(needed=["libc.so.6"])),
                              ("libcinder.so", linux_elf(library=True, versions=b"GLIBC_2.38")),
+                             ("patcher/extra.py", b"# made up"), ("patcher/", b""), ("../VERSION", b"made up"),
                              ("archive", None)):
         with tarfile.open(bundle, "w:gz") as t:
-            for name, data in members.items():
+            added = {} if bad in members or bad == "archive" else {bad: replacement}
+            for name, data in (members | added).items():
                 if name == bad:
                     data = replacement
                 if data is None:
@@ -299,6 +307,24 @@ def test_the_bundle_that_collect_makes_passes_the_check(tmp_path, monkeypatch):
         packed = {n for n in archive.getnames() if n.startswith("patcher/")}
     assert {"patcher/linux.py", "patcher/updater.py"} <= packed and "patcher/phxpatch.py" not in packed
     release.check_linux_bundle(str(dist / name), name)
+
+    # the same files on another day, by somebody with another umask: the same bytes
+    first = (dist / name).read_bytes()
+    for path in (p for p in repo.rglob("*") if p.is_file()):
+        os.utime(path, (1, 1))
+        path.chmod(0o600)
+    monkeypatch.setattr(time, "time", lambda: 86400.0)
+    make_manifest.collect(str(tmp_path / "again"))
+    assert (tmp_path / "again" / name).read_bytes() == first
+    # each commit has its own time
+    monkeypatch.setattr(make_manifest, "REPO", REPO)
+    assert make_manifest.commit_time() == int(subprocess.run(["git", "-C", REPO, "log", "-1", "--format=%ct"], capture_output=True, check=True).stdout)
+    monkeypatch.setattr(make_manifest, "REPO", str(repo))
+    monkeypatch.setattr(make_manifest, "commit_time", lambda: 1800000000)
+    make_manifest.collect(str(tmp_path / "later"))
+    with tarfile.open(tmp_path / "later" / name) as archive:
+        assert {(m.mtime, m.uid, m.gid, m.uname, m.gname) for m in archive} == {(1800000000, 0, 0, "", "")}
+        assert {m.name for m in archive if m.mode != 0o644} == {"libcinder.so", "cinder-scan"}
 
 
 def test_staged_linux_bundle_is_checked_again(tmp_path, monkeypatch):
@@ -752,6 +778,37 @@ def test_the_programs_in_the_linux_bundle_are_from_this_commit(tmp_path):
         [made] = re.findall(r"f'(export const version = .*?)'\.encode", f.read())
     made = made.replace("{_v.version()}", VERSION).replace("{_hash}", HEAD[:7]).replace("\\n", "\n")
     assert release.check_linux_abi.built_as(made.encode()) == BUILT
+
+
+def test_the_sources_in_the_linux_bundle_are_this_commits(tmp_path):
+    name = "cinder-linux-x86_64.tar.gz"
+    path = str(tmp_path / name)
+
+    def warns(head=HEAD, changed=()):
+        with tarfile.open(path, "w:gz") as t:
+            for n, data in (linux_sources() | {"VERSION": b""} | dict(changed)).items():
+                info = tarfile.TarInfo(n)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return release.linux_source_warnings({name: path}, head)
+
+    assert warns() == [] and release.linux_source_warnings({name: path}, None) == [] and release.linux_source_warnings({}, HEAD) == []
+    for n in ("patcher/linux.py", "patcher/updater.py", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+        [w] = warns(changed={n: linux_sources()[n] + b"\n"})
+        assert w.startswith(f"{name}: not the files of commit {HEAD[:12]}: {n} ("), w
+    [w] = warns(head="0" * 40)      # (a commit that isn't here)
+    assert "patcher/linux.py" in w
+    # such a bundle stops a draft: the plan has it among its warnings
+    dist, compat = fake_dist(str(tmp_path / "a"), names=[LINUX])
+    with tarfile.open(os.path.join(dist, LINUX)) as t:
+        files = {m.name: (t.extractfile(m) or io.BytesIO()).read() for m in t.getmembers()}
+    with tarfile.open(os.path.join(dist, LINUX), "w:gz") as t:
+        for n, data in (files | {"patcher/linux.py": b"# made up\n"}).items():
+            info = tarfile.TarInfo(n)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    r = run_release("--linux", "--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--out", str(tmp_path / "out"))
+    assert r.returncode == 0 and f"  {name}: not the files of commit {HEAD[:12]}: patcher/linux.py (" in r.stdout, r.stdout + r.stderr
 
 
 def test_probes_are_refused(tmp_path):
@@ -1576,7 +1633,10 @@ def test_every_build_notices_a_missing_package():
             with open(os.path.join(runtime, "tools", name), encoding="utf-8") as f:
                 needed |= set(re.findall(r'^import .* from "(?!node:)([a-z][^"/]*)"', f.read(), re.M))
     assert {"esbuild", "sucrase"} <= needed
-    for script in ("build.sh", "build.cmd", "platform/mac/build.sh", "tools/build_linux_release.sh"):
+    with open(os.path.join(runtime, "tools", "build_linux_release.sh"), encoding="utf-8") as f:   # a release: always as in the lock file
+        code = f.read()
+    assert "npm install" not in code and code.index("npm ci") < code.index("build_plugins.mjs")
+    for script in ("build.sh", "build.cmd", "platform/mac/build.sh"):
         with open(os.path.join(runtime, *script.split("/")), encoding="utf-8") as f:
             looks = "".join(x for x in f if "node_modules" in x and "exist" in x or "[ -d tools/node_modules/" in x)
         assert not [p for p in sorted(needed) if not re.search(rf"\b{re.escape(p)}\b", looks)], script

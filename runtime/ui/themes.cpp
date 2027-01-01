@@ -27,6 +27,9 @@
 #include "core/symbols.h"
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
+#include "ui/theme_assets.h"
+#include "ui/theme_lottie.h"
+#include "ui/theme_pages.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
 #include "core/log.h"
@@ -68,9 +71,9 @@ std::unordered_map<std::string, int> g_token_idx;  // name -> index
 std::vector<uint32_t> g_dark;                      // index -> default colour of the dark theme
 std::vector<std::pair<int, uint32_t>> g_over[kBases];   // overrides per base (index, RGBA): plugins', then files'
 std::vector<std::pair<int, uint32_t>> g_file_over[kBases];     // from the enabled theme files
-// plugin -> overrides for the dark family (dark, midnight, darker) [0] and for light [1]
-std::map<std::string, std::vector<std::pair<int, uint32_t>>[2]> g_plugin_over;
-std::vector<uint32_t> g_light;   // index -> default colour of the light theme, read from Phoenix's once
+// plugin -> overrides for the dark family (dark, midnight, darker) [0], for light [1], and for darker [2] (instead of [0], if any)
+std::map<std::string, std::vector<std::pair<int, uint32_t>>[3]> g_plugin_over;
+std::vector<uint32_t> g_defaults[kBases];   // index -> default colour of a built-in theme, read from Phoenix's once (light and darker)
 int g_last_base = -1;            // base of the theme Phoenix resolved last (the one on screen)
 std::vector<ThemeInfo> g_themes;
 int g_mention = -1;              // index of the colour of user mentions, -1: not found
@@ -82,8 +85,11 @@ std::atomic<int> g_start{S_LOOK};
 
 // What every colour theme file of the folder says, as it was read at the start or by Reload Themes. Turning a theme on or
 // off happens on Discord's UI thread, which must not wait for the disk.
-struct Compiled { std::vector<std::pair<int, uint32_t>> over[kBases]; };
-struct ThemeFile { ThemeInfo info; Compiled c; };
+struct Compiled {
+    std::vector<std::pair<int, uint32_t>> over[kBases];
+    theme_pages::Pages pages{};   // pages with a background of their own, the same for every base
+};
+struct ThemeFile { ThemeInfo info; Compiled c; theme_assets::Media media; };
 std::vector<ThemeFile> g_files;
 
 // Every colour table we have written: its base and the values it had before.
@@ -368,7 +374,8 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
 
 // Phoenix's own theme format ("Mana JSON"): {"name", "author", "themes": [{"base", "colors": {}}]}
 // or a single theme object with "colors". A theme without a base applies to all dark bases.
-void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false) {
+// read, media: for the pictures and sounds of a packaged theme (ui/theme_assets.h).
+void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packaged = false, const theme_assets::Read& read = nullptr, theme_assets::Media* media = nullptr) {
     nlohmann::json j = json_file(text, true);
     if (j.is_discarded() || !j.is_object()) { info.notes.push_back("not valid JSON"); return; }
     if (packaged) {
@@ -382,9 +389,18 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.notes.push_back("theme.json needs a name");
             return;
         }
-        if (j.contains("pages") || j.contains("icons") || j.contains("sounds"))
-            info.notes.push_back("only the shared colours of this theme are supported");
+        if (read && media) {
+            *media = theme_assets::load(j, read, info.notes);
+            info.icons = media->icon_count();
+            info.home = media->icons[theme_assets::HOME] != nullptr;
+            info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
+            info.sounds = media->sound_count();
+            media->boost = theme_lottie::load(j, read, info.notes);
+            info.peek = media->boost.peeks();
+            info.boost_row = media->boost.row != nullptr;
+        }
     }
+    if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);
     if (j.contains("name") && j["name"].is_string()) info.name = j["name"];
     if (j.contains("author") && j["author"].is_string()) info.author = j["author"];
     if (j.contains("description") && j["description"].is_string()) info.description = j["description"];
@@ -530,24 +546,72 @@ void load_css(const std::string& raw, ThemeInfo& info, Compiled& c) {
     if (imports) info.notes.push_back("@import is not supported");
 }
 
-std::vector<std::string> enabled_list() {
+constexpr const char* kSoundsOff = "themeSoundsOff";       // themes whose sounds aren't wanted
+std::vector<std::string> enabled_list(const char* key = "enabledThemes") {
     std::vector<std::string> out;
-    nlohmann::json v = cinder_setting("Cinder", "enabledThemes");
+    nlohmann::json v = cinder_setting("Cinder", key);
     if (v.is_array()) for (auto& e : v) if (e.is_string()) out.push_back(e);
     return out;
 }
 
-// g_over from plugins' colours (their dark ones for dark, midnight and darker, their light ones for
-// light) and the enabled theme files after them, so a theme file wins (g_mu held).
+// The large backgrounds of Discord's pages, each with the ones whose colour it takes when the themes that are on leave it
+// out, the nearest first. In "midnight" they are all black and in "darker" nearly so: one that a theme forgot is a dark hole
+// next to its colours, as the page beside the settings menu was.
+struct Backdrop { const char* name; const char* like[4]; };
+const Backdrop kBackdrops[] = {
+    {"app-frame-background", {"background-base-lowest", "background-base-lower", "background-base-low", "chat-background"}},
+    {"background-base-lowest", {"background-base-lower", "app-frame-background", "background-base-low", "chat-background"}},
+    {"background-base-lower", {"chat-background", "background-base-low", "background-base-lowest", "app-frame-background"}},
+    {"background-base-low", {"background-base-lower", "chat-background", "background-base-lowest", "app-frame-background"}},
+    {"chat-background", {"background-base-lower", "background-base-low", "background-base-lowest", "app-frame-background"}},
+};
+
+// The colours for the large backgrounds that `set` (the theme files' colours for one base) has none for. Nothing when it has
+// fewer than two of them: a theme that changes one place only means that place. But chat-background alone means the chat, which
+// Discord draws with background-base-lower (docs/themes-research.md, 7). One that can be seen through isn't copied.
+std::vector<std::pair<int, uint32_t>> forgotten(const std::vector<std::pair<int, uint32_t>>& set) {
+    std::map<std::string, uint32_t> has;
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end()) continue;
+        for (auto& [idx, rgba] : set) if (idx == at->second) has[b.name] = rgba;   // the last one counts
+    }
+    std::vector<std::pair<int, uint32_t>> out;
+    if (has.size() < 2) {
+        const auto chat = has.find("chat-background");
+        const auto drawn = g_token_idx.find("background-base-lower");
+        if (chat != has.end() && drawn != g_token_idx.end() && (chat->second & 0xff) == 0xff) out.emplace_back(drawn->second, chat->second);
+        return out;
+    }
+    for (const Backdrop& b : kBackdrops) {
+        auto at = g_token_idx.find(b.name);
+        if (at == g_token_idx.end() || has.count(b.name)) continue;
+        for (const char* like : b.like) {
+            auto from = has.find(like);
+            if (from == has.end() || (from->second & 0xff) != 0xff) continue;
+            out.emplace_back(at->second, from->second);
+            break;
+        }
+    }
+    return out;
+}
+
+// g_over from what the enabled theme files forgot, plugins' colours (their dark ones for dark, midnight and darker, unless they have
+// some for darker, their light ones for light) and the theme files' own after them: a theme file wins, and what it forgot only counts where nobody says
+// anything (g_mu held).
 void compose() {
     for (int b = 0; b < kBases; b++) {
-        g_over[b].clear();
-        for (auto& [plugin, over] : g_plugin_over) g_over[b].insert(g_over[b].end(), over[b == 1].begin(), over[b == 1].end());
+        g_over[b] = forgotten(g_file_over[b]);
+        for (auto& [plugin, over] : g_plugin_over) {
+            const auto& o = over[b == 1 ? 1 : b == 3 && !over[2].empty() ? 2 : 0];
+            g_over[b].insert(g_over[b].end(), o.begin(), o.end());
+        }
         g_over[b].insert(g_over[b].end(), g_file_over[b].begin(), g_file_over[b].end());
     }
 }
 
 constexpr uintmax_t kMaxThemeBytes = 4 << 20;
+std::string without_bom(std::string s) { return s.size() >= 3 && (uint8_t)s[0] == 0xef ? s.substr(3) : s; }
 
 // A folder theme has one fixed manifest. Ignore links, nested folders and unrelated files.
 bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type type) {
@@ -558,6 +622,13 @@ bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type t
     if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
 #endif
     return true;
+}
+
+// A file that a packaged theme names, from its zip or its folder.
+theme_assets::Read reader(userplugins::Zip* zip, const std::filesystem::path& folder) {
+    return [zip, folder](const std::string& path, size_t max, std::string& out) -> std::string {
+        return zip ? zip->read_one(path, max, out) : theme_assets::read_in_folder(folder, path, max, out);
+    };
 }
 
 // Reads one file of the themes folder. Whatever is in it, the other themes go on: this runs where Cinder starts.
@@ -584,9 +655,13 @@ bool read_theme(const std::wstring& path, const std::string& ext, ThemeFile& t) 
     if (ext == "ctheme") {
         userplugins::Zip zip(std::move(text), kMaxThemeBytes, userplugins::Zip::Kind::Theme);
         if (!zip.read("theme.json", text)) { t.info.notes.push_back(zip.problem()); return true; }
+        load_json(without_bom(std::move(text)), t.info, t.c, true, reader(&zip, {}), &t.media);
+        return true;
     }
-    if (text.size() >= 3 && (uint8_t)text[0] == 0xef) text = text.substr(3);   // BOM
-    if (ext == "css") load_css(text, t.info, t.c); else load_json(text, t.info, t.c, ext == "ctheme" || ext == "folder");
+    text = without_bom(std::move(text));
+    if (ext == "css") load_css(text, t.info, t.c);
+    else if (ext == "folder") load_json(text, t.info, t.c, true, reader(nullptr, p.parent_path()), &t.media);
+    else load_json(text, t.info, t.c);
     return true;
 }
 
@@ -626,22 +701,61 @@ std::vector<ThemeFile> read_files() {
     return files;
 }
 
+std::vector<void (*)(const theme_assets::Media&)> g_on_media;   // g_mu
+theme_assets::Media g_media;                                // of the themes that are on (g_mu)
+std::mutex g_media_mu;                                      // one listener's call at a time, each with the newest (taken before g_mu)
+void tell_media() {
+    std::lock_guard<std::mutex> one(g_media_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const theme_assets::Media m = g_media;
+    const auto listeners = g_on_media;
+    lk.unlock();
+    for (auto fn : listeners) fn(m);
+}
+
+void (*g_on_pages)(const theme_pages::Pages&) = nullptr;   // g_mu
+theme_pages::Pages g_pages_now{};                          // of the themes that are on (g_mu)
+void tell_pages() {
+    static std::mutex one;                                 // one call at a time, each with the newest (taken before g_mu)
+    std::lock_guard<std::mutex> only(one);
+    std::unique_lock<std::mutex> lk(g_mu);
+    const auto now = g_pages_now;
+    const auto fn = g_on_pages;
+    lk.unlock();
+    if (fn) fn(now);
+}
+
 // Enabled themes in the order they were turned on; later ones win.
-void choose() {
+void choose_locked() {
     std::lock_guard<std::mutex> lk(g_mu);
     const std::vector<std::string> on = enabled_list();   // (under g_mu: Reload Themes must not end with an older list than a switch)
+    const std::vector<std::string> quiet = enabled_list(kSoundsOff);
     g_themes.clear();
     for (const ThemeFile& f : g_files) {
         g_themes.push_back(f.info);
         g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
+        g_themes.back().sounds_on = std::find(quiet.begin(), quiet.end(), f.info.file) == quiet.end();
     }
     for (auto& over : g_file_over) over.clear();
+    g_pages_now = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start())   // (listed as on, but not drawn)
+            if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
+                for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].set()) g_pages_now[i] = f.c.pages[i];
+            }
     compose();
+    g_media = {};
+    for (const std::string& name : on)
+        for (const ThemeFile& f : g_files)
+            if (f.info.file == name && !cinder_safe_start()) {
+                theme_assets::Media m = f.media;
+                if (std::find(quiet.begin(), quiet.end(), name) != quiet.end()) m.sounds = {};
+                g_media.add(m);
+            }
 }
+void tell() { tell_media(); tell_pages(); }
+void choose() { choose_locked(); tell(); }
 
 void load_all() {
     static std::mutex one;   // (Reload Themes clicked twice)
@@ -813,6 +927,11 @@ bool read_table(uint32_t* dst, const uint32_t* t, size_t n) {
     SEH_TRY { memcpy(dst, t, n * 4); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// ManaTheme + 0xa0: whether the gradient at + 0x40 is there, 2 for none (docs/themes-research.md, 2.3).
+bool has_gradient(const uint8_t* theme) {
+    SEH_TRY { return theme[0xa0] < 2; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 bool repaint(void* app) {
     SEH_TRY {
         ((AppFn)g_fn[T_REBUILD])(app);    // fonts, shadows and the colours cached outside the table
@@ -868,6 +987,16 @@ bool themes_init(uint8_t* /*exe*/) {
 
 bool themes_ready() { return g_ready; }
 
+void themes_on_media(void (*fn)(const theme_assets::Media&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_media.push_back(fn); }
+    tell_media();
+}
+
+void themes_on_pages(void (*fn)(const theme_pages::Pages&)) {
+    { std::lock_guard<std::mutex> lk(g_mu); g_on_pages = fn; }
+    tell_pages();
+}
+
 // Guarded read of one token of the current theme's table (no C++ objects here: C2712 on Windows).
 static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallback) {
     SEH_TRY {
@@ -899,6 +1028,15 @@ uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     uint8_t* p = nullptr;
     if (!current_handle(app, tag, p)) return fallback;
     return read_token(tag, p, (size_t)it->second, fallback);
+}
+
+bool themes_under_gradient(void* app) {
+    uint64_t tag = 0;
+    uint8_t* p = nullptr;
+    const uint8_t* theme = g_ready && app ? current_handle(app, tag, p) : nullptr;
+    // With a gradient Discord draws with a table of its own making, so not with a built-in one (tag 0): a build that keeps something
+    // else in that byte isn't taken for one with a gradient.
+    return theme && tag != 0 && has_gradient(theme);
 }
 
 void themes_look(void* app) {
@@ -1040,21 +1178,23 @@ std::vector<ThemeInfo> themes_list() {
     return g_themes;
 }
 
-void themes_set_enabled(const std::string& file, bool on) {
-    std::vector<std::string> list = enabled_list();
+static void set_in_list(const char* key, const std::string& file, bool in) {
+    std::vector<std::string> list = enabled_list(key);
     list.erase(std::remove(list.begin(), list.end(), file), list.end());
-    if (on) list.push_back(file);
+    if (in) list.push_back(file);
     nlohmann::json arr = nlohmann::json::array();
     for (auto& f : list) arr.push_back(f);
-    cinder_setting_set("Cinder", "enabledThemes", arr);
+    cinder_setting_set("Cinder", key, arr);
     choose();
 }
+void themes_set_enabled(const std::string& file, bool on) { set_in_list("enabledThemes", file, on); }
+void themes_set_sounds(const std::string& file, bool on) { set_in_list(kSoundsOff, file, !on); }
 
 // ------------------------------------------------------------------ plugin colours (ClientTheme)
 
 // Token names and the dark theme's default colours (0xRRGGBBAA), as JSON {names, dark}; "" before
 // themes are ready.
-// Fault-guarded helpers for light_defaults (MSVC: no __try in a function with C++ objects).
+// Fault-guarded helpers for builtin_defaults (MSVC: no __try in a function with C++ objects).
 uint8_t* builtin_def_guarded(uint32_t id) {
     uint8_t* def = nullptr;
     SEH_TRY { def = ((Builtin)g_fn[T_BUILTIN])(id); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { def = nullptr; }
@@ -1064,25 +1204,26 @@ bool copy_guarded(void* dst, const void* src, size_t n) {
     SEH_TRY { memcpy(dst, src, n); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// The light theme's default colours: Phoenix's built-in light table, with what Cinder wrote into it
+// A built-in theme's default colours (light, darker): Phoenix's table, with what Cinder wrote into it
 // put back (its saved originals, newest first). Only once Phoenix has made its themes (the first
 // resolve); empty until then or on a fault (g_mu held).
-const std::vector<uint32_t>& light_defaults() {
-    if (!g_light.empty() || !g_builtins_done) return g_light;
+const std::vector<uint32_t>& builtin_defaults(int base) {
+    std::vector<uint32_t>& out = g_defaults[base];
+    if (!out.empty() || !g_builtins_done) return out;
     size_t n = g_tokens.size();
-    uint8_t* def = builtin_def_guarded(1);
-    if (!def) return g_light;
+    uint8_t* def = builtin_def_guarded((uint32_t)base);
+    if (!def) return out;
     uint32_t* t = (uint32_t*)(def + kTableOff);
     MEMORY_BASIC_INFORMATION mi;
-    if (!VirtualQuery(t, &mi, sizeof mi) || mi.State != MEM_COMMIT || (uint8_t*)(t + n) > (uint8_t*)mi.BaseAddress + mi.RegionSize) return g_light;
+    if (!VirtualQuery(t, &mi, sizeof mi) || mi.State != MEM_COMMIT || (uint8_t*)(t + n) > (uint8_t*)mi.BaseAddress + mi.RegionSize) return out;
     std::vector<uint32_t> v(n);
-    if (!copy_guarded(v.data(), t, n * 4)) return g_light;
+    if (!copy_guarded(v.data(), t, n * 4)) return out;
     auto it = g_tables.find(t);
     if (it != g_tables.end())
         for (auto r = it->second.old.rbegin(); r != it->second.old.rend(); ++r) v[r->first] = r->second;
-    g_light = std::move(v);
-    vp_log("themes: light theme defaults read (%zu colours)", n);
-    return g_light;
+    out = std::move(v);
+    vp_log("themes: %s theme defaults read (%zu colours)", kBaseNames[base], n);
+    return out;
 }
 
 std::string themes_defaults_json() {
@@ -1091,34 +1232,35 @@ std::string themes_defaults_json() {
     nlohmann::json j;
     j["names"] = g_tokens;
     j["dark"] = g_dark;
-    const auto& light = light_defaults();
-    if (!light.empty()) j["light"] = light;
+    for (int b : {1, 3})
+        if (const auto& own = builtin_defaults(b); !own.empty()) j[kBaseNames[b]] = own;
     if (g_last_base >= 0) j["current"] = kBaseNames[g_last_base];
     return j.dump();
 }
 
-// A plugin's colours ({token: 0xRRGGBBAA}; both empty to clear) for the dark-family themes and for
-// light. They go into
+// A plugin's colours ({token: 0xRRGGBBAA}; all empty to clear) for the dark-family themes, for light, and
+// for darker if it isn't to have the dark ones. They go into
 // every colour table Cinder knows right away (tables are plain u32s Phoenix reads while drawing) and
 // into each one Phoenix resolves later; the full repaint runs on the UI thread when Cinder can get
 // there, else views pick the colours up as they are drawn again. Unknown tokens are skipped.
 int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::pair<std::string, uint32_t>>& dark,
-                             const std::vector<std::pair<std::string, uint32_t>>& light) {
+                             const std::vector<std::pair<std::string, uint32_t>>& light,
+                             const std::vector<std::pair<std::string, uint32_t>>& darker) {
     if (!g_ready) return -1;
     int n = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        std::vector<std::pair<int, uint32_t>> over[2];
-        const std::vector<std::pair<std::string, uint32_t>>* in[2] = {&dark, &light};
-        for (int k = 0; k < 2; k++)
+        std::vector<std::pair<int, uint32_t>> over[3];
+        const std::vector<std::pair<std::string, uint32_t>>* in[3] = {&dark, &light, &darker};
+        for (int k = 0; k < 3; k++)
             for (auto& [name, rgba] : *in[k]) {
                 auto it = g_token_idx.find(name);
                 if (it == g_token_idx.end()) continue;
                 over[k].emplace_back(it->second, rgba);
                 n++;
             }
-        if (over[0].empty() && over[1].empty()) g_plugin_over.erase(plugin);
-        else { g_plugin_over[plugin][0] = std::move(over[0]); g_plugin_over[plugin][1] = std::move(over[1]); }
+        if (over[0].empty() && over[1].empty() && over[2].empty()) g_plugin_over.erase(plugin);
+        else for (int k = 0; k < 3; k++) g_plugin_over[plugin][k] = std::move(over[k]);
         compose();
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);

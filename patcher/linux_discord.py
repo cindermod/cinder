@@ -665,7 +665,9 @@ def fetch(folder, offer, opener, begins=lambda whole: None, goes_on=lambda: None
     return path
 
 
-PY_UNBROTLI = """import sys, brotli
+# (not from the folder Cinder was started in, where -c looks first; -I would miss a module of `pip install --user`)
+IMPORT_BROTLI = "import sys; sys.path[:] = [p for p in sys.path if p]; import brotli"
+PY_UNBROTLI = IMPORT_BROTLI + """
 d = brotli.Decompressor()
 while b := sys.stdin.buffer.read(1 << 20):
     sys.stdout.buffer.write(d.process(b))
@@ -694,16 +696,16 @@ def decoder(folder):
         return ["brotli", "-dc"]
     if shutil.which("node"):
         return ["node", "-e", NODE_UNBROTLI]
-    if _quiet([sys.executable, "-c", "import brotli"]) == 0:
+    if _quiet([sys.executable, "-c", IMPORT_BROTLI]) == 0:
         return [sys.executable, "-c", PY_UNBROTLI]
     venv = beside(folder, ".venv")
     py = os.path.join(venv, "bin", "python")
     wants = os.path.join(venv, "brotli.txt")
-    made = _quiet([sys.executable, "-m", "venv", venv]) == 0
+    made = _quiet([sys.executable, "-I", "-m", "venv", venv]) == 0
     if made:
         with open(wants, "w") as f:
             f.write(BROTLI + "\n")
-    if not made or _quiet([py, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir", "--only-binary", ":all:", "--require-hashes",
+    if not made or _quiet([py, "-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir", "--only-binary", ":all:", "--require-hashes",
                            "--no-deps", "-r", wants]) != 0:
         raise OSError("Discord's package can't be unpacked: install the program brotli")
     return [py, "-c", PY_UNBROTLI]
@@ -717,6 +719,12 @@ def _place(dest, name):
     return os.path.join(dest, *parts)
 
 
+def _inside(dest, path):
+    """Whether path is in dest, with the links on the way followed as the system would."""
+    real = os.path.realpath(dest)
+    return os.path.commonpath([real, os.path.realpath(path)]) == real
+
+
 def unpack(package, decode, dest):
     """The package's files/ into dest: a brotli-compressed tar, which the command decode undoes. Plain files, folders and
     links inside it only."""
@@ -726,6 +734,7 @@ def unpack(package, decode, dest):
         p = subprocess.Popen(decode, stdin=f, stdout=subprocess.PIPE)
     tar = p.stdout
     assert tar
+    links = []
     try:
         with tarfile.open(fileobj=tar, mode="r|") as t:
             for m in t:
@@ -733,6 +742,8 @@ def unpack(package, decode, dest):
                 if not name.startswith("files/") or not name[6:].strip("/"):
                     continue
                 path = _place(dest, name[6:])
+                if not _inside(dest, os.path.dirname(path)):   # (by the links that are unpacked already)
+                    raise BadPackage(f"Discord's package has an entry outside its folder: {name[:200]}")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 if m.isdir():
                     os.makedirs(path, exist_ok=True)
@@ -750,8 +761,12 @@ def unpack(package, decode, dest):
                 elif m.issym():
                     _place(dest, os.path.normpath(os.path.join(os.path.dirname(name[6:]), m.linkname)))
                     os.symlink(m.linkname, path)
+                    links.append((path, name))
                 else:
                     raise BadPackage(f"Discord's package has something that is no file: {name[:200]}")
+        for path, name in links:   # (at the end: a later link can change where an earlier one leads)
+            if not _inside(dest, path):
+                raise BadPackage(f"Discord's package has a link that leads out of its folder: {name[:200]}")
         while tar.read(1 << 20):   # (what tar doesn't read, or the decoder would stop on a closed pipe)
             pass
     except tarfile.TarError as e:
