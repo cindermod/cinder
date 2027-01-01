@@ -5,7 +5,7 @@ import { createContext, Script } from "node:vm";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { BOOT_IMPORTS } from "../core_facts.mjs";
+import { BOOT_IMPORTS, FOR_PLUGINS } from "../core_facts.mjs";
 
 const known = JSON.parse(readFileSync(new URL("./known.json", import.meta.url), "utf8"));
 
@@ -54,6 +54,7 @@ export async function facts(root) {
     run(core);
     run(bundled.outputFiles[0].text);
     const modules = JSON.parse(run(ask));
+    for (const [id, more] of Object.entries(FOR_PLUGINS)) modules[id] = modules[more];
     modules["cinder/version"] = { version: "", gitHash: "" };
     // A browser's names, and Vencord's, that Cinder has by now. (Node's own context knows WebAssembly, QuickJS doesn't.)
     const there = new Set(JSON.parse(run(`JSON.stringify(${JSON.stringify([...known.globals.split(" "), ...known.constants.split(" ")])}.filter(n => n !== "WebAssembly" && n in globalThis))`)));

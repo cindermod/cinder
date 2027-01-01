@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { build, transform } from "esbuild";
-import { BOOT_IMPORTS, R } from "../core_facts.mjs";
+import { BOOT_IMPORTS, FOR_PLUGINS, R } from "../core_facts.mjs";
 import { pluginBuildOptions } from "../plugin_syntax.mjs";
 
 const js = join(R, "js");
@@ -25,8 +25,8 @@ export async function compile(source, loader) {
         plugins: [{
             name: "cinder-api",
             setup(b) {
-                b.onResolve({ filter: /.*/ }, ({ path }) => {
-                    const id = path.replace(/\.js$/, "");
+                b.onResolve({ filter: /.*/ }, ({ path, importer }) => {
+                    const name = path.replace(/\.js$/, ""), id = importer === "<stdin>" ? FOR_PLUGINS[name] ?? name : name;
                     if (modules.has(id) || id === "cinder/version") return { path: id, namespace: "api" };
                     return { errors: [{ text: `Unsupported import ${JSON.stringify(path)}. Use a Cinder API or keep the implementation in this file.` }] };
                 });

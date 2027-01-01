@@ -1442,7 +1442,6 @@ std::map<std::string, std::string> g_user_files;
 // path of its own ("<folder>/<plugin><this>"), so the engine doesn't learn the plugin's name. For Cinder's own: "<this><plugin>".
 constexpr const char* kNativeOf = "\x02native";
 constexpr const char* kOurNativeOf = "js/cinder/native of ";
-constexpr const char* kStyleSheet = "js/cinder/styleSheet.js";   // instead of a plugin's .css file
 // The name of the plugin's file or folder: "<root>/pet/ui/a.ts" and "<root>\x01" "3/pet/index.ts" are pet's.
 size_t end_of_item(const std::string& path) {
     const size_t at = path.find('/', g_user_modules.root().size());
@@ -1459,42 +1458,15 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     std::string out;
     if (n == "cinder/native" && b.rfind("user:", 0) == 0) out = b.substr(0, 5 + end_of_item(b.substr(5))) + kNativeOf;
     else if (n == "cinder/native" && b.rfind("plugins/", 0) == 0) out = kOurNativeOf + b.substr(8, b.find('/', 8) - 8);
-    else if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
-        out = "js/" + n;
-        if (out.size() < 3 || out.compare(out.size() - 3, 3, ".js") != 0) out += ".js";
-    } else if (userplugins::relative(n)) {
-        std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
-        if (p.rfind("user:", 0) == 0) {
-            p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
-            const std::string file = userplugins::resolve(p, [](const std::string& f) { return g_user_files.count(f) > 0; });
-            out = file.empty() && userplugins::style_sheet(n) ? kStyleSheet : "user:" + (file.empty() ? p : file);
-        } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
-    } else {
-        out = n;
-    }
-    if (b.rfind("user:", 0) == 0 && n.rfind("file://", 0) == 0) {
-        const std::string own = g_user_modules.own_folder(b.substr(5)), path = userplugins::text_path(own, b.substr(5, b.find_last_of('/') - 4), n);
-        if (path.empty() || !g_user_files.count(path)) {
-            JS_ThrowReferenceError(ctx, "%s", userplugins::text_missing(own, n).c_str());
+    else if (b.rfind("user:", 0) == 0) {
+        const userplugins::Import to = userplugins::find_import(g_user_modules.own_folder(b.substr(5)), b.substr(5), n,
+            [](const std::string& file) { return g_user_files.count(file) > 0; }, [](const std::string& module) { std::string text; return source_of(module, text); });
+        if (!to.problem.empty()) {
+            JS_ThrowReferenceError(ctx, "%s", to.problem.c_str());
             return nullptr;
         }
-        out = "user:" + path + userplugins::text_kind(n);
-    }
-    if (out == n && b.rfind("user:", 0) != 0 && !userplugins::shared_library(n).empty()) out = userplugins::shared_library(n);
-    // One of the user's names a library, or something with a name like a module of Cinder's that Cinder doesn't have.
-    if (std::string text; b.rfind("user:", 0) == 0 && out.rfind("user:", 0) != 0 && (out == n || !source_of(out, text))) {
-        const std::string own = g_user_modules.own_folder(b.substr(5));
-        const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
-        const std::string shared = file.empty() ? userplugins::shared_library(n) : "";
-        if (!shared.empty()) out = shared;
-        else if (file.empty() && n == "electron") out = "js/cinder/electron.js";
-        else if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
-        else if (file.empty()) {
-            if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
-            else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());
-            return nullptr;
-        } else out = "user:" + file;
-    }
+        out = to.file.empty() ? to.module : "user:" + to.file;
+    } else out = userplugins::our_import(b, n);
     if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
@@ -1521,16 +1493,11 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
             return nullptr;
         }
         src.replace(src.find(mark), mark.size(), json(key).dump(-1, ' ', true, json::error_handler_t::replace));
-    } else if (const size_t text = p ? p->rfind(userplugins::kText) : std::string::npos; text != std::string::npos && g_user_files.count(p->substr(0, text + strlen(userplugins::kText)))) {
-        const size_t end = text + strlen(userplugins::kText);
-        src = userplugins::text_module(g_user_files.at(p->substr(0, end)), p->substr(end));
     } else if (p) {
-        auto it = g_user_files.find(*p);
-        if (it == g_user_files.end()) {   // (name: the engine's, without the path)
+        if (!userplugins::user_source(g_user_files, *p, src)) {   // (name: the engine's, without the path)
             JS_ThrowReferenceError(ctx, "cannot read module %s (a user plugin can import files it names in quotes, as \"./x\")", name);
             return nullptr;
         }
-        src = it->second;
     } else if (!source_of(n, src)) {
         JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
         return nullptr;

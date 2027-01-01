@@ -255,6 +255,9 @@ FluxDispatcher.dispatch({
 
 - **It doesn't show at once.** It goes with the next status that Discord sends by itself, for example when a game starts or you change your status.
 - **It follows your settings.** Nobody sees it while you are invisible or "Share your detected activities" is off.
+
+For its pictures:
+
 - `ApplicationAssetUtils` {since: 1.2.0}: `fetchAssetIds(applicationId, links)` turns links to pictures, or the names of an application's pictures, into what an activity needs. It sends requests to Discord, one for each new link. Where there is no picture, you get `undefined`.
 
 ### Hooks
@@ -382,7 +385,7 @@ To show the person, use [@components/UserLook](/docs-interface#components-userlo
 
 ### Also here
 
-- `Alerts` {since: 1.2.0; on: Not on macOS}: a small window with a question. `Alerts.show({ title, body, confirmText, cancelText, onConfirm })` shows it, and the next one waits until this one is closed. `Alerts.confirm` gives you the answer as a promise.
+- `Alerts` {since: 1.2.0; on: Not on macOS}: a small window with a question. `Alerts.show({ title, body, confirmText, cancelText, onConfirm })` shows it, and the next one waits until this one is closed. `Alerts.confirm` gives you the answer as a promise, and it's no when your plugin is switched off.
 - `ConfirmModal` {since: 1.2.0; on: Not on macOS}: the one from [@components/ConfirmModal](/docs-interface#components-confirmmodal).
 - `openModal` {on: Not on macOS; short}: the one from [@utils/modal](/docs-interface#utils-modal).
 - `openModalLazy` {on: Not on macOS; short}: the same for a window that still has to load.
@@ -583,6 +586,11 @@ Vencord's plugins sometimes import from here. In a new plugin, take the module i
 These modules can be imported as well, but they are Cinder's own. They can change with every version, so use the alternatives listed next to them.
 
 - `cinder/stores`: the stores themselves. Import them from `@webpack/common`.
+- `cinder/moreStores` {since: 1.2.0}: the stores that only plugins ask for, and `Flux`. Import them from `@webpack/common`.
+- `cinder/commonHelpers` {since: 1.2.0}: the helpers that only plugins ask for. Import them from `@webpack/common`.
+- `cinder/commonComponents` {since: 1.2.0}: the elements that only plugins ask for, and `Alerts`. Import them from `@webpack/common`.
+- `cinder/commonForPlugins` {since: 1.2.0}: what your plugin gets for `@webpack/common`. Cinder's own plugins get a smaller one, so that Discord starts faster without plugins of your own.
+- `cinder/webpackForPlugins` {since: 1.2.0}: what your plugin gets for `@webpack`.
 - `cinder/ui`: draws the elements. For a menu on the account panel, it has `addElementContextMenu("account-panel", fn)` and `removeElementContextMenu`.
 - `cinder/rest`: `RestAPI` itself. Import it from `@webpack/common`.
 - `cinder/lookups` {since: 1.0.1}: limits how fast people are looked up. `RestAPI` uses it automatically.
@@ -594,6 +602,8 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/url`: `URL` and `URLSearchParams`, which are there without an import.
 - `cinder/collate`: `Intl.Collator`, which is there without an import.
 - `cinder/activities`: what you share about your activity.
+- `cinder/localActivity` {since: 1.2.0}: a plugin's own activity. Use [LOCAL_ACTIVITY_UPDATE](#webpack-common-an-activity-of-your-own).
+- `cinder/proto` {since: 1.2.0}: reads Discord's packed settings.
 - `cinder/fallbackNames`: names for people whose name isn't known yet.
 - `cinder/fileTypes`: file extensions.
 - `cinder/graphemes` {since: 1.1.0}: groups text so that reversing it keeps common emoji and accents together.

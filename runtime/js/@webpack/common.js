@@ -48,9 +48,10 @@ export const FluxDispatcher = {
         }
         if (action.type === "DELETE_PENDING_REPLY") return Promise.resolve();   // Phoenix's reply bar is its own
         if (action.type === "LOCAL_ACTIVITY_UPDATE") {
-            // An activity of the plugin's own: into the presence that Phoenix sends (cinder/localActivity).
+            // An activity of the plugin's own: into the presence that Phoenix sends. The module is loaded with the first one.
+            const owner = C.currentOwner();
             C.dispatchFlux(action.type, action);
-            return localActivity(action);
+            return import("cinder/localActivity").then(m => m.setLocalActivity(action.socketId, action.activity, owner));
         }
         const d = action.d ?? toGateway(action);
         const frame = JSON.stringify({ t: action.type, op: 0, d });
@@ -126,12 +127,6 @@ export {
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
     VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore, StickersStore,
 } from "cinder/stores";
-
-export { Flux, GuildChannelStore, LocaleStore, PrivateChannelSortStore, SortedGuildStore, ThemeStore } from "cinder/moreStores";
-export { ApplicationAssetUtils, ChannelActionCreators, ChannelRouter, ComponentDispatch, Constants, DateUtils, lodash } from "cinder/commonHelpers";
-import { localActivity } from "cinder/commonHelpers";
-export { Alerts, Avatar, Clickable, MaskedLink, ScrollerAuto, ScrollerNone, ScrollerThin } from "cinder/commonComponents";
-export { ConfirmModal } from "@components/ConfirmModal";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client (cinder/lookups.js says how often).
 import { UserStore as _Users, getSessionId as _getSessionId } from "cinder/stores";
@@ -231,14 +226,14 @@ export const MessageActions = {
     },
     endEditMessage() { },
     // Opens the channel at that message through Phoenix's discord:// handler (__native.navigate).
-    // Any snowflake works as messageId: JumpToTop passes the channel's own id for its first message.
+    // Any snowflake works as messageId: JumpToTop passes the channel's own id for its first message, as 0 does here.
     jumpToMessage({ channelId, messageId }) {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
         // A guild channel the stores can't place goes to the DM route, which may not open it.
         if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", "jumpToMessage: a channel isn't known, opening it as a DM");
         C.noteNavigate?.();
-        N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
+        NavigationRouter.transitionToGuild(guildId, channelId, messageId);
     },
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });

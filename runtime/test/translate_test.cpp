@@ -59,28 +59,13 @@ static void start_thread(size_t stack, std::function<void()> fn) {
 static UserModules modules;
 static std::map<std::string, std::string> user_files;
 static char* normalize(JSContext* ctx, const char* base, const char* name, void*) {
-    std::string n = name, b = base ? base : "", out;
-    if (const std::string* p = modules.path(b)) b = "user:" + *p;
-    if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) out = "js/" + n + (n.size() > 3 && n.compare(n.size() - 3, 3, ".js") == 0 ? "" : ".js");
-    else if (userplugins::relative(n)) {
-        std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
-        if (p.rfind("user:", 0) == 0) {
-            p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
-            const std::string f = userplugins::resolve(p, [](const std::string& x) { return user_files.count(x) > 0; });
-            out = f.empty() && userplugins::style_sheet(n) ? "js/cinder/styleSheet.js" : modules.name(f.empty() ? p : f);
-        } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
-    } else out = n;
-    if (b.rfind("user:", 0) != 0) out = out == n && !userplugins::shared_library(n).empty() ? userplugins::shared_library(n) : out;
-    else if (n.rfind("file://", 0) == 0) {
-        const std::string own = modules.own_folder(b.substr(5)), text = userplugins::text_path(own, b.substr(5, b.find_last_of('/') - 4), n);
-        if (text.empty() || !user_files.count(text)) { JS_ThrowReferenceError(ctx, "%s", userplugins::text_missing(own, n).c_str()); return nullptr; }
-        out = modules.name(text + userplugins::text_kind(n));
-    } else if (out == n) {
-        const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
-        if (f.empty() && !userplugins::shared_library(n).empty()) out = userplugins::shared_library(n);
-        else if (f.empty() && !userplugins::style_sheet(n)) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
-        else out = f.empty() ? "js/cinder/styleSheet.js" : modules.name(f);
-    }
+    std::string out;
+    if (const std::string* p = modules.path(base ? base : "")) {
+        const userplugins::Import to = userplugins::find_import(modules.own_folder(*p), *p, name, [](const std::string& x) { return user_files.count(x) > 0; },
+            [](const std::string& x) { std::error_code ec; return x == "js/cinder/version.js" || fs::is_regular_file(root + x, ec); });
+        if (!to.problem.empty()) { JS_ThrowReferenceError(ctx, "%s", to.problem.c_str()); return nullptr; }
+        out = to.file.empty() ? to.module : modules.name(to.file);
+    } else out = userplugins::our_import(base ? base : "", name);
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
     return r;
@@ -88,8 +73,7 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
 static JSModuleDef* loader(JSContext* ctx, const char* name, void*) {
     std::string src;
     const std::string* p = modules.path(name);
-    if (const size_t text = p ? p->find(userplugins::kText) : std::string::npos; text != std::string::npos) src = userplugins::text_module(user_files[p->substr(0, text + 5)], p->substr(text + 5));
-    else if (p && user_files.count(*p)) src = user_files[*p];
+    if (p && userplugins::user_source(user_files, *p, src)) {}
     else if (!strcmp(name, "js/cinder/version.js")) src = "export const version = \"0.0.0\"; export const gitHash = \"test\";";
     else if (p || !read_file(root + (strncmp(name, "lib/", 4) ? "" : "out/gen/") + name, src)) { JS_ThrowReferenceError(ctx, "no module '%s'", name); return nullptr; }
     JSValue v = JS_Eval(ctx, src.c_str(), src.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
@@ -396,6 +380,24 @@ int main(int argc, char** argv) {
         }
         const std::string no = e.module(modules.name("/elsewhere/two.ts"), "import x from 'file://words.txt';");
         check("a plugin in a single file has none, and is told why", no.find("only a plugin in a folder") != std::string::npos, no);
+    }
+    {
+        // "@webpack/common" and "@webpack" have more for the user's plugins. What a plugin only looks for with a finder is there too.
+        Engine e;
+        const std::string finder = dir + "/petpet/more/find.ts", main = dir + "/petpet/more/index.ts";
+        check("nothing of that is loaded at the start", e.eval("String(__cinder.commonForPlugins)") == "undefined");
+        const std::string ours = e.module("plugins/one/index.js", "import * as common from '@webpack/common'; import { findStore } from '@webpack'; globalThis.__ours = ['lodash' in common, 'showToast' in common, findStore.name].join();");
+        check("... and Cinder's own plugins don't get it", ours.empty() && e.eval("__ours") == "false,true,findStore" && e.eval("String(__cinder.commonForPlugins)") == "undefined", ours + e.eval("__ours"));
+        const std::string err = e.module(modules.name(finder), "import { findStore, findByProps } from '@webpack'; globalThis.__found = [findStore('SortedGuildStore').getFlattenedGuildIds().length, findByProps('isSameDay', 'dateFormat').isSameDay(1, 2)].join();");
+        check("a finder finds it for one of theirs", err.empty() && e.eval("__found") == "0,true", err + e.eval("__found"));
+        const std::string other = e.module(modules.name(main), "import { lodash, showToast, ThemeStore } from '@webpack/common'; import * as own from '@webpack/common.js'; globalThis.__more = [lodash.clamp(9, 1, 5), typeof showToast, ThemeStore === own.ThemeStore].join();");
+        check("... and it can import it", other.empty() && e.eval("__more") == "5,function,true", other + e.eval("__more"));
+        const std::string gone = e.module(modules.name(dir + "/petpet/more/gone.ts"), "import { x } from '@api/Gone';");
+        check("a module that Cinder doesn't have", gone.find("Cinder has no module '@api/Gone'") != std::string::npos, gone);
+        const std::string none = e.module(modules.name(dir + "/petpet/more/none.ts"), "import { x } from './nowhere'; import electron from 'electron';");
+        check("a file that isn't there", none.find("no module 'user plugin") != std::string::npos, none);
+        const std::string app = e.module(modules.name(dir + "/petpet/more/app.ts"), "import * as electron from 'electron'; globalThis.__app = typeof electron;");
+        check("electron is Cinder's small one", app.empty() && e.eval("__app") == "object", app);
     }
     {
         // A plugin with style sheets, written for Vencord: each import gives a name and nothing else, and code called like one stays code.

@@ -61,7 +61,7 @@
         "@utils": "Logger Queue clipboard constants css discord guards lazy lazyReact margins mergeDefaults misc modal onlyOnce react text types web",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate commonComponents commonHelpers credits electron fallbackNames fileTypes graphemes host iconUtils keys localActivity lookups markdown moreStores native offNotice proto rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
+        "cinder": "accounts activities canvas collate commonComponents commonForPlugins commonHelpers credits electron fallbackNames fileTypes graphemes host iconUtils keys localActivity lookups markdown moreStores native offNotice proto rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport webpackForPlugins welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -1447,7 +1447,7 @@
                 const left = timersOf(name);
                 try { runAs(name, p.stop ?? noop, p); } catch (e) { report(`${name} stop`, e); }
                 clearLeft(left);
-                globalThis.__cinder.dropNotices?.(name);
+                dropShown(name);
             }
             p.cinderStarting = false;
             busy.delete(name);
@@ -1457,6 +1457,8 @@
         p.cinderCut = true;
         noteGuarded();   // (held back meanwhile: down())
     }
+    // What a plugin whose start failed has on screen (@api/Notices, cinder/commonComponents). Their stop hooks do it otherwise.
+    const dropShown = name => { const C = globalThis.__cinder; C.dropNotices?.(name); C.dropAlerts?.(name); };
     function startPlugin(p) {
         if (p.started) return;
         stopping.delete(p.name); unreadHeld.delete(p.name);
@@ -1474,7 +1476,7 @@
             try { runAs(p.name, p.stop ?? noop, p); } catch { }
             busy.delete(p.name);
             clearLeft(left);
-            globalThis.__cinder.dropNotices?.(p.name);   // (@api/Notices)
+            dropShown(p.name);
             console.warn(`plugin ${p.name} failed to start`);
             downNotice(p, "failed to start");
             return;
@@ -3099,7 +3101,7 @@
         },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor, themeColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
-        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
+        refreshHidden, defaultOf, optionFits, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, isOff, GatewayOpcodes, sendKey, report, isEnabled, listenerOf,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         // A saved value as its plugin's own store reads it (Settings.plugins.<Plugin>.<key>).

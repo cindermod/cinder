@@ -2,20 +2,21 @@
 // Run: node runtime/test/webpack_components_test.mjs
 import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
-const uiSlots = new Map(), opened = [];
+const uiSlots = new Map(), opened = [], closing = [], on = new Set(["Fish", "Cats"]);
 let now = 1000, windows = true;
 const C = bootCinder({
     now: () => now, uiSet: (slot, json) => uiSlots.set(slot, json),
     imageMarker: (src, w, h, radius) => `${src} ${w}x${h} ${radius}`,
-    modalOpen: key => { if (windows) opened.push(key); return windows; }, modalClose: key => C.modalClosed(key),
-}, { allowErrors: /ui click/ });
-const [common, { renderAll, addSlotRenderer, removeSlotRenderer }, headings, { hasModalOpen }, { ConfirmModal: OurConfirmModal }] = await bundle(["@webpack/common", "cinder/ui", "@components/Heading", "@utils/modal", "@components/ConfirmModal"]);
+    modalOpen: key => { if (windows) opened.push(key); return windows; }, modalClose: key => { closing.push(key); return true; },   // (Phoenix says a moment later that it is closed)
+    pluginEnabled: name => on.has(name), pluginSettings: () => undefined,
+}, { allowErrors: /ui click|Cows/ });
+const [common, { renderAll, addSlotRenderer, removeSlotRenderer }, headings, { hasModalOpen }, { ConfirmModal: OurConfirmModal }] = await bundle(["@webpack/common", "cinder/ui", "@components/Heading", "@utils/modal", "@components/ConfirmModal"], { user: true });
 const { Alerts, Avatar, Clickable, ConfirmModal, MaskedLink, ScrollerAuto, ScrollerNone, ScrollerThin } = common;
 const h = C.h;
 
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
-const settle = async () => { for (let n = 0; n < 2; n++) { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); } };
+const settle = async () => { for (let n = 0; n < 2; n++) { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; for (const key of closing.splice(0)) C.modalClosed(key); C.tick?.(); renderAll(); } };
 const look = tree => JSON.stringify(tree, (k, v) => k === "sid" ? undefined : v);   // (a scrolling box has a name of its own)
 const draw = (...args) => {
     const render = () => h(...args);
@@ -95,17 +96,37 @@ await ask(); await confirm();
 check("where there are no windows, nobody said yes", [did, answer, shown().length], [["closed"], false, 0]);
 windows = true;
 
-// A plugin that is switched off: its questions go, those of others stay.
-did = [];
-C.runAs("Fish", () => { Alerts.show({ title: "Fish", onConfirm: said("fish") }); Alerts.show({ title: "More fish" }); });
-C.runAs("Cats", () => Alerts.show({ title: "Cats", onConfirm: () => did.push(C.currentOwner()) }));
-await settle();
-check("the first of three", text(shown()[0]).includes("Fish"), true);
-for (const fn of C.removed) fn("Fish");
-Alerts.close(); await settle();
-check("those that waited for a plugin that is off don't come", [shown().length, text(shown()[0]).includes("Cats")], [1, true]);
+// A plugin that is switched off: its questions go, the open one too, and those of others stay.
+const all = [];
+const plugin = (name, start) => C.definePlugin({ name, description: "", authors: [], start });
+C.beginUser();
+plugin("Fish", () => {
+    Alerts.show({ title: "Fish", confirmText: "Fish", onConfirm: () => all.push("fish yes"), onCloseCallback: () => { all.push("fish closed"); Alerts.show({ title: "Fish again" }); } });
+    Alerts.show({ title: "More fish", onCancel: () => all.push("more no"), onCloseCallback: () => { all.push("more closed"); Alerts.show({ title: "Fish again" }); } });
+    Alerts.confirm({ title: "And fish" }).then(v => all.push(`fish ${v}`));
+});
+plugin("Cats", () => Alerts.show({ title: "Cats", onConfirm: () => all.push(C.currentOwner()) }));
+plugin("Cows", () => { Alerts.show({ title: "Cows" }); throw new Error("no start"); });
+C.endUser(); C.sync(); await settle();
+check("the first of several", [shown().length, text(shown()[0]).includes("Fish"), all], [1, true, []]);
+const yes = button("Fish").click;
+on.delete("Fish"); C.sync(); C.uiClick(yes, 0); await settle();
+check("switched off: nothing of it is asked any more, and the next plugin's comes", shown().map(t => text(t).includes("Cats")), [true]);
+check("... each of its questions was closed, and nobody said yes or no", all.splice(0).sort(), ["fish closed", "fish false", "more closed"]);
+C.runAs("Fish", () => Alerts.show({ title: "Late fish" })); await settle();
 await press("Okay");
-check("a button's function runs as its plugin's", did, ["Cats"]);
+check("what it asks when it is off already isn't shown", shown().length, 0);
+check("a button's function runs as its plugin's", all.splice(0), ["Cats"]);
+on.add("Fish"); C.sync(); await settle();
+check("switched on it asks again", [shown().length, text(shown()[0]).includes("Fish")], [1, true]);
+C.removeUsers('["Fish"]'); await settle();
+check("its file was taken away: the same", shown().length, 0);
+on.add("Cows"); C.sync(); await settle();
+check("a plugin whose start failed asks nothing", shown().length, 0);
+C.runAs("Birds", () => Alerts.show({ title: "Birds" })); await settle();   // (a file can ask before it defines its plugin)
+const birds = shown().length;
+for (const fn of C.removed) fn("Birds"); await settle();
+check("the question of a file that is taken away before it has a plugin goes, too", [birds, shown().length], [1, 0]);
 ok("nothing is left", !opened.some(hasModalOpen));
 
 done();

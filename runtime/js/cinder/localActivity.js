@@ -6,7 +6,7 @@
 // and Discord sends it. Phoenix has no such event: here it goes into the presence updates that Phoenix sends, as
 // CustomRPC's does. Cinder sends none itself, so a change shows with the next one (your status changes, a game starts or
 // ends). It stays out while you are invisible, while "Share your detected activities" is off or that isn't known, and
-// where IgnoreActivities or GameActivityToggle hide it. Loaded with the first activity (cinder/commonHelpers), and it
+// where IgnoreActivities or GameActivityToggle hide it. Loaded with the first activity (@webpack/common), and it
 // listens to nothing while there is none.
 import { addGatewaySendInterceptor } from "@api/Gateway";
 import { addHttpInterceptor } from "@api/Http";
