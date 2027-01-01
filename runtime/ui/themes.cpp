@@ -821,11 +821,30 @@ bool tables_sure() {
     return g_sure > 0;
 }
 
+// ThemesDrawWith's colour: the table, which one, what it was and what it is now (g_mu). Other code that writes to the table, or
+// notes what is in it, takes it out meanwhile (Aside).
+struct { uint32_t* table = nullptr; size_t index = 0; uint32_t was = 0, now = 0; } g_lent;
+// One colour of a table, several times for each picture drawn: guarded, because asking what memory it is reads a file on Linux.
+bool lend(uint32_t* at, uint32_t rgba, uint32_t* was) {
+    SEH_TRY {
+        if (was) *was = *at;
+        *at = rgba;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+struct Aside {
+    bool on;
+    explicit Aside(const uint32_t* t) : on(t && t == g_lent.table) { if (on) t_() = g_lent.was; }
+    ~Aside() { if (on) { g_lent.was = t_(); t_() = g_lent.now; } }
+    static uint32_t& t_() { return g_lent.table[g_lent.index]; }
+};
+
 // Restores what we changed in a table, then writes the base's current overrides (g_mu held). False: nothing written.
 bool patch_table(uint32_t* t, int base) {
     if (!t || g_sure <= 0 || base < 0 || base >= kBases || g_tokens.empty()) return false;
     size_t n = g_tokens.size();
     if (!theme_table::writable(t, n * 4)) return false;   // checked memory: plain writes from here on
+    Aside aside(t);
     {
         auto it = g_tables.find(t);
         if (it != g_tables.end()) {
@@ -1037,6 +1056,23 @@ bool themes_under_gradient(void* app) {
     // With a gradient Discord draws with a table of its own making, so not with a built-in one (tag 0): a build that keeps something
     // else in that byte isn't taken for one with a gradient.
     return theme && tag != 0 && has_gradient(theme);
+}
+
+ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {
+    if (!g_ready || !rgba) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_token_idx.find(token);
+    if (g_lent.table || !g_screen || g_sure <= 0 || it == g_token_idx.end()) return;
+    uint32_t was = 0;
+    if (!lend(g_screen + it->second, rgba, &was)) return;
+    g_lent = {g_screen, (size_t)it->second, was, rgba};
+    on_ = true;
+}
+ThemesDrawWith::~ThemesDrawWith() {
+    if (!on_) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    lend(g_lent.table + g_lent.index, g_lent.was, nullptr);
+    g_lent = {};
 }
 
 void themes_look(void* app) {

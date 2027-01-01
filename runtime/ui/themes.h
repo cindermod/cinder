@@ -41,6 +41,16 @@ void themes_on_pages(void (*fn)(const theme_pages::Pages&));
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
 // One of Nitro's colour themes is on: Discord paints its gradient in place of the large backgrounds. UI thread, as above.
 bool themes_under_gradient(void* app);
+// While it lives, Discord draws with `rgba` where it takes the colour `token` from the theme on the screen. UI thread, for the
+// length of one call into Phoenix. One at a time: inside another one it does nothing.
+class ThemesDrawWith {
+public:
+    ThemesDrawWith(const char* token, uint32_t rgba);
+    ~ThemesDrawWith();
+    ThemesDrawWith(const ThemesDrawWith&) = delete;
+private:
+    bool on_ = false;
+};
 
 // The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
 // themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to

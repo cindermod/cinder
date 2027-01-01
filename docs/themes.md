@@ -24,7 +24,8 @@ counts on every base theme:
 
 ```json
 "pages": {
-  "login": { "background": "linear-gradient(135deg, #ff7a3d, #5a2a7a)" }
+  "login": { "background": "linear-gradient(135deg, #ff7a3d, #5a2a7a)" },
+  "settings": { "background": "#1d1426" }
 }
 ```
 
@@ -34,7 +35,11 @@ right. Other forms are skipped with a note on the Themes page. If more than one 
 | Page | What gets the background | Works |
 | --- | --- | --- |
 | `login` | the login page and the ones around it, in place of Discord's picture | on Windows |
-| `settings`, `plugins`, `themes`, `channel`, `voice`, `direct`, `friends` | | not yet, the Themes page says so |
+| `settings` | the page beside the menu of your settings | on both systems |
+| `plugins`, `themes` | Cinder's own pages there; without one they take that of `settings` | on both systems |
+| `channel`, `voice`, `direct`, `friends` | | not yet, the Themes page says so |
+
+Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours.
 
 Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
 off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.

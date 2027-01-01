@@ -273,6 +273,28 @@ int main() {
         CHECK(got == bases);
     }
 
+    // A colour that Discord draws with for the length of one call: a theme that changes meanwhile finds the table as it was.
+    {
+        uint32_t table[2] = {0x101010ff, 0x202020ff};
+        g_ready = true, g_sure = 1;
+        g_screen = table;
+        g_over[0] = {{0, 0xaa0000ff}};
+        CHECK(patch_table(table, 0) && table[0] == 0xaa0000ff);
+        {
+            ThemesDrawWith page("chat-background", 0x123456ff), again("text-default", 0x123456ff), none("no-such-colour", 0x123456ff);
+            CHECK(table[0] == 0x123456ff && table[1] == 0x202020ff);
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_over[0] = {{0, 0x00bb00ff}};
+            CHECK(patch_table(table, 0) && table[0] == 0x123456ff);
+        }
+        CHECK(table[0] == 0x00bb00ff);
+        g_over[0].clear();
+        CHECK(patch_table(table, 0) && table[0] == 0x101010ff && table[1] == 0x202020ff);
+        { ThemesDrawWith nothing("chat-background", 0); CHECK(table[0] == 0x101010ff); }
+        g_tables.clear();
+        g_screen = nullptr, g_sure = 0, g_ready = false;
+    }
+
     // Pages with a background of their own: for each page the theme that was turned on last, and nothing in safe mode or when off.
     {
         static theme_pages::Pages now;

@@ -6,23 +6,63 @@
 
 void vp_log(const char*, ...) {}
 bool cinder_plugin_enabled(const char*, bool) { return true; }
-static bool g_in_map = true;
+static bool g_in_map = true, g_settings_in_map = false;
 uint8_t* cinder_symbol_opt(const char* name) {
+    if (!strncmp(name, "settings_body", 13)) return g_settings_in_map ? (uint8_t*)1 : nullptr;
     if (!strcmp(name, "rust_alloc")) return (uint8_t*)+[](size_t size, size_t) -> void* { return malloc(size); };
     return g_in_map ? (uint8_t*)1 : nullptr;
 }
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 // Discord's own lookup: every path is there, and its bytes are borrowed.
 static uint64_t* __fastcall own(uint64_t* out, void*, const char*, size_t) {
     static const char kOwn[] = "Discord's";
     out[0] = ~0ull, out[1] = (uint64_t)kOwn, out[2] = sizeof kOwn - 1;
     return out;
 }
-bool cinder_hook(const char*, void*, void** orig) { *orig = (void*)&own; return true; }
+
+// User Settings as Discord draws it: a root node and beside the menu the page, which takes background-base-low from the theme. Each
+// has its style behind an Arc. What the settings draw comes from body() through the hooks, as in Discord.
+struct Style { uint64_t counts[2]; uint8_t at[0x300]; };
+struct Node { uint64_t counts[2]; uint8_t before[0x68]; Style* style; };
+static Style g_styles[2];
+static Node g_root{{1, 1}, {}, &g_styles[0]}, g_page{{1, 1}, {}, &g_styles[1]};
+static uint32_t g_low = 0x202024ff, g_drawn = 0, g_moved = 0;      // g_moved: a Discord with its background elsewhere
+static int g_shown = -1;
+static const void* g_hooked[2];
+int settings_entry_shown() { return g_shown; }
+void native_hsla(uint8_t* p, uint32_t rgba) { const float v[4] = {(rgba >> 24) / 255.f, (rgba >> 16 & 255) / 255.f, (rgba >> 8 & 255) / 255.f, 1}; memcpy(p, v, 16); }
+static uint32_t g_was = 0;
+ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {
+    if (!rgba || strcmp(token, "background-base-low") || g_was) return;
+    g_was = g_low, g_low = rgba, on_ = true;
+}
+ThemesDrawWith::~ThemesDrawWith() { if (on_) g_low = g_was, g_was = 0; }
+static uint8_t* __fastcall own_background(uint8_t* node, unsigned long long rgba) {
+    uint8_t* at = ((Node*)node)->style->at + 0x150 + g_moved;
+    memset(at, 0, 0x48);
+    native_hsla(at + 8, (uint32_t)rgba);
+    return node;
+}
+static unsigned long long __fastcall own_body(unsigned long long a, unsigned long long b, unsigned long long, unsigned long long, unsigned long long, unsigned long long) {
+    CHECK(a == 11 && b == 22);
+    auto set = (uint8_t* (__fastcall*)(uint8_t*, unsigned long long))g_hooked[1];
+    set((uint8_t*)&g_root, 0x123456ff);
+    g_drawn = g_low;
+    set((uint8_t*)&g_page, g_low);
+    return 33;
+}
+void cinder_hooks_unit_begin() {}
+void cinder_hooks_unit_end() {}
+bool cinder_hook(const char* name, void* detour, void** orig) {
+    if (!strcmp(name, "settings_body")) g_hooked[0] = detour, *orig = (void*)&own_body;
+    else if (!strcmp(name, "settings_body_background")) g_hooked[1] = detour, *orig = (void*)&own_background;
+    else *orig = (void*)&own;
+    return true;
+}
 static void (*g_tell)(const theme_pages::Pages&) = nullptr;
 void themes_on_pages(void (*fn)(const theme_pages::Pages&)) { g_tell = fn; fn({}); }
 
-static int g_checks = 0, g_failed = 0;
-#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 static std::string asset(const char* path) {
     uint64_t out[3] = {};
@@ -71,6 +111,7 @@ int main(int argc, char** argv) {
     CHECK(notes(both, 0, out) == "no own background yet for: friends, voice;not possible in this version of Discord, the background of: login;");
     CHECK(out == Pages{});
     g_can = kDone;
+    g_can = 1 << LOGIN;
     CHECK(notes(both, 1, out) == "no own background yet for: friends, voice;" && out[LOGIN].from == 0x102030ff && !out[VOICE].set());
     out = {};
     CHECK(notes(R"({"login":{"background":"red"},"<b>":{"background":"#102030"},"a":1})", 0, out) ==
@@ -116,6 +157,53 @@ int main(int argc, char** argv) {
     CHECK(asset(kLoginPicture).find("#102030") != std::string::npos);
     g_tell({});
     CHECK(asset(kLoginPicture) == "Discord's");
+
+    // The settings. Cinder's own pages have their own, and without one that of the settings.
+    g_settings_in_map = true;
+    install();
+    CHECK(g_can == (1 << LOGIN | 1 << SETTINGS | 1 << PLUGINS | 1 << THEMES));
+    auto draw = [&](const Pages& p, int shown) {
+        g_tell(p);
+        g_shown = shown;
+        CHECK(((unsigned long long (__fastcall*)(unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))g_hooked[0])(11, 22, 0, 0, 0, 0) == 33);
+        CHECK(g_low == 0x202024ff);      // the theme's colour is back
+        float root[4], want[4];
+        memcpy(root, g_styles[0].at + 0x158, 16);
+        native_hsla((uint8_t*)want, 0x123456ff);
+        CHECK(!memcmp(root, want, 16) && !g_styles[0].at[0x150]);      // the other node is as Discord draws it
+        return g_drawn;
+    };
+    const uint8_t* background = g_styles[1].at + 0x150;
+    Pages s{};
+    CHECK(draw(s, -1) == 0x202024ff);
+    s[SETTINGS] = {0x1d1426ff};
+    s[THEMES] = {0x334455ff};
+    CHECK(draw(s, -1) == 0x1d1426ff && draw(s, 0) == 0x1d1426ff && draw(s, 1) == 0x1d1426ff && draw(s, 2) == 0x334455ff);
+    CHECK(!background[0]);
+    CHECK(draw({}, -1) == 0x202024ff);
+    {
+        g_tell(s);
+        SettingsColour bar(2);
+        CHECK(g_low == 0x334455ff);
+        SettingsColour inside(-1);
+        CHECK(g_low == 0x334455ff);
+    }
+    CHECK(g_low == 0x202024ff);
+    s[SETTINGS] = {0xff7a3dff, 0x5a2a7aff, 135};
+    CHECK(flat(s[SETTINGS]) == 0xd6664cff && draw(s, -1) == 0xd6664cff);
+    uint8_t want[0x48] = {1};
+    const float angle = 135, last = 1;
+    memcpy(want + 0x18, &angle, 4);
+    native_hsla(want + 0x1c, 0xff7a3dff);
+    native_hsla(want + 0x30, 0x5a2a7aff);
+    memcpy(want + 0x40, &last, 4);
+    CHECK(!memcmp(background, want, sizeof want));
+    CHECK(draw(s, 2) == 0x334455ff && !background[0]);
+    g_moved = 0x60;
+    memset(g_styles[1].at, 7, sizeof g_styles[1].at);
+    CHECK(draw(s, -1) == 0xd6664cff && background[0] == 7);     // nothing is written where the colour isn't
+    g_moved = 0;
+    CHECK(flat({0x000000ff, 0xffffffff, 180}) == 0x000000ff && flat({0x000000ff, 0xffffffff, 0}) == 0xffffffff && flat({0x000000ff, 0xffffffff, 90}) == 0x808080ff);
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "json.hpp"
@@ -14,7 +15,7 @@ namespace theme_pages {
 
 enum Page { SETTINGS, PLUGINS, THEMES, LOGIN, CHANNEL, VOICE, DIRECT, FRIENDS, PAGES };
 inline constexpr const char* kNames[PAGES] = {"settings", "plugins", "themes", "login", "channel", "voice", "direct", "friends"};
-inline constexpr int kDone = 1 << LOGIN;     // the pages this Cinder can change
+inline constexpr int kDone = 1 << LOGIN | 1 << SETTINGS | 1 << PLUGINS | 1 << THEMES;   // the pages this Cinder can change
 inline int g_can = 0;                        // those of them that it can change in this Discord (set before the themes are read)
 
 // One colour, or two and the angle between them as CSS counts it: 0 to the top, 90 to the right. 0xRRGGBBAA; from 0: nothing set.
@@ -26,6 +27,26 @@ struct Paint {
     bool operator==(const Paint&) const = default;
 };
 using Pages = std::array<Paint, PAGES>;
+
+// What a page of the settings has: its own, and Cinder's Plugins and Themes without one that of the settings. `cinder`:
+// which of Cinder's pages it is (0 Cinder, 1 Plugins, 2 Themes), -1 for Discord's.
+inline const Paint& settings_paint(const Pages& p, int cinder) {
+    const Paint& own = p[cinder == 1 ? PLUGINS : cinder == 2 ? THEMES : SETTINGS];
+    return own.set() ? own : p[SETTINGS];
+}
+// The one colour that stands for a paint where only one fits, as in the bar that stays at the top of a page: for a gradient
+// the one in the middle of the upper edge, in a square.
+inline uint32_t flat(const Paint& p) {
+    if (!p.gradient()) return p.from;
+    const double a = p.angle * 3.14159265358979323846 / 180, x = std::sin(a), y = -std::cos(a);
+    const double t = 0.5 - y / (2 * (std::abs(x) + std::abs(y)));
+    uint32_t out = 0xff;
+    for (int at : {24, 16, 8}) {
+        const double from = p.from >> at & 255, to = p.to >> at & 255;
+        out |= (uint32_t)std::lround(from + (to - from) * t) << at;
+    }
+    return out;
+}
 
 // "#1d1426" or "linear-gradient(135deg, #ff7a3d, #5a2a7a)", and no other form.
 inline bool parse(const std::string& s, Paint& out) {
@@ -111,6 +132,29 @@ inline std::string login_picture(const Paint& p) {
              "</linearGradient></defs><rect width=\"14400\" height=\"9000\" fill=\"url(#g)\"/></svg>",
              at(w / 2, -x), at(h / 2, -y), at(w / 2, x), at(h / 2, y), p.from >> 8, p.to >> 8);
     return buf;
+}
+
+// While it lives, the settings' body is drawn with the page's own colour, if it has one. `cinder` as in settings_paint. UI thread.
+class SettingsColour {
+public:
+    explicit SettingsColour(int cinder);
+    ~SettingsColour();
+    SettingsColour(const SettingsColour&) = delete;
+private:
+    alignas(8) unsigned char draw_[8];   // a ThemesDrawWith (ui/themes.h)
+};
+
+// A gradient as gpui keeps it, over the solid colour that Discord wrote: the 0x48 bytes of a Background. `hsla` puts one colour.
+inline void write_gradient(unsigned char* background, const Paint& p, void (*hsla)(unsigned char* at, uint32_t rgba)) {
+    memset(background, 0, 0x48);
+    const uint32_t kind = 1;             // linear, its colours mixed as sRGB (+ 4: 0)
+    const float angle = (float)p.angle, first = 0, last = 1;
+    memcpy(background, &kind, 4);
+    memcpy(background + 0x18, &angle, 4);
+    hsla(background + 0x1c, p.from);
+    memcpy(background + 0x2c, &first, 4);
+    hsla(background + 0x30, p.to);
+    memcpy(background + 0x40, &last, 4);
 }
 
 // Before the themes are read: which pages this Discord lets Cinder change. From then on they follow the themes that are on.

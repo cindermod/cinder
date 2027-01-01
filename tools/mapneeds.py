@@ -162,6 +162,7 @@ AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_siz
 
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
+    "settings_body settings_body_background": "a theme's own background for the settings",
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
