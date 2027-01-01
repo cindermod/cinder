@@ -59,27 +59,36 @@ struct RowPanes {
 // Where the chats are, for a press anywhere in one: the element around a chat is Phoenix's. A chat's message rows are as
 // wide as it, its box's buttons stay in the box's first line, nothing of the chat is below the box, and the chats' headers
 // are as high as the channel's. Every listener gets a press twice: first all of them ("capture"), then again ("bubble").
+// A menu of Discord's lets a press through to them, but what is under it isn't hovered: each box has a layer without
+// a look that reaches over the whole chat, and a press that no layer and no row feels is one on something over them.
 struct ChatAreas {
     struct Span { float left = 0, right = 0; } spans[4];
     float head_top = 0, head_bottom = 0;   // both 0: no header seen
+    bool open = false;                     // a layer or a row feels the press: nothing is over the chat there
     bool covered = false;                  // the press is over a row, which says it isn't pressed: something is over it
+    bool reach[2] = {};                    // a layer has felt a press in the messages / in the box: it isn't clipped there
+    bool felt = false;                     // a layer, this time
     bool told = true;                      // the last press went round already. (One that a menu took never does)
-    uint64_t at = 0;                       // when it was
+    uint64_t at = 0;                       // when it was (ms; the clock may tick while it goes round)
     enum Hit { kNo, kIn, kUnsure };
 
     void start(uint64_t now) {
-        if (told || now != at) covered = told = false;
+        if (told || now - at > 50) open = covered = felt = told = false;
         at = now;
     }
     void header(const float b[4], uint64_t now) {
         start(now);
         if (b[3] > 0) { head_top = b[1] - b[3] / 2; head_bottom = b[1] + b[3] * 1.5f; }
     }
+    void layer(bool hovered, uint64_t now) {
+        start(now);
+        if (hovered) open = felt = true;
+    }
     void row(const float b[4], bool hovered, float x, float y, uint64_t now) {
         start(now);
         if (!(b[2] > 0)) return;   // (not a number either)
         const float right = b[0] + b[2];
-        if (!hovered && x >= b[0] && x < right && y >= b[1] && y < b[1] + b[3] && y >= head_bottom) covered = true;
+        if (x >= b[0] && x < right && y >= b[1] && y < b[1] + b[3] && y >= head_bottom) (hovered ? open : covered) = true;
         Span next[4];
         next[0] = {b[0], right};
         int n = 1;   // a span it crosses is an older one: the window or the chat beside it changed
@@ -88,16 +97,18 @@ struct ChatAreas {
         memcpy(spans, next, sizeof spans);
     }
     // Whether the press is in the chat whose box has its buttons at `bar` {x, y, w, h}. kUnsure: it is beside the boxes'
-    // buttons, and this chat has no rows to say how wide it is.
+    // buttons, and this chat has no rows to say how wide it is. Or nothing felt it, and no layer has been felt there yet.
     Hit press(const float bar[4], float x, float y) {
         told = true;
         const bool box = y >= bar[1] - bar[3] / 2;
-        if (!box && (covered || head_bottom <= 0 || y < head_top)) return kNo;
+        if (!box && (head_bottom <= 0 || y < head_top)) return kNo;
+        if (felt) reach[box] = true;
+        if (!open && (covered || reach[box])) return kNo;
         bool other = false;
         for (const Span& s : spans) {
             if (!(s.right > s.left)) continue;
             const bool in = x >= s.left && x < s.right;
-            if (bar[0] >= s.left && bar[0] + bar[2] <= s.right) return in ? kIn : kNo;
+            if (bar[0] >= s.left && bar[0] + bar[2] <= s.right) return !in ? kNo : open ? kIn : kUnsure;
             other |= in;
         }
         return box && !other ? kUnsure : kNo;

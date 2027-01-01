@@ -380,8 +380,8 @@ const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (v
 
 // Two chats side by side: a press anywhere in one says that it is the one in use. The listeners below are on the buttons of
 // each chat's message box and on those of the channel's header. They hear every press in the window, and the press goes on
-// as if they weren't there. Theirs is the "bubble" turn, after whatever is drawn over the chats: a menu or a window that
-// takes the press keeps it. Which box has the keyboard's focus can't be read, so after Tab the last press or typing counts.
+// as if they weren't there. Theirs is the "bubble" turn, after whatever is drawn over the chats: a window that takes the
+// press keeps it. A menu doesn't (ChatAreas says how it is noticed). Which box has the keyboard's focus can't be read, so after Tab the last press or typing counts.
 void (*g_chat_press)(uint64_t id, bool sure) = nullptr;
 void __fastcall chat_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void*, void*) {
     float at[2], box[4];
@@ -393,6 +393,12 @@ void __fastcall header_press(void*, uint8_t* ev, uint8_t phase, void* hitbox, vo
     float at[2], box[4];
     if (phase == kPhaseCapture && read_place(ev, hitbox, at, box)) g_areas.header(box, GetTickCount64());
 }
+void __fastcall layer_press(void*, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void*) {
+    if (phase != kPhaseCapture) return;
+    if (const Press p = read_press(ev, hitbox, window); p.ok) g_areas.layer(p.hovered, GetTickCount64());
+}
+const void* const kLayerPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&layer_press, (void*)&layer_press, (void*)&layer_press};
+constexpr float kLayerReach = 8000;   // to each side of the box's buttons: further than any window
 const void* const kChatPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&chat_press, (void*)&chat_press, (void*)&chat_press};
 const void* const kHeaderPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&header_press, (void*)&header_press, (void*)&header_press};
 struct AreaCtx { uint64_t id; const void* vtable; };
@@ -815,7 +821,11 @@ bool click_actions_add_chat_press(void* any, uint64_t id, void (*handler)(uint64
     if (!g_two_chats || !g_on || g_failed || !g_push) return true;
     if (handler) g_chat_press = handler;
     AreaCtx a{id, handler ? kChatPressVtable : kHeaderPressVtable};
-    SEH_TRY { return native_page_wrap(any, &add_area_listener, &a); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    AreaCtx layer{0, kLayerPressVtable};
+    SEH_TRY {
+        if (handler) native_page_wrap_marker(any, 2 * kLayerReach, &add_area_listener, &layer, -kLayerReach);
+        return native_page_wrap(any, &add_area_listener, &a);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Whether the element with this click id is under the mouse (UI thread, building it).
