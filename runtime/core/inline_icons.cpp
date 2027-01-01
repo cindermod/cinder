@@ -53,6 +53,7 @@
 #include "core/log.h"
 #include "plugins/messageLogger/render.h"
 #include "ui/tooltip.h"
+#include "ui/ui_scale.h"
 #include "core/hook_batch.h"
 void* modal_app();   // ui/modal.cpp
 #pragma comment(lib, "windowscodecs.lib")
@@ -216,7 +217,7 @@ bool dimensions(int slot, uint32_t generation, Dimensions& size) {
     std::lock_guard<std::mutex> lock(g_mu);
     auto& m = g_imgs[slot];
     if (m.generation != generation || !m.arc) return false;
-    size = {m.w, m.h};
+    size = {m.w * ui_scale(), m.h * ui_scale()};
     image_policy::touch(m, g_access);
     return true;
 }
@@ -343,7 +344,7 @@ int collect_line(const LineView& v, float y, float lh, Draw* out, int cap) {
         // Slightly wider than the marker's room and up to the line's height, as Vencord's icons
         // are bigger than the text around them (message headers: the time's small font).
         float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
-        if (s->size > 0) size = (std::min)(size, s->size);
+        if (s->size > 0) size = (std::min)(size, s->size * ui_scale());
         if (size < 4) { i += mlen - 1; continue; }
         Draw& d = out[got];
         d.b[0] = x + (x0 - row_x) + (adv - size) / 2;
@@ -861,7 +862,7 @@ int inline_icons_paint_glyphs(const uint8_t* t, size_t n, const InlineGlyph* g, 
         } else {
             Slot* sl = g_slots[slot];
             float size = (std::min)(adv * kIconOverAdv, lh * kIconOverLine);
-            if (sl->size > 0) size = (std::min)(size, sl->size);
+            if (sl->size > 0) size = (std::min)(size, sl->size * ui_scale());
             if (size < 4) { i += mlen - 1; continue; }
             d.b[0] = x0 + (adv - size) / 2;
             // Some name fonts give THIN SPACE another full em. Start at the

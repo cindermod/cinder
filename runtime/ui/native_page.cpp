@@ -80,6 +80,7 @@ extern char** environ;
 #include "ui/themes.h"
 #include "ui/text_pool.h"
 #include "ui/tree_window.h"
+#include "ui/ui_scale.h"
 #include "core/context_menu.h"
 #include "core/import_vencord.h"
 #include "core/inline_icons.h"
@@ -1313,6 +1314,9 @@ float viewport_height(const void* window) {
 }
 
 void put_len(uint8_t* p, uint32_t tag, float v) { memcpy(p, &tag, 4); memcpy(p + 4, &v, 4); }
+// A length Cinder chose, in px at Discord's zoom of 100%. One that was measured (the window's height, a scrollbar) is
+// already as it is on the screen: put_len.
+void put_px(uint8_t* p, float v) { put_len(p, 0, v * ui_scale()); }
 // 0xRRGGBBAA -> gpui Hsla (h, s, l, a in 0..1).
 void put_hsla(uint8_t* p, uint32_t rgba) {
     float r = (rgba >> 24 & 255) / 255.f, g = (rgba >> 16 & 255) / 255.f, b = (rgba >> 8 & 255) / 255.f, a = (rgba & 255) / 255.f;
@@ -1581,7 +1585,7 @@ uint8_t* style_of(DivBuf& d) {
 void st_text(DivBuf& d, float size, float weight, uint32_t color) {
     uint8_t* S = text_style_of(d);
     if (!S) return;
-    if (size > 0) put_len(S + kFontSize, 0, size);
+    if (size > 0) put_px(S + kFontSize, size);
     if (weight > 0 && style_of(d)) put_len(S + kFontWeight, 1, weight);
     uint32_t one = 1;
     memcpy(S + kTextColor, &one, 4);
@@ -1593,13 +1597,13 @@ void st_box(DivBuf& d, uint32_t bg, float radius, float py, float px) {
     if (!S) return;
     if (style_of(d)) {
         if (bg) { memset(S + kBackground, 0, 0x48); put_hsla(S + kBackground + 8, bg); }
-        if (radius > 0) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, radius);
+        if (radius > 0) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, radius);
     }
-    if (py >= 0) { put_len(S + kPadding, 0, py); put_len(S + kPadding + 16, 0, py); }
-    if (px >= 0) { put_len(S + kPadding + 8, 0, px); put_len(S + kPadding + 24, 0, px); }
+    if (py >= 0) { put_px(S + kPadding, py); put_px(S + kPadding + 16, py); }
+    if (px >= 0) { put_px(S + kPadding + 8, px); put_px(S + kPadding + 24, px); }
 }
 // Width: px, or a fraction of the parent (frac = true).
-void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, v); }
+void st_width(DivBuf& d, float v, bool frac) { if (uint8_t* S = style_of(d)) put_len(S + kWidth, frac ? 2 : 0, frac ? v : v * ui_scale()); }
 void st_justify_between(DivBuf& d) { if (uint8_t* S = style_of(d)) S[kJustify] = 6; }
 // StyleRefinement on 2.0.101321 (docs/native-settings-plan.md): flex_grow Option<f32> at 0xf0,
 // flex_shrink at 0xf8, border_widths Edges<Option<AbsoluteLength>> at 0x110, min_size at 0x1f8,
@@ -1754,8 +1758,8 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
     if (uint8_t* S = style_of(thumb)) {
         S[kPosition] = 1;
         put_len(S + kInset, 0, t.top);
-        put_len(S + kInset + 8, 0, right);
-        put_len(S + kWidth, 0, width);
+        put_px(S + kInset + 8, right);
+        put_px(S + kWidth, width);
         put_len(S + kHeight, 0, t.length);
     }
     add_div(area, thumb);
@@ -1763,7 +1767,7 @@ void scroll_area(DivBuf& area, DivBuf& body, ScrollState& s, uint32_t thumb_colo
 
 void gap_px(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 // A vertical stack with a fixed gap (px).
@@ -1782,7 +1786,7 @@ void hrow(DivBuf& out, float gap) {
 void space(DivBuf& parent, float px) {
     DivBuf d;
     fn<DivNew>(F_DIV)(d.b, &kLoc);
-    if (uint8_t* S = style_of(d)) put_len(S + kHeight, 0, px);
+    if (uint8_t* S = style_of(d)) put_px(S + kHeight, px);
     add_div(parent, d);
 }
 
@@ -1877,11 +1881,11 @@ void icon_action(DivBuf& parent, const char* id, const char* icon, const char* f
     st_no_shrink(box);
     st_width(box, 26, false);
     if (uint8_t* S = style_of(box)) {
-        put_len(S + kHeight, 0, 26.0f);
+        put_px(S + kHeight, 26.0f);
         S[kJustify] = 4;
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
-        for (int k = 0; k < 4; k++) put_len(S + kRadius + k * 8, 0, 6.0f);
+        for (int k = 0; k < 4; k++) put_px(S + kRadius + k * 8, 6.0f);
     }
     add_button(box, id, "", act, st);
     add_div(parent, box);
@@ -1898,7 +1902,7 @@ void add_switch_only(DivBuf& parent, const char* id, bool checked, Capture actio
     // Phoenix's switch keeps room for its label even when there is none. The row is made wider
     // than needed (the toggle sits at its right end) and shown through a toggle-sized box that
     // clips the rest; clipped parts take no clicks either.
-    if (uint8_t* S = style_of(row)) put_len(S + kWidth, 0, 120.0f);
+    if (uint8_t* S = style_of(row)) put_px(S + kWidth, 120.0f);
     column(box, 0);
     st_no_shrink(box);
     st_width(box, 46, false);
@@ -1967,10 +1971,10 @@ bool add_track(DivBuf& row, const PluginDef& p, size_t pi, const PluginOption& o
         st_grow(hit);
         fn<DivNew>(F_DIV)(bar.b, &kLoc);
         st_width(bar, 1.0f, true);
-        if (uint8_t* S = style_of(bar)) put_len(S + kHeight, 0, i == handle ? 20.0f : 6.0f);
+        if (uint8_t* S = style_of(bar)) put_px(S + kHeight, i == handle ? 20.0f : 6.0f);
         st_box(bar, i == handle ? 0xffffffff : i < handle ? filled : 0x97979f55, i == handle ? 3.0f : 0, -1, -1);
         add_div(hit, bar);
-        if (uint8_t* S = style_of(hit)) { put_len(S + kHeight, 0, 24); S[kCursor] = 5; }   // pointer
+        if (uint8_t* S = style_of(hit)) { put_px(S + kHeight, 24); S[kCursor] = 5; }   // pointer
         const uint64_t id = kPressTag | slider_track::id(pi, oi, (size_t)i);
         ui_inject_add_press(hit.b, id);
         ui_inject_add_hover(hit.b, id);
@@ -2489,7 +2493,7 @@ void cinder_mark(DivBuf& parent) {
     uint8_t* S = style_of(disc);
     if (!S) return;   // not reached: Div::new always gives a style
     st_width(disc, 96, false);
-    put_len(S + kHeight, 0, 96.0f);
+    put_px(S + kHeight, 96.0f);
     st_box(disc, 0x1e1f22ff, 48, -1, -1);
     S[kPosition] = 0;   // relative: the layers are placed against it
     for (int i = 0; i < 3; i++) {
@@ -2569,7 +2573,7 @@ void cinder_modal(DivBuf& root, const std::string& key, const char* title, uint6
     if (uint8_t* S = style_of(root)) {
         float vh = viewport_height(g_window);
         float h = vh > 0 ? (std::max)(240.0f, vh - 96.0f) : 640.0f;
-        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f));
+        if (tall) put_len(S + kHeight, 0, (std::min)(h, 760.0f * ui_scale()));
         else put_len(S + kMaxHeight, 0, h);
         S[kOverflowX] = 2;
         S[kOverflowY] = 2;
@@ -2720,7 +2724,7 @@ void credit_modal(DivBuf& root, size_t i) {
         if (!avatar) hrow(disc, 0);
         st_no_shrink(disc);
         st_width(disc, 56, false);
-        if (uint8_t* S = style_of(disc)) { put_len(S + kHeight, 0, 56.0f); if (!avatar) S[kJustify] = 4; }
+        if (uint8_t* S = style_of(disc)) { put_px(S + kHeight, 56.0f); if (!avatar) S[kJustify] = 4; }
         if (!avatar) {   // the initial in a flame-coloured disc
             st_box(disc, card::kBack, 28, -1, -1);
             add_label(disc, pooled(std::string(1, c.name[0])), 24, 700, card::kTitle);
@@ -3437,7 +3441,7 @@ void* sw_row_built(void* out, void* sw) {
     fn<DivNew>(F_DIV)(row.b, &kLoc);
     if (uint8_t* S = style_of(row)) S[kPosition] = 0;
 #ifdef __linux__
-    st_box(row, 0, 0, spacing(12), -1);
+    st_box(row, 0, 0, 12, -1);
 #endif
     st_width(row, 1.0f, true);
     g_child_switch(out, row.b, sw);
@@ -3661,7 +3665,7 @@ bool native_page_init(uint8_t* exe) {
         } else if (i == F_SW_DESC && (g_sw_inner_desc = (SwInnerStr)cinder_symbol_opt("ui_switch_inner_description"))) {
             p = (uint8_t*)&sw_desc_inlined;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
         } else if (i == F_UPDATE_ENTITY || i == F_SET_VALUE_CALL) {
@@ -3768,6 +3772,7 @@ bool native_page_init(uint8_t* exe) {
 #endif
     user_look_init(fn<Alloc>(F_ALLOC));
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3804,7 +3809,7 @@ bool native_page_init(uint8_t* exe) {
             g_fn[i] = (void*)&sw_desc_inlined;
             continue;
         } else if (i == F_SPACING) {
-            vp_log("native page: spacing not found, using 4px steps");
+            vp_log("native page: spacing not found, using 4px steps, and Cinder's parts don't follow the zoom");
             continue;
         } else if (i == F_DEFERRED_ANY) {
             vp_log("native page: deferred not found, zIndex ignored");
@@ -3836,6 +3841,7 @@ bool native_page_init(uint8_t* exe) {
     if (!button_styles()) vp_log("native page: button style fields not in the map, text buttons");
     vp_log("native page: ready (redraw %s)", mac_redraw_init() ? "through App::notify" : "off: ui_app_notify not found");
     plat::start_thread(512 << 10, notif_preload);
+    g_ui_spacing = (Spacing)g_fn[F_SPACING];
     g_ready = true;
     return true;
 }
@@ -3910,7 +3916,7 @@ bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t
     if (!S) return false;
     S[kPosition] = 1;
     for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
-    put_len(S + kHeight, 0, height);
+    put_px(S + kHeight, height);
     decorate(o.b, ctx);
     fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
     memcpy(div, t.b, kDiv);
@@ -3929,7 +3935,7 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
     len(0x1c8 + 8, 0);    // right
     len(0x1c8 + 16, 0);   // bottom
     len(0x1c8 + 24, 0);   // left
-    len(0x1f0, height);
+    len(0x1f0, height * ui_scale());
     fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
     if (decorate) {
         DivBuf o;
@@ -4327,7 +4333,7 @@ void bare_row(DivBuf& out) {
 
 void set_gap(DivBuf& d, float px) {
     DivBuf t;
-    fn<DivGap>(F_GAP)(t.b, d.b, px);
+    fn<DivGap>(F_GAP)(t.b, d.b, px * ui_scale());
     memcpy(d.b, t.b, kDiv);
 }
 
@@ -4543,7 +4549,7 @@ bool num(const nlohmann::json& st, const char* k, float& out) {
 void edges(uint8_t* S, size_t off, const nlohmann::json& st, const char* k) {
     auto it = st.find(k);
     if (it == st.end() || !it->is_array() || it->size() != 4) return;
-    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + off + i * 8, 0, (*it)[i].get<float>());
+    for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + off + i * 8, (*it)[i].get<float>());
 }
 
 void tree_style(DivBuf& d, const nlohmann::json& st) {
@@ -4562,18 +4568,18 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (!S) return;
     float v;
     if (num(st, "color", v)) { uint32_t one = 1; memcpy(S + kTextColor, &one, 4); put_hsla(S + kTextColor + 4, st["color"].get<uint32_t>()); }
-    if (num(st, "size", v)) put_len(S + kFontSize, 0, v);
+    if (num(st, "size", v)) put_px(S + kFontSize, v);
     if (num(st, "weight", v)) put_len(S + kFontWeight, 1, v);   // Option<f32>: tag 1 = Some
     edges(S, kPadding, st, "p");
     edges(S, kMargin, st, "m");
     if (st.value("fullWidth", 0)) put_len(S + kWidth, 2, 1.0f);
-    else if (num(st, "w", v)) put_len(S + kWidth, 0, v);
-    if (num(st, "h", v)) put_len(S + kHeight, 0, v);
+    else if (num(st, "w", v)) put_px(S + kWidth, v);
+    if (num(st, "h", v)) put_px(S + kHeight, v);
     if (num(st, "bg", v)) {
         memset(S + kBackground, 0, 0x48);   // Solid, sRGB, then the colour
         put_hsla(S + kBackground + 8, st["bg"].get<uint32_t>());
     }
-    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_len(S + kRadius + i * 8, 0, v);
+    if (num(st, "radius", v)) for (int i = 0; i < 4; i++) put_px(S + kRadius + i * 8, v);
     if (st.value("center", 0)) {
         S[kJustify] = 4;
         S[kAlignItems] = 4;
@@ -4587,14 +4593,14 @@ void tree_style(DivBuf& d, const nlohmann::json& st) {
     if (num(st, "justify", jv) && jv >= 0 && jv <= 8) S[kJustify] = (uint8_t)jv;
     if (num(st, "align", av) && av >= 0 && av <= 6) S[kAlignItems] = (uint8_t)av;
     if (st.value("pointer", 0)) S[kCursor] = 5;
-    if (num(st, "minh", v)) put_len(S + kMinSize + 8, 0, v);
-    if (num(st, "maxh", v)) put_len(S + kMaxHeight, 0, v);
+    if (num(st, "minh", v)) put_px(S + kMinSize + 8, v);
+    if (num(st, "maxh", v)) put_px(S + kMaxHeight, v);
     if (st.value("fit", 0))
         if (const float most = window_max_height(viewport_height(g_tree_window)); most > 0) put_len(S + kMaxHeight, 0, most);
     if (st.value("fixed", 0)) put_len(S + kFlexShrink, 1, 0.0f);   // keeps its size where there is too little room
     if (num(st, "pos", v) && (v == 0 || v == 1)) S[kPosition] = (uint8_t)v;
     if (auto it = st.find("inset"); it != st.end() && it->is_array() && it->size() == 4)
-        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_len(S + kInset + i * 8, 0, (*it)[i].get<float>());
+        for (int i = 0; i < 4; i++) if ((*it)[i].is_number()) put_px(S + kInset + i * 8, (*it)[i].get<float>());
     if (st.value("clip", 0)) { S[kOverflowX] = 2; S[kOverflowY] = 2; }   // Overflow::Hidden
     // Scrolling (Overflow::Scroll on y) needs an element id; "sid" is a stable one from cinder/ui.js
     // (at most 23 bytes, so the SmolStr is inline and nothing needs freeing).

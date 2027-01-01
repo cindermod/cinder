@@ -93,11 +93,20 @@ int main(int argc, char** argv) {
     h.flag = 0;
     render();
     check("and forgotten at the next render", h.home == 86 && g_remeasures == 2);
+    static float zoom = 0.75f;
+    g_ui_spacing = [](uint8_t token) { return token * zoom; };
+    g_real = 65;
+    render();
+    render();
+    check("another zoom: the part is as high as that makes it, measured once", h.home == 65 && g_remeasures == 3);
     g_part = nullptr;
     g_real = 40;
     render();
-    check("the part went: no gap stays", h.home == 40 && g_remeasures == 3);
-    check("every render went on", g_renders == 6);
+    check("the part went: no gap stays", h.home == 40 && g_remeasures == 4);
+    zoom = 1;
+    render();
+    check("without a part the zoom is Discord's own matter", g_remeasures == 4);
+    check("every render went on", g_renders == 9);
     printf("%s\n", g_bad ? "rail_heights: FAILED" : g_direct ? "rail_heights: all pass (direct)" : "rail_heights: all pass");
     return g_bad != 0;
 }

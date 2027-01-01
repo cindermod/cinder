@@ -24,6 +24,7 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/tooltip.h"
+#include "ui/ui_scale.h"
 
 using namespace std::chrono_literals;
 static int g_fail = 0, g_checks = 0;
@@ -176,6 +177,17 @@ static void name_icons() {
     InlineGlyph one{0, 10, 30, 40};
     CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &one, 1, 15, g_exe, g_exe, nullptr) == 1);
     CHECK(boxes.size() == 1 && boxes[0][0] == 18 && labels.empty());
+    // The size a plugin asked for follows Discord's zoom, as the text around it does.
+    for (float zoom : {.75f, 1.25f}) {
+        static float now;
+        now = zoom;
+        g_ui_spacing = [](uint8_t token) { return token * now; };
+        boxes.clear();
+        InlineGlyph far{0, 10, 30, 100};
+        CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &far, 1, 40, g_exe, g_exe, nullptr) == 1);
+        CHECK(boxes.size() == 1 && boxes[0][2] == 14 * zoom && boxes[0][3] == 14 * zoom);
+    }
+    g_ui_spacing = nullptr;
     boxes.clear();
 }
 

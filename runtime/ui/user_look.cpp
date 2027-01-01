@@ -15,6 +15,7 @@
 #include "core/symbols.h"
 #include "ui/user_look.h"
 #include "ui/user_look_layout.h"
+#include "ui/ui_scale.h"
 
 using namespace look;
 
@@ -170,8 +171,8 @@ bool styled_name(const nlohmann::json& n, const char* name, bool moves, void* an
     look.effect = name_effect((int64_t)number(n, "effect", 0), look.n);
     look.font = name_font((int64_t)number(n, "font", 0));
     look.moves = moves;
-    look.size = (float)size;
-    look.line = (float)line;
+    look.size = (float)size * ui_scale();
+    look.line = (float)line * ui_scale();
     look.weight = (int)weight;
     const Id eid = make_id(id);
     const Text t = text(name);
