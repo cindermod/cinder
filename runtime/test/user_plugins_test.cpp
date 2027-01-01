@@ -91,6 +91,57 @@ int main() {
         check("an unused native folder stays out of the plugin", collect("/p", "other/index.ts", files).files.size() == 1);
         check("what Node could do: said", library_missing("/p/pet", "child_process") == "This plugin wants to start programs. Cinder doesn't allow that." && library_missing("", "node:fs/promises").find("any file") != std::string::npos && library_missing("/p/pet", "gifenc").find("gifenc.js") != std::string::npos);
     }
+    {   // What is asked for on the disk: only paths next to the plugin, however an import is written.
+        struct { const char *folder, *up; } const places[] = {
+            {"C:/places/one/Cinder/userplugins", "../../../../../"}, {"/places/one/cinder/userplugins", "../../../../../"}, {"//files/share/Cinder/userplugins", "../../../"},
+        };
+        for (const auto& at : places) {
+            const std::string folder = at.folder, up = at.up, file = folder + "/pet/index.tsx";
+            std::vector<std::string> asked;
+            std::string code;
+            std::map<std::string, std::string> there;
+            const auto files = [&](const std::string& imports) {
+                asked.clear();
+                code = imports;
+                return collect(folder, "pet/index.tsx", [&](const std::string& p, std::string& out) {
+                    asked.push_back(p);
+                    if (p == file) { out = code; return true; }
+                    const auto it = there.find(p);
+                    if (it == there.end()) return false;
+                    out = it->second;
+                    return true;
+                }).files;
+            };
+            files("");
+            const std::vector<std::string> alone = asked;   // the plugin's own file, and its native.ts
+            const auto left = [&](const std::string& name) {
+                for (const char* q : {"'", "\"", "`"}) for (const char* how : {"import ", "import x from ", "import("}) {
+                    files(how + (q + name) + q);
+                    if (asked != alone) { printf("     %s in %s: asked for %s\n", name.c_str(), at.folder, asked.back().c_str()); return false; }
+                }
+                return true;
+            };
+            const std::string deep = up + "../", deeper = deep + "../../../../../../../../../";
+            for (const std::string name : {"..\\..\\", "..\\..\\x", "..\\..\\..\\..\\..\\..\\x.js", ".\\x", "\\\\files\\other\\x.js", "\\x.js", "D:/x", "D:x.js", "D:\\x.js", "C:/places/x.js",
+                                           "./D:/x", "./x:y", "./a\\b", "../a\\..\\b.js", "./../..\\x/../y.js", "//files/other/x.js", "file:///C:/x.js", "pet/..\\..\\..\\x", "a\\..\\..\\..\\x.js"})
+                check("an import that is no path next to the plugin: nothing is asked for", left(name));
+            for (const std::string& many : {deep, deeper})
+                for (const char* rest : {"", "x", "x.js", "D:/x.js", "\\\\files\\other\\x.js", "/files/other/x.js", "//files/other/x.js", "//./files/other/x.js", "places/one/x.js", "../x.js"})
+                    check("... nor with more '..' than there are folders", left(many + rest) && left("./" + many + rest) && left("./a/.././" + many + rest));
+            check("... nor when it comes back", left(deep + folder.substr(folder.find_last_of('/', folder.size() - 13) + 1) + "/x.js"));
+            // All that is asked for starts like the folder does.
+            files("import '" + up + "x.js'; import '" + up + "/files/other/y.js'; import '" + up + "//files/other/y.js'");
+            const std::string start = folder.substr(0, folder.find('/', folder[0] == '/' && folder[1] == '/' ? 8 : 0) + 1);
+            check("as far up as it goes", asked.size() > alone.size() && std::all_of(asked.begin(), asked.end(), [&](const std::string& p) {
+                return p.compare(0, start.size(), start) == 0 && p.find("//", 1) == std::string::npos && p.find("..") == std::string::npos; }));
+            there = {{folder + "/pet/ui/Row.tsx", "import '../../lib/list'"}, {folder + "/lib/list.ts", "import './more'"}, {folder + "/lib/more.ts", ""}, {folder + "/pet/gif.js", ""},
+                     {folder.substr(0, folder.rfind('/')) + "/code/a.ts", ""}};
+            check("plain names work wherever the folder is", files("import './ui/Row'; import 'gif'; import '../../code/a'").size() == 6);
+        }
+        check("collapse: what a path starts with stays", collapse("C:/../x").empty() && collapse("C:/a/../x") == "C:/x" && collapse("/../x").empty() && collapse("/a/../x") == "/x" && collapse("../x").empty() &&
+              collapse("//files/share/../x").empty() && collapse("//files/share/a/../x.js") == "//files/share/x.js" && collapse("/a//b/") == "/a/b");
+        check("... and the page says it", left_out("..\\..\\x.js") == "x.js can't be imported like this. Use a path next to the plugin, as \"./x\"." && library_missing("/u/w", "..\\x.js") == left_out("x.js"));
+    }
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
     disk["/p/lib/b.js"] = "b2";
@@ -104,6 +155,56 @@ int main() {
     check("no such file", collect("/p", "none.js", read).hash.empty() && collect("/p", "none.js", read).files.empty());
     disk["/p/big.js"] = std::string(kMaxBytes + 1, 'x');
     check("too big: no hash, so never allowed by it", collect("/p", "big.js", read).hash.empty());
+    disk.erase("/p/big.js");
+    {   // The limits count before a file is read, and while the files are read.
+        std::map<std::string, std::string> d;
+        std::map<std::string, uint64_t> claims;   // files that only have a size
+        std::vector<std::string> taken;
+        uint64_t bytes = 0;
+        const Reader from = [&](const std::string& p, std::string& out) {
+            if (const auto c = claims.find(p); c != claims.end()) { taken.push_back(p); bytes += c->second; out.assign(c->second, ' '); return true; }
+            const auto it = d.find(p);
+            if (it == d.end()) return false;
+            taken.push_back(p); bytes += it->second.size(); out = it->second;
+            return true;
+        };
+        const Size sizes = [&](const std::string& p) -> uint64_t { return claims.count(p) ? claims[p] : d.count(p) ? d[p].size() : 0; };
+        const auto get = [&](const char* key) { taken.clear(); bytes = 0; return collect("/u", key, from, nullptr, false, sizes); };
+        claims["/u/huge.js"] = uint64_t{1} << 40;
+        Plugin p = get("huge.js");
+        check("a huge file is never read", taken.empty() && p.hash.empty() && p.files.empty() && p.big == "/u/huge.js");
+        d["/u/pet/index.js"] = "import './a'; import '../huge'; import './b'";
+        d["/u/pet/a.js"] = d["/u/pet/b.js"] = "1";
+        p = get("pet/index.js");
+        check("... nor one that is imported, and nothing after it", taken == std::vector<std::string>{"/u/pet/index.js", "/u/pet/a.js"} && p.hash.empty() && p.big == "/u/huge.js" && p.files.count(p.entry));
+        std::string many;
+        for (int i = 0; i < 40; i++) { many += "import './part" + std::to_string(i) + "';"; claims["/u/many/part" + std::to_string(i) + ".js"] = 10u << 20; }
+        d["/u/many/index.js"] = many;
+        p = get("many/index.js");
+        check("many large ones: no more is read than a plugin can have", taken.size() == 7 && bytes <= kMaxBytes && p.hash.empty() && p.big.empty() && p.files.count(p.entry));
+        claims.clear();
+        d["/u/fit/index.js"] = "import './rest'";
+        claims["/u/fit/rest.js"] = kMaxBytes - d["/u/fit/index.js"].size();
+        check("exactly the limit still fits", !get("fit/index.js").hash.empty());
+        claims["/u/fit/rest.js"]++;
+        check("... and a byte more doesn't", get("fit/index.js").hash.empty() && taken.size() == 1);
+        check("... nor when its size isn't known before", collect("/u", "fit/index.js", from).hash.empty());
+        claims.clear();
+        for (const size_t n : {kMaxFiles, kMaxFiles + 1}) {
+            many.clear();
+            for (size_t i = 1; i < n; i++) { const std::string name = "f" + std::to_string(i); many += "import './" + name + "';"; d["/u/many/" + name + ".js"] = ""; }
+            d["/u/many/index.js"] = many;
+            check("as many files as a plugin can have, and one more", get("many/index.js").hash.empty() == (n > kMaxFiles) && taken.size() == kMaxFiles + (n > kMaxFiles && !sizes));
+        }
+        // What the user reads.
+        Disk start;
+        start.folder = "/u"; start.keys = {"huge.js", "pet/index.js"}; start.read = from; start.size = sizes;
+        claims["/u/huge.js"] = uint64_t{1} << 40;
+        const Start s = begin(start, [](const std::string&) { return true; });
+        check("a plugin in one file that is too big: its page says so", s.broken.size() == 1 && s.broken[0].why == "This file is too big.");
+        const json q = {{"name", "pet"}, {"file", "pet"}, {"problem", "big"}, {"bigFile", "../huge.js"}};
+        check("one of its files: said which", userplugins::shown_question(q, [](const std::string&) { return std::string(); }).title == "pet doesn't run: ../huge.js is too big. A plugin can have up to 64 MB.");
+    }
 
     {
         // The same files as the build finds (tools/build_plugins.mjs): TypeScript, JSX, and folders with an index file.
@@ -719,6 +820,13 @@ int main() {
         t.say(key, false);
         check("... a no is Cinder's plugin, still on", t.logged() == "unload Ours" && t.l.is_own("Ours") && t.now["Ours"] && says(t) == back && t.l.swap_of("Ours").button == "Use Mine");
         check("... and \"Use Mine\" asks: nothing runs without a yes", t.l.use("Ours", true) && t.asks(key) && !t.l.waits() && t.l.is_own("Ours"));
+        {
+            // That page is open, in front of the Plugins page: the question has to be on it.
+            Questions q;
+            q.set(t.l.questions(), [](const std::string&) { return std::string(); });
+            const auto page = q.drawn(0, "Ours");
+            check("... on the page with that button, and on no other plugin's", page.size() == 1 && page[0].key == key && page[0].replaces && q.drawn(0, "Other").empty() && q.drawn(0).size() == 1);
+        }
         t.say(key, true);
         check("... which is given", t.l.step().ok && t.ran_with["preview.tsx"] == "mine 2");
         check("taken away: Cinder's", t.change({}) && t.logged() == "unload Ours" && t.l.is_own("Ours") && says(t).empty());
@@ -776,6 +884,23 @@ int main() {
         check("... one that the file asks for first", fits(native + "if (Native.go) Native.go(1);") == "asks" && fits(native + "Native?.go(1);") == "asks" && fits(native + "Native.go?.(1);") == "asks");
         check("... written in one piece", fits("VencordNative.pluginHelpers.Ours.go(1)").rfind("preview.tsx calls go()", 0) == 0 && fits("VencordNative.pluginHelpers[\"Ours\"].go(1)").rfind("preview.tsx calls go()", 0) == 0);
         check("... of another plugin: not looked at", fits("VencordNative.pluginHelpers.Plain.go(1)") == "asks");
+        {   // A long line with quotes that never end, and a plugin after it.
+            std::string odd = "x = ";
+            for (int i = 0; i < 200000; i++) odd += i % 2 ? "\"\\" : "'\\";
+            const auto found = written_plugins(odd + " \ndefinePlugin({ name: \"It's\", version: '1.0' })");
+            check("quotes without an end", found.size() == 1 && found[0].name == "It's" && found[0].version == "1.0");
+        }
+        {   // Many of them in one text, with one name or each with its own.
+            std::string same, own;
+            for (int i = 0; i < 20000; i++) {
+                const std::string n = std::to_string(i);
+                same += "a = x.pluginHelpers.Ours;\n";
+                own += "const N" + n + " = VencordNative.pluginHelpers.Ours as any;\nN" + n + ".go" + n + "(); x.N" + n + ".no();\n";
+            }
+            same += "a.last();";
+            const std::set<std::string> all_own = helper_calls(own, "Ours");
+            check("many of them", helper_calls(same, "Ours") == std::set<std::string>{"last"} && all_own.size() == 20000 && all_own.count("go19999") && !all_own.count("no"));
+        }
         for (const char* odd : {"pluginHelpers", "pluginHelpers.", "pluginHelpers[\"", "pluginHelpers[\"Ours\"", "=pluginHelpers.Ours", "x = y.pluginHelpers.Ours", "x = y.pluginHelpers.Ours.", "x=pluginHelpers.Ours; x"}) { helper_calls(odd, "Ours"); check("cut off anywhere: it ends", true); }
 
         // It stops with an error in the middle: Cinder's whole plugin, whatever of it had run.
@@ -1583,6 +1708,22 @@ int main() {
         q.set(json::array({bar}), protects);
         check("question: nor for another question, which has its own", q.settled());
         check("question: other files are another question", q.answer(shown[1].id, true, 99999, s) == Click::None && q.drawn(1)[0].id != shown[1].id && q.news() == "Bar: This replaces a plugin that comes with Cinder. Use yours? Decide under Plugins in Cinder's settings. The new code stays off until you allow it.");
+        {
+            Questions p;
+            Shown a;
+            json mine = bar, other = foo;
+            mine["names"] = json::array({"Guard", "Other"}), other["names"] = json::array();
+            p.set(json::array({other, mine}), protects);
+            const auto on = p.drawn(1000, "Other");
+            check("question: a plugin's page has those about it", on.size() == 1 && on[0].title == "Bar" && p.drawn(1000, "Nobody").empty());
+            check("question: ... and only those count as seen", p.answer(on[0].id, true, 1000 + kReadMs, a) == Click::Ok && p.answer(on[0].id == 1 ? 2 : 1, true, 99999, a) == Click::Soon);
+            PageReads r;
+            using W = PageReads::What;
+            check("question: on a page that was just opened, a yes needs its own moment", !r.read(W::Question, 5, 9000) && r.drawn(W::Question, 5, 9000) && !r.drawn(W::Question, 5, 9100) &&
+                  !r.read(W::Question, 5, 9000 + kReadMs - 1) && r.read(W::Question, 5, 9000 + kReadMs) && !r.read(W::Download, 5, 99999));
+            r.opened();
+            check("question: ... each time it is opened", !r.read(W::Question, 5, 99999) && r.drawn(W::Question, 5, 99999));
+        }
         json pair = edited;
         pair["name"] = "One, Two", pair["multiple"] = true;
         const Shown both = shown_question(pair, protects);
