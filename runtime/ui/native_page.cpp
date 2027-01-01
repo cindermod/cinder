@@ -3307,7 +3307,7 @@ void build_themes(DivBuf& root) {
                 if (there) info += (first ? "" : ", ") + std::string(what), first = false;
             for (const std::string& n : t.notes) info += ", " + n;
             if (const char* n = t.enabled ? theme_boost_note(t.peek, t.boost_row) : ""; *n) info += std::string(", ") + n;
-            if (const char* n = theme_icons_note(t.icons > 0, t.tray); *n) info += std::string(", ") + n;
+            if (const char* n = theme_icons_note(t.icons > 0, t.tray, t.taskbar); *n) info += std::string(", ") + n;
             if (const char* n = t.home && t.enabled ? theme_home_note() : ""; *n) info += std::string(", ") + n;
             const char* no_sounds = t.sounds ? theme_sounds_note() : "";
             if (*no_sounds) info += std::string(", ") + no_sounds;

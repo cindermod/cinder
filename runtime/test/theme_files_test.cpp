@@ -204,7 +204,7 @@ int main() {
         for (const auto& t : themes_list()) by[t.file] = t;
         CHECK(by["Folder/theme.json"].icons == 3 && note("Folder/theme.json", "icon \"badge\" left out: a link, not a file"));
         CHECK(by["zip.ctheme"].icons == 2 && note("zip.ctheme", "icon \"tray\" left out: damaged in the zip") && note("zip.ctheme", "icon \"badge\" left out: the file isn't there"));
-        CHECK(by["zip.ctheme"].home && by["Folder/theme.json"].home && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray);
+        CHECK(by["zip.ctheme"].home && by["Folder/theme.json"].home && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray && by["zip.ctheme"].taskbar);
         CHECK(now.icon_count() == 0);                    // neither is on
         themes_set_enabled("Folder/theme.json", true);
         CHECK(now.icon_count() == 3 && now.icons[theme_assets::HOME] == now.icons[theme_assets::TASKBAR] && now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);

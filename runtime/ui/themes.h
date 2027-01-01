@@ -16,6 +16,7 @@ struct ThemeInfo {
     int colours = 0;           // overrides this theme sets
     int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
     bool tray = false;         // one of them is for the tray
+    bool taskbar = false;      // one of them is for the taskbar or its badge
     bool home = false;         // one of them is for the Home button
     int sounds = 0;            // sounds in it that can be used
     bool peek = false;         // it has a character that looks out of a boost message (ui/theme_lottie.h)

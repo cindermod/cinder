@@ -393,6 +393,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             *media = theme_assets::load(j, read, info.notes);
             info.icons = media->icon_count();
             info.home = media->icons[theme_assets::HOME] != nullptr;
+            info.taskbar = media->icons[theme_assets::TASKBAR] || media->icons[theme_assets::BADGE];
             info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
             info.sounds = media->sound_count();
             media->boost = theme_lottie::load(j, read, info.notes);
