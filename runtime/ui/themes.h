@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "ui/theme_pages.h"
 
 // Themes: colour overrides for Phoenix's theme tokens, loaded from %LOCALAPPDATA%\Cinder\themes.
 // See docs/themes-research.md. Phoenix keeps every colour of a theme in one table of u32 RGBA
@@ -29,6 +30,9 @@ inline const ThemeInfo* theme_for_switch(const std::vector<ThemeInfo>& list, uin
 // theme resolver. Call once at startup, before Phoenix builds its first theme.
 bool themes_init(uint8_t* exe_base);
 bool themes_ready();
+// The pages' own backgrounds of the themes that are on, for each page the one turned on last. fn is called with them now and after
+// every change, on any thread and with no lock of this file held. One listener.
+void themes_on_pages(void (*fn)(const theme_pages::Pages&));
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);

@@ -1963,6 +1963,7 @@ def launch(h, state=None, end=None, age=0, discord="exit 0", wait=None, **consts
         launcher = linux.write_launcher(conf, h.root)
     h.put("data/runtime/stamp", linux.stamp(conf["phoenix"], conf["runtime"]))
     h.put("data/runtime/libcinder.so", "")
+    h.put("data/runtime/vp-symbols.json", "{}")
     if state is not None:
         t = time.time() - age
         os.utime(h.put("data/discord.json", json.dumps({"state": state}, indent=1)), (t, t))

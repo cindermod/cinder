@@ -89,8 +89,9 @@ ELSEWHERE = {T + n for n in """
     utf8_text_test wayland_keys_test
     a11y_text_test card_colors_test dm_row_test rail_heights_test user_look_layout_test voice_name_test replytimestamp_native_test
     open_channel_test
+    page_title_test
     layout_keys_test linux_clipboard_test linux_filedialog_test linux_open_test x11_windows_test
-    file_writer_test log_queue_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_assets_test theme_cases_test theme_files_test theme_sounds_test
+    file_writer_test log_queue_test no_throw_test settings_slow_test slider_track_test text_pool_test theme_assets_test theme_cases_test theme_files_test theme_pages_test theme_sounds_test
 """.split()}
 # Not tests of their own: parts of others (mention_color_test runs the two header tests), and the website's example (website/check_examples.py runs it).
 NOT_TESTS = {L + "linux_stubs.cpp", T + "fake_libcurl.cpp", T + "fake_libxcb.c", T + "header_color_test.cpp", T + "header_paint_test.cpp", "website/examples/test/byteCount_test.cpp",

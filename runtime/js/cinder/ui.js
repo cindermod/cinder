@@ -97,6 +97,7 @@ function readStyle(type, p, s) {
     const gap = px(s.gap);
     if (gap) st.gap = gap;
     if (s.textTransform === "uppercase") st.upper = 1;
+    if (s.whiteSpace === "nowrap") st.nowrap = 1;
     return st;
 }
 
