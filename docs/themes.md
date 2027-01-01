@@ -38,9 +38,13 @@ colour shows all the same. If more than one theme sets a page, the one you turne
 | `login` | the login page and the ones around it, in place of Discord's picture | on Windows |
 | `settings` | the page beside the menu of your settings | on both systems |
 | `plugins`, `themes` | Cinder's own pages there; without one they take that of `settings` | on both systems |
-| `channel`, `voice`, `direct`, `friends` | | not yet, the Themes page says so |
+| `channel` | a server's channel: the area beside the channel list | on both systems, not on Discord Canary yet |
+| `direct` | the same area in a direct message or a group | the same |
+| `friends` | the Friends page | the same: on Canary it stays Discord's |
+| `voice` | | not yet, the Themes page says so |
 
-Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours.
+Where a page isn't possible in your version of Discord, the theme's card names it and the page keeps the shared colours. With one of
+Nitro's colour themes on, `channel`, `direct` and `friends` stay Discord's gradient.
 
 Discord keeps the login picture once it has drawn it. So if the login page was already on the screen, a theme that you turn on or
 off shows there after the next start of Discord. Cards and fields on the login page take the shared colours.

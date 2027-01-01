@@ -40,6 +40,7 @@
 #include "ui/ui_inject.h"
 #include "ui/tooltip.h"
 #include "ui/native_page.h"
+#include "ui/theme_pages.h"
 #include "ui/themes.h"
 bool modal_request_open(const std::string& key);    // ui/modal.cpp
 bool cinder_native_helpers_ready();                  // core/plugins.cpp
@@ -1172,6 +1173,7 @@ std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
     if (g_open_guild.exchange(id) != id) role_colors_guild_open();
+    if (theme_pages::server_open(id != 0)) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 

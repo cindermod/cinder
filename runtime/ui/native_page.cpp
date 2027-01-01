@@ -3899,6 +3899,11 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
 }
 
 void native_hsla(uint8_t* p, uint32_t rgba) { put_hsla(p, rgba); }
+uint8_t* native_div_background_at(uint8_t* div) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    return S ? S + kBackground : nullptr;
+}
 bool native_div_background(uint8_t* div, uint32_t rgba) {
     uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;

@@ -15,7 +15,7 @@ namespace theme_pages {
 
 enum Page { SETTINGS, PLUGINS, THEMES, LOGIN, CHANNEL, VOICE, DIRECT, FRIENDS, PAGES };
 inline constexpr const char* kNames[PAGES] = {"settings", "plugins", "themes", "login", "channel", "voice", "direct", "friends"};
-inline constexpr int kDone = 1 << LOGIN | 1 << SETTINGS | 1 << PLUGINS | 1 << THEMES;   // the pages this Cinder can change
+inline constexpr int kDone = 1 << LOGIN | 1 << SETTINGS | 1 << PLUGINS | 1 << THEMES | 1 << CHANNEL | 1 << DIRECT | 1 << FRIENDS;   // the pages this Cinder can change
 inline int g_can = 0;                        // those of them that it can change in this Discord (set before the themes are read)
 
 // One colour, or two and the angle between them as CSS counts it: 0 to the top, 90 to the right. 0xRRGGBBAA; from 0: nothing set.
@@ -160,6 +160,10 @@ inline void write_gradient(unsigned char* background, const Paint& p, void (*hsl
     hsla(background + 0x30, p.to);
     memcpy(background + 0x40, &last, 4);
 }
+
+// Whether a server is open (js/cinder/stores.js): a chat is then a channel's, else a direct message's. True when that gives the
+// chat another background: it is on the screen already. Any thread.
+bool server_open(bool open);
 
 // Before the themes are read: which pages this Discord lets Cinder change. From then on they follow the themes that are on.
 void install();

@@ -6,10 +6,12 @@
 
 void vp_log(const char*, ...) {}
 bool cinder_plugin_enabled(const char*, bool) { return true; }
-static bool g_in_map = true, g_settings_in_map = false;
+static bool g_in_map = true, g_settings_in_map = false, g_chat_in_map = false, g_friends_in_map = false;
 uint8_t* cinder_symbol_opt(const char* name) {
     if (!strncmp(name, "settings_body", 13)) return g_settings_in_map ? (uint8_t*)1 : nullptr;
     if (!strcmp(name, "rust_alloc")) return (uint8_t*)+[](size_t size, size_t) -> void* { return malloc(size); };
+    if (!strncmp(name, "chat_column", 11)) return g_chat_in_map ? (uint8_t*)1 : nullptr;
+    if (!strcmp(name, "friends_page")) return g_friends_in_map ? (uint8_t*)1 : nullptr;
     return g_in_map ? (uint8_t*)1 : nullptr;
 }
 static int g_checks = 0, g_failed = 0;
@@ -29,15 +31,17 @@ static Style g_styles[2];
 static Node g_root{{1, 1}, {}, &g_styles[0]}, g_page{{1, 1}, {}, &g_styles[1]};
 static uint32_t g_low = 0x202024ff, g_drawn = 0, g_moved = 0;      // g_moved: a Discord with its background elsewhere
 static int g_shown = -1;
-static const void* g_hooked[2];
+static const void* g_hooked[5];
 int settings_entry_shown() { return g_shown; }
 void native_hsla(uint8_t* p, uint32_t rgba) { const float v[4] = {(rgba >> 24) / 255.f, (rgba >> 16 & 255) / 255.f, (rgba >> 8 & 255) / 255.f, 1}; memcpy(p, v, 16); }
-static uint32_t g_was = 0;
+static uint32_t g_was = 0, g_lower = 0x1a1a1eff, *g_lent = nullptr;
 ThemesDrawWith::ThemesDrawWith(const char* token, uint32_t rgba) {
-    if (!rgba || strcmp(token, "background-base-low") || g_was) return;
-    g_was = g_low, g_low = rgba, on_ = true;
+    if (!rgba || g_was) return;
+    g_lent = !strcmp(token, "background-base-lower") ? &g_lower : !strcmp(token, "background-base-low") ? &g_low : nullptr;
+    CHECK(g_lent != nullptr);
+    g_was = *g_lent, *g_lent = rgba, on_ = true;
 }
-ThemesDrawWith::~ThemesDrawWith() { if (on_) g_low = g_was, g_was = 0; }
+ThemesDrawWith::~ThemesDrawWith() { if (on_) *g_lent = g_was, g_was = 0; }
 static uint8_t* __fastcall own_background(uint8_t* node, unsigned long long rgba) {
     uint8_t* at = ((Node*)node)->style->at + 0x150 + g_moved;
     memset(at, 0, 0x48);
@@ -52,11 +56,38 @@ static unsigned long long __fastcall own_body(unsigned long long a, unsigned lon
     set((uint8_t*)&g_page, g_low);
     return 33;
 }
+
+// The chat's area: a div beside the channel list in background-base-lowest, in it one in background-base-lower. A div's setter moves
+// it to out, and its style is where a Div keeps it. friends_page has one in background-base-lower.
+struct Div { void* first; uint8_t* style; uint8_t rest[0x78]; };
+static uint8_t g_area[2][0x300];
+uint8_t* native_div_background_at(uint8_t* div) { return ((Div*)div)->style + 0x150; }
+static uint8_t* __fastcall own_div_background(uint8_t* out, uint8_t* div, unsigned long long rgba) {
+    memcpy(out, div, sizeof(Div));
+    memset(div, 0xee, sizeof(Div));
+    uint8_t* at = ((Div*)out)->style + 0x150;
+    memset(at, 0, 0x48);
+    native_hsla(at + 8, (uint32_t)rgba);
+    return out;
+}
+template <int kAreas> static unsigned long long __fastcall own_area(unsigned long long a, unsigned long long b, unsigned long long c, unsigned long long d, unsigned long long, unsigned long long) {
+    CHECK(a == 1 && b == 2 && c == 3 && d == 4);
+    auto set = (uint8_t* (__fastcall*)(uint8_t*, uint8_t*, unsigned long long))g_hooked[4];
+    for (int i = 2 - kAreas; i < 2; i++) {
+        Div div{nullptr, g_area[i], {}}, out{};
+        CHECK(set((uint8_t*)&out, (uint8_t*)&div, i ? g_lower : 0x121214ff) == (uint8_t*)&out && out.style == g_area[i]);
+    }
+    g_drawn = g_lower;
+    return a;
+}
 void cinder_hooks_unit_begin() {}
 void cinder_hooks_unit_end() {}
 bool cinder_hook(const char* name, void* detour, void** orig) {
     if (!strcmp(name, "settings_body")) g_hooked[0] = detour, *orig = (void*)&own_body;
     else if (!strcmp(name, "settings_body_background")) g_hooked[1] = detour, *orig = (void*)&own_background;
+    else if (!strcmp(name, "chat_column")) g_hooked[2] = detour, *orig = (void*)&own_area<2>;
+    else if (!strcmp(name, "friends_page")) g_hooked[3] = detour, *orig = (void*)&own_area<1>;
+    else if (!strcmp(name, "chat_column_background")) g_hooked[4] = detour, *orig = (void*)&own_div_background;
     else *orig = (void*)&own;
     return true;
 }
@@ -108,11 +139,11 @@ int main(int argc, char** argv) {
     Pages out{};
     const char* both = R"({"login":{"background":"#102030"},"voice":{"background":"#102030"},"friends":{"background":"#102030"}})";
     g_can = 0;
-    CHECK(notes(both, 0, out) == "no own background yet for: friends, voice;not possible in this version of Discord, the background of: login;");
+    CHECK(notes(both, 0, out) == "no own background yet for: voice;not possible in this version of Discord, the background of: friends, login;");
     CHECK(out == Pages{});
     g_can = kDone;
     g_can = 1 << LOGIN;
-    CHECK(notes(both, 1, out) == "no own background yet for: friends, voice;" && out[LOGIN].from == 0x102030ff && !out[VOICE].set());
+    CHECK(notes(both, 1, out) == "no own background yet for: voice;not possible in this version of Discord, the background of: friends;" && out[LOGIN].from == 0x102030ff && !out[VOICE].set());
     out = {};
     CHECK(notes(R"({"login":{"background":"red"},"<b>":{"background":"#102030"},"a":1})", 0, out) ==
           "the background could not be read of: login;2 pages that Cinder doesn't know;");
@@ -210,6 +241,35 @@ int main(int argc, char** argv) {
     CHECK(draw(s, -1) == 0xd6664cff && background[0] == 7);     // nothing is written where the colour isn't
     g_moved = 0;
     CHECK(flat({0x000000ff, 0xffffffff, 180}) == 0x000000ff && flat({0x000000ff, 0xffffffff, 0}) == 0xffffffff && flat({0x000000ff, 0xffffffff, 90}) == 0x808080ff);
+
+    // Channels, direct messages and Friends.
+    g_chat_in_map = true, g_settings_in_map = false;
+    install();
+    CHECK(g_can >> CHANNEL & 1 && g_can >> DIRECT & 1 && !(g_can >> FRIENDS & 1) && !(g_can >> VOICE & 1));     // Canary has no friends_page
+    g_friends_in_map = true;
+    install();
+    CHECK(g_can >> FRIENDS & 1);
+    auto area = [&](int hook) {
+        CHECK(((unsigned long long (__fastcall*)(unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long, unsigned long long))g_hooked[hook])(1, 2, 3, 4, 0, 0) == 1);
+        CHECK(g_lower == 0x1a1a1eff);
+        return g_drawn;
+    };
+    Pages c{};
+    g_tell(c);
+    CHECK(area(2) == 0x1a1a1eff && area(3) == 0x1a1a1eff);
+    CHECK(!server_open(true) && !server_open(false));       // no page has its own: nothing to draw again
+    c[CHANNEL] = {0x112233ff};
+    c[DIRECT] = {0xff7a3dff, 0x5a2a7aff, 135};
+    c[FRIENDS] = {0x445566ff};
+    g_tell(c);
+    CHECK(area(3) == 0x445566ff && !g_area[1][0x150]);
+    CHECK(area(2) == 0xd6664cff && !memcmp(g_area[1] + 0x150, want, sizeof want) && !g_area[0][0x150]);      // the outer one stays
+    CHECK(server_open(true) && !server_open(true));
+    CHECK(area(2) == 0x112233ff && !g_area[1][0x150]);
+    CHECK(server_open(false));
+    g_tell({});
+    CHECK(area(2) == 0x1a1a1eff && !g_area[1][0x150]);
+    CHECK(g_low == 0x202024ff);
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
