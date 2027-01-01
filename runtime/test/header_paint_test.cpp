@@ -132,7 +132,35 @@ static void reset() {
     g_themes_told = 0;
 }
 
+// CharacterCounter's number (core/counter_color.h): the colour it is painted in, -1 for the one it was laid out with.
+static int32_t counter(const std::string& t, bool in_message = false) {
+    Text p(t, kHeader);
+    if (in_message) on_text_paint_inner(1, (uintptr_t)(p.state + 0x38), 0);
+    else p.state[0x7c] = 1, on_text_paint_inner(0, (uintptr_t)p.state, 0);
+    for (int32_t rgb : {counter_color::kYellow, counter_color::kOrange, counter_color::kRed, counter_color::kPlain}) {
+        float want[3], got[3];
+        rgb_to_hsl(rgb, &want[0], &want[1], &want[2]);
+        memcpy(got, p.run + kRunColor, sizeof got);
+        if (!memcmp(want, got, sizeof got)) return rgb;
+    }
+    return -1;
+}
+
 int main() {
+    using namespace counter_color;
+    show(2000, 4000, true);
+    check(counter("2000/4000") == kYellow && counter("2001/4000") == -1, "the counter's number has its colour, another one hasn't");
+    check(counter("2000/4000", true) == -1, "nor has a message that reads the same");
+    show(3000, 4000, true);
+    check(counter("3000/4000") == kOrange, "orange from 75 percent");
+    show(4100, 4000, true);
+    check(counter("4100/4000") == kRed, "red past the limit");
+    show(4100, 4000, false);
+    check(counter("4100/4000") == kPlain, "one colour when the effects are off");
+    show(1, 4000, true);
+    check(counter("1/4000") == -1, "a theme that isn't known yet leaves Phoenix's colour");
+    hide();
+    check(counter("1/4000") == -1 && counter("4100/4000") == -1, "nothing once the counter is gone");
     // Messages teach nothing.
     reset();
     check(!message("Admins", kChat), "a message with a role's name keeps its colour");
