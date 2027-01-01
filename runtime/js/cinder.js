@@ -18,9 +18,9 @@
     // be a thrown text or an answer, so it is only named.
     // Modules of Vencord's that Cinder doesn't have, for whoever brings a plugin over.
     const VENCORD_ONLY = new Set(Object.entries({
-        "@api": "NicknameIcons Styles Themes UserSettings index",
-        "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader Icons index",
-        "@utils": "ChangeList Queue css dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
+        "@api": "NicknameIcons Themes UserSettings index",
+        "@components": "BaseText CheckedTextInput DonateButton ExpandableHeader index",
+        "@utils": "ChangeList Queue dependencies guards index intlHash lazy lazyReact localStorage margins mergeDefaults native onlyOnce patches settingsSync text updater",
         "@webpack": "index patcher types",
         "@vencord": "types",
     }).flatMap(([folder, names]) => names.split(" ").map(n => n === "index" ? folder : `${folder}/${n}`)));
@@ -55,12 +55,12 @@
     // are defined in, added when they are.
     const FILES = new Map(Object.entries({
         "": "@webpack cinder",
-        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
-        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
-        "@utils": "Logger clipboard constants discord misc modal react types",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway HeaderBar Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessagePopover MessageUpdater Notices Notifications PluginManager ServerList Settings Styles Upload",
+        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Icons Link Paragraph PhoenixIcon Span Switch Text TooltipContainer UserLook margins",
+        "@utils": "Logger clipboard constants css discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores timers ui url userLook userplugins vencordImport welcome",
+        "cinder": "accounts activities canvas collate credits electron fallbackNames fileTypes graphemes host iconUtils keys lookups markdown native offNotice rest safeMode stores styleSheet timers ui url userLook userplugins vencordGlobals vencordImport welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.

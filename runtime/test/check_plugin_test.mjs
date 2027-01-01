@@ -52,7 +52,7 @@ for (const path of [example, copy]) {
     check("Android has no verdict", result.profiles.find(p => p.id === "android")?.reason, "No result yet");
 }
 
-for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport", "node:fs"]]) {
+for (const [name, specifier] of [["VencordImport", "@api/Themes"], ["NodeImport", "node:fs"]]) {
     const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
     ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
 }
