@@ -2741,6 +2741,7 @@ void cinder_add_plugin() {
 
 // ... from a link. Under the JS lock: what was downloaded last and is on the screen now.
 static user_link::Got g_link;
+static std::string g_link_plugin;   // whose update it is, or ""
 static uint64_t g_link_turn = 0;   // (an answer that comes after the window was closed or asked again is dropped)
 namespace {
 JSValue new_str(JSContext* ctx, const std::string& s) { return JS_NewStringLen(ctx, s.data(), s.size()); }
@@ -2751,6 +2752,7 @@ JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst
     std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
     const uint64_t turn = ++g_link_turn;
     g_link = {};
+    g_link_plugin = plugin;
     if (url.empty()) return new_str(ctx, plugin.empty() ? "" : "Cinder doesn't know where this plugin came from.");
     if (const std::string why = user_link::bad_address(url); !why.empty()) return new_str(ctx, why);
     const std::string name = plugin.empty() ? user_link::file_name(url) : g_user_plugins.item_of(plugin);
@@ -2798,7 +2800,7 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         if (g_download.id) return JS_FALSE;
         if (++g_review_id == 0) ++g_review_id;
         PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name),
-                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty()};
+                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty(), g_link_plugin};
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }
@@ -2944,7 +2946,7 @@ static bool js_init(const std::filesystem::path& user_dir) {
 }
 
 // The questions for Cinder's Plugins page, and the user's click on one of them (ui/native_page.cpp).
-std::vector<userplugins::Shown> cinder_user_questions() { return g_user_questions.drawn((int64_t)plat::now_ms()); }
+std::vector<userplugins::Shown> cinder_user_questions(const std::string& name) { return g_user_questions.drawn((int64_t)plat::now_ms(), name); }
 void cinder_user_answer(uint64_t id, bool yes) {
     // Keep the time of the click, but check the question on the loader thread. Its source may change while this waits.
     const auto clicked = (int64_t)plat::now_ms();

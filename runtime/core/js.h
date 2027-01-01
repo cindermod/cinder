@@ -40,11 +40,12 @@ void cinder_user_native_start();
 // "Add Plugin": the system's file window, then the file is in the plugins folder and Cinder asks about it.
 void cinder_add_plugin();
 // "Add from a Link", and "Check for an Update" of a plugin that came from one (name).
-// A download stays in memory until a click on the native Plugins page.
+// A download stays in memory until a click on the native Plugins page or on the plugin's own.
 struct PluginDownload {
     uint32_t id = 0;
     std::string file, host;
     bool update = false;
+    std::string plugin;   // whose update it is, "" for a new one: its page shows the question too
 };
 PluginDownload cinder_download_review();
 void cinder_download_answer(uint32_t id, bool save);
