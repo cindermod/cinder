@@ -5,10 +5,12 @@
 // way). An answer is used for kMaxAge at most: a label can also depend on the time.
 #pragma once
 #include <cstdint>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 #include "core/menu_items.h"
+#include "core/utf8_text.h"
 
 struct JsMenuPlugin {
     std::string plugin;
@@ -31,6 +33,12 @@ inline std::vector<JsMenuPlugin> js_menu_plugins(const std::string& text) {
         if (auto add = one.find("add"); add != one.end() && add->is_array())
             for (const auto& item : *add) if (item.is_object()) p.add.push_back(menu_json_item(item));
         if (!p.hide.empty() || !p.add.empty()) out.push_back(std::move(p));
+    }
+    // Two entries of one plugin or of two can have the same id. Phoenix gets a different one for each, the same every time.
+    std::set<std::string> taken;
+    for (JsMenuPlugin& p : out) for (MenuJsonItem& item : p.add) {
+        const std::string own = item.shown;
+        for (int n = 2; !taken.insert(item.shown).second; n++) item.shown = utf8_cut("~" + std::to_string(n) + own, 23);
     }
     return out;
 }

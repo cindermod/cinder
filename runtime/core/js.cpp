@@ -3090,7 +3090,7 @@ static void js_message_menu(MessageMenu& m) {
         m.hide.insert(m.hide.end(), p.hide.begin(), p.hide.end());
         for (const MenuJsonItem& got : p.add) {
             MenuItem item;
-            item.id = got.id;
+            item.id = got.shown;   // (got.id, for the click, can be a new one each time)
             item.label = got.label;
             item.icon = got.icon;
             item.danger = got.danger;
