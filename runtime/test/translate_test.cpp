@@ -64,6 +64,7 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
         std::string p = b.substr(0, b.find_last_of('/') + 1) + n;
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
+            if (p.empty()) { JS_ThrowReferenceError(ctx, "%s", userplugins::left_out(n).c_str()); return nullptr; }
             const std::string f = userplugins::resolve(p, [](const std::string& x) { return user_files.count(x) > 0; });
             out = modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
