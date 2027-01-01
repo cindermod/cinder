@@ -37,6 +37,14 @@ nlohmann::json cinder_setting(const char*, const char* key) {
     return g_enabled;
 }
 bool cinder_setting_set(const char*, const char* key, const nlohmann::json& v) { (!strcmp(key, "themeSoundsOff") ? g_quiet : g_enabled) = v; return true; }
+// The library: two themes that come with Cinder (one has the name of a file in the folder) and what else is in there.
+#define TEXT(path, text) {path, text, sizeof text - 1}
+extern const EmbeddedJs cinder_js_files[] = {
+    TEXT("js/cinder.js", "1;"),
+    TEXT("themes/Good.JSON", R"({"name": "Not this one", "base": "dark", "colors": {"text-default": "#abcdef"}})"),
+    TEXT("themes/a first.json", R"({"name": "A first one", "themes": [{"base": "light", "colors": {"text-default": "#0a0b0c"}}]})"),
+    TEXT("themes/b second.css", ":root { --chat-background: #0d0e0f; }"),
+    {nullptr, nullptr, 0}};
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field_opt(const char*, int64_t baseline) { return baseline; }
 MH_STATUS cinder_enable_hook(void*) { return MH_OK; }
@@ -110,6 +118,14 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
         return false;
     };
     for (const auto& [file, t] : by) printf("%s: %d colours%s%s\n", file.c_str(), t.colours, t.notes.empty() ? "" : ", ", t.notes.empty() ? "" : t.notes[0].c_str());
+    // The themes that come with Cinder: after the person's own, off, and none where the person has a file with that name.
+    const std::vector<ThemeInfo> all = themes_list();
+    CHECK(all.size() == 24 && !all[21].ours && all[22].ours && all[23].ours);
+    CHECK(all[22].file == "a first.json" && all[22].name == "A first one" && all[22].only == 1 && !all[22].enabled);
+    CHECK(all[23].file == "b second.css" && all[23].name == "b second" && all[23].only == -1 && !all[23].enabled);
+    CHECK(!by.count("Good.JSON") && !by["good.json"].ours && by["good.json"].only == 0);
+    by.erase("a first.json");
+    by.erase("b second.css");
     CHECK(by.size() == 22);     // every .json, .css and .ctheme but a folder and the one whose name is no text
     CHECK(by.at("Dusk/theme.json").name == "Dusk" && by.at("Dusk/theme.json").colours == 1 && !by.at("Dusk/theme.json").enabled);
     CHECK(by.at("dawn.ctheme").name == "Dawn" && by.at("dawn.ctheme").colours == 1 && !by.at("dawn.ctheme").enabled);
@@ -137,8 +153,12 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
     CHECK(theme_for_switch(themes_list(), revision, 0));
-    CHECK(by.size() == 22 && by["good.css"].enabled && !by["good.json"].enabled);
+    CHECK(by.size() == 24 && by["good.css"].enabled && !by["good.json"].enabled);
     CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x010203ff);
+    // One of Cinder's is turned on like any other, and nothing is written to the folder for it.
+    themes_set_enabled("a first.json", true);
+    CHECK(g_file_over[1].size() == 2 && g_file_over[1][1].second == 0x0a0b0cff && g_enabled.dump().find("\"cinder/a first.json\"") != std::string::npos);
+    CHECK(!fs::exists(dir / "a first.json"));
     // Reload Themes reads it again, on a thread of its own, and then has Discord's windows drawn anew
     // (whose switch may be used meanwhile: the list of what is on is read and used in one go)
     themes_set_enabled("dawn.ctheme", true);
@@ -160,7 +180,7 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
     const auto refreshed = themes_list();
     CHECK(!theme_for_switch(refreshed, revision, 0));
     CHECK(!refreshed.empty() && theme_for_switch(refreshed, refreshed.front().revision, 0) == &refreshed.front());
-    CHECK(by.size() == 21 && !by.count("good.css") && g_file_over[1].empty() && g_applied == 1);
+    CHECK(by.size() == 23 && !by.count("good.css") && by["a first.json"].enabled && g_file_over[1].size() == 1 && g_applied == 1);
 
     CHECK(by.at("Dusk/theme.json").enabled);
     CHECK(!g_file_over[2].empty() && g_file_over[2].back().second == 0xffaa77ff);
@@ -178,9 +198,25 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
     for (auto& t : g_threads) t.join();
     by.clear();
     for (const auto& t : themes_list()) by[t.file] = t;
-    CHECK(by.size() == 19 && !by.count("Dusk/theme.json") && !by.count("dawn.ctheme") && g_applied == 2);
+    CHECK(by.size() == 21 && !by.count("Dusk/theme.json") && !by.count("dawn.ctheme") && g_applied == 2);
     for (int base : {0, 2, 3}) CHECK(g_file_over[base].size() == 1 && g_file_over[base][0].second == 0xffffffffu);
-    CHECK(g_file_over[1].empty());
+    CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x0a0b0cff);
+    // A file of the person's own with that name (in other letters here) takes its place, and is on as that was.
+    put("A First.json", R"({"name": "Mine", "base": "light", "colors": {"text-default": "#102030"}})");
+    load_all();
+    by.clear();
+    for (const auto& t : themes_list()) by[t.file] = t;
+    CHECK(by.size() == 21 && by["A First.json"].name == "Mine" && !by["A First.json"].ours && by["A First.json"].enabled);
+    CHECK(g_file_over[1].size() == 1 && g_file_over[1][0].second == 0x102030ff);
+    // Off again and on again: now it is the file that is on. Deleted, it leaves none of Cinder's on.
+    auto first = [&] { for (const auto& t : themes_list()) if (t.name == (fs::exists(dir / "A First.json") ? "Mine" : "A first one")) return t; return ThemeInfo{}; };
+    themes_set_enabled("A First.json", false);
+    CHECK(!first().enabled && g_file_over[1].empty() && g_enabled.dump().find("first") == std::string::npos);
+    themes_set_enabled("A First.json", true);
+    CHECK(first().enabled && g_enabled.dump().find("cinder/") == std::string::npos);
+    fs::remove(dir / "A First.json");
+    load_all();
+    CHECK(first().ours && !first().enabled && g_file_over[1].empty());
 
     // Pictures of a theme, from a folder and from a zip: the theme that was turned on last wins for each of them, a broken
     // or hostile one leaves the others, and with every theme off there is none.
@@ -267,6 +303,13 @@ int main(int argc, char** argv) {      // the example theme of tools/example-the
             for (const auto& t : themes_list()) by[t.file] = t;
             CHECK(theme("behind.ctheme").colours == 2 && note("behind.ctheme", "the picture of friends can't be used: the file isn't there"));
             CHECK(theme("plain.json").colours == 0 && theme("plain.json").notes.size() == 1);
+            // (a page's background is for the light and the dark theme: such a theme isn't for one of them alone)
+            put("one side.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"One side","base":"dark","colors":{"text-default":"#ffa040"}})"}}));
+            put("one side and a page.json", R"({"name":"Both","base":"dark","colors":{"text-default":"#ffa040"},"pages":{"friends":{"background":"#102030"}}})");
+            load_all();
+            CHECK(theme("one side.ctheme").only == 0 && theme("one side and a page.json").only == -1);
+            fs::remove(dir / "one side.ctheme"), fs::remove(dir / "one side and a page.json");
+            load_all();
             themes_set_enabled("behind.ctheme", true);
             CHECK(pages[theme_pages::SETTINGS].picture && !pages[theme_pages::SETTINGS].set() && pages[theme_pages::SETTINGS].picture->w == 32);
             CHECK(pages[theme_pages::FRIENDS].from == 0x102030ff && !pages[theme_pages::FRIENDS].picture);

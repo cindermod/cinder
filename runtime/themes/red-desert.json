@@ -1,0 +1,52 @@
+{
+  "name": "Red Desert",
+  "author": "Cinder",
+  "description": "Dark clay red with sand.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#b3492d",
+        "app-frame-background": "#1a0f0c",
+        "background-base-lowest": "#211410",
+        "background-base-low": "#211410",
+        "background-base-lower": "#291a15",
+        "chat-background": "#291a15",
+        "chat-background-default": "#35221b",
+        "channel-background-default": "#291a15",
+        "home-background": "#211410",
+        "panel-bg": "#211410",
+        "background-surface-high": "#35221b",
+        "background-surface-higher": "#3f2921",
+        "background-surface-highest": "#4a3128",
+        "card-background-default": "#35221b",
+        "channeltextarea-background": "#35221b",
+        "embed-background": "#35221b",
+        "embed-background-alternate": "#35221b",
+        "modal-background": "#35221b",
+        "modal-footer-background": "#35221b",
+        "user-profile-overlay-background": "#4a3128",
+        "text-strong": "#fff3e6",
+        "text-default": "#f0dfd2",
+        "text-subtle": "#d2b9a9",
+        "text-muted": "#bfa292",
+        "chat-text-muted": "#bfa292",
+        "channels-default": "#d2b9a9",
+        "interactive-text-default": "#d2b9a9",
+        "interactive-text-hover": "#fff3e6",
+        "interactive-text-active": "#fff3e6",
+        "icon-strong": "#fff3e6",
+        "icon-default": "#f0dfd2",
+        "icon-subtle": "#d2b9a9",
+        "icon-muted": "#bfa292",
+        "channel-icon": "#bfa292",
+        "input-text-default": "#f0dfd2",
+        "input-placeholder-text-default": "#bfa292",
+        "channel-text-area-placeholder": "#bfa292",
+        "text-link": "#ffb870",
+        "text-brand": "#ffb09a",
+        "mention-foreground": "#ffe0c2"
+      }
+    }
+  ]
+}

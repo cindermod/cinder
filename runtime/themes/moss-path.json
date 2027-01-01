@@ -1,0 +1,52 @@
+{
+  "name": "Moss Path",
+  "author": "Cinder",
+  "description": "Dark forest green with warm bark tones.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#3f7a45",
+        "app-frame-background": "#0e1410",
+        "background-base-lowest": "#131b15",
+        "background-base-low": "#131b15",
+        "background-base-lower": "#18221b",
+        "chat-background": "#18221b",
+        "chat-background-default": "#202c23",
+        "channel-background-default": "#18221b",
+        "home-background": "#131b15",
+        "panel-bg": "#131b15",
+        "background-surface-high": "#202c23",
+        "background-surface-higher": "#27352b",
+        "background-surface-highest": "#2e3f33",
+        "card-background-default": "#202c23",
+        "channeltextarea-background": "#202c23",
+        "embed-background": "#202c23",
+        "embed-background-alternate": "#202c23",
+        "modal-background": "#202c23",
+        "modal-footer-background": "#202c23",
+        "user-profile-overlay-background": "#2e3f33",
+        "text-strong": "#f4f2e4",
+        "text-default": "#dfe5d8",
+        "text-subtle": "#b9c6b3",
+        "text-muted": "#9cad97",
+        "chat-text-muted": "#9cad97",
+        "channels-default": "#b9c6b3",
+        "interactive-text-default": "#b9c6b3",
+        "interactive-text-hover": "#f4f2e4",
+        "interactive-text-active": "#f4f2e4",
+        "icon-strong": "#f4f2e4",
+        "icon-default": "#dfe5d8",
+        "icon-subtle": "#b9c6b3",
+        "icon-muted": "#9cad97",
+        "channel-icon": "#9cad97",
+        "input-text-default": "#dfe5d8",
+        "input-placeholder-text-default": "#9cad97",
+        "channel-text-area-placeholder": "#9cad97",
+        "text-link": "#e5c07a",
+        "text-brand": "#a5d3a0",
+        "mention-foreground": "#e9f3c8"
+      }
+    }
+  ]
+}

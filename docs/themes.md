@@ -9,6 +9,11 @@ To add a theme, open **Cinder Settings → Themes**:
 2. Choose **Reload Themes**, which reads the folder again.
 3. Turn the theme on. The list is saved as `Cinder.enabledThemes` in settings.json, in the order you turned them on.
    If two themes set the same colour, the one you turned on last wins.
+   Discord keeps some names in the channel list in the old colours until you open another server and come back.
+
+Under your own themes are **Themes from Cinder**: the files in `runtime/themes`. They are in Cinder's library
+and not in your folder, and all of them start turned off. A file of yours with the same name takes the place of one, and is on if that one was.
+In `Cinder.enabledThemes` theirs begin with `cinder/`, so an old entry there never turns one on.
 
 A file with a mistake in it never holds up the others: it stays in the list with a note that says what is wrong ("not valid
 JSON", "2 colours that could not be read"). Files larger than 4 MiB are skipped. A theme folder must contain `theme.json`.
@@ -292,7 +297,8 @@ set the same token (an older name and the new one, `brand` and `background-brand
 
 `"brand"` in `colors` (or CSS `--brand-experiment` / `--brand-500`) sets Discord's blurple everywhere: every
 token whose default is blurple or one of its shades (hover, active, lighter text) gets the new
-colour in the same shade, with its own transparency.
+colour in the same shade, with its own transparency. In the light theme no shade is lighter than your colour, as it couldn't
+be read there.
 
 The token names are the keys of Phoenix's built-in theme file; the patcher locates it on each
 build (`theme_tokens_json`), and the runtime reads the names from there.

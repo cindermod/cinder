@@ -1,0 +1,52 @@
+{
+  "name": "Paper Garden",
+  "author": "Cinder",
+  "description": "A light theme in cream and leaf green.",
+  "themes": [
+    {
+      "base": "light",
+      "colors": {
+        "brand": "#3d7a4e",
+        "app-frame-background": "#e6dcc6",
+        "background-base-lowest": "#efe7d5",
+        "background-base-low": "#efe7d5",
+        "background-base-lower": "#faf6ec",
+        "chat-background": "#faf6ec",
+        "chat-background-default": "#fffdf7",
+        "channel-background-default": "#faf6ec",
+        "home-background": "#efe7d5",
+        "panel-bg": "#efe7d5",
+        "background-surface-high": "#fffdf7",
+        "background-surface-higher": "#fffdf7",
+        "background-surface-highest": "#ffffff",
+        "card-background-default": "#fffdf7",
+        "channeltextarea-background": "#fffdf7",
+        "embed-background": "#fffdf7",
+        "embed-background-alternate": "#fffdf7",
+        "modal-background": "#fffdf7",
+        "modal-footer-background": "#fffdf7",
+        "user-profile-overlay-background": "#ffffff",
+        "text-strong": "#23301f",
+        "text-default": "#3a4236",
+        "text-subtle": "#4d5647",
+        "text-muted": "#565e4f",
+        "chat-text-muted": "#565e4f",
+        "channels-default": "#4d5647",
+        "interactive-text-default": "#4d5647",
+        "interactive-text-hover": "#23301f",
+        "interactive-text-active": "#23301f",
+        "icon-strong": "#23301f",
+        "icon-default": "#3a4236",
+        "icon-subtle": "#4d5647",
+        "icon-muted": "#565e4f",
+        "channel-icon": "#565e4f",
+        "input-text-default": "#3a4236",
+        "input-placeholder-text-default": "#565e4f",
+        "channel-text-area-placeholder": "#565e4f",
+        "text-link": "#17606a",
+        "text-brand": "#2f6640",
+        "mention-foreground": "#2c5c39"
+      }
+    }
+  ]
+}

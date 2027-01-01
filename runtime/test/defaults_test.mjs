@@ -57,4 +57,9 @@ check("none of them takes a plugin for on that nobody turned on", on, []);
 const def = sources.find(([f]) => f === "core/plugins.h")[1];
 ok("a plugin that says nothing about it is off", /bool enabledByDefault = false;/.test(def));
 check("nothing in C++ turns one on by default", sources.filter(([, t]) => /enabledByDefault\s*=\s*true/.test(t)).map(([f]) => f), []);
+
+// The themes that come with Cinder are off the same way: what is on is only what the settings name, and only the Themes page writes that.
+check("what turns a theme on", sources.filter(([, t]) => /(?:setting_set\w*\("Cinder", |set_in_list\()"enabledThemes"/.test(t)).map(([f]) => f), ["ui/themes.cpp"]);
+const looked = fs.readFileSync(path.join(R, "test/ready_themes_test.mjs"), "utf8");
+check("each of them is checked by ready_themes_test.mjs", fs.readdirSync(path.join(R, "themes")).filter(f => !looked.includes(`"${f.replace(/\.json$/, "")}"`)), []);
 done();

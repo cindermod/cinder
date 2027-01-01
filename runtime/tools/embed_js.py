@@ -3,7 +3,8 @@
 Writes out/gen/js_bundle.cpp holding every file under js/ (the plugin API: Vencord-style
 modules such as js/@utils/types.js for `import ... from "@utils/types"`) and every bundled
 plugin under out/gen/plugins/<name>/index.js (made by tools/build_plugins.mjs from
-plugins/<name>/index.ts(x)), stored as "js/..." and "plugins/<name>/index.js".
+plugins/<name>/index.ts(x)), stored as "js/..." and "plugins/<name>/index.js". The themes that come
+with Cinder are in it too.
 """
 import json
 import os
@@ -22,6 +23,10 @@ for top, base in (("js", root), (os.path.join("out", "gen", "plugins"), os.path.
 # The translator for the user's own plugins and the reader (tools/build_translator.mjs), outside js/: no plugin can import them.
 for name in ("translator.js", "plugin_report.js"):
     files.append((name, open(os.path.join(root, "out", "gen", name), "rb").read()))
+
+# The themes that come with Cinder, as "themes/<file>" (ui/themes.cpp add_ours).
+for n in sorted(os.listdir(os.path.join(root, "themes"))):
+    files.append(("themes/" + n, open(os.path.join(root, "themes", n), "rb").read().replace(b"\r\n", b"\n")))
 
 # What Cinder writes for the editor of a plugin's author (core/dev_files.h): the types of all that a plugin can import, a
 # tsconfig.json and a first plugin. Not under js/ either.

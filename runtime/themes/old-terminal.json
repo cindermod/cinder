@@ -1,0 +1,52 @@
+{
+  "name": "Old Terminal",
+  "author": "Cinder",
+  "description": "Green on black, like a computer from long ago.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#1f7a35",
+        "app-frame-background": "#020602",
+        "background-base-lowest": "#040a05",
+        "background-base-low": "#040a05",
+        "background-base-lower": "#060d07",
+        "chat-background": "#060d07",
+        "chat-background-default": "#0c170e",
+        "channel-background-default": "#060d07",
+        "home-background": "#040a05",
+        "panel-bg": "#040a05",
+        "background-surface-high": "#0c170e",
+        "background-surface-higher": "#111f14",
+        "background-surface-highest": "#16281a",
+        "card-background-default": "#0c170e",
+        "channeltextarea-background": "#0c170e",
+        "embed-background": "#0c170e",
+        "embed-background-alternate": "#0c170e",
+        "modal-background": "#0c170e",
+        "modal-footer-background": "#0c170e",
+        "user-profile-overlay-background": "#16281a",
+        "text-strong": "#d8ffdc",
+        "text-default": "#9af0a5",
+        "text-subtle": "#7cd388",
+        "text-muted": "#6fb87a",
+        "chat-text-muted": "#6fb87a",
+        "channels-default": "#7cd388",
+        "interactive-text-default": "#7cd388",
+        "interactive-text-hover": "#d8ffdc",
+        "interactive-text-active": "#d8ffdc",
+        "icon-strong": "#d8ffdc",
+        "icon-default": "#9af0a5",
+        "icon-subtle": "#7cd388",
+        "icon-muted": "#6fb87a",
+        "channel-icon": "#6fb87a",
+        "input-text-default": "#9af0a5",
+        "input-placeholder-text-default": "#6fb87a",
+        "channel-text-area-placeholder": "#6fb87a",
+        "text-link": "#ffd75e",
+        "text-brand": "#7fe08d",
+        "mention-foreground": "#e4ffe7"
+      }
+    }
+  ]
+}

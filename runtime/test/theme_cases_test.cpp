@@ -15,6 +15,7 @@ std::wstring native_page_cinder_dir() { return g_dir; }
 void native_page_request_redraw() {}
 bool modal_run_ui(std::function<void(const void*, void*, void*)>) { return false; }
 void plat::start_thread(size_t, std::function<void()>) {}
+extern const EmbeddedJs cinder_js_files[] = {{nullptr, nullptr, 0}};   // no themes that come with Cinder
 json cinder_setting(const char*, const char*) { return json::array(); }
 bool cinder_setting_set(const char*, const char*, const json&) { return true; }
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }

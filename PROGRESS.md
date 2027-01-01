@@ -321,6 +321,7 @@ Cinder extras with no Vencord counterpart:
 |---|:-:|---|
 | Phoenix theme files (`.json`) | ✅ | Phoenix's own format: named colour tokens per base (dark, light, midnight, darker) |
 | Vencord-style themes (`.css`) | ⚠️ | Only `--name: colour;` custom properties; selectors, layout rules and `@import` do nothing |
+| Themes that come with Cinder | ✅ | Twelve of our own on the Themes page, all off (`runtime/themes`). A file of the person's own with the same name wins. Windows and Linux |
 | Brand colour | ✅ | `"brand"` (or `--brand-experiment`) recolours every blurple shade |
 | Themes on Linux | ✅ | Per the README |
 | Themes on macOS | ⌛ | Needs a Themes page source and the theme symbols mapped on macOS ([docs/mac-ui-abi.md](docs/mac-ui-abi.md)) |

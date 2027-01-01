@@ -11,9 +11,11 @@
 // every table Phoenix resolves later) and restores the originals when a theme is turned off.
 
 struct ThemeInfo {
-    std::string file;          // file name inside the themes folder (UTF-8)
+    std::string file;          // file name inside the themes folder (UTF-8); of a theme with ours: the name it would have there
     std::string name, author, description;
     bool enabled = false;
+    bool ours = false;         // comes with Cinder (runtime/themes): there is no file of it in the folder
+    int only = -1;             // it has colours for Discord's dark theme (0) or its light one (1) alone; -1: for both, or none
     int colours = 0;           // overrides this theme sets
     int icons = 0;             // pictures in it that can be used (ui/theme_assets.h)
     bool tray = false;         // one of them is for the tray

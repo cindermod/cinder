@@ -1140,7 +1140,8 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         return;
     }
 #ifndef __APPLE__
-    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log
+    if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: cindercore.log, 4: how to make a theme (website)
+        if (opt_of(a) == 4) { open_url_async("https://cinder.inimi.dev/docs-themes"); return; }
         std::wstring dir = native_page_cinder_dir();
         if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
@@ -2353,8 +2354,8 @@ bool contains_ci(const char* hay, const std::string& needle) {
 // and each as wide as its column. The pills are Phoenix's secondary buttons, so their colours,
 // hover and press are Phoenix's own (Vencord's pill is the secondary control colour too).
 struct QuickAction { const char* id; const char* label; const char* icon; uint64_t act; };
-void quick_actions(DivBuf& parent, const std::vector<QuickAction>& list) {
-    size_t cols = (std::min)(list.size(), (size_t)3);
+void quick_actions(DivBuf& parent, const std::vector<QuickAction>& list, size_t most = 3) {
+    size_t cols = (std::min)(list.size(), most);
     if (!cols) return;
     DivBuf c;
     card(c, 8, 8);
@@ -3363,34 +3364,15 @@ void build_plugins(DivBuf& root) {
     add_div(root, sec);
 }
 
-void build_themes(DivBuf& root) {
-    if (!themes_ready()) {
-        add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
-        return;
-    }
-    saving_cards(root, cinder_settings_warning(), false);
-    safe_mode_card(root);
-    info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
-                                    "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
-    std::vector<ThemeInfo> list = themes_list();
-    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
-        space(root, 12);
-        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
-                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
-    }
-    space(root, 20);
-    DivBuf sec;
-    section(sec, "Local Themes");
-    quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
-                        {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)}});
-    if (list.empty()) add_label(sec, "No themes yet.", 14, 0, g_look.muted);
+// Themes as cards, two in a row. at: where the first of them is in themes_list().
+void theme_cards(DivBuf& parent, const std::vector<ThemeInfo>& list, size_t at, size_t end) {
     DivBuf grid;
     stack(grid, 12);
-    for (size_t k = 0; k < list.size(); k += 2) {
+    for (size_t k = at; k < end; k += 2) {
         DivBuf r;
         grid_row(r);
         for (size_t j = 0; j < 2; j++) {
-            if (k + j >= list.size()) { grid_filler(r); continue; }
+            if (k + j >= end) { grid_filler(r); continue; }
             const ThemeInfo& t = list[k + j];
             DivBuf c, head, name;
             card(c, 12, 8);
@@ -3403,6 +3385,11 @@ void build_themes(DivBuf& root) {
             add_switch_only(head, pooled("cinder-theme-" + t.file), t.enabled, {action(K_THEME, k + j), t.revision});
             add_div(c, head);
             if (!t.description.empty()) add_label(c, pooled(t.description), 13, 0, g_look.muted);
+            if (t.ours) {   // (all there is to know; of its notes there is nothing the person could do about)
+                if (t.only >= 0) add_label(c, t.only ? "Only for Discord's light theme" : "Only for Discord's dark themes", 12, 0, g_look.muted);
+                add_div(r, c);
+                continue;
+            }
             std::string info = t.author.empty() ? "" : "by " + t.author + " \xC2\xB7 ";
             bool first = true;
             auto has = [&](int n, const char* one, const char* more) {
@@ -3410,6 +3397,7 @@ void build_themes(DivBuf& root) {
                 first = false;
             };
             if (t.colours || (!t.icons && !t.sounds && !t.peek && !t.boost_row)) has(t.colours, " colour", " colours");
+            if (t.only >= 0) info += t.only ? ", only for Discord's light theme" : ", only for Discord's dark themes";
             if (t.icons) has(t.icons, " icon", " icons");
             if (t.sounds) has(t.sounds, " sound", " sounds");
             for (const auto& [there, what] : {std::pair{t.peek, "a boost character"}, {t.boost_row, "a boost row"}})
@@ -3435,9 +3423,43 @@ void build_themes(DivBuf& root) {
         }
         add_div(grid, r);
     }
-    space(sec, 4);
-    add_div(sec, grid);
+    space(parent, 4);
+    add_div(parent, grid);
+}
+
+void build_themes(DivBuf& root) {
+    if (!themes_ready()) {
+        add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
+        return;
+    }
+    saving_cards(root, cinder_settings_warning(), false);
+    safe_mode_card(root);
+    info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
+                                    "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
+    const std::vector<ThemeInfo> list = themes_list();   // the person's own first, then those that come with Cinder
+    if (themes_under_gradient(g_app) && std::any_of(list.begin(), list.end(), [](const ThemeInfo& t) { return t.enabled; })) {
+        space(root, 12);
+        info_card(root, "A Nitro theme is on", {"Discord draws its gradient over the server list, the channels and the chat, so your theme doesn't show there.",
+                                                "To see all of your theme, choose a plain one, such as Dark, in Discord's Appearance settings."});
+    }
+    space(root, 20);
+    size_t own = 0;
+    while (own < list.size() && !list[own].ours) own++;
+    DivBuf sec;
+    section(sec, "Local Themes");
+    quick_actions(sec, {{"cinder-open-themes", "Open Themes Folder", "Folder", action(K_OPEN, 0, 2)},
+                        {"cinder-reload-themes", "Reload Themes", "Refresh", action(K_THEME_RELOAD)},
+                        {"cinder-make-theme", "Make a Theme", "LinkExternalSmall", action(K_OPEN, 0, 4)}}, 2);   // three don't fit into a narrow window
+    if (own) theme_cards(sec, list, 0, own);
+    else add_label(sec, "Your themes folder has no themes yet.", 14, 0, g_look.muted);
     add_div(root, sec);
+    if (own == list.size()) return;
+    space(root, 20);
+    DivBuf ours;
+    section(ours, "Themes from Cinder");
+    add_label(ours, "Ready to use. If more than one theme is on, the one you turned on last wins.", 14, 0, g_look.muted);
+    theme_cards(ours, list, own, list.size());
+    add_div(root, ours);
 }
 
 

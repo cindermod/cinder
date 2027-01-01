@@ -27,11 +27,21 @@ This is our practice Discord, so the real one can look a little different.
 3. Press **Open Themes Folder**.
 4. Put the file in that folder. If you copied the text, paste it into a new file there, such as `my-theme.json`.
 5. Press **Reload Themes**. Your theme is now in the list.
-6. Turn it on.
+6. Turn it on. Some names in the channel list keep their old colour until you open another server and come back.
 
 If you change the file, save it and press **Reload Themes** again.
 
 Windows may hide file extensions. If your theme isn't in the list, the file may really be called `my-theme.json.txt`.
+
+## Themes that come with Cinder {since: 1.3.0}
+
+You don't have to make one. Under **Themes from Cinder** on the Themes page there are twelve that you can turn on right away. They all start turned off.
+
+- **For the dark and the light theme:** Clear Contrast, Coffee Break, Ember Line, Plum Evening, Quiet Lavender and Rainy Window.
+- **Only for Discord's dark themes:** Coal, Moss Path, Night Harbour, Old Terminal and Red Desert.
+- **Only for Discord's light theme:** Paper Garden.
+
+There's no file for them in your themes folder. To change one, copy its text [from GitHub](https://github.com/cindermod/cinder/tree/main/runtime/themes) into a file there. Four of them began as [our examples](#the-examples) here and colour a little more. If your file has the same name, such as `night-harbour.json`, Cinder uses yours instead of its own.
 
 ## The smallest theme
 

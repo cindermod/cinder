@@ -1,0 +1,24 @@
+{
+  "name": "Ember Line",
+  "author": "Cinder",
+  "description": "A warm red instead of Discord's blue.",
+  "themes": [
+    {
+      "base": "dark",
+      "colors": {
+        "brand": "#c4472b",
+        "text-brand": "#f59a82",
+        "channels-default": "#b2b3bb"
+      }
+    },
+    {
+      "base": "light",
+      "colors": {
+        "brand": "#ac381d",
+        "text-brand": "#a0341b",
+        "text-link": "#0a5cad",
+        "text-muted": "#62636b"
+      }
+    }
+  ]
+}

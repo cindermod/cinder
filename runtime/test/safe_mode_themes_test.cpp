@@ -7,6 +7,7 @@
 
 static std::wstring g_data;
 void vp_log(const char*, ...) {}
+extern const EmbeddedJs cinder_js_files[] = {{nullptr, nullptr, 0}};   // no themes that come with Cinder
 uint8_t* cinder_symbol_opt(const char*) { return nullptr; }
 int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
 nlohmann::json cinder_setting(const char*, const char* key) {

@@ -15,11 +15,13 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
 #include "core/header_color.h"
 #include "core/mention_color.h"
+#include "core/js_bundle.h"
 #include "core/json_get.h"
 #include "core/zip_read.h"
 #include "core/safe_mode.h"
@@ -350,7 +352,8 @@ const uint32_t kBrandShades[] = {0x5865f2, 0x4452bb, 0x3a48a3, 0x4654c0, 0x6374f
 bool is_brand_name(const std::string& n) { return n == "brand-experiment" || n == "brand-500" || n == "brand"; }
 
 // A theme's brand colour goes to every token whose default is blurple or one of its shades: each
-// keeps its shade (the same per-channel ratio to blurple) and its own alpha.
+// keeps its shade (the same per-channel ratio to blurple) and its own alpha. In the light theme none gets lighter than the
+// colour itself: the lighter shades are for text and icons, which nobody could read on a light background.
 int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
     int n = 0;
     for (size_t i = 0; i < g_dark.size(); i++) {
@@ -358,15 +361,16 @@ int add_brand(Compiled& c, const std::vector<int>& bases, uint32_t rgba) {
         bool shade = false;
         for (uint32_t sh : kBrandShades) shade |= rgb == sh;
         if (!shade) continue;
-        uint32_t out = 0;
-        for (int ch = 0; ch < 3; ch++) {
-            int sh = 24 - 8 * ch;
-            double ratio = (double)(rgb >> (sh - 8) & 0xff) / (double)(kBlurple >> (sh - 8) & 0xff);
-            double v = (rgba >> sh & 0xff) * ratio;
-            out |= (uint32_t)std::lround(std::clamp(v, 0.0, 255.0)) << sh;
+        for (int b : bases) {
+            uint32_t out = 0;
+            for (int ch = 0; ch < 3; ch++) {
+                int sh = 24 - 8 * ch;
+                double ratio = (double)(rgb >> (sh - 8) & 0xff) / (double)(kBlurple >> (sh - 8) & 0xff);
+                double v = (rgba >> sh & 0xff) * (b == 1 ? (std::min)(ratio, 1.0) : ratio);
+                out |= (uint32_t)std::lround(std::clamp(v, 0.0, 255.0)) << sh;
+            }
+            c.over[b].emplace_back((int)i, out | (g_dark[i] & 0xff));   // (the token's own alpha)
         }
-        out |= g_dark[i] & 0xff;   // the token's own alpha
-        add(c, bases, (int)i, out);
         n++;
     }
     return n;
@@ -614,6 +618,13 @@ void compose() {
 constexpr uintmax_t kMaxThemeBytes = 4 << 20;
 std::string without_bom(std::string s) { return s.size() >= 3 && (uint8_t)s[0] == 0xef ? s.substr(3) : s; }
 
+// Whether it has colours for Discord's dark theme or its light one alone. A page's background is for both.
+void sides(ThemeFile& t) {
+    for (const auto& page : t.c.pages) if (page.any()) return;
+    const bool light = !t.c.over[1].empty(), dark = !t.c.over[0].empty() || !t.c.over[2].empty() || !t.c.over[3].empty();
+    t.info.only = dark == light ? -1 : light;
+}
+
 // A folder theme has one fixed manifest. Ignore links, nested folders and unrelated files.
 bool theme_entry(const std::filesystem::path& path, std::filesystem::file_type type) {
     std::error_code ec;
@@ -657,13 +668,35 @@ bool read_theme(const std::wstring& path, const std::string& ext, ThemeFile& t) 
         userplugins::Zip zip(std::move(text), kMaxThemeBytes, userplugins::Zip::Kind::Theme);
         if (!zip.read("theme.json", text)) { t.info.notes.push_back(zip.problem()); return true; }
         load_json(without_bom(std::move(text)), t.info, t.c, true, reader(&zip, {}), &t.media);
+        sides(t);
         return true;
     }
     text = without_bom(std::move(text));
     if (ext == "css") load_css(text, t.info, t.c);
     else if (ext == "folder") load_json(text, t.info, t.c, true, reader(nullptr, p.parent_path()), &t.media);
     else load_json(text, t.info, t.c);
+    sides(t);
     return true;
+}
+
+// The themes that come with Cinder: "themes/<file>" in the library (tools/embed_js.py). Nobody's folder has them, so nothing
+// there can be changed or lost, and a file of the person's own with the same name takes the place of one.
+void add_ours(std::vector<ThemeFile>& files) {
+    constexpr std::string_view at = "themes/";
+    const size_t own = files.size();
+    for (const EmbeddedJs* e = cinder_js_files; e->path; e++) {
+        const std::string_view path = e->path;
+        if (!path.starts_with(at)) continue;
+        ThemeFile t;
+        t.info.file = path.substr(at.size());
+        t.info.name = t.info.file.substr(0, t.info.file.find_last_of('.'));
+        t.info.ours = true;
+        if (std::any_of(files.begin(), files.begin() + own, [&](const ThemeFile& f) { return lower(f.info.file) == lower(t.info.file); })) continue;
+        const std::string text(e->data, e->size);
+        if (!cinder_no_throw("themes: one of Cinder's", [&] { if (path.ends_with(".css")) load_css(text, t.info, t.c); else load_json(text, t.info, t.c); })) continue;
+        sides(t);
+        files.push_back(std::move(t));
+    }
 }
 
 std::vector<ThemeFile> read_files() {
@@ -698,7 +731,8 @@ std::vector<ThemeFile> read_files() {
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    std::sort(files.begin(), files.end(), [](const ThemeFile& a, const ThemeFile& b) { return _stricmp(a.info.name.c_str(), b.info.name.c_str()) < 0; });
+    add_ours(files);
+    std::sort(files.begin(), files.end(), [](const ThemeFile& a, const ThemeFile& b) { return a.info.ours != b.info.ours ? b.info.ours : _stricmp(a.info.name.c_str(), b.info.name.c_str()) < 0; });
     return files;
 }
 
@@ -726,6 +760,11 @@ void tell_pages() {
     lk.unlock();
     if (fn) fn(now);
 }
+// How the settings name a theme that comes with Cinder. No file is called that (a folder "cinder" is "cinder/theme.json", and
+// none of ours has that name), so the name of a file that somebody had on and deleted turns none of Cinder's on.
+std::string ours_name(const std::string& file) { return "cinder/" + lower(file); }
+// Whether this name of the settings means this theme. A file that takes the place of one of Cinder's is on as that one was.
+bool means(const std::string& name, const ThemeInfo& t) { return (!t.ours && name == t.file) || name == ours_name(t.file); }
 
 // Enabled themes in the order they were turned on; later ones win.
 bool g_read = false;     // the themes folder was read (g_mu)
@@ -736,15 +775,15 @@ void choose_locked() {
     g_themes.clear();
     for (const ThemeFile& f : g_files) {
         g_themes.push_back(f.info);
-        g_themes.back().enabled = std::find(on.begin(), on.end(), f.info.file) != on.end();
-        g_themes.back().sounds_on = std::find(quiet.begin(), quiet.end(), f.info.file) == quiet.end();
+        g_themes.back().enabled = std::any_of(on.begin(), on.end(), [&](const std::string& name) { return means(name, f.info); });
+        g_themes.back().sounds_on = std::none_of(quiet.begin(), quiet.end(), [&](const std::string& name) { return means(name, f.info); });
     }
     for (auto& over : g_file_over) over.clear();
     g_pages_now = {};
     g_login_from = {on, "", "", g_read};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start()) {   // (listed as on, but not drawn)
+            if (means(name, f.info) && !cinder_safe_start()) {   // (listed as on, but not drawn)
                 for (int b = 0; b < kBases; b++) g_file_over[b].insert(g_file_over[b].end(), f.c.over[b].begin(), f.c.over[b].end());
                 for (size_t i = 0; i < theme_pages::PAGES; i++) if (f.c.pages[i].any()) g_pages_now[i] = f.c.pages[i];
                 if (const auto& login = f.c.pages[theme_pages::LOGIN]; login.any()) g_login_from = {on, name, login.picture ? login.picture->path : "", g_read};
@@ -753,9 +792,9 @@ void choose_locked() {
     g_media = {};
     for (const std::string& name : on)
         for (const ThemeFile& f : g_files)
-            if (f.info.file == name && !cinder_safe_start()) {
+            if (means(name, f.info) && !cinder_safe_start()) {
                 theme_assets::Media m = f.media;
-                if (std::find(quiet.begin(), quiet.end(), name) != quiet.end()) m.sounds = {};
+                if (std::any_of(quiet.begin(), quiet.end(), [&](const std::string& q) { return means(q, f.info); })) m.sounds = {};
                 g_media.add(m);
             }
 }
@@ -1004,9 +1043,9 @@ bool themes_init(uint8_t* /*exe*/) {
     MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
     if (st == MH_OK) st = cinder_enable_hook(g_fn[T_RESOLVE]);
     if (st != MH_OK) { vp_log("themes: resolver hook failed (%s), themes off", MH_StatusToString(st)); return false; }
-    size_t n = 0;
-    for (auto& t : g_themes) n += t.enabled;
-    vp_log("themes: ready, %zu tokens, %zu theme files, %zu enabled", g_tokens.size(), g_themes.size(), n);
+    size_t n = 0, ours = 0;
+    for (auto& t : g_themes) n += t.enabled, ours += t.ours;
+    vp_log("themes: ready, %zu tokens, %zu theme files, %zu of Cinder's own, %zu enabled", g_tokens.size(), g_themes.size() - ours, ours, n);
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_sure < 0) return false;   // the hook ran already and found them elsewhere
     g_ready = true;
@@ -1256,8 +1295,10 @@ std::vector<ThemeInfo> themes_list() {
 
 static void set_in_list(const char* key, const std::string& file, bool in) {
     std::vector<std::string> list = enabled_list(key);
-    list.erase(std::remove(list.begin(), list.end(), file), list.end());
-    if (in) list.push_back(file);
+    bool ours = false;
+    for (const ThemeInfo& t : themes_list()) ours |= t.ours && t.file == file;
+    std::erase_if(list, [&](const std::string& name) { return name == file || name == ours_name(file); });
+    if (in) list.push_back(ours ? ours_name(file) : file);
     nlohmann::json arr = nlohmann::json::array();
     for (auto& f : list) arr.push_back(f);
     cinder_setting_set("Cinder", key, arr);
