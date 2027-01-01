@@ -380,10 +380,13 @@ The state byte is the last field (`size - 8`; the size, `rest_future_size`, is i
 bytes and fills in five fields. Phoenix's heap is glibc's here, so the finished future goes to
 `rest_future_drop` and then `free`.
 
-**RequestOpts** has the same two layouts as on Windows: `0x2a0` bytes on 101686, `0x2b8` on 101989
+**RequestOpts** has the same layouts as on Windows: `0x2a0` bytes on 101686, `0x2b8` on 101989
 (one more field at `+0x210`). The map's `rest_opts_size` comes from `rest_encode_body`, which reads
-`+0x258` in the first and `+0x270` in the second. The defaults a Linux route writes inline
-(`0x18eecdbb` on 101989) are the ones `default_opts` writes.
+`+0x258` in the first and `+0x270` in the second. 2.0.102220 has the third, `0x2e0`. `rest_encode_body`
+reads it like the second, so the finder also looks at `rest_future_poll`: it clones the opts and moves the
+copy into the future with a memcpy of that many bytes (`mov edx, 0x2b8` on 101989 and 102204, `0x2e0` since
+2.0.102220). The defaults a Linux route writes inline (`0x18eecdbb` on 101989) are the ones
+`default_opts` writes.
 
 **The runtime handle.** tokio's `CONTEXT` is a thread-local in the main program, so it lies at one
 fixed offset from the thread pointer (`tokio_context`: `-0x13e0` on 101686, `-0x1450` on 101989).

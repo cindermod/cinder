@@ -7,6 +7,7 @@
 // At the end the chat bar's buttons, from the same file: what counts as working without the gift button's hook.
 //   sh test/accountpanel_native_test.sh   (from runtime/; Linux)
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -17,6 +18,8 @@ extern std::vector<Pushed> g_pushed;
 extern bool t_hovered;
 extern uint8_t g_inter[0x400];   // the layer's Interactivity
 void test_clicks_on(bool on);
+void test_row(std::array<float, 4> box, float x, float y, bool hovered);   // a message row hears the press
+void test_row_reset();
 extern const size_t kTestPropagate;
 
 #ifdef ACCOUNTPANEL_CLICKS
@@ -29,8 +32,20 @@ static void __fastcall push_stub(void* vec, void* data, const void* vtable) {
 static bool __fastcall hovered_stub(const void*, void*) { return t_hovered; }
 void test_clicks_on(bool on) {
     g_push = on ? &push_stub : nullptr;
+    g_on = on;
     g_fn[S_HOVERED] = (uint8_t*)&hovered_stub;
     g_mouse_move_list = kMouseDownList + 0x20;
+}
+void test_row_reset() { g_areas = {}; }
+void test_row(std::array<float, 4> box, float x, float y, bool hovered) {
+    alignas(8) uint8_t ev[0x20] = {}, hitbox[0x40] = {}, window[0x8000] = {}, app[0x1000] = {};
+    const float at[2] = {x, y};
+    memcpy(ev, at, 8);
+    ev[kEvButton] = kButtonLeft;
+    memcpy(hitbox + 8, box.data(), 16);
+    t_hovered = hovered && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3];
+    row_press((void*)1, ev, kPhaseCapture, hitbox, window, app);
+    t_hovered = true;
 }
 #else
 #include "ui/ui_inject.cpp"
@@ -98,6 +113,8 @@ uint64_t node_slot_add(uint64_t parent, NodeSlot& slot, uint64_t id, uint64_t ve
     return g_node_add ? parent + 100 : 0;
 }
 void modal_capture(void*, void*) {}
+static bool g_modal = false;
+bool modal_any_open() { return g_modal; }
 bool modal_redraw_pane() { return false; }
 bool modal_redraw_rail() { return false; }
 void modal_redraw_front() {}
@@ -115,13 +132,22 @@ bool grey_images_install() { return false; }   // no picture is drawn here
 bool grey_images_ready() { return false; }
 bool grey_images_wrap(void*, uint64_t, GreyImages, std::vector<GreyAttachment>) { return false; }
 bool grey_images_mouse(uint64_t, float, float, bool) { return false; }
-bool native_page_wrap(void*, void (*)(uint8_t*, void*), void*) { return false; }
+bool native_page_wrap(void*, void (*decorate)(uint8_t*, void*), void* ctx) {
+    alignas(16) uint8_t div[0x10] = {};
+    *(uint8_t**)(div + 8) = g_inter;
+    decorate(div, ctx);
+    return true;
+}
+int native_page_wrap_marker(void*, float size, void (*decorate)(uint8_t*, void*), void* ctx, float inset) {
+    CHECK(inset == -size / 2);   // as far to each side
+    return native_page_wrap(nullptr, decorate, ctx);
+}
 bool native_page_wrap_bottom(void*, float, void (*)(uint8_t*, void*), void*) { CHECK(!"the panel must not be wrapped"); return false; }
 size_t native_div_bytes() { return 0x88; }
 bool native_div_wrap_column(void*) { return false; }
 void* native_alloc(size_t, size_t) { return nullptr; }
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
-                      bool horizontal) { g_order.push_back("slot"); return true; }
+                      bool horizontal) { g_order.push_back(node.value("mine", "slot")); return true; }
 bool tooltip_host(void* sret) { return false; }
 void tooltip_host_skipped() {}
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys) { return {}; }
@@ -297,6 +323,110 @@ static void two_panes() {
         press(0);
         CHECK(g_told.empty());
     }
+    // A press into either chat, with the listeners its bar has: the channel is 375 to 775 wide, the thread 801 to 1265, and
+    // the boxes' buttons are at y 667. button: 2 left, 3 right.
+    struct Box { float b[4]; } bar[2] = {{{500, 667, 190, 32}}, {{1030, 667, 190, 32}}}, head{{500, 89, 200, 32}};
+    Pushed box[2], layer[2], header;
+    const auto redraw = [&] {
+        for (int i : {0, 1}) { g_pushed.clear(); draw(i); layer[i] = g_pushed.at(0); box[i] = g_pushed.at(1); }
+        g_pushed.clear();
+        click_actions_add_chat_press(out, 0, nullptr);
+        header = g_pushed.at(0);
+    };
+    bool rows[2] = {true, true}, over = true;
+    const auto click = [&](float x, float y, std::array<int, 2> order = {0, 1}) {
+        alignas(8) uint8_t ev[0x20] = {}, app[0x1000] = {};
+        const float at[2] = {x, y};
+        memcpy(ev, at, 8);
+        ev[0x08] = 1;
+        ev[0x10] = 2;
+        app[kTestPropagate] = 1;
+        const auto send = [&](const Pushed& p, const Box& b, uint8_t phase) {
+            alignas(8) uint8_t hitbox[0x40] = {};
+            memcpy(hitbox + 8, b.b, 16);
+            using call_t = void(__fastcall*)(void*, uint8_t*, uint8_t, void*, void*, void*);
+            ((call_t)p.vtable[3])(p.data, ev, phase, hitbox, nullptr, app);
+        };
+        g_told.clear();
+        for (uint8_t phase : {1, 0}) {
+            if (phase) {
+                send(header, head, phase);
+                if (rows[0]) test_row({375, 300, 400, 60}, x, y, over);
+                if (rows[1]) test_row({801, 300, 464, 60}, x, y, over);
+            }
+            for (int i : order) {
+                t_hovered = over;
+                send(layer[i], bar[i], phase);
+                t_hovered = true;
+                send(box[i], bar[i], phase);
+            }
+        }
+        CHECK(app[kTestPropagate] == 1);   // Phoenix gets the press as well
+    };
+    redraw();
+    for (const auto order : {std::array<int, 2>{0, 1}, std::array<int, 2>{1, 0}}) {
+        click(460, 683, order);   // an empty box
+        click(940, 683, order);
+        CHECK((g_told == Told{{ids[1], false}}) && g_pane_channel.load() == ids[1]);
+        click(460, 683, order);
+        CHECK((g_told == Told{{ids[0], false}}) && g_pane_channel.load() == ids[0]);
+        click(460, 683, order);
+        CHECK(g_told.empty());   // again: no news
+        click(900, 320, order);  // a message
+        CHECK((g_told == Told{{ids[1], false}}));
+        click(400, 105, order);  // the header
+        CHECK((g_told == Told{{ids[0], false}}));
+        for (const auto& at : {std::array<float, 2>{220, 715}, {140, 380}, {788, 683}, {1270, 400}, {900, 50}}) {
+            click(at[0], at[1], order);   // your own panel, the channel list, between the two, beside them, above them
+            CHECK(g_told.empty() && !ui_inject_chat_unsure());
+        }
+        over = false;   // a menu over a message, between two messages, over the box and over the header
+        for (const auto& at : {std::array<float, 2>{900, 320}, {900, 500}, {940, 683}, {940, 105}}) {
+            click(at[0], at[1], order);
+            CHECK(g_told.empty() && !ui_inject_chat_unsure());
+        }
+        over = true;
+        g_modal = true;
+        click(940, 683, order);
+        CHECK(g_told.empty());
+        g_modal = false;
+    }
+    // Nothing feels the press, and no layer has been felt yet (it might be clipped): not certain.
+    test_row_reset();
+    over = false;
+    click(940, 683);
+    CHECK(g_told.empty() && ui_inject_chat_unsure());
+    over = true;
+    click(460, 683);
+    CHECK(!ui_inject_chat_unsure());
+    // The thread has no messages yet: nothing says how wide it is. Then it isn't certain, until somebody types or clicks.
+    rows[1] = false;
+    test_row_reset();
+    click(940, 683);
+    CHECK(g_told.empty() && ui_inject_chat_unsure());
+    click(460, 683);
+    CHECK(!ui_inject_chat_unsure());
+    rows[1] = true;
+    click(940, 683);
+    CHECK((g_told == Told{{ids[1], false}}) && !ui_inject_chat_unsure());
+    // Each bar has its own chat's slot, and the common one while it has none.
+    const auto built = [&](int i) { g_order.clear(); draw(i); return g_order; };
+    using Names = std::vector<std::string>;
+    ui_inject_set("chatbar-buttons:" + std::to_string(ids[1]), R"({"mine": "thread"})");
+    CHECK(built(0) == Names{"slot"} && built(1) == Names{"thread"});
+    ui_inject_set("chatbar-buttons:" + std::to_string(ids[1]), "");
+    CHECK(built(1) == Names{"slot"});
+    // One chat: no listener at all.
+    const ChatPanes two = g_panes;
+    g_panes = {};
+    g_pushed.clear();
+    draw(0);
+    click_actions_add_chat_press(out, 0, nullptr);
+    CHECK(g_pushed.empty());
+    g_panes = two;
+    draw(1);
+    draw(0);
+    use_pane(g_panes.find(ids[0]), g_panes.panes[g_panes.find(ids[0])].opened, true);
     g_told.clear();
     // A text waits for its own pane, whichever is drawn first.
     CHECK(ui_inject_append_draft("x", std::to_string(ids[1])) && ui_inject_append_draft("y", "") && !ui_inject_append_draft("z", "15"));
