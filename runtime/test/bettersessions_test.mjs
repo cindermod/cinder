@@ -381,7 +381,7 @@ check("opening the list asks for the devices once", requests, ["GET /auth/sessio
 check("a name of your own has Vencord's star", text(panel()).includes("my PC*"), true);
 check("without one: system and client", text(panel()).includes("iOS · Discord iOS"), true);
 const used = new Date("2026-12-18T00:00:00Z");
-check("the exact time of the last use", text(panel()).includes(`${used.getMonth() + 1}/${used.getDate()}/2026 `), true);
+check("the exact time of the last use", text(panel()).includes(`${used.getMonth() + 1}/${used.getDate()}/26, `), true);
 check("a device seen for the first time is NEW, the others aren't", text(panel()).split("NEW").length - 1, 1);
 await save();
 check("... and saved as new", isNew("a3"), true);

@@ -311,6 +311,25 @@ int main() {
         g_on_pages = nullptr;
     }
 
+    // Whether one of Nitro's colour themes is on.
+    {
+        alignas(8) static uint8_t theme[0xc0];
+        auto with = [&](uint64_t tag, uint8_t gradient) {
+            *(uint64_t*)(theme + 0x10) = tag, theme[0xa0] = gradient;
+            return themes_under_gradient(theme);
+        };
+        g_fn[T_CURRENT] = (uint8_t*)(Current)[](void*) { return (uint8_t*)theme; };
+        const bool ready = g_ready;
+        g_ready = false;
+        CHECK(!with(2, 0));              // themes don't work here
+        g_ready = true;
+        CHECK(with(2, 0) && with(1, 1) && !with(2, 2));
+        CHECK(!with(0, 0));              // Discord's own table: no gradient, whatever is there
+        CHECK(!themes_under_gradient(nullptr));
+        g_ready = ready;
+        g_fn[T_CURRENT] = nullptr;
+    }
+
     // The large backgrounds a theme forgot get the colour of the nearest one it has; what somebody set stays as it is.
     g_tokens = {"app-frame-background", "background-base-low", "background-base-lower", "background-base-lowest", "chat-background", "text-default"};
     g_token_idx.clear();

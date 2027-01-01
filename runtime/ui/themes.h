@@ -39,6 +39,8 @@ void themes_on_pages(void (*fn)(const theme_pages::Pages&));
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
+// One of Nitro's colour themes is on: Discord paints its gradient in place of the large backgrounds. UI thread, as above.
+bool themes_under_gradient(void* app);
 
 // The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
 // themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to

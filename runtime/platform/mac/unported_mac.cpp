@@ -43,6 +43,7 @@ void modal_set_closed_listener(void (*)(const std::string&)) {}
 void modal_set_drawn_listener(void (*)(const std::string&)) {}
 // ui/themes.cpp (the Themes page is not borrowed on macOS)
 bool themes_ready() { return false; }
+bool themes_under_gradient(void*) { return false; }
 uint32_t themes_token(void*, const char*, uint32_t fallback) { return fallback; }
 bool themes_colour(const std::string&, uint32_t*) { return false; }
 void themes_on_colours(void (*)()) {}
