@@ -55,15 +55,17 @@ Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Wi
 
 If there are several plugins, you pick one from a list. **Add Plugin** shows the same list for a zip. Use that for a zip from GitLab or another site.
 
-Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, and `native.ts`, as one zip with the plugin's name. The window and the question in **Plugins** list all of them.
+Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, and `native.ts`, as one zip with the plugin's name. The window lists all of them, and so does the question in **Plugins**, up to 40.
 
-- A file outside the plugin's own folder isn't added. The window tells you if the plugin asks for one.
+- A file outside the plugin's own folder isn't added. The window tells you if the plugin asks for one, or imports one that isn't there.
+- The window and the question name the branch, tag or commit that is in the address. If a branch and a tag have the same name, Cinder takes the branch.
+- GitHub shows commits of other people's copies under a repository's own address too. If the address has a commit in it, the window and the question say so. Cinder doesn't take the address of a pull request. Use the repository of its author.
 - The window, the question and the plugin's page show the commit that the files are from. If GitHub doesn't say which one it is, they say so.
 - **Check for an Update** looks in the same folder of the same repository, and shows the installed and the new commit. An address with a tag or a commit in it stays at that version.
 - It can't get anything from a private repository. Download the plugin yourself, then use **Add Plugin**.
 - If you move the plugin to another folder of your repository, the people who have it need to add it again.
 
-The preview of a zip from a direct link lists its code files. That zip is saved as it is, so it can contain other files too.
+The preview of a zip from a direct link lists its code files. That zip gets the plugin's name, but is saved as it is, so it can contain other files too.
 
 ### What a user plugin can't do
 

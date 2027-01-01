@@ -132,6 +132,15 @@ const core = fs.readFileSync(path.join(R, "core/js.cpp"), "utf8").replace(/\r\n/
         ok(`${what}: the line stands above the description`, text.indexOf("p.unchecked") > 0 && text.indexOf("p.unchecked") < text.indexOf("p.description"));
     ok("the old window as well", /if \(p\.unchecked\) says \+=[^]*widen\(says \+ p\.description\)/.test(src("ui/settings_ui.cpp")));
     ok("a text that goes to Discord stays there: Discord keeps the pointer, not a copy", ![...page.matchAll(/add_(?:label|text)\(\w+, ([^;]*)/g)].some(m => /\bc_str\(\)/.test(m[1]) && !/^(?:pooled|intern)\(/.test(m[1])));
+    // The question before a download is saved: core/user_link.h has the words (user_pick_test.cpp), the page draws every one of them.
+    const ask = part("void user_questions(", "for (const userplugins::Shown& q"), cut = (from, to) => core.slice(core.indexOf(from), core.indexOf(to, core.indexOf(from)));
+    ok("the question on the page is the core's, with the commit and every file", /user_link::Question asked = user_link::question\(g_link\);\n\s*PluginDownload notice\{g_review_id, std::move\(asked\.title\), std::move\(asked\.lines\), !g_link\.previous\.empty\(\)\};/.test(core) &&
+        /\n {8}add_label\(c, pooled\(review\.title\),[^;]*;\n {8}for \(const std::string& line : review\.lines\) add_label\(c, pooled\(line\),/.test(ask));
+    const fetched = cut("void link_done(", "\nJSValue n_user_plugin_fetch("), late = fetched.match(/post\(\[[^{]*\{\n\s*if \(turn != g_link_turn\) return;\n\s*g_(?:link|several) = \w+;/g);
+    check("an answer that comes after the window was closed or asked again changes nothing", [late?.length, fetched.split("post([").length - 1], [2, 2]);
+    ok("a download can have as much as the core says for its kind", fetched.includes("cinder_fetch_limited(url, user_link::most(a.github()), ") && core.split("cinder_fetch_limited(url, user_link").length === 2);
+    const pick = cut("JSValue n_user_plugin_pick(JSContext* ctx", "\n}\n"), ends = cut("JSValue n_user_plugin_fetch(JSContext* ctx", "\n}\n");
+    ok("... and each new one makes the one before late", [pick, ends].every(t => t.includes("const uint64_t turn = ++g_link_turn;\n    g_link = {};")));
     const details = part("void plugin_body(", "\n}\n"), choices = details.slice(details.indexOf("p.removal &&"));
     ok("only the dialog passes its scroll handle", part("void plugin_modal(", "\n}\n").includes("plugin_body(body, p, i, s.h)") &&
         part("void plugin_settings(", "\n}\n").includes("plugin_body(c, p, i)"));
@@ -777,7 +786,8 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     ok("which one?", words().includes("Which plugin do you want?") && words().includes("There are 1200 plugins here."));
     check("a page of them, with where a name is there twice and what Cinder has", [rows().length, rows()[0], rows()[1], rows()[2]], [50, "Pet0 (folder0)", "Pet1 (folder1) \u00b7 Cinder already has this one", "Pet2"]);
     ok("... and no way to save before one is picked", !button("Review in Plugins") && words().includes("1 to 50 of 1200"));
-    const late = button("Pet2");
+    const late = button("Pet2"), before = label => text(l.tree()).indexOf(label);
+    ok("the pages' buttons stand above the rows, and each keeps its place", before("Find a plugin") < before("Previous page") && before("Previous page") < before("Next page") && before("Next page") < before("Pet0") && !button("Previous page"));
     click(l, "Next page"); await s.long();
     check("the next page", [rows()[0], !!button("Previous page")], ["Pet50", true]);
     s.C.uiClick(late, 0); await s.long();
@@ -805,7 +815,11 @@ check("nothing else runs a user plugin's file", [...core.matchAll(/eval_entry\((
     check("back: the search is still there", [rows()[0], calls.some(c => c[0] === "take")], ["Pet7", false]);
     click(l, "Pet70"); await s.long();
     await said({ ...files, name: "Pet70.zip", outside: ["shared/b.ts"] });
-    ok("files that it asks for elsewhere", words().includes("They aren't added, so it may not start: shared/b.ts"));
+    ok("files that it asks for elsewhere", words().includes("They aren't added, so it may not start: shared/b.ts") && !words().includes("It also imports"));
+    click(l, "Back to the list"); await s.long();
+    click(l, "Pet70"); await s.long();
+    await said({ ...files, name: "Pet70.zip", missing: ["./gone", "./data.json"] });
+    ok("... and that aren't there", words().includes("It also imports files that Cinder doesn't add, so it may not start: ./gone, ./data.json"));
     click(l, "Review in Plugins"); await s.long();
     check("then Cinder's own page asks", calls.at(-2)[0] + calls.at(-1)[0], "takefetch");
 

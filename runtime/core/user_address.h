@@ -17,6 +17,7 @@ inline std::string lower(std::string s) { return userplugins::lower_name(std::mo
 inline std::string bad_address(const std::string& url) {
     if (url.size() > 2048) return "This address is too long.";
     for (unsigned char c : url) if (c <= 0x20 || c >= 0x7f || c == '\\' || c == '"' || c == '<' || c == '>') return "This address has a character in it that isn't allowed there.";
+    if (url.find("://") == std::string::npos) return "This isn't a whole address. Copy it from your browser, for example github.com/name/plugin.";
     if (lower(url.substr(0, 8)) != "https://") return "The address has to start with https://.";
     const std::string host = url.substr(8, url.find_first_of("/?#", 8) - 8);
     if (host.empty() || host.find('@') != std::string::npos || host.front() == ':' || host.front() == '.') return "This isn't a whole address.";
@@ -67,6 +68,12 @@ inline std::string file_name(const std::string& url) {
     return user_add::ending(out).empty() || utf8_repair(out) != out ? "" : out;
 }
 
+// GitHub also takes git's own ways to name a commit ("main~3", "main^2", "main@{1}"). No branch, tag or commit is called so.
+inline bool ref_name(const std::string& s) {
+    if (s.compare(0, 5, "refs/") == 0 && s.compare(5, 6, "heads/") != 0 && s.compare(5, 5, "tags/") != 0) return false;
+    return s.find_first_of("~^:?*[\\") == std::string::npos && s.find("@{") == std::string::npos;
+}
+
 struct Address {
     std::string problem;   // why it can't be one, for the user
     std::string url, name;   // a file on any server, and what it is called
@@ -78,15 +85,16 @@ struct Address {
     bool exact = false;    // ... and at most
     bool all = false;      // every part is
     bool file = false;     // the path is a file's
-    std::string raw{};     // of a file: where it is alone
     std::string place{};   // in a zip on another server, which has several plugins: the one that was picked
 
     bool github() const { return !repo.empty(); }
     static constexpr size_t kTries = 4;
     size_t tries() const {
-        if (parts.empty() || exact || all) return 1;
+        if (parts.empty() || exact || all) return ref_name(branch(0)) ? 1 : 0;
         const size_t most = parts.size() - (file ? 1 : 0);
-        return most < shortest ? 0 : std::min(most - shortest + 1, kTries);
+        size_t n = 0;
+        while (shortest + n <= most && n < kTries && ref_name(branch(n))) n++;
+        return n;
     }
     std::string join(size_t from, size_t to) const {
         std::string out;
@@ -98,6 +106,16 @@ struct Address {
     std::string path(size_t n) const { return parts.empty() ? "" : join(cut(n), parts.size()); }
     std::string base() const { return "https://github.com/" + owner + "/" + repo; }
     std::string zip(size_t n) const { return base() + "/archive/" + encode(branch(n), true) + ".zip"; }
+    // Of a file: where it is alone.
+    std::string raw(size_t n) const { return base() + "/raw/" + encode(branch(n), true) + "/" + encode(path(n), true); }
+    // The same place in the branch of this name, when there is a tag with it too.
+    Address in_branch(size_t n) const {
+        Address a = *this;
+        a.parts.assign(1, "refs/heads/" + branch(n));
+        a.parts.insert(a.parts.end(), parts.begin() + (long)std::min(cut(n), parts.size()), parts.end());
+        a.shortest = 1, a.exact = true, a.all = false;
+        return a;
+    }
     // The address of a plugin found there, for "Check for an Update": it has no doubt about the branch.
     std::string remember(size_t n, const std::string& at, bool is_file) const {
         if (!github()) return url.substr(0, url.find('#')) + (is_file ? "#file=" : "#plugin=") + encode(at, true);
@@ -125,6 +143,45 @@ inline std::string commit(const std::string& s) {
     return s;
 }
 
+// Whether a name in the place of a branch is a commit's, whole, short or behind other words ("7fd1a60", "v2-4-g7fd1a60").
+// is: the commit that GitHub sent, or "" when it isn't known.
+inline bool by_commit(const std::string& ref, const std::string& is) {
+    size_t n = ref.size();
+    while (n && isxdigit((unsigned char)ref[n - 1])) n--;
+    const std::string id = lower(ref.substr(n));
+    if (id.size() < 5 || (n && !(n > 1 && ref.compare(n - 2, 2, "-g") == 0))) return false;
+    return is.empty() || is.compare(0, id.size(), id) == 0;
+}
+// Which branch, tag or commit of the repository, for the question: it is a part of what somebody trusts.
+inline std::string ref_said(const std::string& ref, const std::string& commit) {
+    if (ref == "HEAD") return "";
+    if (by_commit(ref, commit)) return ", commit " + (commit.empty() ? ref : commit.substr(0, 10));
+    if (ref.compare(0, 11, "refs/heads/") == 0) return ", branch " + ref.substr(11);
+    if (ref.compare(0, 10, "refs/tags/") == 0) return ", tag " + ref.substr(10);
+    return ", branch or tag " + ref;
+}
+// One file on GitHub that is taken as it is: what stands behind the repository in its address ("main/out/Cat.zip"), and whether
+// that can name a commit.
+struct Alone { std::string place; bool commit = false; };
+inline Alone alone(const std::string& url) {
+    const std::string host = lower(host_of(url));
+    if (!on_github(url)) return {};
+    std::vector<std::string> p;
+    const std::string path = url.substr(0, url.find_first_of("?#"));
+    for (size_t at = path.find('/', 8), e; at != std::string::npos; at = e) {
+        e = path.find('/', at + 1);
+        std::string one;
+        decode(path.substr(at + 1, e == std::string::npos ? e : e - at - 1), one);
+        p.push_back(std::move(one));
+    }
+    const bool server = host != "github.com", raw = server || (p.size() > 4 && p[2] == "raw");
+    const size_t from = server ? 0 : raw || (p.size() > 3 && p[2] == "releases") ? 3 : p.size();
+    Alone out;
+    for (size_t i = from; i < p.size(); i++) out.place += (i > from ? "/" : "") + p[i];
+    for (size_t i = server ? 2 : 3; raw && i + 1 < p.size(); i++) out.commit = out.commit || by_commit(p[i], "");
+    return out;
+}
+
 // remembered: the address of an installed plugin, which only means a repository when remember() made it.
 inline Address read(const std::string& typed, bool remembered = false) {
     Address a;
@@ -132,7 +189,11 @@ inline Address read(const std::string& typed, bool remembered = false) {
     a.url = whole(typed);
     if (a.problem = bad_address(a.url); !a.problem.empty()) return a;
     std::string host = lower(host_of(a.url));
+    const size_t written = host.size();
     if (host.compare(0, 4, "www.") == 0) host.erase(0, 4);
+    if (host.ends_with(":443")) host.resize(host.size() - 4);
+    if (host.ends_with(".")) host.pop_back();
+    if (host == "github.com" || host == "raw.githubusercontent.com" || host == "codeload.github.com") a.url.replace(8, written, host);
     const bool raw = host == "raw.githubusercontent.com", zips = host == "codeload.github.com";
     const std::string query = a.url.substr(std::min(a.url.find('?'), a.url.size()));
     a.name = file_name(a.url);
@@ -145,9 +206,6 @@ inline Address read(const std::string& typed, bool remembered = false) {
             }
         return a;
     }
-    // (a private file's address has a word in it that only opens this file)
-    if (raw && query.find("token=") != std::string::npos && !a.name.empty()) return a;
-
     std::vector<std::string> path;
     std::string rest = a.url.substr(0, a.url.find_first_of("?#"));
     rest.erase(0, std::min(rest.find('/', 8), rest.size()));
@@ -161,6 +219,14 @@ inline Address read(const std::string& typed, bool remembered = false) {
         if (!one.empty()) path.push_back(one);
         i = e;
     }
+    // A pull request is anybody's code under the repository's address. Its page, and what git calls its files.
+    std::string behind;
+    for (size_t i = raw ? 2 : 3; i < path.size(); i++) behind += path[i] + "/";
+    behind = lower(behind);
+    if (behind.compare(0, 10, "refs/pull/") == 0 || (behind.compare(0, 5, "pull/") == 0 && isdigit((unsigned char)behind[5])) || (!raw && !zips && path.size() > 3 && path[2] == "pull"))
+        return no("This is the address of a pull request, so its code isn't the repository's own. Use the address of its author's own repository.");
+    // (a private file's address has a word in it that only opens this file)
+    if (raw && query.find("token=") != std::string::npos && !a.name.empty()) return a;
     if (path.size() < 2) return no("This page on GitHub isn't a plugin's. Open the plugin's repository there and copy its address.");
     std::string repo = path[1];
     if (repo.size() > 4 && lower(repo.substr(repo.size() - 4)) == ".git") repo.resize(repo.size() - 4);
@@ -172,7 +238,7 @@ inline Address read(const std::string& typed, bool remembered = false) {
         a.parts.assign(path.begin() + (long)std::min(skip, path.size()), path.end());
         // "refs/heads/main" is the long name of "main".
         if (a.parts.size() > 2 && a.parts[0] == "refs" && (a.parts[1] == "heads" || a.parts[1] == "tags")) a.shortest = 3;
-        if (!a.tries()) a.problem = "This isn't a whole address.";
+        if (!a.tries()) a.problem = ref_name(a.branch(0)) ? "This isn't a whole address." : "This isn't the name of a branch, a tag or a commit on GitHub.";
         return a;
     };
     if (remembered) {
@@ -183,10 +249,11 @@ inline Address read(const std::string& typed, bool remembered = false) {
     // One file. A zip is taken as it is. Of code its helper files may be needed too, so it comes from the repository.
     auto file = [&](size_t skip) {
         if (a.name.empty() || path.size() < skip + 2) return no("This file on GitHub is no plugin. Use the address of the repository, of the plugin's folder or of its .tsx, .ts, .jsx or .js file.");
-        std::string all;
-        for (size_t i = skip; i < path.size(); i++) all += "/" + encode(path[i], false);
-        a.raw = "https://github.com/" + path[0] + "/" + repo + "/raw" + all;
-        if (user_add::ending(a.name) == ".zip") { a.url = a.raw; return a; }
+        if (user_add::ending(a.name) == ".zip") {
+            a.url = "https://github.com/" + path[0] + "/" + repo + "/raw";
+            for (size_t i = skip; i < path.size(); i++) a.url += "/" + encode(path[i], false);
+            return a;
+        }
         a.file = true;
         return repository(skip);
     };

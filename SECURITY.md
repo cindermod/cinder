@@ -217,7 +217,8 @@ Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
 
 It contacts a server of your choice when you use **Add from a Link** in Cinder's settings, or **Check for an Update** on the page of a
 plugin that came from one: the server you typed. For a page on GitHub that is `github.com`, which sends the files from
-`codeload.github.com`.
+`codeload.github.com`, `raw.githubusercontent.com` or `release-assets.githubusercontent.com`. Other servers can pass a
+download on in the same way.
 
 As with any download, the server also sees your IP address and the name of the program that asks. No account
 data, messages, ids or plugin lists are sent.

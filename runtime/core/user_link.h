@@ -16,7 +16,7 @@ namespace user_link {
 
 constexpr size_t kMost = 5u << 20, kUnpacked = 16u << 20;   // of the download, and of the code in a zip
 constexpr size_t kRepository = 20u << 20;                   // of a repository's zip: only the plugin's own files are kept of it
-constexpr size_t kNamed = 20;                               // of a zip's files, on the card
+constexpr size_t kNamed = 40;                               // of a zip's files, on the card
 constexpr size_t kLines = 200, kLineLength = 400;           // of a file that are shown at once
 
 using user_address::bad_address;
@@ -31,32 +31,52 @@ struct Got {
     std::string from{};       // where it comes from, in few words
     bool made = false;        // of files that were picked out of others: files is all that is in it
     std::vector<std::string> outside{};   // files it asks for that aren't in its folder
+    std::vector<std::string> missing{};   // imports of its own files that aren't in it
     bool github = false;      // from there: then the commit is shown, or that it isn't known
     std::string commit{};     // ... that the files are of
+    bool by_commit = false;   // the address has a commit in it, not a branch or a tag
     std::string was{};        // only for an update: the commit of the installed files, when it is known
     std::string hash{};       // tie(): of the files, which a commit is remembered for
     std::string was_key{}, was_hash{};   // ... and of the installed ones, by which `was` is found
     // Where the plugin is in the folder (userplugins::Plugin::key).
     std::string key() const { return index.empty() ? name : name.substr(0, name.size() - 4) + "/" + index; }
 };
-// What Cinder's own card says about a zip before it is saved: every file in it, or as many as a card has room for.
+// What Cinder's own card says about a zip before it is saved: every file in it, or as many as a card has room for. First
+// those that every plugin starts with.
 inline std::string listed(const Got& g) {
     if (g.index.empty()) return "";
     std::string out = g.made ? (g.files.size() == 1 ? "It has one file: " : "It has " + std::to_string(g.files.size()) + " files: ") : "The code in it: ";
+    std::vector<std::string> names;
+    for (const auto& [path, source] : g.files) names.push_back(path);
+    auto place = [&](const std::string& path) { const std::string l = userplugins::lower_name(path); return l == g.index ? 0 : l == "native" + userplugins::ending_of(l) ? 1 : 2; };
+    std::stable_sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) { return place(a) < place(b); });
     size_t n = 0;
-    for (const auto& [path, source] : g.files) {
-        if (n == kNamed) return out + " and " + std::to_string(g.files.size() - n) + " more.";
+    for (const std::string& path : names) {
+        if (n == kNamed) return out + " and " + std::to_string(names.size() - n) + " more.";
         out += (n++ ? ", " : "") + plugin_notes::short_text(path, 80, 0);
     }
     return out + ".";
 }
-// ... and which commit they are of, in a line, or two for an update. "" for a file from elsewhere. The commit's whole name: a
-// short one can be made to fit other files.
+// ... and which commit they are of, in a line, or two for an update, and one more when the address names it. "" for a file from
+// elsewhere. The commit's whole name: a short one can be made to fit other files.
 inline std::string commits(const Got& g) {
     if (!g.github) return "";
     auto one = [](const std::string& c) { return c.empty() ? "commit not known" : "commit " + c; };
-    if (g.previous.empty()) return g.commit.empty() ? "GitHub didn't say which commit this is." : "Commit " + g.commit + ".";
-    return "Installed: " + one(g.was) + (g.previous == g.bytes ? ".\nOn GitHub now, with the same files: " : ".\nNew: ") + one(g.commit) + ".";
+    const std::string note = g.by_commit ? "\nThe address names a commit. GitHub shows commits of other people's copies there too, so this code may not be the repository's own." : "";
+    if (g.previous.empty()) return (g.commit.empty() ? "GitHub didn't say which commit this is." : "Commit " + g.commit + ".") + note;
+    return "Installed: " + one(g.was) + (g.previous == g.bytes ? ".\nOn GitHub now, with the same files: " : ".\nNew: ") + one(g.commit) + "." + note;
+}
+// The question on that card: all that somebody is told before the file is saved.
+struct Question { std::string title; std::vector<std::string> lines; };
+inline Question question(const Got& g) {
+    Question q{"Save " + plugin_notes::short_name(g.name) + " from " + plugin_notes::short_text(g.from, 200, 0) + "?", {}};
+    const std::string all = commits(g) + "\n" + listed(g);
+    for (size_t at = 0; at <= all.size();) {
+        const size_t end = std::min(all.find('\n', at), all.size());
+        if (end > at) q.lines.push_back(all.substr(at, end - at));
+        at = end + 1;
+    }
+    return q;
 }
 // What the plugins folder will find in this file: userplugins::Plugin::hash. It ties a commit to the files that are of it.
 inline userplugins::Plugin as_installed(const Got& g, const std::string& bytes) {
@@ -98,11 +118,14 @@ public:
     }
 };
 
+// How much may come from there.
+inline size_t most(bool repository) { return repository ? kRepository : kMost; }
 // Why the answer is no file, or "".
 inline std::string refused(const FetchResult& r, bool repository) {
-    if (r.error == "response too large" || r.body.size() > (repository ? kRepository : kMost))
+    if (r.error == "response too large" || r.body.size() > most(repository))
         return repository ? "This repository is bigger than 20 MB. Download the plugin's folder yourself, put it into a zip, then use Add Plugin." : "The file is bigger than 5 MB.";
     if (r.status == 0) return "The download didn't work. Check the address and your connection.";
+    if (r.status == 300 && repository) return "GitHub has several things with this name and doesn't say which one is meant. Use the address of a branch.";
     if (r.status >= 300 && r.status < 400) return "The address leads to another one that Cinder doesn't follow. Only https is allowed.";
     if (r.status == 200) return "";
     const std::string status = " (" + std::to_string(r.status) + ").";
@@ -116,8 +139,9 @@ inline std::string refused(const FetchResult& r, bool repository) {
 // What the server answered. name: what the file is called.
 inline Got take(const std::string& url, const std::string& name, const FetchResult& r) {
     Got g{url, name, "", "", {}, ""};
-    g.from = user_address::from(url);
-    g.github = user_address::on_github(url);
+    const user_address::Alone alone = user_address::alone(url);
+    g.from = user_address::from(url) + (alone.place.empty() ? "" : ", file " + alone.place);
+    g.github = user_address::on_github(url), g.by_commit = alone.commit;
     auto no = [&](std::string why) { g.problem = std::move(why); g.files.clear(); return g; };
     if (std::string why = refused(r, false); !why.empty()) return no(std::move(why));
     std::string start = r.body.substr(0, 200);
@@ -135,6 +159,10 @@ inline Got take(const std::string& url, const std::string& name, const FetchResu
         g.index = z.index();
     }
     g.bytes = r.body;
+    const std::string key = g.key(), own = "/u/" + key.substr(0, key.find('/') + 1);
+    g.missing = user_pick::missing(as_installed(g, g.bytes), [&](const std::string& path) {
+        return path.compare(0, own.size(), own) == 0 && g.files.count(zip ? userplugins::lower_name(path.substr(own.size())) : path.substr(own.size())) > 0;
+    });
     return g;
 }
 
@@ -145,23 +173,24 @@ struct Several {
     user_address::Address address;   // empty: a zip from this computer
     size_t tried = 0;                // which of the address' branches it was
     std::string from;
+    bool by_commit = false;
     Got make(size_t i, const std::string& installed = "") const {
         Got g;
         if (!files || i >= all.size()) { g.problem = "This list has changed. Try again."; return g; }
         user_pick::Packed p = files->pack(all[i], installed);
         if (!p.problem.empty()) { g.problem = std::move(p.problem); return g; }
         if (!address.url.empty()) g.url = address.remember(tried, all[i].at(), !all[i].folder);
-        g.name = std::move(p.name), g.bytes = std::move(p.bytes), g.index = std::move(p.index), g.files = std::move(p.files), g.outside = std::move(p.outside);
+        g.name = std::move(p.name), g.bytes = std::move(p.bytes), g.index = std::move(p.index), g.files = std::move(p.files), g.outside = std::move(p.outside), g.missing = std::move(p.missing);
         g.from = from, g.made = true;
-        if (address.github()) g.github = true, g.commit = files->commit();
+        if (address.github()) g.github = true, g.commit = files->commit(), g.by_commit = by_commit;
         if (const std::string at = all[i].at(); !at.empty()) g.from += (all[i].folder ? ", folder " : ", file ") + at;
         return g;
     }
 };
 // place: a folder or file in it. exact: only the plugin right there.
-inline Several several(const std::string& bytes, const std::string& name, const std::string& place, bool file, bool exact, std::string& problem) {
+inline Several several(const std::string& bytes, const std::string& name, const std::string& place, bool file, bool exact, std::string& problem, bool by_folder = false) {
     Several s;
-    s.files = std::make_shared<user_pick::Files>(bytes, name);
+    s.files = std::make_shared<user_pick::Files>(bytes, name, by_folder);
     const std::string leaf = userplugins::lower_name(place.substr(place.rfind('/') + 1));
     if (exact || (file && leaf != "index" + userplugins::ending_of(leaf))) {
         if (user_pick::One one = s.files->at(place, file); !one.main.empty()) s.all.push_back(std::move(one));
@@ -180,28 +209,39 @@ inline Several several(const std::string& bytes, const std::string& name, const 
 struct Answer {
     Got got;             // or why not (problem)
     Several several;     // more than one: got is empty
-    bool next = false;   // the branch has a longer name
-    user_address::Address alone{};   // the repository is too big for a file of it: the file's own address
+    bool next = false;   // ask there: the branch has a longer name, or the file has an address of its own
+    user_address::Address address{};
+    size_t tried = 0;
 };
 inline Answer answer(const user_address::Address& a, size_t tried, const FetchResult& r, const std::string& installed) {
     Answer out;
     out.got.name = installed.empty() ? a.name : installed;
     const bool repository = a.github();
-    if (repository && r.status == 404 && tried + 1 < a.tries()) { out.next = true; return out; }
-    if (repository && r.error == "response too large" && !a.raw.empty() && userplugins::lower_name(a.name).compare(0, 6, "index.") != 0) {
-        out.alone.url = a.raw, out.alone.name = a.name;
-        return out;
+    auto ask = [&](user_address::Address where, size_t n) { out.next = true, out.address = std::move(where), out.tried = n; return out; };
+    if (repository && r.status == 404 && tried + 1 < a.tries()) return ask(a, tried + 1);
+    // (a branch and a tag with this name: the page on GitHub shows the branch)
+    if (repository && r.status == 300 && !a.parts.empty() && a.branch(tried).compare(0, 5, "refs/") != 0) return ask(a.in_branch(tried), 0);
+    // (a repository that is too big for one file of it)
+    if (repository && r.error == "response too large" && a.file && installed.empty() && userplugins::lower_name(a.name).compare(0, 6, "index.") != 0) {
+        user_address::Address file;
+        file.url = a.raw(tried), file.name = a.name;
+        return ask(std::move(file), 0);
     }
-    if (!repository && a.place.empty()) {
+    const std::string stem = repository ? a.repo : a.name.substr(0, a.name.size() - 4);
+    if (!repository && !a.exact) {
         out.got = take(a.url, out.got.name, r);
-        const bool zip = r.status == 200 && !out.got.problem.empty() && user_add::ending(out.got.name) == ".zip";
-        if (!zip || !installed.empty()) return out;
+        if (r.status != 200 || !installed.empty() || user_add::ending(out.got.name) != ".zip") return out;
+        if (out.got.problem.empty()) { out.got.name = user_pick::Files(r.body, stem, true).stem() + ".zip"; return out; }   // (many are called main.zip)
     } else if (out.got.problem = refused(r, repository); !out.got.problem.empty()) return out;
     std::string problem;
-    Several s = several(r.body, repository ? a.repo : a.name.substr(0, a.name.size() - 4), repository ? a.path(tried) : a.place, a.file, a.exact, problem);
+    Several s = several(r.body, stem, repository ? a.path(tried) : a.place, a.file, a.exact, problem, !repository);
     // (a zip that isn't one keeps its own words, and so does a zip without any plugin)
     if (!problem.empty()) { if (out.got.problem.empty()) out.got.problem = std::move(problem); return out; }
     s.address = a, s.tried = tried, s.from = user_address::from(repository ? a.base() : a.url);
+    if (repository) {
+        const std::string commit = s.files->commit();
+        s.from += user_address::ref_said(a.branch(tried), commit), s.by_commit = user_address::by_commit(a.branch(tried), commit);
+    }
     if (s.all.size() == 1) out.got = s.make(0, installed);
     if (s.all.size() > 1) out.got = {};
     out.several = std::move(s);

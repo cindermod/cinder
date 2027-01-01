@@ -2682,10 +2682,11 @@ json link_said(user_link::Got& got, bool update) {
     } else if (got.problem.empty()) got.problem = user_add::taken(g_user_dir, name);
     user_link::tie(got);
     json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", update && got.problem.empty() && got.previous == got.bytes}, {"files", json::array()},
-                 {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}};
+                 {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}, {"missing", json::array()}};
     for (const auto& [path, source] : got.files)
         said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
-    for (const auto& path : got.outside) if (said["outside"].size() < 5) said["outside"].push_back(plugin_notes::short_text(path, 200, 0));
+    for (const auto& [key, paths] : {std::pair{"outside", &got.outside}, std::pair{"missing", &got.missing}})
+        for (const auto& path : *paths) if (said[key].size() < 5) said[key].push_back(plugin_notes::short_text(path, 200, 0));
     return said;
 }
 json list_said(const user_link::Several& found) {   // (on the JS thread: it knows Cinder's own plugins)
@@ -2709,11 +2710,10 @@ void link_done(uint64_t turn, user_link::Got got, json said) {
 }
 void link_fetch(user_address::Address a, size_t tried, uint64_t turn, std::string installed) {
     const std::string url = a.github() ? a.zip(tried) : a.url;
-    cinder_fetch_limited(url, a.github() ? user_link::kRepository : user_link::kMost, [=](FetchResult r) {
+    cinder_fetch_limited(url, user_link::most(a.github()), [=](FetchResult r) {
         cinder_no_throw("js: a plugin from a link", [&] {
             user_link::Answer said = user_link::answer(a, tried, r, installed);
-            if (said.next) return link_fetch(a, tried + 1, turn, installed);
-            if (!said.alone.url.empty()) return link_fetch(said.alone, 0, turn, installed);
+            if (said.next) return link_fetch(said.address, said.tried, turn, installed);
             if (said.several.all.size() < 2) {
                 json files = link_said(said.got, !installed.empty());
                 return link_done(turn, std::move(said.got), std::move(files));
@@ -2776,8 +2776,8 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         std::lock_guard<std::mutex> lk(g_download_mu);
         if (g_download.id) return JS_FALSE;
         if (++g_review_id == 0) ++g_review_id;
-        PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name), plugin_notes::short_text(g_link.from, 200, 0),
-                      user_link::listed(g_link), user_link::commits(g_link), !g_link.previous.empty()};
+        user_link::Question asked = user_link::question(g_link);
+        PluginDownload notice{g_review_id, std::move(asked.title), std::move(asked.lines), !g_link.previous.empty()};
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }

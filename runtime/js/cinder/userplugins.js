@@ -38,9 +38,9 @@ function download() {
     // The first frame already has the progress text and Cancel. Keep that click valid.
     if (!firstCheck || link.problem) redrawLink();
 }
-function show({ problem, list, files, name, same, from, commit, made, outside }) {
+function show({ problem, list, files, name, same, from, commit, made, outside, missing }) {
     if (list) Object.assign(link, { problem, list, state: "list" });
-    else Object.assign(link, { problem, files, same, file: name, from, commit, made, outside, open: new Map(), state: !problem ? "files" : link.list ? "list" : "address" });
+    else Object.assign(link, { problem, files, same, file: name, from, commit, made, outside, missing, open: new Map(), state: !problem ? "files" : link.list ? "list" : "address" });
 }
 C.linkDone = said => {
     if (link?.state !== "loading") return;
@@ -62,13 +62,14 @@ function PluginList() {
     return h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
         h("span", {}, `There are ${link.list.length} plugins here.`),
         h(TextInput, { id: "cinder-plugin-find", value: link.search, placeholder: "Find a plugin", onChange: v => { link.search = v; link.at = 0; redrawLink(); } }),
+        // (above the rows, so the next page opens at its first, and each button keeps its place)
+        all.length > ROWS && h("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
+            linkButton({ size: "small", variant: "secondary", disabled: !link.at, onClick: () => turn(-ROWS) }, "Previous page"),
+            linkButton({ size: "small", variant: "secondary", disabled: link.at + ROWS >= all.length, onClick: () => turn(ROWS) }, "Next page"),
+            h("span", {}, `${link.at + 1} to ${link.at + shown.length} of ${all.length}`)),
         ...shown.map(p => linkButton({ key: p.i, variant: "secondary", style: { textAlign: "left" }, onClick: () => pick(p.i) },
             `${p.name}${p.at && ` (${p.at})`}${p.ours ? " \u00b7 Cinder already has this one" : ""}`)),
-        !all.length && h("span", {}, "None of them has this name."),
-        all.length > ROWS && h("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
-            link.at > 0 && linkButton({ size: "small", variant: "secondary", onClick: () => turn(-ROWS) }, "Previous page"),
-            link.at + ROWS < all.length && linkButton({ size: "small", variant: "secondary", onClick: () => turn(ROWS) }, "Next page"),
-            h("span", {}, `${link.at + 1} to ${link.at + shown.length} of ${all.length}`)));
+        !all.length && h("span", {}, "None of them has this name."));
 }
 function showLines(path, from) {
     const { text, more } = JSON.parse(N.userPluginText(path, from) || "{}");
@@ -92,7 +93,7 @@ function LinkedFile({ f }) {
 }
 function LinkWindow({ close }) {
     if (!link) return null;
-    const { key, name, state, problem, files, same, file, from, commit, made, outside } = link;
+    const { key, name, state, problem, files, same, file, from, commit, made, outside, missing } = link;
     const title = key ? `Update ${name}?` : state === "files" ? `Add ${file}?` : link.list ? "Which plugin do you want?" : link.zip ? "Add a plugin from a zip" : "Add a plugin from a link";
     const active = link;
     const finish = take => {
@@ -116,6 +117,7 @@ function LinkWindow({ close }) {
             ...which,
             h("span", {}, made ? `${files.length === 1 ? "This file is" : `These ${files.length} files are`} all that is saved. ${ASKS}` : `The preview shows recognized code files, not every file in an archive. ${ASKS}`),
             outside?.length > 0 && h("span", {}, `It also asks for files outside of its folder. They aren't added, so it may not start: ${outside.join(", ")}`),
+            missing?.length > 0 && h("span", {}, `It also imports files that Cinder doesn't add, so it may not start: ${missing.join(", ")}`),
             key && h("span", {}, "This replaces the installed file and moves the previous file to userplugins-removed. If only the archive changed, the same code keeps running. If the code changed, the previous version stops even if you decline the update."),
             ...files.map(f => h(LinkedFile, { f })),
         ]) : [

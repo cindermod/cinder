@@ -77,6 +77,13 @@ static void addresses() {
         {"https://github.com/alice/pets/archive/refs/heads/feat/big.zip", "refs/heads/feat/big:"},
         {"https://github.com/alice/pets/archive/refs/tags/v1.2.zip", "refs/tags/v1.2:"},
         {"https://codeload.github.com/alice/pets/zip/refs/heads/main", "refs/heads/main:"},
+        // (only as far as the name can be a branch's)
+        {"https://github.com/alice/pets/tree/main/old~1/cat", "main:old~1/cat"},
+        {"https://github.com/alice/pets/tree/refs/heads/pull/1/cat", "refs/heads/pull:1/cat refs/heads/pull/1:cat refs/heads/pull/1/cat:"},
+        {"https://github.com/alice/pets/tree/main/pull/1/head", "main:pull/1/head main/pull:1/head main/pull/1:head main/pull/1/head:"},
+        {"https://github.com/alice/pets/tree/refs/other/cat", "refs:other/cat"},
+        {"https://GitHub.com:443/alice/pets", "HEAD:"},
+        {"https://www.github.com./alice/pets/archive/main.zip", "main:"},
     };
     for (const auto& [typed, zips] : good) {
         const auto a = user_address::read(typed);
@@ -102,6 +109,19 @@ static void addresses() {
         const auto a = user_address::read(typed);
         same(typed, a.problem + (a.github() ? "a repository" : a.url + " " + a.name), std::string(url) + " " + name);
     }
+    same("www. and a port say nothing", user_address::read("https://www.github.com:443/alice/pets/releases/download/v1/Cat.zip").url, "https://github.com/alice/pets/releases/download/v1/Cat.zip");
+    for (const char* typed : {"alice/pets", "hello", "git@example.com:alice/pets.git"})
+        same(std::string("no whole address: ") + typed, user_address::read(typed).problem, "This isn't a whole address. Copy it from your browser, for example github.com/name/plugin.");
+    same("another kind of address", user_address::read("http://github.com/alice/pets").problem, "The address has to start with https://.");
+    // a pull request, in every form of the address, also of an installed plugin
+    for (const char* theirs : {"github.com/alice/pets/pull/12", "github.com/alice/pets/pull/12/files", "github.com/alice/pets/archive/refs/pull/12/head.zip", "github.com/alice/pets/archive/pull/12/head.zip", "github.com/alice/pets/tree/refs/pull/12/head",
+                               "github.com/alice/pets/tree/refs/pull/12/merge/cat", "github.com/alice/pets/tree/refs%2Fpull%2F12%2Fhead/cat", "github.com/alice/pets/tree/pull%2f12/head", "github.com/alice/pets/tree/refs//pull/12/head", "github.com/alice/pets/tree/%70ull/12/head",
+                               "github.com/alice/pets/blob/pull/12/head/cat.tsx", "github.com/alice/pets/raw/refs/pull/12/head/Cat.zip", "raw.githubusercontent.com/alice/pets/refs/pull/12/head/cat.tsx", "raw.githubusercontent.com/alice/pets/pull/12/head/Cat.zip?token=ABC",
+                               "codeload.github.com/alice/pets/zip/refs/pull/12/head", "codeload.github.com/alice/pets/zip/pull/12/head", "github.com/alice/pets/archive/pull/12/head~1.zip", "github.com:443/alice/pets/archive/refs/pull/12/head.zip", "www.github.com/alice/pets/archive/refs/pull/12/head.zip"})
+        for (bool remembered : {false, true})
+            check(std::string("a pull request: ") + theirs, user_address::read(std::string("https://") + theirs, remembered).problem.find("address of a pull request") != std::string::npos, user_address::read(std::string("https://") + theirs, remembered).problem);
+    for (const char* odd : {"github.com/alice/pets/archive/main~3.zip", "github.com/alice/pets/archive/HEAD^.zip", "github.com/alice/pets/archive/main@%7B1%7D.zip", "github.com/alice/pets/tree/main~3/cat"})
+        same(std::string("git's own ways to name a commit: ") + odd, user_address::read(odd).problem, "This isn't the name of a branch, a tag or a commit on GitHub.");
     for (const char* odd : {"", "hello", "http://github.com/alice/pets", "ftp://github.com/alice/pets", "git@example.com:alice/pets.git", "ssh://git@example.com/alice/pets", "https://me@example.com/alice/pets", "https://me:word@example.com/alice/pets",
                             "https://github.com", "https://github.com/", "https://github.com/alice", "https://github.com/alice/", "https://github.com/alice/pe%2Fts", "https://github.com/al%69ce%00/pets", "https://github.com/alice/pets/tree/main/../../x",
                             "https://github.com/alice/pets/tree/main/%2e%2e/x", "https://github.com/alice/pets/tree/main/a%2Fb", "https://github.com/alice/pets/tree/main/a%5Cb", "https://github.com/alice/pets/tree/main/%zz", "https://github.com/alice/pets/tree/main/%ff",
@@ -138,7 +158,7 @@ static void finds() {
     auto why = [](std::vector<File> files) { return user_pick::Files(zip(files), "x").problem(); };
     for (const char* n : {"/index.ts", "../index.ts", "a/../../index.ts", "a\\..\\index.ts", "\\\\server\\a.ts", "a/.."})
         check(std::string("a path that leads out of it: nothing of the zip is used: ") + n, why({{"index.ts", plugin("Cat")}, {n, ""}}).find("isn't allowed") != std::string::npos);
-    same("a name that no Windows has, or a link: only that is left out", in({{"docs/a: b.ts", plugin("Odd")}, {"link/index.ts", "../../secret", 0, -1, 0, 0120777}, {"cat/index.ts", plugin("Cat")}}), "Cat:cat/");
+    same("a name that no Windows has, or a link: only that is left out", in({{"docs/a: b.ts", plugin("Odd")}, {"link/index.ts", plugin("Link"), 0, -1, 0, 0120777}, {"cat/index.ts", plugin("Cat")}}), "Cat:cat/");
     check("a password", why({{"index.ts", "", 0, -1, 0, 0, 1}}).find("password") != std::string::npos);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<File> many;
@@ -164,7 +184,7 @@ static void packs() {
     same("a file beside its folder isn't added, and that is said", list(g.outside), "src/shared/b.ts");
     same("the address knows the branch and the folder", g.url, "https://github.com/alice/pets/tree/HEAD/src/cat");
     same("where it is from", g.from, "github.com/alice/pets, folder src/cat");
-    same("Cinder's own card names every file", listed(g), "It has 4 files: Paw.ts, index.tsx, native.ts, purr.js.");
+    same("Cinder's own card names every file", listed(g), "It has 4 files: index.tsx, native.ts, Paw.ts, purr.js.");
     userplugins::Zip z(g.bytes, userplugins::kMaxBytes);
     std::string src;
     check("the loader reads it", z.problem().empty() && z.index() == "index.tsx" && z.read("paw.ts", src) && src == "export const a = 1;" && z.names().size() == 4, z.problem());
@@ -176,6 +196,19 @@ static void packs() {
     const Got hen = asked("github.com/alice/pets", repository({{"hen.ts", plugin("Hen", "import \"./egg\";")}, {"egg/index.ts", "import \"./shell\";"}, {"egg/shell.ts", ""}, {"other.ts", ""}})).got;
     same("a single file with others: a zip, in which it is the index file", hen.name + ": " + names(hen) + " " + hen.url + hen.problem, "Hen.zip: egg/index.ts egg/shell.ts index.ts https://github.com/alice/pets/blob/HEAD/hen.ts");
     check("a click on a list that is gone", !a.several.make(99).problem.empty());
+
+    same("... and what isn't there at all", list(g.missing), "../gone");
+    const Got fish = asked("github.com/alice/pets", repository({{"index.tsx", plugin("Fish", "import \"./gone\";\nimport x from './l';\nexport * from \"./data.json\";\nconst f = () => import(\"./late\"), r = require('./old.js');\nimport \"./style.css?managed\"; import \"./STYLE.CSS\";\n"
+        "import type { A } from \"./types\";\nexport type * from \"./types2\";\nimport type{ B } from \"./types3\";\n// import \"./off\";\n  /* import \"./off2\";\n * import \"./off3\"; */\nconst text = \"./words\", from = [\"./list\"];\nlocalimport(\"./mine\"); x.require(\"./mine2\");\n"
+        "import type from \"./kind\"; import typed from \"./typed\"; import type, { c } from \"./both\"; import { paw } from \"./Paw\"; import up from \"./sub\";\n"
+        "import { D } from \"./shapes\"; let x = null as typeof import(\"./shape\");")}, {"shapes.d.ts", ""}, {"Paw.ts", "import \"./deeper\""}, {"sub/index.ts", ""}, {"data.json", "{}"}, {"l.ts", "Paw.ts", 0, -1, 0, 0120777}})).got;
+    same("imports that lead to nothing that is saved", list(fish.missing), "./both ./data.json ./deeper ./gone ./kind ./l ./late ./old.js ./typed");
+    same("... of a file from anywhere", list(asked("https://example.com/cat.ts", "import \"./a\";\nimport \"purr\";").got.missing), "./a");
+    same("... of a zip that is kept as it came: only of what the plugin runs", list(asked("https://example.com/cat.zip", zip({{"cat/index.ts", plugin("Cat", "import \"./Paw\"; import \"./gone\";")}, {"cat/Paw.ts", "import { D } from \"./Shapes\";"}, {"cat/shapes.d.ts", ""}, {"cat/test/a.ts", "import \"./other\";"}})).got.missing), "./gone");
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string lots;
+    for (int i = 0; lots.size() < 4u << 20; i++) lots += "import a from\"./a" + std::to_string(i) + "\";";
+    check("... in time, all on one line", user_pick::imported(lots).size() > 100000 && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < 20);
 
     // the same files are the same zip, whatever the commit and the order
     std::vector<File> turned(cat.rbegin(), cat.rend());
@@ -247,6 +280,29 @@ static void commits_of() {
     same("a file of GitHub's without its repository", commits(asked("https://github.com/alice/pets/releases/download/v1/cat.ts", "x").got), "GitHub didn't say which commit this is.");
     same("a file from elsewhere has none, whatever its zip says", commits(asked("https://example.com/pets.zip", repository(cat, first)).several.make(0)) + commits(picked("pets.zip", repository(cat, first)).make(0)) + commits(asked("https://example.com/cat.ts", "x").got), "");
 
+    // the address' branch, tag or commit is a part of the question
+    const std::string id = "7044a8a032e85b6ab611033b2ac8af7ce85805b2";
+    struct { const char *behind, *where; bool commit; } refs[] = {
+        {"", "", false}, {"/tree/HEAD", "", false}, {"/tree/main", ", branch or tag main", false}, {"/tree/refs/heads/main", ", branch main", false}, {"/archive/refs/tags/v1.zip", ", tag v1", false},
+        {"/tree/7044a8a032e85b6ab611033b2ac8af7ce85805b2", ", commit 7044a8a032", true}, {"/tree/7044a8a", ", commit 7044a8a032", true}, {"/archive/7044A.zip", ", commit 7044a8a032", true}, {"/tree/v1-0-g7044a8a", ", commit 7044a8a032", true},
+        {"/tree/beef123", ", branch or tag beef123", false}, {"/tree/cafe7044a8a", ", branch or tag cafe7044a8a", false}, {"/tree/x7044a8a", ", branch or tag x7044a8a", false},
+    };
+    for (const auto& [behind, where, by_commit] : refs) {
+        const Got g = asked(std::string("github.com/alice/pets") + behind, repository({{"index.ts", plugin("Cat")}}, id)).got;
+        same(std::string("where it is from: ") + behind, g.from + g.problem, std::string("github.com/alice/pets") + where);
+        check("... and that a commit can be somebody else's", (commits(g).find("other people's copies") != std::string::npos) == by_commit && question(g).lines.size() == (by_commit ? 3u : 2u), commits(g));
+    }
+    struct { const char *url, *where; bool commit; } files[] = {
+        {"https://github.com/alice/pets/blob/main/out/Cat.zip", "github.com/alice/pets, file main/out/Cat.zip", false}, {"https://github.com/alice/pets/raw/7044a8a/Cat.zip", "github.com/alice/pets, file 7044a8a/Cat.zip", true},
+        {"https://github.com/alice/pets/releases/download/v1/Cat.zip", "github.com/alice/pets, file download/v1/Cat.zip", false}, {"https://raw.githubusercontent.com/alice/pets/v1-0-g7044a8a/cat.ts?token=A", "raw.githubusercontent.com, file alice/pets/v1-0-g7044a8a/cat.ts", true},
+        {"https://example.com/alice/pets/raw/7044a8a/Cat.zip", "example.com", false},
+    };
+    for (const auto& [url, where, by_commit] : files) {
+        const Got g = asked(url, std::string(url).find(".ts") == std::string::npos ? zip({{"index.ts", plugin("Cat")}}) : plugin("Cat")).got;
+        same(std::string("one file: ") + url, g.from + g.problem, where);
+        check("... and its commit", (commits(g).find("other people's copies") != std::string::npos) == by_commit, commits(g));
+    }
+
     // it is remembered for the files that the folder has then
     tie(g), tie(dog);
     check("... as the loader reads them", g.hash.size() == 64 && g.hash == installed("Cat.zip", g.bytes) && dog.hash == installed("Dog.ts", dog.bytes) && g.hash != dog.hash, g.hash + " " + installed("Cat.zip", g.bytes));
@@ -272,6 +328,7 @@ static void answers() {
     const auto a = user_address::read("github.com/alice/pets/tree/feat/big/cat");
     auto gives = [&](int status, size_t tried, const char* error = "") { FetchResult r = ok("", status); r.error = error; return answer(a, tried, r, ""); };
     check("nothing on the first name of the branch: the next one", gives(404, 0).next && gives(404, 1).next && !gives(404, 2).next);
+    check("... of the same address", gives(404, 1).address.zip(gives(404, 1).tried) == "https://github.com/alice/pets/archive/feat/big/cat.zip");
     same("... then it is said", gives(404, 2).got.problem, "GitHub has nothing at this address, or it's private.");
     for (int limit : {403, 429}) check("GitHub's limit ends it at once", !gives(limit, 0).next && gives(limit, 0).got.problem.find("Try again in some minutes") != std::string::npos);
     check("a bad day of GitHub's", gives(502, 0).got.problem.find("Try again later") != std::string::npos && !gives(502, 0).next);
@@ -280,8 +337,24 @@ static void answers() {
     FetchResult big;
     big.error = "response too large";
     const Answer file = answer(user_address::read("raw.githubusercontent.com/alice/pets/main/a/cat.ts"), 0, big, "");
-    check("... for a single file: the file alone", file.alone.url == "https://github.com/alice/pets/raw/main/a/cat.ts" && file.alone.name == "cat.ts" && !file.alone.github());
-    check("... not for an index file", answer(user_address::read("github.com/alice/pets/blob/main/cat/index.ts"), 0, big, "").alone.url.empty());
+    check("... for a single file: the file alone", file.next && file.address.url == "https://github.com/alice/pets/raw/main/a/cat.ts" && file.address.name == "cat.ts" && !file.address.github());
+    check("... not for an index file, or an update", !answer(user_address::read("github.com/alice/pets/blob/main/cat/index.ts"), 0, big, "").next && !answer(user_address::read("https://github.com/alice/pets/blob/main/cat.ts", true), 0, big, "Cat.ts").next);
+    const Got without = answer(file.address, 0, ok(plugin("Cat", "import { a } from \"./helper\";")), "").got;
+    same("... and it says what it is without", without.name + " " + list(without.missing) + " | " + question(without).title, "cat.ts ./helper | Save cat.ts from github.com/alice/pets, file main/a/cat.ts?");
+    check("how much may come: 20 MB of a repository, 5 MB of a file", most(true) == 20u << 20 && most(false) == 5u << 20 && refused(ok(std::string((5u << 20) + 1, 'x')), true).empty() && !refused(ok(std::string((20u << 20) + 1, 'x')), true).empty());
+
+    // a branch and a tag with one name
+    const auto tag = user_address::read("github.com/alice/pets/tree/v1/cat");
+    const Answer v1 = answer(tag, 0, ok("the given path has multiple possibilities", 300), "");
+    same("GitHub doesn't know which one: the branch is asked for", std::to_string(v1.next) + " " + v1.address.zip(v1.tried) + " " + v1.address.path(v1.tried) + " " + std::to_string(v1.address.tries()), "1 https://github.com/alice/pets/archive/refs/heads/v1.zip cat 1");
+    const Got branch = answer(v1.address, v1.tried, ok(repository({{"cat/index.ts", plugin("Cat")}})), "").got;
+    same("... which is shown and remembered", branch.from + " " + branch.url, "github.com/alice/pets, branch v1, folder cat https://github.com/alice/pets/tree/refs%2Fheads%2Fv1/cat");
+    same("... and comes back", user_address::read(branch.url, true).zip(0), "https://github.com/alice/pets/archive/refs/heads/v1.zip");
+    same("... also for an installed plugin, when the tag is new", answer(user_address::read("https://github.com/alice/pets/tree/feat%2Fbig/cat", true), 0, ok("", 300), "Cat.zip").address.zip(0), "https://github.com/alice/pets/archive/refs/heads/feat/big.zip");
+    same("... of a file", answer(user_address::read("github.com/alice/pets/blob/v1/cat.ts"), 0, ok("", 300), "").address.raw(0), "https://github.com/alice/pets/raw/refs/heads/v1/cat.ts");
+    same("... the whole repository", answer(user_address::read("github.com/alice/pets/archive/v1.zip"), 0, ok("", 300), "").address.zip(0), "https://github.com/alice/pets/archive/refs/heads/v1.zip");
+    const Answer still = answer(v1.address, 0, ok("", 300), "");
+    check("... once only", !still.next && still.got.problem.find("several things with this name") != std::string::npos, still.got.problem);
 
     // addresses from before, whose files were kept as they came
     for (const char* old : {"https://github.com/alice/pets/archive/refs/heads/main.zip", "https://raw.githubusercontent.com/alice/pets/main/cat.ts", "https://github.com/alice/pets/raw/main/cat.ts", "https://github.com/alice/pets/releases/download/v1/cat.zip", "https://example.com/cat.zip"})
@@ -298,6 +371,25 @@ static void answers() {
     same("... which isn't asked for", user_address::read(cat.url, true).url, "https://example.com/pets.zip");
     check("... and its update finds it", asked(cat.url, both, "Cat.zip").got.bytes == cat.bytes && asked(dog.url, both, "Dog.ts").got.bytes == dog.bytes && !cat.bytes.empty());
     check("a zip that is one plugin is kept as it is", asked("https://example.com/cat.zip", whole).got.bytes == whole && !asked("https://example.com/cat.zip", whole).got.made);
+    struct { const char *url, *file; std::vector<File> files; } called[] = {
+        {"https://example.com/alice/pets/archive/main.zip", "Cat.zip", {{"pets/index.ts", plugin("Cat")}}},
+        {"https://example.com/alice/pets/archive/HEAD.zip", "Cat.zip", {{"pets/src/index.ts", "export { default } from \"./main\";"}, {"pets/src/main.ts", plugin("Cat")}}},
+        {"https://example.com/alice/pets/archive/main.zip", "pets.zip", {{"pets/index.ts", "export default definePlugin(all);"}}},
+        {"https://example.com/alice/pets/archive/main.zip", "pets.zip", {{"pets/index.ts", "export default { name: \"Cat\" };"}}},
+        {"https://example.com/alice/pets/archive/main.zip", "main.zip", {{"index.ts", "export default definePlugin(all);"}}},
+        {"https://github.com/alice/pets/releases/download/v1/main.zip", "Cat.zip", {{"index.ts", plugin("Cat")}}},
+    };
+    for (const auto& [url, file, files] : called) {
+        const Got g = asked(url, zip(files)).got;
+        same(std::string("called after the plugin, or the folder: ") + url, g.name + " " + g.key().substr(0, g.key().find('/')) + g.problem, std::string(file) + " " + std::string(file).substr(0, std::string(file).size() - 4));
+        check("... as it came, and an update keeps the name", g.bytes == zip(files) && g.url == url && asked(url, zip(files), "Other.zip").got.name == "Other.zip");
+    }
+    // one plugin at the top, beside what the strict reader refuses
+    for (const File& odd : {File{"cat/l.ts", "index.ts", 0, -1, 0, 0120777}, File{"cat/docs/a:b.ts", ""}}) {
+        const std::string bytes = zip({{"cat/index.ts", plugin("Cat")}, odd});
+        const Got g = asked("https://example.com/cat.zip", bytes).got, again = asked(g.url, bytes, "Cat.zip").got;
+        check("a zip with " + odd.name + " is added, and its update finds it", g.name == "Cat.zip" && !g.bytes.empty() && again.problem.empty() && again.bytes == g.bytes && again.url == g.url, g.url + " " + g.problem + again.problem);
+    }
     check("a zip without one says what it said", asked("https://example.com/cat.zip", zip({{"a.ts", ""}})).got.problem.find("no index.tsx") != std::string::npos);
 
     // "Add Plugin"
@@ -315,8 +407,16 @@ static void answers() {
     check("exactly these bytes are saved", pending.begin(1, g) && pending.answer(1, true).bytes == bytes);
     Got many;
     many.index = "index.ts", many.made = true;
-    for (int i = 0; i < 25; i++) many.files["f" + std::to_string(100 + i) + "\xe2\x80\xae.ts"] = "";
-    check("many files on the card", listed(many).find("It has 25 files: f100.ts, ") == 0 && listed(many).find("f119.ts and 5 more.") != std::string::npos, listed(many));
+    for (int i = 0; i < 45; i++) many.files["a" + std::to_string(100 + i) + "\xe2\x80\xae.ts"] = "";
+    many.files["Native.ts"] = many.files["index.ts"] = many.files["sub/native.ts"] = "";
+    check("many files on the card: first the two that run", listed(many).find("It has 48 files: index.ts, Native.ts, a100.ts, ") == 0 && listed(many).find("a137.ts and 8 more.") != std::string::npos, listed(many));
+    const std::string commit(40, 'a');
+    Got one = asked("github.com/alice/pets", repository({{"src/cat/index.tsx", plugin("Cat", "import \"./paw\";")}, {"src/cat/paw.ts", ""}}, commit)).got;
+    auto card = [](const Got& x) { const Question q = question(x); std::string out = q.title; for (const auto& line : q.lines) out += "|" + line; return out; };
+    same("the whole question", card(one), "Save Cat.zip from github.com/alice/pets, folder src/cat?|Commit " + commit + ".|It has 2 files: index.tsx, paw.ts.");
+    one.previous = "before", one.was = std::string(40, 'b');
+    same("... of an update", card(one), "Save Cat.zip from github.com/alice/pets, folder src/cat?|Installed: commit " + one.was + ".|New: commit " + commit + ".|It has 2 files: index.tsx, paw.ts.");
+    same("... of a file from elsewhere", card(asked("https://example.com/cat.ts", "x").got), "Save cat.ts from example.com?");
 }
 
 int main() {

@@ -3094,10 +3094,8 @@ void user_questions(DivBuf& root) {
         DivBuf c, row;
         card(c, 16, 8);
         st_border(c, g_look.warn_line);
-        add_label(c, pooled("Save " + review.file + " from " + review.from + "?"), 16, 600, g_look.text);
-        const size_t cut = std::min(review.commit.find('\n'), review.commit.size());   // (of an update: the installed one, and the new one below it)
-        for (const std::string& line : {review.commit.substr(0, cut), review.commit.substr(std::min(cut + 1, review.commit.size())), review.files})
-            if (!line.empty()) add_label(c, pooled(line), 14, 0, g_look.text);
+        add_label(c, pooled(review.title), 16, 600, g_look.text);
+        for (const std::string& line : review.lines) add_label(c, pooled(line), 14, 0, g_look.text);
         add_label(c, "Only save a plugin you chose and trust. Saving puts the file in your plugins folder.", 14, 0, g_look.text);
         if (review.update) add_label(c, "This replaces the installed file. The old copy moves to userplugins-removed.", 14, 600, g_look.text);
         hrow(row, 8);

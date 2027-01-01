@@ -32,6 +32,7 @@ struct Packed {
     std::string name, index, bytes;             // the file for the plugins folder; index: of a zip
     std::map<std::string, std::string> files;   // all that is in it
     std::vector<std::string> outside;           // files it asks for that are there, but not in its folder
+    std::vector<std::string> missing;           // ... and its imports that lead to no file with code
 };
 
 // Whether a file calls definePlugin(...). Vencord's own function of that name isn't a plugin.
@@ -46,6 +47,62 @@ inline bool defines(const std::string& src) {
         if (before < 8 || src.compare(before - 8, 8, "function") != 0) return true;
     }
     return false;
+}
+
+// The "./x" that a file imports, as they are written, each once: of `import`, `export ... from` and `require`. What stands in a
+// comment or only brings types isn't asked for when the plugin runs.
+inline std::set<std::string> imported(const std::string& src) {
+    auto letter = [](char c) { return isalnum((unsigned char)c) || c == '_' || c == '$'; };
+    auto space = [](char c) { return isspace((unsigned char)c) != 0; };
+    auto trimmed = [&](size_t end) { while (end && space(src[end - 1])) end--; return end; };
+    auto word = [&](size_t end, const char* w) {
+        const size_t n = strlen(w);
+        return end >= n && src.compare(end - n, n, w) == 0 && (end == n || (!letter(src[end - n - 1]) && src[end - n - 1] != '.'));
+    };
+    auto types = [&](size_t end) {   // import type { A } from
+        const size_t start = end - std::min<size_t>(end, 1024);
+        const std::string s = src.substr(start, end - start);
+        size_t after = 0;
+        for (const char* w : {"import", "export"})
+            for (size_t at = s.rfind(w); at != std::string::npos; at = at ? s.rfind(w, at - 1) : std::string::npos)
+                if ((!at || !letter(s[at - 1])) && !letter(s[at + 6])) { after = std::max(after, at + 6); break; }
+        if (!after) return false;
+        while (space(s[after])) after++;
+        if (s.compare(after, 4, "type") != 0 || letter(s[after + 4])) return false;
+        for (after += 4; space(s[after]);) after++;
+        return s[after] != ',' && after + 4 != s.size();   // (else "type" is the name of what it imports)
+    };
+    std::set<std::string> out;
+    size_t lead = 0;        // the first sign of the line
+    bool begun = false;
+    for (size_t i = 0; i + 2 < src.size(); i++) {
+        const char q = src[i];
+        if (q == '\n') begun = false;
+        else if (!begun && !space(q)) begun = true, lead = i;
+        if ((q != '"' && q != '\'') || src[i + 1] != '.' || src[lead] == '*' || (src[lead] == '/' && (src[lead + 1] == '/' || src[lead + 1] == '*'))) continue;
+        const size_t e = src.find_first_of(std::string("\n") + q, i + 1);
+        if (e == std::string::npos || src[e] != q || e - i > 1024) continue;
+        const std::string name = src.substr(i + 1, e - i - 1);
+        if (!userplugins::relative(name) || out.count(name)) continue;
+        const size_t b = trimmed(i);
+        bool asks = word(b, "from") ? !types(b) : word(b, "import");
+        if (const size_t call = b && src[b - 1] == '(' ? trimmed(b - 1) : 0; call)   // (typeof import("./x") is a type)
+            asks = word(call, "require") || (word(call, "import") && !word(trimmed(call - 6), "typeof"));
+        if (asks) out.insert(name);
+    }
+    return out;
+}
+// What a plugin imports that doesn't lead to a file with code. A style sheet isn't one of them, no plugin stops without it, and
+// neither is a file that only has types.
+inline std::vector<std::string> missing(const userplugins::Plugin& p, const std::function<bool(const std::string&)>& is_file) {
+    std::set<std::string> out;
+    for (const auto& [path, src] : p.files)
+        for (const std::string& name : imported(src)) {
+            if (userplugins::lower_name(name.substr(0, name.find('?'))).ends_with(".css")) continue;
+            const std::string to = userplugins::neighbour(path.substr(0, path.rfind('/') + 1), name);
+            if (userplugins::resolve(to, is_file).empty() && !is_file(to + ".d.ts")) out.insert(name);
+        }
+    return {out.begin(), out.end()};
 }
 
 // A plugin's name as a file's, on every system: "" when nothing is left of it.
@@ -67,13 +124,14 @@ inline std::string file_stem(const std::string& name) {
 
 class Files {
 public:
-    // name: for a plugin that has none and lies at the top.
-    Files(std::string bytes, std::string name) : zip_(std::move(bytes), kLooked, userplugins::Zip::Kind::Several), name_(std::move(name)) {
+    // name: for a plugin that has none and lies at the top. by_folder: the folder around everything says it better.
+    Files(std::string bytes, std::string name, bool by_folder = false) : zip_(std::move(bytes), kLooked, userplugins::Zip::Kind::Several), name_(std::move(name)) {
         const std::vector<std::string> all = zip_.written();
         // One folder around everything, as GitHub makes it with the commit in its name, says nothing.
         size_t top = all.empty() ? 0 : all[0].find('/') + 1;
         for (const std::string& p : all) if (userplugins::lower_name(p.substr(0, top)) != userplugins::lower_name(all[0].substr(0, top))) top = 0;
         if (top) top_ = all[0].substr(0, top);
+        if (top && by_folder) name_ = top_.substr(0, top - 1);
         for (const std::string& p : all) {
             const std::string below = p.substr(top);
             paths_[userplugins::lower_name(below)] = below;
@@ -133,6 +191,11 @@ public:
         if (file && index != path) return paths_.count(path) && calls_it(path) ? make(path, false) : One{};
         return index.empty() ? One{} : make(index, true);
     }
+    // Of a zip that is one plugin and is kept as it came: what its file is called.
+    std::string stem() {
+        const std::vector<One> all = find("");
+        return stem_of(all.size() == 1 ? all[0] : One{});
+    }
     // installed: the file it is an update for, which keeps its name.
     Packed pack(const One& one, const std::string& installed = "") {
         std::lock_guard<std::mutex> lk(mu_);
@@ -170,10 +233,7 @@ public:
             bytes += out.files[name].size();
         }
         if (p.hash.empty() || bytes > kSaved) return no("This plugin's files are bigger than 5 MB.");
-        std::string stem = file_stem(one.name);
-        if (stem.empty()) stem = file_stem(last_of(one.at()));
-        if (stem.empty()) stem = file_stem(name_);
-        if (stem.empty()) stem = "plugin";
+        const std::string stem = stem_of(one);
         if (alone) {
             out.name = installed.empty() ? stem + ending : installed;
             if (userplugins::ending_of(out.name) != ending) return no(kOtherShape);
@@ -197,6 +257,7 @@ public:
             if (read.size() != used.size()) return no("This plugin has files whose names Cinder can't put together. Copy its files into your plugins folder yourself.");
         }
         out.outside.assign(outside.begin(), outside.end());
+        out.missing = missing(p, [&](const std::string& path) { const std::string l = userplugins::lower_name(path); return l.compare(0, all.size(), all) == 0 && paths_.count(l.substr(all.size())) > 0; });
         return out;
     }
 
@@ -204,6 +265,10 @@ public:
     static constexpr const char* kOtherShape = "This plugin is made of other files now, so it can't take the place of the old one. Remove it on its page under Plugins, then add it again.";
 
 private:
+    std::string stem_of(const One& one) const {
+        for (const std::string& name : {one.name, last_of(one.at()), name_}) if (const std::string s = file_stem(name); !s.empty()) return s;
+        return "plugin";
+    }
     static std::string folder_of(const std::string& path) { return path.substr(0, path.rfind('/') + 1); }
     static std::string last_of(const std::string& path) {
         const std::string file = path.substr(path.rfind('/') + 1);

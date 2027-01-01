@@ -249,7 +249,7 @@ On Windows, open **Cinder** and find **Quick Actions**. Only install plugins fro
   file up to 5 MiB. The server sees your IP address. If this action is missing, use **Add Plugin** with a local copy.
   Choose **Download**, then **Show** to read the code. Of a repository Cinder saves the files that the plugin's index file
   imports, and `native.ts`, all from the plugin's own folder. They become one ZIP with the plugin's name. A ZIP from a direct link
-  is saved as it is, so it can have contents that this preview leaves out. For a plugin from a repository, the preview, the question
+  gets that name too, but is saved as it is, so it can have contents that this preview leaves out. For a plugin from a repository, the preview, the question
   and the plugin's page name the commit that its files are from.
   Select **Review in Plugins**, check the source and choose **Save File** or **Cancel**.
 - If there are several plugins in the repository or in a ZIP, both actions show a list to pick one from.
