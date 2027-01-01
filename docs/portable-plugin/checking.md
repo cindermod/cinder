@@ -30,12 +30,12 @@ Both iOS ARM64 profiles assume core and message sending. The React Native profil
 
 ## What the plugin needs that Cinder doesn't have
 
-The last lines say what a plugin uses that isn't there, for each desktop system. It is made for plugins written for Vencord. Nothing of the plugin runs for it. The checker reads the file, or for an `index` file everything in the folder that it imports.
+The last lines say what a plugin uses that isn't there, for each desktop system. It is made for plugins written for Vencord. This part only reads: the checker looks at the code of the file, or for an `index` file everything in the folder that it imports. The checks above it have started the plugin by then.
 
 | It says | Meaning |
 |---|---|
 | It can't start here | Its code ends before it can do anything, for example because it imports a module that doesn't exist. |
-| It most likely does nothing here | It starts, but it only has patches, events that don't come, or other parts that Cinder leaves out. |
+| It most likely does nothing here | It starts, but it only has patches, events that don't come, or other parts that Cinder leaves out. A toast or a message about something that is missing doesn't count. |
 | Some of what it needs isn't here | A part is missing and another isn't. It may do little or nothing. |
 | Nothing missing was found | No more than that. Whether it does what it should, only a test can tell. |
 

@@ -1,5 +1,6 @@
 // What the plugin needs that Cinder doesn't have, as Cinder says it before somebody adds the plugin: the same reader
-// (tools/plugin-report/read.mjs), here with the files on the disk. Nothing of the plugin runs.
+// (tools/plugin-report/read.mjs), here with the files on the disk. This part only reads;
+// check-plugin.mjs itself starts the plugin in simulated hosts.
 import { lstatSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, resolve as absolute } from "node:path";
 import { facts } from "../plugin-report/facts.mjs";

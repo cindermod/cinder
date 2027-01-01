@@ -12,7 +12,7 @@ This page is for people who make plugins. If you only use them, read [Vencord pl
 
 ### See what's missing {since: 1.1.0}
 
-The [plugin check](https://github.com/cindermod/cinder/blob/main/docs/portable-plugin/checking.md) lists what a plugin needs that isn't here. It reads the files and tries nothing out, so a plugin with nothing missing can still fail.
+The [plugin check](https://github.com/cindermod/cinder/blob/main/docs/portable-plugin/checking.md) starts the plugin in a simulated Cinder on your computer. Run it only for code you trust. Below the result it lists what the plugin needs that isn't here. That list comes from reading the files, so a plugin with nothing missing can still fail.
 
 First, check whether someone has already done it. The [list of plugins](/library) has everything Cinder comes with.
 
