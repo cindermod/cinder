@@ -92,7 +92,7 @@ template <class Names> Own own(const nlohmann::json& have, const std::string& na
 }
 
 // The same for a window that has no cards: a sentence to put behind kIs, or "".
-struct Any : std::vector<std::string> { size_t count(const std::string&) const { return 1; } };   // (all of have.json are Cinder's: test/userplugins_test.mjs)
+struct Any : std::vector<std::string> { size_t count(const std::string&) const { return 1; } };   // (all of have.json are Cinder's: test/plugin_report_test.mjs)
 inline std::string also(const nlohmann::json& have, const std::string& name) {
     const Own o = own(have, name, Any{});
     std::string all;
