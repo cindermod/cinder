@@ -39,7 +39,10 @@ export interface Settings {
 export const Settings: Settings;
 /** `Settings` inside a component. */
 export function useSettings(paths?: string[]): Settings;
-/** Only what is saved, without the defaults. A plugin that has nothing saved isn't in it. What you change in it is saved, but not the `enabled` of a plugin. */
+/**
+ * Only what is saved, without the defaults. A plugin that has nothing saved isn't in it. What you change in it is saved, but not the `enabled` of a plugin.
+ * Ask for a plugin by its name: `plugins` can't be listed, so `Object.keys` and `{ ...PlainSettings.plugins }` give nothing.
+ */
 export const PlainSettings: Settings;
 /**
  * Tells you when the setting of a plugin changes, also on its page. A path is `plugins.<Plugin>.<setting>`.

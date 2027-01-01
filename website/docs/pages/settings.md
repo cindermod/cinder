@@ -127,6 +127,8 @@ For a setting of your own plugin, `onChange` is easier.
 
 Only what is saved, without the defaults, as in `PlainSettings.plugins.MyPlugin`. It's for moving old settings over. What you change in it is saved, but `enabled` stays as it is: only you switch a plugin on.
 
+Ask for a plugin by its name. `PlainSettings.plugins` can't list them: `Object.keys` and `{ ...PlainSettings.plugins }` give nothing, unlike in Vencord.
+
 ### `migratePluginSettings`
 
 For a plugin with a new name. It copies the settings from the old name if the new one doesn't have any yet. Call it before `definePlugin`.
