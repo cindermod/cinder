@@ -123,6 +123,14 @@ const group = findGroupChildrenByChildId("copy-text", children) ?? children;
 group.push(<Menu.MenuItem id="my-item" label="My item" action={run} />);
 ```
 
+Next to its neighbours is only possible in a message's menu. In the others your item comes at the end, and these IDs are found:
+
+- a person: `user-profile`, `mention`, and in a private chat `call` and `close-dm`
+- a group: `mark-channel-read`, `leave-channel`
+- a channel {since: 1.2.0}: `mark-channel-read`, `mute-channel`, `channel-notifications`, `edit-channel`
+- a category {since: 1.2.0}: `mark-channel-read`, `edit-category`
+- a server {since: 1.2.0}: `privacy`
+
 ### More of `@api/ContextMenu`
 
 - `hasServerMenus`: tells you whether plugins can add to a server's menu on this system.

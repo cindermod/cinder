@@ -13,7 +13,7 @@ const C = bootCinder({
     fluxWant: type => count(type, 1), fluxUnwant: type => count(type, -1), gatewayWant: type => count(type, 1), gatewayUnwant: type => count(type, -1),
     draftText: () => draft, appendDraftText: text => { draft += text; return true; }, replaceDraftText: (old, text) => { if (old === draft) draft = text; return true; },
 });
-const [common, { findStore }, { PermissionsBits }] = await bundle(["@webpack/common", "@webpack", "cinder/stores"], { imports: BOOT_IMPORTS });
+const [common, { findStore }, { PermissionsBits }, { findGroupChildrenByChildId }] = await bundle(["@webpack/common", "@webpack", "cinder/stores", "@api/ContextMenu"], { imports: BOOT_IMPORTS });
 const flux = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
 const later = async (ms = 0) => { now += ms; C.tick(); for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const answer = async (body, status = 200) => { const r = asked.shift(); globalThis.__cinderRestDone(r.id, status, JSON.stringify(body)); await later(); return `${r.method} ${r.url}`; };
@@ -240,5 +240,18 @@ const { method, url } = asked[0], body = JSON.parse(asked[0].body);
 check("sends", [method, url, body.content, body.sticker_ids], ["POST", "/channels/20/messages", "Good morning", ["70"]]);
 await answer({ id: "500" });
 check("... and gives the answer", (await sent).body, { id: "500" });
+
+// ---- a menu's groups, found by the entries that Vencord's menus have there
+const places = [];
+C.beginUser();
+C.definePlugin({ name: "MenuPlaces", authors: [], contextMenus: Object.fromEntries(["channel-context", "guild-context"].map(menu => [menu, (children, { channel, guild }) => {
+    const group = findGroupChildrenByChildId(["edit-channel", "edit-category", "privacy"], children);
+    places.push([channel?.id ?? guild?.id, group?.some(i => i?.props?.id === "edit-category")]);
+    group?.splice(group.length - 1, 0, common.React.createElement(common.Menu.MenuItem, { id: "ours", label: "Ours" }));
+}])) });
+C.endUser(); C.sync();
+const shown = (menu, id) => JSON.parse(C.navMenu(menu, id, "10")).filter(i => i.plugin === "MenuPlaces").map(i => i.label);
+check("an item beside an entry of a category, a channel and a server", [shown("channel-context", "28"), shown("channel-context", "29"), shown("guild-context", "10")], [["Ours"], ["Ours"], ["Ours"]]);
+check("... and a category has its own", places, [["28", true], ["29", false], ["10", false]]);
 
 done();

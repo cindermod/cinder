@@ -2331,6 +2331,8 @@
     const NAV_ANCHORS = {
         "user-context": props => props.channel && !props.guildId ? ["user-profile", "mention", "call", "close-dm"] : ["user-profile", "mention"],
         "gdm-context": () => ["mark-channel-read", "leave-channel"],
+        "channel-context": props => props.channel?.type === 4 ? ["mark-channel-read", "edit-category"] : ["mark-channel-read", "mute-channel", "channel-notifications", "edit-channel"],
+        "guild-context": () => ["privacy"],
     };
     // ContextMenuApi.openContextMenu: the menu is rendered once, kept under its own navId and opened
     // by the native side as a Phoenix menu at the last press on a plugin element, which asks
