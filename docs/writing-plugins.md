@@ -698,6 +698,7 @@ if (look) console.log(look.displayName, look.avatarURL, look.displayNameStyles?.
 - **Requests:** through Discord's own client, one at a time for all plugins together. An answer is remembered for 10 minutes, and after a
   refusal nobody is looked up for a minute or longer (it gives `undefined` then). Nobody is stored on disk, and the person isn't told.
   Don't call it again and again by yourself: once when something opens is enough.
+  If a person just clicked for it, `fetchUserProfile(id, options, { clicked: true })` may still ask once after such a refusal.
 - **`UserAvatar`** (`user`, `size`, `decoration`, `fallback`) draws the avatar with its decoration, and a letter until the picture is there.
   **`StyledName`** (`user`, `name`, `style`) draws the name in its colours, font and effect. Give it a `fontSize`: without one it is 16.
 - **What moves:** on Windows Discord draws both itself, as in its own profile popout: moving avatars and decorations, name fonts, moving
