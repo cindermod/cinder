@@ -18,7 +18,7 @@ console.warn = (...a) => said.push(a.join(" "));
 answer = false;
 Plugin.start(); Plugin.stop();
 console.warn = warn;
-check("no cat could be made: says so, no error", said, ["[oneko] the cat's window could not be made. Turn oneko off and on to try again"]);
+check("no cat could be made: says so, no error", said, ["[oneko] there is no place for the cat. Turn oneko off and on to try again"]);
 
 // A system without the native side: the settings page and the log say so.
 bootCinder({ now: () => 1000, pluginEnabled: () => false });
@@ -28,6 +28,6 @@ said.length = 0;
 console.warn = (...a) => said.push(a.join(" "));
 Elsewhere.start(); Elsewhere.stop();
 console.warn = warn;
-check("not on Windows: the description says it", Elsewhere.description, "cat follow mouse (real). Windows only for now: no cat on this system yet.");
-check("and so does the log", said, ["[oneko] Windows only for now: no cat on this system yet"]);
+check("on macOS the description says it", Elsewhere.description, "cat follow mouse (real). Not on macOS yet.");
+check("and so does the log", said, ["[oneko] not on macOS yet"]);
 done();

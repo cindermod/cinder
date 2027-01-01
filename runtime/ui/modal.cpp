@@ -668,6 +668,7 @@ NotifyFn g_notify = nullptr;
 //   Phoenix's other views are reused.
 // - The chat bar's plugin elements (modal_redraw_pane): the chat pane; the server list's (modal_redraw_rail): its view.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
+// - One frame, for what is painted over the window (modal_redraw_once): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
 //   field request_frame_force), as on macOS (platform/mac/frame_mac.mm).
 // A request also asks g_wake for a frame, as an idle Phoenix draws none.
@@ -1100,6 +1101,15 @@ void modal_redraw_any() {
     else g_redraw.want_window();
     g_wake.ask(GetTickCount64());
 }
+// One frame for what is painted over the window (platform/linux/over_window.cpp). Before the Workspace is known
+// (signing in) it waits for the next that Phoenix draws.
+void modal_redraw_once() {
+    if (!g_frame_hooked || !g_notify || !g_app.load(std::memory_order_relaxed) || !g_ws_id.load(std::memory_order_relaxed)) return;
+    g_redraw.want_draw();
+    g_wake.ask(GetTickCount64());
+}
+// UI thread: the Window that Discord's main view was last seen in, null before the first or once it is closed.
+void* modal_window() { return g_window.load(std::memory_order_relaxed); }
 // From the settings body's build (UI thread): cx is the settings view's Context, whose WeakEntity
 // follows the App pointer (the entity id at +8, as on macOS; the Workspace handle's id is the first
 // 8 bytes of its WeakEntity the same way).

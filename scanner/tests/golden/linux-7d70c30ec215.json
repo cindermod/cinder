@@ -497,6 +497,14 @@
       "rva": 376815936,
       "head": "4883ec684889d14889f24889fe488d7c"
     },
+    "window_draw_roots": {
+      "rva": 376225024,
+      "head": "554157415641554154534881ecf80800"
+    },
+    "window_dispatch_event": {
+      "rva": 376305760,
+      "head": "554157415641554154534881ecc80800"
+    },
     "clipboard_write": {
       "rva": 376051360,
       "head": "488b8600030000488b8e08030000488b"
@@ -731,6 +739,7 @@
     "tokio_context": -5200,
     "rest_opts_size": 696,
     "render_image_shift": 8,
+    "window_mouse": 17152,
     "a11y_label": 232,
     "a11y_role": 1265,
     "a11y_node_role": 124,

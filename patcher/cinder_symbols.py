@@ -401,6 +401,10 @@ GROUPS = [
         ("clipboard_write", "l", ""),
         ("clipboard_item_new", "l", ""),
     ]),
+    ("Drawing over a whole window and following the mouse (platform/linux/over_window.cpp)", [
+        ("window_draw_roots", "l", ""),                # what is painted after it is on top
+        ("window_dispatch_event", "l", ""),            # its field: window_mouse
+    ]),
     ("Links: opening them the way Phoenix does (platform/linux/open.cpp)", [
         ("open_url", "l", ""),
     ]),
@@ -456,6 +460,8 @@ LINUX_RUST_ONLY = (
     "tokio_enter",
     "paint_image",
     "div_element_paint",
+    "window_draw_roots",
+    "window_dispatch_event",
     "clipboard_write",
     "clipboard_item_new",
     "open_url",
@@ -506,9 +512,9 @@ LINUX_RUST_ONLY = (
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
-LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack", "reply_ref_id",
-                      "reply_author_name_len", "dm_key_flag", "dm_key_channel", "dm_order_at", "dm_order_seen",
-                      "dm_state_version")
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "window_mouse", "voice_sound_bytes", "window_view_stack",
+                      "reply_ref_id", "reply_author_name_len", "dm_key_flag", "dm_key_channel", "dm_order_at",
+                      "dm_order_seen", "dm_state_version")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
@@ -518,6 +524,7 @@ LINUX_RUST_ONLY_FIELDS = (
     "tokio_context",
     "rest_opts_size",
     "render_image_shift",
+    "window_mouse",
     "a11y_label",
     "a11y_role",
     "a11y_node_role",

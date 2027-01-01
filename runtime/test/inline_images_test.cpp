@@ -499,6 +499,24 @@ static void in_a_line() {
     window_looks();
 }
 
+// A picture made from pixels (oneko's cat): drawn whenever it is asked for, and Phoenix gives its place back at the end.
+static void own() {
+    window_looks();
+    const uint32_t pixels[6] = {0x80ff0000, 0xff0000ff};   // as the downloaded ones: 3 x 2
+    const float bounds[4] = {10, 20, 32, 32};
+    CHECK(!own_picture(pixels, 0, 2) && !own_picture(pixels, 3, 5000));
+    OwnPicture *a = own_picture(pixels, 3, 2), *b = own_picture(pixels, 3, 2);
+    const int painted = g_painted;
+    const size_t atlas = g_atlas.size();
+    CHECK(a && b && own_picture_paint(a, g_exe, bounds) && own_picture_paint(a, g_exe, bounds) && own_picture_paint(b, g_exe, bounds));
+    CHECK(g_painted == painted + 3 && g_atlas.size() == atlas + 2 && !memcmp(g_last_bounds, bounds, sizeof bounds) && !inline_image_painting());
+    CHECK(window_looks() == 0);
+    own_picture_free(a);
+    own_picture_free(b);
+    own_picture_free(nullptr);
+    CHECK(window_looks() == 2 && g_atlas.size() == atlas);
+}
+
 // What pictures need on Linux: without one of them nothing is downloaded.
 static void needs() {
     const std::map<std::string, int64_t> all = g_fields;
@@ -507,6 +525,8 @@ static void needs() {
         const bool none = inline_image_marker(address("needs", 0), 32, 32, 0).empty() && running() == 0;
         if (!none) printf("pictures without %s\n", what);
         CHECK(none);
+        const uint32_t pixel = 0;
+        CHECK(!own_picture(&pixel, 1, 1));
     };
     for (const char* f : {"render_image_shift", "text_run_size"}) { g_fields.erase(f); off(f); g_fields = all; }
     for (int64_t shift : {4, 16, -8}) { g_fields["render_image_shift"] = shift; off("a shift it knows"); g_fields = all; }
@@ -658,6 +678,7 @@ int main() {
     redraws();
 #ifdef __linux__
     in_a_line();
+    own();
     needs();
 #endif
     all_free("everything");

@@ -29,6 +29,11 @@ public:
     void want_front() { front_ = 1; }
     void want_pane() { pane_ = 1; }
     void want_workspace() { workspace_ = kWorkspaceFrames; }
+    // One frame, whatever it draws: for what is painted over it (platform/linux/over_window.cpp).
+    void want_draw() {
+        int none = 0;
+        workspace_.compare_exchange_strong(none, 1, std::memory_order_acq_rel);
+    }
     // Any thread: whether a request still waits for a frame.
     bool waiting() const {
         for (const auto* n : {&window_, &page_, &front_, &pane_, &workspace_})

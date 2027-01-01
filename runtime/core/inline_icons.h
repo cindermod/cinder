@@ -41,6 +41,13 @@ bool inline_image_paint(void* window, const float* bounds, float radius, void* i
 bool inline_icons_spoken(std::string& text);
 // UI thread: whether the paint_image that runs now was called for such an image (platform/linux/grey_images.cpp).
 bool inline_image_painting();
+// A picture of Cinder's own, from w x h pixels it has: 0xAARRGGBB, straight alpha. All three on the UI thread. Null when
+// pictures can't be drawn.
+struct OwnPicture;
+OwnPicture* own_picture(const uint32_t* pixels, uint32_t w, uint32_t h);
+// While a window is painted: draws it into bounds {x, y, w, h}, logical pixels. False (logged): that failed.
+bool own_picture_paint(const OwnPicture* picture, void* window, const float bounds[4]);
+void own_picture_free(OwnPicture* picture);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
 // Whether pictures (avatars, previews) are drawn; without them their place stays blank.

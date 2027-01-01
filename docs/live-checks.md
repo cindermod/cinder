@@ -206,6 +206,20 @@ the first one; no "could not draw image", no "images are left blank".
 6. Play a video or scroll a long channel while 60 pictures load (PicturesTest above): it stays smooth.
    With `CINDER_DIAG=1` the "paint_line hook" lines show about the same time per call as without pictures.
 
+## oneko
+Linux: every Phoenix build Cinder supports, on X11 and on Wayland. The log has "oneko: the cat is there".
+1. Switch it on: a cat in the top left corner. Move the mouse: it follows, ten steps a second, sharp at 100 % and 200 %,
+   and stops a little beside the mouse. Open a menu, a settings window, a profile: it is over all of them.
+2. Click, scroll and drag where the cat is: Discord gets it as if there were no cat.
+3. Leave the mouse alone for a minute: the cat sleeps. `top` shows Discord as idle as without it. Move the mouse: it
+   wakes, looks up and runs.
+4. Another window in front: the cat stays where it is and only sits. Minimise Discord while the cat runs and bring it
+   back: it goes on from there.
+5. Pop a call or a chat out: the cat stays in the main window.
+6. Zoom Discord with Ctrl + and Ctrl - (50 % and 150 %): the cat grows and shrinks with everything else, and still stops
+   beside the mouse.
+7. Switch it off: the cat is gone at once. On and off a few times quickly: at most one cat.
+
 ## NoPendingCount
 Windows, 2.0.101989, 2.0.102170, 2.0.102335 or 2.0.102344. Needs the other account, not a friend of yours. Each count is its own result:
 write down what each one did.

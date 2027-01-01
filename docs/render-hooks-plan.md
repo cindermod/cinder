@@ -44,6 +44,7 @@ below are its RVAs unless marked 101652) and 2.0.101652 (`_ref/phoenix-2.0.10165
 | 7 | Themes | `ui/themes.cpp` | Writes the live colour token tables and refreshes (`theme_resolve`, `theme_rebuild_derived`, `app_refresh_windows`) | Recolour everything tied to a token [live] | Per-element styling; the "selectors, layout rules" part of Vencord themes (PROGRESS: Themes ⚠️) |
 | 8 | Redraw | `requestRedraw` (message 0x405), `app_refresh_windows`; `ui_app_notify` on Linux and macOS only | Forces a frame | Repaint of views that are not cached | Re-render of cached views: text channel rows were not rebuilt by any of these, nor by `App::notify` on the renderer's entity (docs/research-text-injection.md 3.8) [live] |
 | 9 | Per-message paint (Linux) | `platform/linux/grey_images.cpp` (`div_element_paint`, `paint_image`), rules in `ui/grey_rules.h` | The row's wrapper div gets a copy of its element vtable with Cinder's paint, which knows the message while Phoenix paints everything in the row. Meanwhile `paint_image` is told to draw grey, and text runs in the theme's text, muted and link colours turn red | Pictures and text of one message [live] | Name the element a picture belongs to: told by size, corners and place |
+| 10 | Over the whole window (Linux) | `ui/over_window.h`, `platform/linux/over_window.cpp` (`window_draw_roots`, `window_dispatch_event`, field `window_mouse`) | After gpui's `Window::draw_roots`, which draws the window's view, menus, modals and the tooltip, Cinder paints pictures (`own_picture_paint`) into the same scene; the mouse's place comes from `Window::dispatch_event` | Pictures on top of everything that take no clicks and need no layout; one frame each time they change | Text, clicks |
 
 ## 2. Blocked plugins by the render capability they need
 
@@ -106,7 +107,7 @@ in A and B (a recolour only shows when the element is painted again).
 |---|:-:|---|
 | MemberListDecoratorsAPI | ⚠️ | tooltips on decorators (they are inline icons, mechanism 2) |
 | PlatformIndicators | ⚠️ | tooltips in the member list and DM rows |
-| oneko | ❌ | a sprite over everything that follows the mouse |
+| oneko | ✅ Linux | a sprite over everything that follows the mouse (`ui/over_window.h`) |
 | ImageZoom | ❌ | a lens over images (plus wheel input) |
 
 ### E. Gate or force animations - 3 plugins
@@ -335,7 +336,8 @@ Plan [guess for the details]: inline_icons records `(bounds, slot, tooltip text)
 move (the wndproc hook) Cinder hit-tests those rects. A hit shows a tooltip from a Cinder overlay: a
 deferred element in an always-present site such as `account_panel`, or a root-level site still to find.
 Phoenix's own tooltip components (`mana_gpui ... anchored_tooltip.rs`, `tooltip_trigger.rs`) might be
-callable instead; not looked at. oneko is the same overlay plus a timer that requests frames. ImageZoom
+callable instead; not looked at. oneko needs no
+element: on Linux it is painted after the window's own views (`ui/over_window.h`), and its timer asks for a frame. ImageZoom
 also needs wheel input inside the media viewer (`discord_desktop_media_viewer` views) and is L.
 
 **Robustness.** Mostly Cinder code over symbols it already uses. **Effort.** M (tooltips),

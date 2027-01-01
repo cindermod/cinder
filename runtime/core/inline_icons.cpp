@@ -1217,6 +1217,36 @@ void load_wanted() {
 
 }  // namespace
 
+struct OwnPicture : Picture {};
+
+OwnPicture* own_picture(const uint32_t* pixels, uint32_t w, uint32_t h) {
+    if (!inline_pictures_on() || !w || !h || w > 1024 || h > 1024) return nullptr;
+    uint8_t* px = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, (size_t)w * h * 4);
+    if (!px) return nullptr;
+    memcpy(px, pixels, (size_t)w * h * 4);   // little-endian: B, G, R, A
+    const Picture p = make_picture(px, w, h);
+    return p.arc ? new OwnPicture{p} : nullptr;
+}
+
+bool own_picture_paint(const OwnPicture* picture, void* window, const float bounds[4]) {
+    if (!g_paint_image) return false;
+    static const float square[4] = {};
+    InterlockedIncrement64((volatile LONG64*)picture->arc);   // paint_image consumes the reference
+    g_painting = true;
+    void* err = g_paint_image(window, bounds, bounds, square, picture->arc, 0, 0);
+    g_painting = false;
+    if (!err) return true;
+    if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image");
+    (*(void (**)(void*))*(void**)err)(err);
+    return false;
+}
+
+void own_picture_free(OwnPicture* picture) {
+    if (!picture) return;
+    if (reusable(*picture)) free_pictures({*picture});   // (else Phoenix still has it: it stays)
+    delete picture;
+}
+
 bool inline_image_painting() { return g_painting; }
 
 // Whether there can be such an image, before its numbers become ints: NaN and 1e30 don't fit in one. A radius that is

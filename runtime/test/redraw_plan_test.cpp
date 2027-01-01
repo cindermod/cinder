@@ -57,6 +57,14 @@ int main() {
     // What waits for a render runs in the first frame; the second shows what it made.
     plan.want_workspace();
     CHECK(frames(plan, 3) == "s s -");
+    // What is painted over the window needs one frame, and one that another request brings will do.
+    plan.want_draw();
+    CHECK(plan.waiting());
+    plan.want_draw();
+    CHECK(frames(plan, 3) == "s - -");
+    plan.want_workspace();
+    plan.want_draw();
+    CHECK(frames(plan, 3) == "s s -");
     plan.want_window();
     CHECK(frames(plan, 3) == "W W -");
 

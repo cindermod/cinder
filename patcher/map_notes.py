@@ -127,6 +127,7 @@ FIELDS = {
     "text_run_size": "sizeof(ShapedRun) in a LineLayout",
     "text_paint_app": "text_paint: 0 when it has no App argument (Cinder passes the App it captured)",
     "render_image_shift": "RenderImage: how far its fields moved (a new leading Arc; 0 before)",
+    "window_mouse": "gpui Window: offset of the mouse position, two f32",
 }
 
 TOP = {
@@ -210,6 +211,7 @@ FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 # cinder_symbols.LINUX_EXTRA_FIELDS: what a map without one says.
 EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
           "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
+          "window_mouse": "Cinder can not tell where the mouse is in a window, so oneko's cat stays away",
           "voice_sound_bytes": "this Discord hands its sounds over in a way Cinder does not know yet, so a theme's own sounds stay off",
           "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still",
           "reply_ref_id": "Cinder can not tell which message a reply answers, so times and other names in the line above a reply stay off",
