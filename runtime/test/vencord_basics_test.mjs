@@ -1,10 +1,10 @@
 // What Vencord's plugins expect around them: its icons, the functions for class names and style sheets, and the constants
-// that its build writes into the code. How an import of a .css file is resolved is in translate_test.cpp.
+// that its build writes into the code. How an import of a .css file is resolved is in js_busy_test.cpp.
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const drawn = [];
-const C = bootCinder({ now: () => 1000, themeColor: () => null, iconMarker: (path, svg, rgba, size, tip, name) => { drawn.push({ svg, rgba, size, name }); return "\u2009"; } });
-const [icons, css, styles, sheet, messages] = await bundle(["@components/Icons", "@utils/css", "@api/Styles", "cinder/styleSheet", "@api/MessageDecorations"], { imports: [...BOOT_IMPORTS, "cinder/vencordGlobals"] });
+const C = bootCinder({ now: () => 1000, themeColor: () => null, pluginEnabled: () => true, iconMarker: (path, svg, rgba, size, tip, name) => { drawn.push({ svg, rgba, size, name }); return "\u2009"; } });
+const [icons, css, styles, sheet, messages, { Menu: menu }] = await bundle(["@components/Icons", "@utils/css", "@api/Styles", "cinder/styleSheet", "@api/MessageDecorations", "@webpack/common"], { imports: [...BOOT_IMPORTS, "cinder/vencordGlobals"] });
 const { h } = C;
 const draw = element => {
     drawn.length = 0;
@@ -47,6 +47,12 @@ check("a size and a colour of the plugin's", (({ rgba, size }) => [rgba.toString
 check("... also on one made of lines", draw(h(icons.HistoryIcon, { color: "#ff0000" })).rgba.toString(16), "ff0000ff");
 check("the crown of a server's owner has its own colour", draw(h(icons.OwnerCrownIcon, {})).name, "status-warning");
 ok("the field an icon is drawn in stays its own", draw(h(icons.PlusIcon, { viewBox: "0 0 1 1" })).svg.includes('viewBox="0 0 18 18"'));
+check("a shape with a hole keeps it, one without is filled", [icons.InfoIcon, icons.UserIcon].map(Icon => (draw(h(Icon, {})).svg.match(/ fill-rule="[^"]*"/g) ?? []).map(r => r.trim())), [['fill-rule="evenodd"'], []]);
+C.definePlugin({ name: "MenuOfTest", authors: [], contextMenus: { "guild-context"(children) {
+    for (const name of ["InfoIcon", "TrashIcon", "BackupRestoreIcon"]) children.push(h(menu.MenuItem, { id: name, label: name, icon: icons[name] }));
+} } });
+C.sync();
+check("in a menu Discord's own icon stands for them, where it has one", JSON.parse(C.navMenu("guild-context", "10")).filter(i => i.plugin === "MenuOfTest").map(i => i.icon), ["CircleInformation", "Trash", ""]);
 check("the names of Discord's icons for menus", all.map(([, i]) => i.cinderIcon).filter(n => n !== undefined && !/^[A-Z][A-Za-z]+$/.test(n)), []);
 check("DiscordIconSizes", icons.DiscordIconSizes, { xxs: 12, xs: 16, sm: 18, md: 24, lg: 32, refresh_sm: 20 });
 
