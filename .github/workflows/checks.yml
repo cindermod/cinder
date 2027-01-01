@@ -163,8 +163,8 @@ jobs:
           npm ci --no-audit --no-fund --prefix runtime/tools
           python -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
           sudo sysctl -w vm.mmap_rnd_bits=28   # test_sanitize_preload starts a program with ASan
-      - name: The Python tests   # all of them take 20 to 26 minutes, depending on the runner
-        run: python tools/checks.py run --base "$BASE" --only py --within 37
+      - name: The Python tests   # one after another all of them took 20 to 27 minutes. The nightly run still does it that way
+        run: python tools/checks.py run --base "$BASE" --only py --at-once 3 --within 37
 
   scanner:      # Rust's tests need nothing of the others, and compiling takes as long as the runner is slow
     needs: plan
