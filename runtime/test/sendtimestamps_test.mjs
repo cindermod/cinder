@@ -43,6 +43,8 @@ const button = Plugin.chatBarButton.render({ isAnyChat: true, channel: C.channel
 button.props.onClick({});
 check("it opens with one description", sent.length, 1);
 ok("... which has the relative time", sent[0].includes("less than a minute ago"));
+const day = new Date(clock), date = `${day.getMonth() + 1}/${day.getDate()}/${day.getFullYear()}`;
+ok("short dates have no zeros in front, as Phoenix shows them", sent[0].includes(`"${date}"`) && sent[0].includes(`"${date} `), date);
 await pass(50_000);
 check("50 s untouched: nothing new to draw", sent.length, 1);
 await pass(130_000);
