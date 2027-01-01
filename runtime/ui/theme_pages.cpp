@@ -239,6 +239,9 @@ void install() {
     std::string on;
     for (int p = 0; p < PAGES; p++) on += std::string(p ? ", " : "") + kNames[p] + (g_can >> p & 1 ? " on" : " off");
     vp_log("themes: own backgrounds: %s, pictures %s", on.c_str(), g_can_pictures ? "on" : "off");
+    if (!(g_can >> LOGIN & 1))
+        vp_log("themes: the login page's background is off: %s", cinder_symbol_opt("asset_embedded_get")
+               ? "Cinder's hook for Discord's pictures isn't in (the lines above say why)" : "asset_embedded_get isn't in this build's map");
 }
 
 }  // namespace theme_pages

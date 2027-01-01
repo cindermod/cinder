@@ -6,7 +6,16 @@
 #include "ui/page_picture.cpp"
 #include <condition_variable>
 
-void vp_log(const char*, ...) {}
+#include <cstdarg>
+static std::string g_log;
+static std::mutex g_log_mu;      // (pictures are read on a thread)
+void vp_log(const char* f, ...) {
+    char b[400];
+    va_list a;
+    va_start(a, f), vsnprintf(b, sizeof b, f, a), va_end(a);
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    g_log = b;
+}
 bool cinder_plugin_enabled(const char*, bool) { return true; }
 static bool g_in_map = true, g_settings_in_map = false, g_chat_in_map = false, g_friends_in_map = false, g_quad_in_map = false;
 uint8_t* cinder_symbol_opt(const char* name) {
@@ -310,11 +319,13 @@ int main(int argc, char** argv) {
     g_orig = &own;
     asset_overrides_install();
     install();
-    CHECK(g_can == 0 && asset(kLoginPicture) == "Discord's");
+    CHECK(g_can == 0 && asset(kLoginPicture) == "Discord's" && g_log.find("login page's background is off: asset_embedded_get isn't in this build's map") != std::string::npos);
     g_in_map = true;
+    install();              // the function is there, the hook isn't: the log doesn't blame the map
+    CHECK(g_can == 0 && g_log.find("login page's background is off: Cinder's hook") != std::string::npos);
     asset_overrides_install();
     install();
-    CHECK(g_can == 1 << LOGIN && asset(kLoginPicture) == "Discord's");
+    CHECK(g_can == 1 << LOGIN && asset(kLoginPicture) == "Discord's" && g_log.find("login on, ") != std::string::npos);
     Pages on{};
     on[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
     g_tell(on);

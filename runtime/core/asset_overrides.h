@@ -18,7 +18,7 @@ struct AssetOverride {
 };
 
 // Hooks the embedded asset lookup (patcher: sym_asset_embedded_get) with the native overrides.
-// Before Phoenix's first frames (vpcore.cpp: early_hooks on Windows, vp_main on Linux).
+// Before Phoenix's first frames (vpcore.cpp first_frame_hooks).
 void asset_overrides_install();
 // The overrides of JS plugins, as JSON {"<path>": {"path": "<embedded path>"} | {"data": "<file
 // contents>"}}, every one at once (they replace the JS ones before; the native ones stay). True
