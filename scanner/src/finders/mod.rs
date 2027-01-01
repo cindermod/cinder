@@ -15,6 +15,8 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod pages;
+pub mod quads;
 pub mod panics;
 pub mod pictures;
 pub mod rail;
@@ -180,6 +182,13 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("deep_link_open", "clipboard", links::symbol),
     ("gateway_ws_next", "gateway", gateway::symbol),
     ("context_menu_open", "navmenus", modal::symbol),      // the role menu's opener names the slot
+    ("settings_body", "pages", pages::symbol),
+    ("settings_body_background", "pages", pages::symbol),
+    ("chat_column", "pages", pages::symbol),
+    ("chat_column_background", "pages", pages::symbol),
+    ("friends_page", "pages", pages::symbol),
+    ("asset_embedded_get", "pages", pages::symbol),
+    ("paint_quad", "pages", quads::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -557,11 +566,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_140() {
+    fn symbols_are_unique_and_147() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 140);
+        assert_eq!(n.len(), 147);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 140);
+        assert_eq!(n.len(), 147);
     }
 }
