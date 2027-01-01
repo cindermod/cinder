@@ -439,6 +439,7 @@ namespace {
 // does not rebuild an idle pane): the last value is kept and reported when the listener is set.
 std::atomic<void (*)(uint64_t)> g_channel_listener{nullptr};
 std::atomic<uint64_t> g_pane_channel{0};   // written on the UI thread only
+std::atomic<bool> g_channel_again{false};   // ui_inject_channel_again
 
 bool g_pane_layout_bad = false;   // UI thread only
 
@@ -470,7 +471,8 @@ uint64_t read_channel(const uint8_t* pane) {
         return 0;
     }
     if (!plausible_snowflake(id)) return 0;
-    if (id == g_pane_channel.load(std::memory_order_relaxed)) return id;
+    const bool again = g_channel_again.exchange(false);
+    if (id == g_pane_channel.load(std::memory_order_relaxed) && !again) return id;
     static bool logged = false;
     if (!logged) { logged = true; vp_log("ui: the chat pane's channel is read (Selected stores follow it)"); }
     g_pane_channel.store(id);
@@ -1026,6 +1028,8 @@ void ui_inject_add_press(uint8_t* div, uint64_t id) { add_press(div, id); }
 void ui_inject_add_hover(uint8_t* div, uint64_t id) { click_actions_add_hover(div, id, &on_hover); }
 
 void ui_inject_set_draft_listener(void (*fn)(bool empty)) { g_draft_listener = fn; }
+// The listener is told the channel the next time the pane is drawn, also when it is the one it was told last.
+void ui_inject_channel_again() { g_channel_again.store(true); }
 void ui_inject_set_channel_listener(void (*fn)(uint64_t)) {
     g_channel_listener.store(fn);
     // Report the pane's channel until it stops changing: a change on the UI thread racing this can

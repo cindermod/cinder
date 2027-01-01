@@ -961,6 +961,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool native_page_init(uint8_t*); native_page_init(exe); }
 #endif
     { extern bool ui_inject_install(uint8_t*); ui_inject_install(exe); }
+#ifdef _WIN32
+    { extern void page_title_install(); page_title_install(); }   // Friends, forums and pages without a chat, too
+#endif
 #ifdef __linux__
     { extern void open_channel_install(); open_channel_install(); }   // forums and pages without a chat, too
     { extern void a11y_text_install(); a11y_text_install(); }   // screen readers get texts without Cinder's marks
