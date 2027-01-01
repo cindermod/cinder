@@ -991,13 +991,13 @@ public:
         if (!item.empty()) for (const auto& [n, i] : by_name) if (n != name && items[i].files.item == item) out.push_back(n);
         return out;
     }
-    // The files whose report (core/plugin_report.h) belongs on that plugin's page, or nullptr: none for what never runs.
     // The plugins of Cinder's that are used in the place of the file with this card.
     struct Ours { std::vector<std::string> names; own_instead::How how = own_instead::How::Same; };
     Ours ours_for(const std::string& name) const {
         auto it = by_name.find(name);
         return it == by_name.end() || items[it->second].gone ? Ours{} : Ours{items[it->second].ours, items[it->second].how};
     }
+    // The files whose report (core/plugin_report.h) belongs on that plugin's page, or nullptr: none for what never runs.
     const Plugin* read_for(const std::string& name) const {
         auto it = by_name.find(name);
         if (it == by_name.end()) return nullptr;
