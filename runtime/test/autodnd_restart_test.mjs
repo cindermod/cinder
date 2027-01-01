@@ -11,6 +11,7 @@ Date.now = () => now;
 bootCinder({ now: () => now, pluginEnabled: () => false });
 const { statusOf, timesOf, withStatus } = await bundle("plugins/autoDndWhilePlaying/index.tsx");
 // The server: the status setting of each account, as you or the plugin left it, and its changes by the plugin.
+let ownTime = false;   // the server writes its own time into each change, and tells of it before it answers
 let account = "1", network = "fine", said = true;   // network: "fine", "gone", "no answer" (the change gets there)
 const server = {}, writes = [];
 const flush = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
@@ -26,6 +27,7 @@ async function start(play = []) {   // Discord starts, signs in and sends its fi
             if (network !== "gone" && method === "PATCH") {
                 writes.push(statusOf(JSON.parse(body).settings));
                 mine.settings = JSON.parse(body).settings;
+                if (ownTime) mine.settings = withStatus(mine.settings, statusOf(mine.settings), timesOf(mine.settings).expires, created(now + 7));
                 if (said) echo();
             }
             const answer = url === "/users/@me" ? { id: account } : { settings: mine.settings };
@@ -114,6 +116,16 @@ await start(); on = false; C.sync(); await flush();
 check("switched off right after the start: back at once", wrote(), ["online"]);
 await plays(); now += 1000; pick("dnd", { here: false }); await start(); on = false; C.sync(); await flush();
 check("... but not when you picked it yourself", wrote(), []);
+
+// ---- a server that has its own time for a change
+ownTime = true;
+await plays("idle"); await wait(60_000); await ends();
+check("the server writes its own time: idle is back after the game", [wrote(), status()], [["idle"], "idle"]);
+await plays("idle"); await start(); await wait(21_000);
+check("... also when Discord went away meanwhile", [wrote(), status()], [["idle"], "idle"]);
+await plays("idle"); now += 60_000; pick("dnd"); await ends();
+check("... but not when you picked Do Not Disturb yourself since", [wrote(), status()], [[], "dnd"]);
+ownTime = false;
 
 // ---- a request fails
 await plays(); network = "gone"; await ends();

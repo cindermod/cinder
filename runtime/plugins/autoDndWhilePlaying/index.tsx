@@ -90,6 +90,7 @@ const LOOK_AGAIN_MS = 30000, LOOKS = 10;
 interface Kept { back: string; expires: number; created: number[]; set: string; at: number[]; }
 const KEY = "AutoDNDWhilePlaying_changed";
 let kept: Record<string, Kept> = {}, loaded: Promise<void> | null = null;
+let writing: Kept | null = null;   // the change that is on its way: Discord can tell of it before it answers
 const me = (): string | undefined => as ?? UserStore.getCurrentUser()?.id;
 const changedHere = (): Kept | undefined => kept[me() ?? ""];
 
@@ -463,7 +464,14 @@ function updatedStatus(e: any): string | undefined {
 
 // Vencord's handleUserSettingsChange: a status picked meanwhile is not put back later.
 function seeStatus(status: string, proto: string) {
-    const id = me(), changed = changedHere();
+    const id = me();
+    if (writing && changedHere() === writing && status === writing.set) {   // (should the server have its own time for it: that one counts)
+        try {
+            const { expires, created } = timesOf(proto);
+            if (!expires && created.length && !same(created, writing.at)) keep(id, writing = { ...writing, at: created });
+        } catch { }
+    }
+    const changed = changedHere();
     let ours = false, picked = false;   // as far as its time says
     try {
         ours = !!changed && isOurs(proto, changed, changed.set, true);
@@ -518,17 +526,20 @@ async function write(proto: string, status: string, changed: Kept | null, refuse
         const settings = times ? withStatus(proto, status, times.expires, times.created) : withStatus(proto, status, 0, changed?.at ?? createdNow());
         const id = whose;
         if (changed) keep(id, changed);
+        writing = changed;
         const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings }, refused });
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
         failed = 0;
         const now = r?.body?.settings;
         if (!changed) keep(id, undefined);
-        else if (typeof now === "string" && id && kept[id] === changed && statusOf(now) === status) keep(id, { ...changed, at: timesOf(now).created });
+        else if (typeof now === "string" && id && kept[id] === writing && statusOf(now) === status) keep(id, { ...changed, at: timesOf(now).created });
         return true;
     } catch (e: any) {
         if (e?.twoAccounts) logger.info(`status ${status} not set: not sure which account this is`);
         else logger.error(`Failed to set status ${status}`, e);
         return false;
+    } finally {
+        writing = null;
     }
 }
 
