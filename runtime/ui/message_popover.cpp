@@ -6,11 +6,16 @@
 // 2.0.102170), run for every bar, also when it adds nothing. The detour adds one child after it (ui/node_slots.h), which
 // is where Vencord has its buttons. env points to the message's id (fields.py hover_bar_quick_id).
 //
-// The bar is built for one message at a time, each time its row is drawn. Only that message's buttons are asked for, so
-// plugins don't look at every message of the channel; they come a moment after the bar, on its left.
+// The bar is built each time its row is drawn, and for more than one message in the same frame. Only those messages'
+// buttons are asked for, so plugins don't look at every message of the channel, and each message once: asking for the
+// two of a frame in turn made the buttons anew all the time, and left them out of some frames.
+// The buttons come a moment after the bar. What Discord has on the left of them would then move under the mouse, so the
+// slot "message-popover-place" keeps their place, which is equally wide for every message.
 #include <windows.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <iterator>
 #include "MinHook.h"
 #include "core/hook_batch.h"
 #include "core/log.h"
@@ -27,10 +32,21 @@ using StepFn = u64(__fastcall*)(u64 bar, u64 env, u64 a3, u64 a4);
 StepFn g_orig = nullptr;
 int64_t g_env_id = -1;
 std::atomic<bool> g_wanted{false};   // a plugin has a button for the bar
-std::atomic<u64> g_asked{0};         // the message JS was last told about
+constexpr int kKeep = 4;              // no more than MessagePopover.js keeps
+u64 g_asked[kKeep] = {};              // the messages JS was last told about; UI thread
+int g_next = 0;                       // UI thread
+std::atomic<bool> g_ask_again{false};
 int g_misses = 0;                    // UI thread
 
-NodeSlot g_slot{"message-popover:", "message popover", nullptr, nullptr};
+NodeSlot g_slot{"message-popover:", "message popover", nullptr, nullptr, "message-popover-place"};
+
+bool asked(u64 id) {
+    if (g_ask_again.exchange(false)) std::fill(std::begin(g_asked), std::end(g_asked), 0);
+    if (std::find(std::begin(g_asked), std::end(g_asked), id) != std::end(g_asked)) return true;
+    g_asked[g_next] = id;
+    g_next = (g_next + 1) % kKeep;
+    return false;
+}
 
 bool read_id(u64 env, u64* id) {
     SEH_TRY {
@@ -53,7 +69,7 @@ u64 __fastcall quick_hook(u64 bar, u64 env, u64 a3, u64 a4) {
     bar = g_orig(bar, env, a3, a4);
     if (!id || !bar || !native_page_ready()) return bar;
     g_misses = 0;
-    if (g_asked.exchange(id) != id) cinder_message_popover_shown(id);
+    if (!asked(id)) cinder_message_popover_shown(id);
     auto node = node_slot_for(g_slot, id);
     if (!node || !node->is_object()) return bar;
     const u64 with = node_slot_add(bar, g_slot, id, node_slot_version(node));
@@ -68,7 +84,7 @@ bool message_popover_on() { return g_orig && !g_slot.off.load(std::memory_order_
 
 // From JS: whether any plugin has a button. The next bar asks again, also for the same message.
 void message_popover_want(bool on) {
-    g_asked = 0;
+    g_ask_again = true;
     g_wanted = on;
     native_page_request_redraw();
 }

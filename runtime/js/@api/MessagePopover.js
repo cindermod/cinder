@@ -6,7 +6,9 @@
 
 // Vencord: src/api/MessagePopover.tsx. Buttons in the bar over the message under the mouse, after the quick reactions.
 // On Phoenix they are drawn by Cinder's slot "message-popover:<id>" (ui/message_popover.cpp). The native side says which
-// message has the bar (Cinder.messagePopoverShown) and only that one's buttons are built, a moment after the bar.
+// messages have the bar (Cinder.messagePopoverShown): Phoenix can draw two in one frame. Only their buttons are built, a
+// moment after the bar. Discord's own buttons are on the left of ours and the bar's right edge is fixed, so the place of
+// ours is always equally wide, from the bar's first frame on: a click meant for a button must not land on a reaction.
 import { addSlotProvider, removeSlotProvider, owned } from "cinder/ui";
 import { onAccountsChange } from "cinder/accounts";
 import { ChannelStore, MessageStore, accountCertain, channelsOnScreen, currentLogin, onLoginLost } from "cinder/stores";
@@ -61,27 +63,33 @@ const find = id => {
     }
 };
 
-// The message with the bar. A click can arrive after the message or the account it was for is gone.
-let shown = null, revision = 0;   // { id, login, revision }
+// The messages that had the bar last, the newest at the end. A click can arrive after the message or the account it was
+// for is gone. ui/message_popover.cpp tells each of its last kKeep messages once, so no fewer are kept here.
+const KEEP = 4;
+const shown = new Map();   // id -> { login, revision }
+let on = false, revision = 0;
 const forget = C.unowned(() => {
-    if (!shown) return;
-    shown = null;
+    if (!shown.size) return;
+    shown.clear();
+    if (on) N.messagePopoverWant?.(true);   // the native side names them again
     C.uiSchedule?.(true);
 });
 onAccountsChange(forget);
 onLoginLost(forget);
 C.messagePopoverShown = id => {
     id = String(id);
-    if (shown?.id === id && shown.login === currentLogin()) return;
-    shown = { id, login: currentLogin(), revision: ++revision };
-    C.uiSchedule?.(true);
+    const had = shown.get(id), known = had?.login === currentLogin();
+    shown.delete(id);
+    shown.set(id, known ? had : { login: currentLogin(), revision: ++revision });
+    if (shown.size > KEEP) shown.delete(shown.keys().next().value);
+    if (!known) C.uiSchedule?.(true);
 };
 
 // Vencord's own way in: the buttons for a message, as elements.
 export function _buildPopoverElements(_Component, message) {
     const channel = message && ChannelStore.getChannel(message.channel_id), out = [];
     if (!channel) return out;
-    const at = shown;
+    const at = shown.get(message.id);
     for (const [id, entry] of MessagePopoverButtonMap) {
         if (!enabled(id)) continue;
         try {
@@ -89,7 +97,7 @@ export function _buildPopoverElements(_Component, message) {
             if (!item) continue;
             const target = {
                 revision: at?.revision,
-                current: () => shown === at && accountCertain() && at?.login === currentLogin()
+                current: () => shown.get(message.id) === at && accountCertain() && at?.login === currentLogin()
                     && MessagePopoverButtonMap.get(id) === entry && enabled(id) && !!find(message.id),
             };
             const tree = C.h(PopoverButton, { key: item.key ?? id, item: { ...item, icon: item.icon ?? entry.icon, message, channel } });
@@ -101,25 +109,30 @@ export function _buildPopoverElements(_Component, message) {
 
 // The bar's own provider: no plugin's, even when the first button is added from one's start().
 const provide = C.unowned(function provide() {
-    const out = new Map(), message = shown && accountCertain() && shown.login === currentLogin() ? find(shown.id) : null;
-    if (!message) return out;
-    const buttons = _buildPopoverElements(PopoverButton, message);
-    if (buttons.length) out.set(`message-popover:${message.id}`, () => ({ type: "div", props: { style: { display: "flex" }, children: buttons } }));
+    if (accountCertain() && [...shown.values()].some(at => at.login !== currentLogin())) forget();   // (another login)
+    const out = new Map(), width = SIZE * [...MessagePopoverButtonMap.keys()].filter(enabled).length;
+    if (!width) return out;
+    const place = children => () => ({ type: "div", props: { style: { display: "flex", justifyContent: "flex-end", flexShrink: 0, width, height: SIZE }, children } });
+    out.set("message-popover-place", place([]));   // for a bar whose buttons aren't there yet
+    for (const [id, at] of shown) {
+        const message = accountCertain() && at.login === currentLogin() ? find(id) : null;
+        const buttons = message ? _buildPopoverElements(PopoverButton, message) : [];
+        if (buttons.length) out.set(`message-popover:${id}`, place(buttons));
+    }
     return out;
 });
 
 // The events that can change a button: about messages, about who may do what, and what a plugin with a button handles itself.
 let handled = new Set();
-const changes = type => !!shown && (handled.has(type) || /^(MESSAGE|CHANNEL|THREAD|GUILD_ROLE|GUILD_MEMBER_UPDATE)/.test(type));
+const changes = type => shown.size > 0 && (handled.has(type) || /^(MESSAGE|CHANNEL|THREAD|GUILD_ROLE|GUILD_MEMBER_UPDATE)/.test(type));
 
-let on = false;
 function sync() {
     const owners = new Set([...MessagePopoverButtonMap.values()].map(b => C.ownerOf(b.render)));
     handled = new Set([...C.plugins ?? []].filter(p => owners.has(p.name)).flatMap(p => Object.keys(p.flux ?? {})));
     const want = MessagePopoverButtonMap.size > 0;
     if (want === on) { C.uiSchedule?.(); return; }
     on = want;
-    if (on) addSlotProvider(provide, changes); else { removeSlotProvider(provide); shown = null; }
+    if (on) addSlotProvider(provide, changes); else { removeSlotProvider(provide); shown.clear(); }
     N.messagePopoverWant?.(on);
 }
 
