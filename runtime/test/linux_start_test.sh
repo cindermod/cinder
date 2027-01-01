@@ -121,7 +121,7 @@ replaced() {
 replaced one-file 'console.log("the user has changed this file");'
 expect "js: $((plugins + 1)) plugin(s) loaded, 0 failed"
 expect "the user has changed this file"
-replaced one-file-with-an-error 'import { nothing } from "./none";'
+replaced one-file-with-an-error 'import { nothing } from "./none"; nothing();'   # (an import that nothing uses is no error: it is left out)
 expect "js: $plugins plugin(s) loaded, 1 failed"
 if grep -qF "the user has changed this file" "$log"; then fail "a file that can't be used ran"; else echo "PASS nothing of it runs"; fi
 
