@@ -7,6 +7,12 @@
 #include <map>
 #include <string_view>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX            // (std::min and std::max below)
+#endif
 #include <windows.h>
 #endif
 #include "core/zip_read.h"
@@ -240,8 +246,8 @@ std::string read_png(const std::string& file, Picture& out) {
             if (w < kMinSide || h < kMinSide) return "smaller than 16 x 16 pixels";
             if (w > kMaxSide || h > kMaxSide) return "larger than 1024 x 1024 pixels";
             const int parts = color == 0 || color == 3 ? 1 : color == 2 ? 3 : color == 4 ? 2 : color == 6 ? 4 : 0;
-            const bool small = depth == 1 || depth == 2 || depth == 4;
-            if (!parts || !(depth == 8 || (depth == 16 && color != 3) || (small && parts == 1)) || body[10] || body[11] || (uint8_t)body[12] > 1) return kBadPng;
+            const bool packed_bits = depth == 1 || depth == 2 || depth == 4;
+            if (!parts || !(depth == 8 || (depth == 16 && color != 3) || (packed_bits && parts == 1)) || body[10] || body[11] || (uint8_t)body[12] > 1) return kBadPng;
             bits = parts * depth;
             interlaced = body[12] == 1;
             palette = color != 3;
