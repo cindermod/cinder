@@ -141,6 +141,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("paint_line", 13, false),
     ("text_align_x", 13, false),
     ("paint_image", 13, false),
+    ("paint_quad", 13, false),
     ("div_element_paint", 13, false),
     ("menu_user_build", 14, false),
     ("menu_user_collect", 14, false),

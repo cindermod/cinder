@@ -249,7 +249,7 @@ GROUPS = [
         ("paint_line", "l", ""),                      # Linux: icons drawn per line (gpui inlines WrappedLine::paint)
         ("text_align_x", "l", ""),                    # Linux: where a centred or right-aligned row starts
         ("paint_image", "wlm", ""),
-        ("paint_quad", "w", ""),                       # for pictures behind a page; nothing uses it yet
+        ("paint_quad", "wl", ""),                       # for pictures behind a page; nothing uses it yet
         ("div_element_paint", "l", ""),               # Linux: grey pictures (platform/linux/grey_images.cpp)
         ("display_name_paint", "w", ""),             # styled names painted glyph by glyph (ui/display_name.cpp)
         ("display_name_paint_40", "w", ""),          # the same where its glyphs are 0x40 bytes (2.0.101989)
@@ -467,6 +467,7 @@ LINUX_RUST_ONLY = (
     "chat_column_background",
     "friends_page",
     "asset_embedded_get",
+    "paint_quad",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",

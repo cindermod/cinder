@@ -8750,7 +8750,8 @@ def sym_paint_quad(img):
     gradient); its bounds are at +0x4c (x, y, width, height), the corners at +0x5c, the borders' widths at +0x6c.
 
     Two signs that don't depend on each other. What it does: it calls one of the few-times-used helpers that the painters
-    of pictures call too ("the atlas built no tile": paint_image), and begins with reading the bounds and the four borders from its second argument. And what it is given:
+    of pictures call too ("the atlas built no tile": paint_image), and begins with reading the bounds and the four borders
+    from its second argument. And what it is given:
     at least five callers build exactly such a quad on their stack (15 on 2.0.102170, 16 on canary 2.0.102344)."""
     pictures = {b for b, _ in funcs_referencing(img, "the atlas built no tile")}
     near = set()
