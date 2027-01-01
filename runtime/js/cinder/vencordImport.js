@@ -17,12 +17,12 @@ const { h, OptionType } = C;
 const SLOT = "import:vencord";
 
 const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
-const LONG = 60, MANY = 50;
-function clip(s) {
+const LONG = 60, RULE = 300, MANY = 50;
+function clip(s, long = LONG) {
     // The preview counts code points, even when a name contains emoji.
-    const text = graphemePrefix(s, 2 * LONG + 2).replace(/\s+/g, " ");
+    const text = graphemePrefix(s, 2 * long + 2).replace(/\s+/g, " ");
     const points = Array.from(text);
-    return points.length > LONG ? graphemePrefix(text, points.slice(0, LONG).join("").length) + "..." : text;
+    return points.length > long || s.length > 2 * long + 2 ? graphemePrefix(text, points.slice(0, long).join("").length) + "..." : text;
 }
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -200,6 +200,24 @@ let shown = null;   // { text, read, plan, withOff, result, stale, problem, busy
 
 const SECRET = /key|token|bearer|secret|pass|pwd|auth|session|cookie|webhook|cred|login|private/i;
 const ADDRESS = /^\s*([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is;
+// The rules of TextReplace that are new, each with what it finds and what it makes of it.
+const RULES = ["stringRules", "regexRules"];
+function ruleLines({ plugin, key, from, to }) {
+    if (plugin !== "TextReplace" || !RULES.includes(key) || !Array.isArray(to)) return [];
+    const say = r => ["find", "replace", "onlyIfIncludes"].map(k => JSON.stringify(clip(String(r[k] ?? ""), RULE)));
+    const had = new Set((Array.isArray(from) ? from : []).filter(isObject).map(r => JSON.stringify([r.find, r.replace, r.onlyIfIncludes])));
+    const rules = to.filter(r => isObject(r) && r.find && !had.has(JSON.stringify([r.find, r.replace, r.onlyIfIncludes])));
+    return [...rules.slice(0, MANY).map(r => { const [find, replace, only] = say(r); return `${key}: find ${find}, replace with ${replace}${r.onlyIfIncludes ? `, only if the message has ${only}` : ""}`; }),
+        ...(rules.length > MANY ? [`${key}: and ${count(rules.length - MANY, "more rule", "more rules")}`] : [])];
+}
+// What the plugins that go on say about privacy and security, as on their own pages.
+function noteLines(names) {
+    const privacy = N.settingGet("Cinder", "privacyNotes") !== "false";
+    return names.flatMap(name => {
+        const says = C.saysOf(C.plugins.find(p => p.name === name)), notes = [...says.security, ...(privacy ? says.privacy : [])];
+        return notes.length ? [`${name}: ${notes.join(" ")}`] : [];
+    });
+}
 // An address can hold a name and password, or a key: only the server is shown.
 function serverOf(v) {
     const [, scheme, host, rest] = ADDRESS.exec(v) ?? [];
@@ -226,7 +244,7 @@ const line = (text, style) => h("div", { style: { fontSize: 14, ...style } }, te
 const group = (title, ...lines) => h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
     h("div", { style: { fontSize: 14, fontWeight: 600 } }, title), ...lines);
 // These names, of `all`.
-const listed = (names, all = names.length) => names.slice(0, MANY).map(clip).join(", ") + (all > MANY ? ` and ${all - MANY} more` : "");
+const listed = (names, all = names.length) => names.slice(0, MANY).map(n => clip(n)).join(", ") + (all > MANY ? ` and ${all - MANY} more` : "");
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function LeftOut({ plan }) {
@@ -269,12 +287,12 @@ function ImportPage() {
             plan.cinder ? line("Nothing is changed yet. Importing replaces all of Cinder's settings with the ones in this file, also those that aren't plugins' (notifications, themes).", MUTED)
             : line(`Nothing is changed yet, and nothing is sent anywhere. Cinder has ${count(plan.matched, "plugin", "plugins")} of this file.`, MUTED)),
         stale ? line("Your settings have changed since this list was made. This is the new list, nothing was imported yet.", { color: "var(--status-danger)" }) : null,
-        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", "))) : null,
+        plan.on.length ? group(`Switch on (${plan.on.length})`, line(plan.on.join(", ")), ...noteLines(plan.on).map(t => line(t, MUTED))) : null,
         plan.off.length && plan.cinder ? group(`Switch off (${plan.off.length})`, line(plan.off.join(", "))) : plan.off.length ? h(FormSwitch, {
             title: `Also switch off (${plan.off.length})`, description: `On in Cinder, off in Vencord: ${plan.off.join(", ")}`,
             value: withOff, hideBorder: true, onChange: v => { shown.withOff = v; renderAll(); },
         }) : null,
-        options.size ? group(`Options (${plan.options.length})`, ...[...options].map(([plugin, list]) => line(`${plugin}: ${list.join("; ")}`))) : null,
+        options.size ? group(`Options (${plan.options.length})`, ...[...options].map(([plugin, list]) => line(`${plugin}: ${list.join("; ")}`)), ...plan.options.flatMap(ruleLines).map(t => line(t, MUTED))) : null,
         changes ? null : line("Your settings are like that already."),
         h(LeftOut, { plan }),
         result ? line("Your settings of now could not be saved to a file, so nothing was imported. Check Cinder's folder.", { color: "var(--status-danger)" }) : null,
