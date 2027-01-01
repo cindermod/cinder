@@ -170,6 +170,8 @@ INSTEAD = {("win", "x64"): {
     "gif_tab_new_cx6": [("gif_tab_new",)],
     "typing_dots_anim": [("typing_dots_anim_r9",)],                                     # noTypingAnimation
     "typing_dots_anim_r9": [("typing_dots_anim",)],
+    "emoji_search": [("emoji_search_scoped",)],                                         # noServerEmojis
+    "emoji_search_scoped": [("emoji_search",)],
     "menu_emoji_build": [("menu_emoji_open", "menu_emoji_click")],                      # nav_menus.cpp, list
     "menu_chain_icon": [("menu_emoji_open", "menu_emoji_click")],
     "menu_chain_item_new": [("menu_emoji_open", "menu_emoji_click")],

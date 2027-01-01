@@ -7742,12 +7742,16 @@ def sym_emoji_query(img):
     return _one(hits, "emoji_query: the emoji search's caller")
 
 
-def sym_emoji_search(img):
+def sym_emoji_search(img, scoped=False):
     """NoServerEmojis: the emoji autocomplete's search, search(out: &mut Vec<Row>, ..). emoji_query
     (FavoriteEmojiFirst's hook) keeps its out pointer from rcx and hands it to this one call
     (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
     the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
-    plugins can be on."""
+    plugins can be on.
+
+    scoped (emoji_search_scoped, 0x13f67aad on canary 2.0.102335): the search takes one argument more. Instead of the
+    channel's id it gets what to search for, (0, channel id) or (1, server id), so everything behind is one further. Its
+    second caller searches a server's emoji."""
     q = _symbol_any(img, "emoji_query")
     beg, end = img.func_of(q)
     ins = list(img.disasm(beg, end))
@@ -7764,25 +7768,46 @@ def sym_emoji_search(img):
     hits = {int(i.op_str, 16) for k, i in enumerate(ins)
             if i.mnemonic == "call" and i.op_str.startswith("0x") and rcx_is_out(k)}
     search = _one(hits, "emoji_search: emoji_query's call with its out Vec")
-    if len(_call_sites(img, search)) != 1:
+    sites = _call_sites(img, search)
+    if not scoped and len(sites) != 1:
         raise Refused("emoji_search: called from more than emoji_query")
     try:
-        _emoji_search_shape(img, ins, out, search)
+        if scoped:
+            _emoji_search_scopes(img, q, sites)
+        _emoji_search_shape(img, ins, out, search, 11 if scoped else 10)
     except (ValueError, StopIteration, IndexError) as e:   # code this does not read: not the shape checked
         raise Refused(f"emoji_search: unexpected code around the search ({type(e).__name__})") from e
     return search
 
 
-def _emoji_search_shape(img, ins, out, search):
-    """emoji_search's checks once it is found; a failure is Refused (no fallback may pick it)."""
+def _emoji_search_scopes(img, q, sites):
+    """emoji_search_scoped's two callers: emoji_query passes 0 (a channel) as the 3rd argument, the other one 1 (a server)."""
+    scopes = {}
+    for site in sites:
+        f, _ = img.func_of(site)
+        last = None
+        for i in reversed(list(img.disasm(f, site))[-24:]):
+            if i.mnemonic == "call":
+                break
+            if i.op_str.split(",")[0] in ("r8", "r8d", "r8w", "r8b"):
+                last = (i.mnemonic, i.op_str)
+                break
+        scopes.setdefault(f, []).append({("xor", "r8d, r8d"): 0, ("mov", "r8d, 1"): 1}.get(last or ("", "")))
+    if scopes.pop(q, None) != [0] or list(scopes.values()) != [[1]]:
+        raise Refused("emoji_search_scoped: not called for a channel by emoji_query and for a server by one other function")
+
+
+def _emoji_search_shape(img, ins, out, search, limit):
+    """emoji_search's checks once it is found; a failure is Refused (no fallback may pick it).
+    limit: which argument is the row limit."""
     import re
-    # The hook passes 12 arguments through (4 registers, 8 on the stack up to [rsp + 0x58]) and
+    # The hook passes 12 arguments through (4 registers, 8 on the stack up to [rsp + 0x58]), 13 with a scope, and
     # reads the Vec after the search returns, so: no stack argument past that, and emoji_query
     # neither writes its out Vec after the call nor reads the search's return value.
     at = next(k for k, i in enumerate(ins) if i.mnemonic == "call" and i.op_str == hex(search))
     args = [int(m.group(1), 16) for i in ins[max(0, at - 24):at]
             for m in [re.search(r"ptr \[rsp \+ (0x[0-9a-f]+)\], ", i.op_str)] if m and i.mnemonic in ("mov", "and")]
-    if args and max(args) > 0x58:
+    if args and max(args) > 8 * (limit + 1):
         raise Refused("emoji_search: more stack arguments than the hook passes through")
     returned = True   # rax / rdx / xmm0 still hold what the search returned
     for i in ins[at + 1:]:
@@ -7796,14 +7821,14 @@ def _emoji_search_shape(img, ins, out, search):
         elif returned and (re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", src)
                            or (i.mnemonic not in ("mov", "lea") and re.search(r"\b(rax|eax|al|rdx|edx|dl|xmm0)\b", dst))):
             raise Refused("emoji_search: emoji_query reads the search's return value")
-    _emoji_search_limit(img, search)
+    _emoji_search_limit(img, search, limit)
 
 
-def _emoji_search_limit(img, search):
-    """The search's 10th argument is the row limit (the autocomplete's 10): its only use is as rdx
+def _emoji_search_limit(img, search, limit):
+    """The search's 10th argument (11th with a scope) is the row limit (the autocomplete's 10): its only use is as rdx
     of the call that sorts the matches and truncates them to it, `truncate(&matches, limit)`, which
     skips the truncate for 0. NoServerEmojis passes 0 and truncates after filtering, so a build
-    where the argument is anything else is refused. The argument sits at entry rsp + 0x50, read
+    where the argument is anything else is refused. The 10th argument sits at entry rsp + 0x50, read
     through rbp (`lea rbp, [rsp + K]` after the pushes and `sub rsp, N`)."""
     import re
     b, e = img.func_of(search)
@@ -7819,7 +7844,7 @@ def _emoji_search_limit(img, search):
             break
     if sub is None or k is None:
         raise Refused("emoji_search: no rbp frame to find the row limit in")
-    slot = f"[rbp + {hex(0x50 + 8 * pushes + sub - k)}]"
+    slot = f"[rbp + {hex(8 * limit + 8 * pushes + sub - k)}]"
     uses = [n for n, i in enumerate(ins) if slot in i.op_str]
     if len(uses) != 1 or ins[uses[0]].op_str != f"rdx, qword ptr {slot}" or ins[uses[0] + 1].mnemonic != "call":
         raise Refused("emoji_search: the row limit is not only the truncate's count")
@@ -11094,6 +11119,7 @@ SYMBOLS.append(("menu_user_build_members", _user_menu_kinds_part("members"), "di
 SYMBOLS.append(("char_counter_props", sym_char_counter_props, "discord.exe"))
 # NoServerEmojis: the emoji autocomplete's search, and the drop for its rows
 SYMBOLS.append(("emoji_search", sym_emoji_search, "discord.exe"))
+SYMBOLS.append(("emoji_search_scoped", lambda img: sym_emoji_search(img, scoped=True), "discord.exe"))
 SYMBOLS.append(("emoji_rows_drop", sym_emoji_rows_drop, "discord.exe"))
 SYMBOLS.append(("volume_slider_call_ret", sym_volume_slider_call_ret, "discord.exe"))
 # The account panel's card column on 2.0.101989 (accountpanel-above, ui/ui_inject.cpp): a call site

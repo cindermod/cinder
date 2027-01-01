@@ -70,6 +70,12 @@ def test_the_emoji_menus_older_kind():
     assert told(["menu_emoji_open"], CHAIN) == (sorted(CHAIN), {})                   # half of the newer kind is no menu
 
 
+def test_the_emoji_search():
+    assert told(["emoji_search_scoped"], ["emoji_search"])[0] == []
+    assert told(["emoji_search"], ["emoji_search_scoped"])[0] == []
+    assert told([], ["emoji_search", "emoji_search_scoped"])[0] == ["emoji_search", "emoji_search_scoped"]
+
+
 def test_this_files_code_is_what_it_says():
     cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     assert [x.mnemonic for x in cs.disasm(bytes.fromhex("".join(COUNTER)), 0)] == ["mov", "mov", "add", "mov", "mov", "mov"]
