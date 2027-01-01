@@ -140,7 +140,7 @@ thread_local Ctx t_ctx;
 // phoenix: a "phoenixAction" (JSON) run natively in the click, instead of the plugin's JS action.
 // disabled: greyed out with Phoenix's own flag where it is known; never runs either way.
 struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; std::string phoenix;
-              bool disabled = false; };
+              bool disabled = false; std::string shown; };   // shown: the id Phoenix gets, where id can be a new one each time
 
 std::mutex g_native_mu;
 std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins' patches
@@ -160,6 +160,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         Item item;
         item.plugin = std::move(m.plugin);
         item.id = std::move(m.id);
+        item.shown = std::move(m.shown);
         item.label = std::move(m.label);
         item.icon = std::move(m.icon);
         item.danger = m.danger;
@@ -184,6 +185,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         for (MenuItem& m : add) {
             Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
             item.disabled = m.disabled;
+            item.shown = m.id;
             auto action = m.action;
             item.native = [action] { if (action) action(0); };
             t_cache.items.push_back(std::move(item));
@@ -356,7 +358,7 @@ void append_a(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
-        m.id = utf8_cut(it.id, 23);
+        m.id = utf8_cut(it.shown, 23);   // the same each time the menu is built, or Phoenix places the open menu again
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;
@@ -785,7 +787,7 @@ R20 __fastcall emoji_build_hook(ARGS20) {
     return r;
 }
 
-// ---- the emoji picker's menu made of the server menu's records (2.0.101989, on Linux since 2.0.102221)
+// ---- the emoji picker's menu made of the server menu's records (since 2.0.101989)
 // The picker builds the records and hands them to `open(out, window, &args)`: args starts with the Vec and has the
 // emoji's image URL (Option<String>, as above) at +0x78. The patcher checks both on each build. Ours go on that
 // list before the menu opens. Each builder fills a list of its own, so no menu gets them twice.
@@ -1052,14 +1054,9 @@ bool nav_menus_install() {
     if (records && g_fn[EMOJI_OPEN] && g_fn[EMOJI_CLICK] && hook(EMOJI_CLICK, (void*)&emoji_click_hook) &&
         hook(EMOJI_OPEN, (void*)&emoji_open_hook))
         list = true;
-    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but on Windows its picker shows the list:
-    // there the older hook alone is no emoji menu. On Linux it shows the list too (seen on 2.0.102204), but maps
-    // of builds before 2.0.102221 don't have its functions: the older hook is all there is.
-#if defined(__linux__)
-    if (list || chain) {
-#else
+    // 2.0.101989 (records of 0x4b0) still has the older kind's builder, but its picker shows the list: there the
+    // older hook alone is no emoji menu (a map from before its functions were looked for on Linux).
     if (list || (chain && records && g_item_b != 0x4b0)) {
-#endif
         menus++;
         g_emoji_on = true;
         vp_log("menus: emoji menu: ready");

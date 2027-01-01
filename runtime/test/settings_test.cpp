@@ -251,6 +251,33 @@ static void backups(const std::filesystem::path& path) {
         if (entry.path() != path && entry.is_regular_file() && file_bytes(entry.path()) == partial) preserved = true;
     CHECK(preserved);
     CHECK(cinder_settings_warning().empty());
+
+    // Development mode and "Native code (C++)" stay as they are, and all the rest comes from the backup.
+    json kept = json::object();
+    for (const char* key : {"developmentMode", "nativeCode"}) {
+        json theirs = backup;
+        theirs["settings"]["plugins"]["Cinder"] = {{key, true}, {"toasts", false}};
+        theirs["settings"]["enabledThemes"] = {"Dusk"};
+        json want = theirs["settings"];
+        want["plugins"]["Cinder"].erase(key);
+        want["plugins"]["Cinder"].update(kept);
+        CHECK(cinder_settings_import(theirs));
+        CHECK(cinder_setting("Cinder", key).is_null());
+        CHECK(file_json(path) == want);
+        CHECK(cinder_setting_set_bool("Cinder", key, true));     // (maybe not in the file yet)
+        theirs["settings"]["plugins"]["Cinder"][key] = false;
+        CHECK(cinder_settings_import(theirs));
+        want["plugins"]["Cinder"][key] = kept[key] = true;
+        CHECK(cinder_setting_bool("Cinder", key, false));
+        CHECK(file_json(path) == want);
+        CHECK(cinder_settings_import(backup));                   // a file without Cinder's own settings
+        want = backup["settings"];
+        want["plugins"]["Cinder"] = kept;
+        CHECK(file_json(path) == want);
+    }
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << backup["settings"].dump(4);   // for "restart"
+    CHECK(cinder_settings_import(backup));
+    CHECK(file_json(path) == backup["settings"]);
 }
 
 static void compatible(const std::filesystem::path& path, const std::string& which) {
