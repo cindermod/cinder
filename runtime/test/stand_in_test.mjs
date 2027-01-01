@@ -18,8 +18,9 @@ const C = bootCinder({
     userPluginCut: (name, text) => { cuts.push([name, text]); return true; },
     userPluginAsked: (name, names, failed) => { asked.push([name, names, !!failed]); },
 }, { allowErrors: /./ });
-const [{ missingPart }, page, ui, common, { addMessagePreSendListener, removeMessagePreSendListener }, { Logger }, boundary, menus, buttons, { definePluginSettings }, webpack] = await bundle(
+const [{ missingPart }, page, ui, common, { addMessagePreSendListener, removeMessagePreSendListener }, { Logger }, boundary, , , { definePluginSettings }, webpack] = await bundle(
     ["cinder/standin", "cinder/page", "cinder/ui", "@webpack/common", "@api/MessageEvents", "@utils/Logger", "@components/ErrorBoundary", "@api/ContextMenu", "@api/ChatButtons", "@api/Settings", "@webpack"], { imports: BOOT_IMPORTS });
+const { document, window, addEventListener } = globalThis;   // (Cinder's, since they are loaded)
 const { h } = C;
 const MAIN = "user plugin 1 of 2", lacks = what => `This plugin uses ${what}, which Cinder doesn't have.`;
 const why = fn => { try { return ["no error", typeof fn()]; } catch (e) { return e.message; } };
@@ -128,7 +129,7 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     C.runAs("User", addMessagePreSendListener, undefined, (_, m) => { m.content = `${m.content} ${pic}`; });
     check("... also as a part of the text", send(), ["", "as typed!"]);
 
-    const { RestAPI, showToast, ContextMenuApi } = common;
+    const { RestAPI, showToast } = common;
     check("a request that has it isn't sent", [[{ url: `/users/${""}`, body: { a: pic } }, { url: "/x", body: pic }, { url: pic }, { url: "/x", query: { a: pic } }].map(o => why(() => RestAPI.post(o))), requests], [Array(4).fill(sentence), []]);
     check("a toast", [why(() => showToast(pic)), toasts], [sentence, []]);
 
