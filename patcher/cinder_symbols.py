@@ -316,7 +316,7 @@ GROUPS = [
         ("menu_role_item", "wl", ""),
         ("menu_role_open", "wl", ""),
         ("menu_profile_actions_build", "wlm", ""),
-        ("user_profile_open", "w", ""),
+        ("user_profile_open", "wl", ""),
         ("menu_search_result_build", "wlm", ""),
         ("context_menu_open", "wl", ""),
     ]),
@@ -509,6 +509,7 @@ LINUX_RUST_ONLY = (
     "typing_dots_leaf_ret",
     "app_badge_sum",
     "experiment_eval_bool",
+    "user_profile_open",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

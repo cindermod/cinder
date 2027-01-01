@@ -41,12 +41,25 @@ inline uint64_t menu_json_id(const nlohmann::json& j, const char* key) {
     return v;
 }
 
+// Whether Phoenix opens a profile with no server and channel given: read in its code on Linux
+// (ui/nav_menus.cpp nav_open_user_profile), not known for certain elsewhere.
+#if defined(__linux__)
+inline constexpr bool kMenuProfileAlone = true;
+#else
+inline constexpr bool kMenuProfileAlone = false;
+#endif
+
 // Whether a phoenixAction asks for something Cinder knows and has everything for it. So far only
 // {type: "openUserProfile", userId, guildId, channelId}: Phoenix's profile of a user in a server.
+// alone: guildId and channelId may be missing (or null); one that is there must be an id either way.
 // Whether this Discord build can do it is the caller's to check.
-inline bool menu_phoenix_action_wellformed(const nlohmann::json& j) {
-    if (menu_json_str(j, "type") != "openUserProfile") return false;
-    return menu_json_id(j, "userId") && menu_json_id(j, "guildId") && menu_json_id(j, "channelId");
+inline bool menu_phoenix_action_wellformed(const nlohmann::json& j, bool alone = kMenuProfileAlone) {
+    if (menu_json_str(j, "type") != "openUserProfile" || !menu_json_id(j, "userId")) return false;
+    for (const char* place : {"guildId", "channelId"}) {
+        auto f = j.find(place);
+        if (f == j.end() || f->is_null() ? !alone : !menu_json_id(j, place)) return false;
+    }
+    return true;
 }
 
 // One item as the JSON gives it (all empty for a value that isn't an object). An item whose

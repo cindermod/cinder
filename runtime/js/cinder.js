@@ -890,14 +890,12 @@
     // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
     // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
     // core/link_schemes.h). Anything else is refused. True when opened.
-    // A desktop core (!hostFull()) opens channels and messages only (core/js.cpp
-    // navigate_path_ok), so a profile isn't asked of it: it opens in the browser, as before.
+    // Not every core that opens channels opens profiles (Windows and macOS don't): those go to the browser.
     const DISCORD_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com(\/(?:channels|users)\/[^?#]*)(?:[?#].*)?$/i;
     function openUrl(url) {
         const text = String(url);
         const path = DISCORD_LINK.exec(text)?.[1].replace(/\/+$/, "");
-        const inClient = path && (path.startsWith("/channels/") || hostFull());
-        if (inClient && hostHas("navigate") && N.navigate(path, true) === true) return true;
+        if (path && hostHas("navigate") && N.navigate(path, true) === true) return true;
         return N.openUrl(text) === true;
     }
     globalThis.open = (url) => { openUrl(url); return null; };

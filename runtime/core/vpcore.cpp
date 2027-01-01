@@ -1035,6 +1035,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // FieldState backing entity are found per build (patcher); App's entity slots are checked by
     // shape before use and replaced by the handle Phoenix's own lookup resolves.
     { extern bool modal_install(); cinder_feature_try("modal", modal_install); }
+    { extern void navigate_log(); navigate_log(); }   // channel and message links use the modals' way to the UI thread
     // Plugin element sites (chat bar, server list, account panel, typing row) and DraftStore: every
     // function comes from the symbol map and every struct offset from its fields (or the baseline),
     // each part turning itself off when one is missing.

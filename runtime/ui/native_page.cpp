@@ -129,10 +129,10 @@ bool ui_inject_hovered(uint64_t id);                                            
 void cinder_open_url_direct(const std::string& url);
 // Vencord's "View Source Code" quick action opens its repository; this is Cinder's.
 static const char kSourceUrl[] = "https://github.com/cindermod/cinder";
-// ui/nav_menus.cpp (macOS: platform/mac/unported_mac.cpp): Phoenix's own profile of a user, opened
-// from a click (the click handler's event, window and app).
+// ui/nav_menus.cpp (macOS: platform/mac/unported_mac.cpp): Phoenix's own profile of a user, in a
+// server and channel (0: none); whether it can be opened here.
 bool nav_user_profile_ready();
-bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app);
+bool nav_open_user_profile(uint64_t user, uint64_t guild, uint64_t channel);
 
 #ifdef _WIN32
 void modal_refresh_from_event(void* app);   // ui/modal.cpp
@@ -958,14 +958,15 @@ void open_credit(size_t i) {
     open_url_async(std::string("https://github.com/") + kCredits[i].github);   // no modals (macOS): their GitHub
 }
 
-// An author's Discord profile, in the browser: a click on this page has no way to open Phoenix's own (nav_open_user_profile).
+// An author's Discord profile: Phoenix's own where Cinder can open it (Linux), else in the browser.
 void open_author(size_t plugin, size_t author) {
     const auto p = plugin_at(plugin);
     if (!p || author >= p->author_ids.size()) return;
     const std::string url = author_profile_url(p->author_ids[author]);
     if (url.empty()) return;
-    vp_log("settings: opening an author's profile in the browser");
-    open_url_async(url);
+    const bool here = nav_open_user_profile(p->author_ids[author], 0, 0);
+    vp_log("settings: opening an author's profile%s", here ? "" : " in the browser");
+    if (!here) open_url_async(url);
 }
 
 void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
@@ -1016,7 +1017,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         size_t i = plugin_of(a);
         if (i >= kCreditCount) return;
         modal_request_close(credit_key(i));
-        bool ok = nav_open_user_profile(kCredits[i].user, event, window, app);
+        bool ok = nav_open_user_profile(kCredits[i].user, 0, 0);
         vp_log("settings: credits: profile of %s %s", kCredits[i].name, ok ? "opened" : "not available");
         return;
     }
@@ -2727,8 +2728,8 @@ bool credit_look(DivBuf& box, size_t i, const char* what) {
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
-    // No "View Profile": Cinder can open a profile only from a menu item's click
-    // (nav_open_user_profile), and it has no way to open a DM.
+    // Cinder has no way to open a DM.
+    if (nav_user_profile_ready()) buttons.push_back({pooled(std::string("cinder-credit-profile-") + c.name), "View Profile", BV_SECONDARY, "User", action(K_PROFILE, i, 0)});
     if (c.github) buttons.push_back({pooled(std::string("cinder-credit-gh-") + c.name), "GitHub", BV_PRIMARY, "LinkExternalSmall", action(K_LINK, i, 0)});
     if (c.website) buttons.push_back({pooled(std::string("cinder-credit-web-") + c.name), "Website", BV_SECONDARY, "GlobeEarth", action(K_LINK, i, 1)});
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {
@@ -2968,7 +2969,8 @@ void plugin_authors(DivBuf& parent, const PluginDef& p, size_t i) {
         add_div(parent, row);
     }
     if (p.more_authors) add_label(parent, pooled("and " + std::to_string(p.more_authors) + " more"), 14, 0, g_look.muted);
-    if (links) add_label(parent, "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
+    if (links) add_label(parent, nav_user_profile_ready() ? "A name with a Discord ID opens that profile when you click it."
+                                                          : "A name with a Discord ID opens that profile in your browser when you click it.", 13, 0, g_look.muted);
 }
 
 void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = nullptr) {

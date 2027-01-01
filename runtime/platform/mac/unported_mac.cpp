@@ -73,4 +73,4 @@ bool click_actions_drop_key_commands() { return false; }
 // ui/nav_menus.cpp
 bool nav_menu_open(const std::string&, float, float) { return false; }
 bool nav_user_profile_ready() { return false; }
-bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }
+bool nav_open_user_profile(uint64_t, uint64_t, uint64_t) { return false; }

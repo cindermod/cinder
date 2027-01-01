@@ -20,8 +20,8 @@
 // you talk to most (UserAffinitiesStore, GET /users/@me/affinities/v2/users) who are not friends,
 // blocked or pending, sorted by that affinity. Phoenix's Friends page is native and takes no new
 // section (a local relationship of type 5 shows in no tab, checked live), so here the list is in this
-// plugin's settings, with Message (opens or starts the DM, as Discord's button does) and Profile (in
-// the browser, as Cinder's openUserProfile). Users Cinder hasn't seen are looked up through
+// plugin's settings, with Message (opens or starts the DM, as Discord's button does) and Profile
+// (openUserProfile: inside Discord on Linux, elsewhere in the browser). Users Cinder hasn't seen are looked up through
 // UserUtils.getUser (REST) for the rows shown, a page of 25 at a time; Vencord asks the gateway
 // (op 8), which a plugin can't send on Phoenix.
 // An account switch (accountGeneration() goes up) reloads the list for the new account; lookups and

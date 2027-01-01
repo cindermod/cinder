@@ -69,7 +69,9 @@ int main() {
     broken_between("phoenixAction {type: {}}", R"({"type":{}})");
     broken_between("phoenixAction of an unknown type", R"({"type":"openSomethingElse","userId":"100000000000000001","guildId":"100000000000000002","channelId":"100000000000000003"})");
     broken_between("phoenixAction without a type", R"({"userId":"100000000000000001"})");
-    broken_between("phoenixAction openUserProfile without a server", R"({"type":"openUserProfile","userId":"100000000000000001","channelId":"100000000000000003"})");
+    broken_between("phoenixAction openUserProfile without a user", R"({"type":"openUserProfile","guildId":"100000000000000002","channelId":"100000000000000003"})");
+    broken_between("phoenixAction openUserProfile with a server that isn't one", R"({"type":"openUserProfile","userId":"100000000000000001","guildId":"@me","channelId":"100000000000000003"})");
+    broken_between("phoenixAction openUserProfile with a channel that isn't one", R"({"type":"openUserProfile","userId":"100000000000000001","guildId":"100000000000000002","channelId":0})");
     broken_between("phoenixAction openUserProfile with an id that isn't one", R"({"type":"openUserProfile","userId":"12a","guildId":"100000000000000002","channelId":"100000000000000003"})");
     broken_between("phoenixAction openUserProfile with an id of null", R"({"type":"openUserProfile","userId":null,"guildId":"100000000000000002","channelId":"100000000000000003"})");
     broken_between("phoenixAction openUserProfile with a negative id", R"({"type":"openUserProfile","userId":-1,"guildId":"100000000000000002","channelId":"100000000000000003"})");
@@ -85,6 +87,24 @@ int main() {
         auto j = nlohmann::json::parse(items[0].phoenix, nullptr, false);
         return menu_phoenix_action_wellformed(j) && menu_json_id(j, "userId") == 100000000000000001ull &&
                menu_json_id(j, "guildId") == 100000000000000002ull && menu_json_id(j, "channelId") == 100000000000000003ull;
+    });
+    check("a profile without a server or channel: only where Phoenix opens one so (Linux)", [] {
+        const char* const ways[] = {R"({"type":"openUserProfile","userId":"100000000000000001"})",
+                                    R"({"type":"openUserProfile","userId":"100000000000000001","guildId":null,"channelId":null})",
+                                    R"({"type":"openUserProfile","userId":"100000000000000001","guildId":"100000000000000002"})",
+                                    R"({"type":"openUserProfile","userId":"100000000000000001","channelId":"100000000000000003"})"};
+        for (const char* way : ways) {
+            auto j = nlohmann::json::parse(way);
+            if (!menu_phoenix_action_wellformed(j, true) || menu_phoenix_action_wellformed(j, false)) return false;
+#if defined(__linux__)
+            const bool here = true;
+#else
+            const bool here = false;
+#endif
+            auto items = menu_json_nav_items(std::string(R"([{"plugin":"Alice","id":"p","phoenixAction":)") + way + "}]");
+            if (items.size() != 1 || items[0].disabled == here) return false;
+        }
+        return true;
     });
     check("phoenixAction null is no phoenixAction", [] {
         auto items = menu_json_nav_items(R"([{"plugin":"Alice","id":"p","phoenixAction":null}])");

@@ -13,7 +13,7 @@ uint8_t* cinder_symbol_opt(const char* name) { return g_known && !strcmp(name, "
 bool cinder_plugin_enabled(const char*, bool) { return false; }
 void cinder_js_menu_action(const std::string&, const std::string&) {}
 static bool current_action = false;
-static int checked_clicks = 0;
+static int opened_profiles = 0;
 bool cinder_js_menu_action_current(const std::string& plugin, const std::string& key) {
     return current_action && plugin == "Cinder" && key == "cinder-open:0|nav-1";
 }
@@ -24,8 +24,11 @@ bool cinder_is_baseline() { return false; }
 void context_menu_convert_item(uint8_t*, const MenuItem&) {}
 bool context_menu_adopt_layout(uint64_t, uint64_t, const uint8_t*, size_t) { return false; }
 bool context_menu_layout_known() { return false; }
-bool context_menu_click_args(void**) { ++checked_clicks; return false; }
+bool context_menu_click_args(void**) { return false; }
 bool modal_run_ui(std::function<void(const void*, void*, void*)>) { g_asked++; return true; }
+bool modal_run_ui_or(std::function<void(const void*, void*, void*)>, std::function<void()>) { ++opened_profiles; return true; }
+bool modal_ready() { return true; }
+void open_link_later(const std::string&) {}
 
 // Work only with the action table. No menu, click dispatch or UI is involved.
 static bool batch_actions() {
@@ -46,13 +49,15 @@ static bool batch_actions() {
 
 int main() {
     if (!batch_actions()) { puts("FAIL menu action batches"); return 1; }
-    // A row that outlived its login or plugin must stop before asking for the click.
-    const auto pick = [] { run_phoenix_action("Cinder", "cinder-open:0|nav-1", R"({"type":"openUserProfile"})"); };
+    // A row that outlived its login or plugin must stop before a profile is asked for.
+    static const uint8_t opener[0x80] = {0xb9, 0x0d, 0, 0, 0, 0xf3, 0x48, 0xa5};   // copies 0xd words, as Phoenix's
+    g_fn[PROFILE_OPEN] = (uint8_t*)opener;
+    const auto pick = [] { run_phoenix_action("Cinder", "cinder-open:0|nav-1", R"({"type":"openUserProfile","userId":"100000000000000001"})"); };
     pick();
-    if (checked_clicks) { puts("FAIL expired profile action"); return 1; }
+    if (opened_profiles) { puts("FAIL expired profile action"); return 1; }
     current_action = true;
     pick();
-    if (checked_clicks != 1) { puts("FAIL current profile action"); return 1; }
+    if (opened_profiles != 1) { puts("FAIL current profile action"); return 1; }
     g_ok_a = true;   // as after nav_menus_install: the user menu takes items
     const bool without = nav_menu_open("made-up", 1, 1);
     const bool quiet = g_asked == 0;

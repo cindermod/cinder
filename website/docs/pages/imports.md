@@ -68,7 +68,7 @@ Shows a picture in a window, with a link to open it in the browser. It takes an 
 - `hasGuildFeature(guild, feature)`: tells you whether a server has a feature.
 - `insertTextIntoChatInputBox(text)`: puts text at the end of the message box, or on the clipboard if that isn't possible.
 - `copyWithToast`: copies text and says so.
-- `openUserProfile(id)`: opens a profile. On a computer, it opens in the browser.
+- `openUserProfile(id)`: opens a profile. On Linux it opens inside Discord, on Windows and macOS in the browser.
 - `openPrivateChannel(userId)`: does the same as `openUserProfile`.
 - `openInviteModal(code)`: opens an invite in the browser.
 - `fetchUserProfile(id)` {since: 1.0.1}: asks Discord for someone's profile, with pronouns, bio and badges. Discord often refuses if you have nothing in common with that person, and then you get `undefined`. The [limits for looking people up](#webpack-common-fetchuserlook) apply here too.

@@ -173,6 +173,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("menu_role_item", 14, false),
     ("menu_role_open", 14, false),
     ("menu_profile_actions_build", 14, false),
+    ("user_profile_open", 14, false),
     ("menu_search_result_build", 14, false),
     ("context_menu_open", 14, false),
     ("emoji_query", 15, false),

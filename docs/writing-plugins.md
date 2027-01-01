@@ -751,7 +751,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
 
 - **Finding it.** In Discord: User Settings, Advanced, turn on Developer Mode. Then right-click your own name and choose Copy User ID.
 - **Everybody can see it.** It is in the plugin's source and in Cinder itself, and in the history of the repository even after you take it out
-  again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it in the browser. Only add your own, never somebody else's without asking. A port keeps the IDs its authors
+  again. An ID leads to your profile: in the plugin's window in Cinder's settings, a click on your name opens it (on Linux inside Discord, elsewhere in the browser). Only add your own, never somebody else's without asking. A port keeps the IDs its authors
   published themselves.
 - **Write it with an `n` at the end**, as in Vencord, or as text (`id: "100000000000000001"`). A plain number loses its last
   digits: Cinder doesn't use it and says so in `cindercore.log`. Anything else that isn't a Discord ID is ignored. The plugin runs either way.
@@ -818,7 +818,7 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   that run `action`, sliders listed as above; checkboxes and radios are plain items. Phoenix closes it
   (an item, a click elsewhere, Esc). It needs a click on a plugin element (or a Phoenix element
   from `addElementContextMenu`) first, for the position; it works right after start, before you
-  open anything. On Linux it can't open a menu yet: the log says so, and the click does nothing.
+  open anything.
 - Right-clicks on Phoenix's own elements, where Vencord patches an `onContextMenu` into Discord's
   component: `addElementContextMenu(name, handler)` / `removeElementContextMenu(name, handler)`
   from `cinder/ui` (in `start`/`stop`). The handler gets the right-click as an event, so
@@ -833,7 +833,8 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   An item may carry `phoenixAction` (Cinder only) instead of doing the work in `action`: Cinder
   runs it inside the click, where Phoenix's own functions can be called. So far:
   `{ type: "openUserProfile", userId, guildId, channelId }` opens Phoenix's full
-  profile of that user in that server (as the user menu's "Profile" item does). It works in
+  profile of that user in that server (as the user menu's "Profile" item does). On Linux `guildId` and
+  `channelId` may be left out; on Windows and macOS such an item is greyed out. It works in
   `"user-context"`, `"channel-context"`, `"gdm-context"`, `"dev-context"`, `"user-profile-actions"`
   and menus opened with `ContextMenuApi.openContextMenu`. An item whose `phoenixAction` can't do
   anything (an unknown `type` or one that isn't a string, an id missing, or this Discord build isn't

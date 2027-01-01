@@ -26,6 +26,7 @@ void vp_log(const char* fmt, ...) {
 void cinder_js_menu_action(const std::string&, const std::string&) {}
 bool cinder_js_menu_action_current(const std::string&, const std::string&) { return false; }
 std::string cinder_js_nav_menu(const char*, uint64_t, uint64_t) { return "[]"; }
+bool modal_ready() { return true; }
 #endif
 bool cinder_plugin_enabled(const char*, bool) { return true; }
 

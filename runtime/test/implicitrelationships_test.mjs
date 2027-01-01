@@ -8,6 +8,7 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), uiSlots = new Map(), toasts = [];
 const restCalls = [], navigated = [], opened = [];
+let profiles = false;   // whether this Discord opens profiles itself (Linux)
 let affinityAnswer = null;   // what GET /users/@me/affinities/v2/users answers: [status, body]
 let dmId = "dm6";            // what POST /users/@me/channels answers with
 const hold = new Set();      // URLs whose answers wait in `held` until the test releases them
@@ -19,7 +20,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     toast: (text, kind) => { toasts.push([text, kind]); return true; },
     imageMarker: src => `[img:${src}]`,
-    navigate: p => { navigated.push(p); return true; },
+    navigate: p => { navigated.push(p); return p.startsWith("/channels/") || profiles; },
     openUrl: u => { opened.push(u); return true; },
     rest: (id, method, url, body) => {
         restCalls.push([method, url, body ? JSON.parse(body) : null]);
@@ -148,6 +149,11 @@ check("Profile opens the user's page", opened.at(-1), "https://discord.com/users
 const staleRow = [clickId("Message"), clickId("Profile")];
 await settle();
 check("a redraw alone keeps the row actions", [clickId("Message"), clickId("Profile")], staleRow);
+profiles = true;
+const inBrowser = opened.length;
+await click("Profile", 0);
+check("... in Discord where that can be", [navigated.at(-1), opened.length], ["/users/6", inBrowser]);
+profiles = false;
 Plugin.settings.store.sortByAffinity = false;
 await settle();
 check("sort by name instead", rows(), ["bob#4", "Eve#3", "frank#2", "Unknown user#5"]);

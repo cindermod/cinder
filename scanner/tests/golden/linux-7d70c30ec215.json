@@ -692,6 +692,10 @@
     "experiment_eval_bool": {
       "rva": 391260592,
       "head": "41574156534883ec304989d64889f349"
+    },
+    "user_profile_open": {
+      "rva": 336019785,
+      "head": "415741564154534883ec684989d64889"
     }
   },
   "fields": {

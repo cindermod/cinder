@@ -24,6 +24,8 @@
 #include "core/connections.h"
 #include "core/context_menu.h"
 #include "core/js_message_menu.h"
+#include "core/menu_items.h"
+#include "core/navigate_path.h"
 #include "core/gateway.h"
 #include "core/plugin_authors.h"
 #include "core/plugins.h"
@@ -143,6 +145,7 @@ void click_actions_run_later(const std::string& res);              // ui/click_a
 bool click_actions_on();                                           // ui/click_actions.cpp
 bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
+bool nav_open_user_profile(uint64_t user, uint64_t guild, uint64_t channel);   // ui/nav_menus.cpp; platform/mac/unported_mac.cpp
 bool nav_menus_has(const char* menu);                              // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_plugin_gone(const std::string& name);   // ui/native_page.cpp
@@ -159,6 +162,13 @@ bool spoilers_reveal(const std::vector<uint64_t>& ids);   // ui/spoilers.cpp
 // In the binary as text, "CINDER-QUICKJS-COMMIT:<40 hex>[-dirty]": tools/release.py refuses a build
 // whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
 extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
+
+// Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
+// messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
+// opened under the lock, that is a Discord that stands still.
+void open_link_later(const std::string& url) {
+    plat::start_thread(256 << 10, [url] { cinder_open_url_direct(url); });
+}
 
 #if defined(_M_ARM64)
 // platform/win_arm64: which of the ported Phoenix hooks really run (n_host_info's hookFeatures).
@@ -1209,13 +1219,6 @@ JSValue n_decorations_changed(JSContext* ctx, JSValueConst, int argc, JSValueCon
     return JS_UNDEFINED;
 }
 
-// Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
-// messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
-// opened under the lock, that is a Discord that stands still.
-void open_link_later(const std::string& url) {
-    plat::start_thread(256 << 10, [url] { cinder_open_url_direct(url); });
-}
-
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
@@ -1285,36 +1288,17 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 
 // __native.navigate(path, inClient): opens a channel or message, as Vencord's
-// NavigationRouter.transitionTo. Only Discord's channel paths: /channels/@me,
-// /channels/<guild or @me>/<channel>[/<message>], ids digits only, so nothing free-form reaches
-// Phoenix's link handler. The link discord://-<path> goes to Phoenix's own handler (ui/navigate.cpp)
-// or, without it, to the OS; with inClient true (a Discord web link the runtime keeps in the client,
-// js/cinder.js openUrl) not to the OS: false, and the runtime opens the web link instead.
-bool navigate_path_ok(const std::string& path) {
-    static const std::string kPrefix = "/channels/";
-    if (path.compare(0, kPrefix.size(), kPrefix) != 0) return false;
-    std::vector<std::string> parts;
-    for (size_t i = kPrefix.size();;) {
-        size_t j = path.find('/', i);
-        parts.push_back(path.substr(i, j == std::string::npos ? std::string::npos : j - i));
-        if (j == std::string::npos) break;
-        i = j + 1;
-    }
-    auto id = [](const std::string& s) {
-        return !s.empty() && s.size() <= 20 && s.find_first_not_of("0123456789") == std::string::npos;
-    };
-    if (parts.empty() || parts.size() > 3) return false;
-    if (parts[0] != "@me" && !id(parts[0])) return false;
-    if (parts.size() == 1) return parts[0] == "@me";   // a server without a channel: Phoenix's route needs one
-    for (size_t k = 1; k < parts.size(); k++)
-        if (!id(parts[k])) return false;
-    return true;
-}
+// NavigationRouter.transitionTo. Only Discord's channel paths (core/navigate_path.h). The link
+// discord://-<path> goes to Phoenix's own handler (ui/navigate.cpp) or, without it, to the OS; with
+// inClient true (a Discord web link the runtime keeps in the client, js/cinder.js openUrl) not to the
+// OS: false, and the runtime opens the web link instead. /users/<id> opens that user's profile in the
+// client where the build can (ui/nav_menus.cpp), else false.
 JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string path = arg_str(ctx, argv[0]);
+    if (const uint64_t user = navigate_user(path)) return JS_NewBool(ctx, nav_open_user_profile(user, 0, 0));
     if (!navigate_path_ok(path)) {
-        vp_log("navigate: refused a path of %zu bytes (only /channels/... with numeric ids)", path.size());
+        vp_log("navigate: refused a path of %zu bytes (only /channels/... and /users/... with numeric ids)", path.size());
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;

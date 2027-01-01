@@ -21,8 +21,12 @@ runs, and 10 open/close cycles ran without a crash. What the static notes below 
   `0x9b93e00` reads them) every 250 ms while a modal is open.
 - **Where to call from:** a message-only window created on the UI thread from the first chat bar render;
   `PostMessage` to it runs open/close between frames, outside any entity lease. No window subclassing.
-- **Not working yet:** Escape (the modal's content holds no focus), enter/exit animation, and the
-  meaning of `opts` (passed as Phoenix's own phone-verification modal does: `1, 0x11624c60`).
+- **Escape** closes the top window (seen on Linux 2.0.102204), one at a time.
+- **Not working yet:** enter/exit animation.
+- **`opts`** (passed as Phoenix's own phone-verification modal does: `1, 0x11624c60`) sets one byte of the
+  default options: the window lies above all others and what is under it stays visible. A window opened from it
+  without that byte, as Discord's profile is, is then drawn under its dark backdrop. On Linux Cinder puts the byte back
+  (`ui/modal_options.h`, seen on 2.0.102204); Windows wasn't looked at.
 - Build constants that are not yet found by pattern: the hook table `0x1c6d73d8`, its slots `+0x658` /
   `+0x698` (checked against `0x649d330` / `0x649b6e0` before use) and `opts_vt 0x11624c60`.
   `workspace_lookup` and `smol_str_new` are in `gen_native_patterns.py`.

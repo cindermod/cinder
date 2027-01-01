@@ -23,6 +23,7 @@ pub mod native;
 pub mod navigation;
 pub mod navmenus;
 pub mod net;
+pub mod opens;
 pub mod overlay;
 pub mod pages;
 pub mod quads;
@@ -232,6 +233,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("typing_dots_leaf_ret", "typing_dots", typing_dots::symbol),
     ("app_badge_sum", "badge", badge::symbol),
     ("experiment_eval_bool", "experiments", experiments::symbol),
+    ("user_profile_open", "opens", opens::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -640,11 +642,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_177() {
+    fn symbols_are_unique_and_178() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 177);
+        assert_eq!(n.len(), 178);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 177);
+        assert_eq!(n.len(), 178);
     }
 }
