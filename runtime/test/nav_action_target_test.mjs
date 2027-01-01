@@ -76,6 +76,9 @@ for (const nav of examples) {
     const earlier = menu(nav, "41"), now = menu(nav, "42");
     check(nav + " stable id and button", earlier.map(row => row.label), ["Keep", "Apply"]);
     check(nav + " unmarked id", now[0].id, "keep");
+    // Built again while it is open: another id for the click, the same one for Phoenix
+    check(nav + " the click's id is new", earlier[1].id !== now[1].id, true);
+    check(nav + " the id Phoenix gets stays", [earlier, now].map(rows => rows.map(row => row.shown ?? row.id)), [["keep", "apply"], ["keep", "apply"]]);
     click(nav, earlier.slice(1));
     check(nav + " old apply discarded", changes.splice(0), []);
     click(nav, now);
