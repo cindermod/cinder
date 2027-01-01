@@ -125,6 +125,7 @@ std::mutex g_pane_mu;
 uint8_t g_pane[0x20];
 bool g_have_pane = false;
 PaneList g_panes;   // the panes whose channel is known (Linux), under g_pane_mu
+RowPanes g_row_panes;   // the pane of each message drawn (Windows), under g_pane_mu
 
 // ---- guarded memory access (no C++ objects in SEH_TRY functions)
 uint64_t read_u64(const uint8_t* p) {
@@ -199,6 +200,10 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         uint64_t mid = strtoull(cid.c_str(), nullptr, 10);
         if (!mid) { vp_log("clicks: %s without a message id ignored", cmd.c_str()); continue; }
         if (!any_row && mid != id) { vp_log("clicks: %s for another message ignored", cmd.c_str()); continue; }
+        {   // the message's own chat: with a thread beside its channel, the row drawn last can be the other one's
+            std::lock_guard<std::mutex> lk(g_pane_mu);
+            if (g_row_panes.find(mid, pane)) have = true;
+        }
         if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         uintptr_t rc;
         if (cmd == "edit") {
@@ -470,7 +475,11 @@ void* __fastcall row_render_hook(void* sret, uint8_t* row, uint8_t* a2, void* a3
     if (!listen && !tint) return r;
     long off = scan_type(a2, 0x1000);
     uint8_t h[0x20];
-    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) note_pane(h, "row frame");
+    if (off >= 0x10 && read_bytes(a2 + off - 0x10, h, 0x20) && valid_handle(h)) {
+        note_pane(h, "row frame");
+        std::lock_guard<std::mutex> lk(g_pane_mu);
+        g_row_panes.note(id, h);
+    }
     static std::atomic<int> rows{0};
     if (rows.fetch_add(1) < 5) vp_log("clicks: row %llu rendered, pane type id at a2%+ld", (unsigned long long)id, off);
     if (!wrap_guarded(sret, id, listen, tint)) {

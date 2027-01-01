@@ -34,6 +34,17 @@ int main() {
     Handle h = handle(7);
     check("not found leaves the handle alone", !l.find(5, h.b) && h.b[0] == 7);
 
+    RowPanes r;
+    r.note(1, handle(1).b);
+    r.note(2, handle(2).b);
+    for (int i = 0; i < 1500; i++) r.note(1000 + i, handle(3).b);
+    Handle g = handle(9);
+    check("each message's own pane", r.find(1, g.b) && g.b[0] == 1 && r.find(2, g.b) && g.b[0] == 2 && r.find(2499, g.b) && g.b[0] == 3);
+    r.note(1, handle(4).b);
+    check("drawn in another pane since", r.find(1, g.b) && g.b[0] == 4);
+    for (int i = 0; i < 3000; i++) r.note(5000 + i, handle(3).b);
+    check("old ones go, and not found leaves the handle alone", !r.find(2, g.b) && g.b[0] == 4 && r.now.size() + r.before.size() <= 2048);
+
     check("message ids", plausible_snowflake(200000000000000001ull) && plausible_snowflake(175928847299117063ull));
     check("no ids: small numbers, pointers, all ones", !plausible_snowflake(0) && !plausible_snowflake(48) &&
           !plausible_snowflake(0x7f1234567890ull) && !plausible_snowflake(~0ull));
