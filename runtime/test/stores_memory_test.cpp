@@ -1,5 +1,5 @@
 // What the plugin stores (js/cinder/stores.js) cost and how far they grow, in the QuickJS that Cinder embeds with
-// the limits core/js.cpp gives it. The made-up days of events and the checks are in test/stores_memory_test.js.
+// the limits core/js.cpp gives it (core/js_memory.h). The made-up days of events and the checks are in test/stores_memory_test.js.
 // Built and run by test/stores_memory_test.sh.
 #include <chrono>
 #include <cstdio>
@@ -7,9 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
-extern "C" {
-#include "quickjs.h"
-}
+#include "core/js_memory.h"
 
 static std::string g_root;   // runtime/
 
@@ -82,7 +80,7 @@ int main(int argc, char** argv) {
     if (g_root.back() != '/') g_root += "/";
     JSRuntime* rt = JS_NewRuntime();
     JS_SetMaxStackSize(rt, 256 * 1024);
-    JS_SetMemoryLimit(rt, 256u * 1024 * 1024);
+    JS_SetMemoryLimit(rt, JsMemory::kLimit);
     JS_SetModuleLoaderFunc(rt, normalize, loader, nullptr);
     JSContext* ctx = JS_NewContext(rt);
     JSValue g = JS_GetGlobalObject(ctx);

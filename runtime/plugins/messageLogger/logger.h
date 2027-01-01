@@ -72,16 +72,16 @@ void msglog_set_keeps_own(bool on);
 // logged. The gateway's MESSAGE_DELETE can come before or after this.
 bool msglog_keep_own(const std::string& id);
 // Messages Phoenix loaded over REST (channel history): cached like gateway messages, so their
-// deletes and edits are logged too (Vencord's logger sees every message in MessageStore).
-void msglog_remember(const nlohmann::json& messages);
+// deletes and edits are logged too (Vencord's logger sees every message in MessageStore). direct: from a DM or a group.
+void msglog_remember(const nlohmann::json& messages, bool direct = false);
 // Messages of a channel with logged history, for drawing it (index.tsx's message accessory):
 // JSON {id: {edits: [{content, timestamp}], deleted, label}}. edits is empty where the
 // editsInContent fallback already wrote them into the content; label: draw "deleted" (the paint
 // hook's red is not in the content and the highlight is on).
 std::string msglog_entries_json(const std::string& channel_id);
 // Changes whenever msglog_entries_json may give something else than before, for any channel. A message being logged
-// without a history doesn't change it.
-std::string msglog_entries_version();
+// without a history doesn't change it. channel_id: the one on screen that asks; its messages are among the last to be forgotten.
+std::string msglog_entries_version(const std::string& channel_id = {});
 // Outgoing message bodies (PATCH /channels/:id/messages/:id, POST /channels/:id/messages): if the
 // content holds text Cinder wrote into a message (the fallback's history prefix, or a whole
 // rewritten content), exactly that is taken out. Returns the new JSON body, "" to leave it alone.

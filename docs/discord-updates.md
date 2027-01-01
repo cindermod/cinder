@@ -414,8 +414,24 @@ some finders go by have other names or are gone. Not everything is found yet.
 - **Menu items and server menu records** (0x270 and 0x548 bytes) have every part somewhere else and a second icon. The map says
   where (`menu_item_*`, `menu_record_*`); up to 0x220 and 0x4b0 bytes `runtime/core/menu_layout.h` knows it. Items: Discord has
   a small function for each part. Records: what the functions that make them write.
+- **The box of several lines.** A TextArea is 0x1c0 bytes (0x1b0 before), with one more number at +0x58, so all behind it is
+  8 bytes further on. The runtime writes the numbers of rows itself: the map says where, `ui_text_area_rows`.
+- **DM row.** `dm_row_render` is `(out, &view, window, app)`: the row and the DM are one struct, which the render only borrows
+  (name at +0x80, channel +0x90, user +0x38). Before it was `(out, &DmRowView, &row, window, cx)`. The older hook would take
+  the window for the row, so its finder refuses fewer than 5 arguments, and this form is `dm_row_render_view`.
+- **GIF tab.** `GifTab::new` has its context as argument 6 instead of 4. The older hook hands on argument 4, so this form is
+  `gif_tab_new_cx6`.
+- **Typing dots.** The animation driver has two more arguments before its spec, which is now in r9 instead of rdx. The
+  older hook reads the spec from rdx, so this form is `typing_dots_anim_r9`.
+- **Opened spoilers.** The lookup has two more callers, which compare two whole sets of opened spoilers. They don't count.
+- **Time of a message.** `header_time_build` takes 21 arguments: the date for the tooltip is argument 18 (17 before), the
+  visible time still argument 10. The older hook passes on 20, so this form is `header_time_build_21`.
+- **Server list.** Its render has no `out` argument any more: `(RailView, window, cx)`, and it returns what it made. It is still
+  found the same way, so the finder reads from its code which argument is which, and calls it `rail_render_direct`.
 - **Server menu.** The builder made some items itself that now come from functions of their own.
-- **User menu, open.** It has one builder for each kind of user now, which adds the items itself.
+- **User menu.** Built as since 2.0.101989, and the arguments are the same, but the per-kind builder no longer names
+  `builders.rs`. It is the function with "Mark As Read" that the list builder calls back; the menu's builder still names the file.
+  The short menu of a DM (`dm_menu.rs`) is inside the menu's builder now and hands its list to the same collector.
 
 ## Discord's own updates
 

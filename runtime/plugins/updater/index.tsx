@@ -431,7 +431,7 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         if (seen.notice !== key) {
             out.seen.notice = key;
             out.notice = { key, text: !byItself
-                ? `Cinder ${view.latest} is ready. Click Restart now to install it.`
+                ? `Cinder ${view.latest} is ready to install.`
                 : `Cinder ${view.latest} is ready. You don’t need to do anything: it installs ${installsWhen(info)}.${info.pagesReady && (view.notes || view.notesUrl) ? " What’s new: Plugins → Updater." : ""}`, button: "Restart now", action: "restart", offer: offerOf(view), quiet: byItself };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
@@ -505,6 +505,8 @@ export function tellNow(given?: UpdateInfo | null) {
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
             // Discord closes), or with the settings pages, says where to act.
+            notificationButton: action !== "restart" ? undefined
+                : info?.pagesReady ? "See how to install it now" : `Install ${installsWhen(info)}`,
             onNotificationClick: () => {
                 if (notificationClick(action, !!info?.pagesReady, offer) !== "failed") answered();
             },

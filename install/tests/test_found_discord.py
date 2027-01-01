@@ -254,10 +254,11 @@ def test_a_notifications_text(tmp_path):
     """Many desktops read it as markup."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tools / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$4" >"$HOME/said"\n')
+    (tools / "notify-send").write_text('#!/bin/sh\nprintf "%s\\n" "$6" >"$HOME/said"; echo "$*" >"$HOME/args"\n')
     (tools / "notify-send").chmod(0o755)
     assert sh(tmp_path, 'dry_run=; gui_note "a <b>b</b> & c"', PATH=f"{tools}:{os.environ['PATH']}")[0] == 0
     assert (tmp_path / "said").read_text() == "a &lt;b&gt;b&lt;/b&gt; &amp; c\n"
+    assert (tmp_path / "args").read_text().startswith("-a Cinder -i dev.inimi.Cinder Cinder ")
 
 
 def test_named_is_a_yes(tmp_path):
@@ -533,7 +534,7 @@ def test_an_uninstall_after_such_a_run(tmp_path, keep):
     """It offers to remove the download, and names it when nobody can answer. There is no Cinder yet."""
     own, data = tmp_path / ".local" / "opt" / "cinder-phoenix", tmp_path / ".local" / "share" / "cinder"
     assert sh(tmp_path, STOPS + "do_install", action="install", yes="1")[0] == 1 and own.exists()
-    how = {"yes": "1"} if keep else {"keys": [("was installed by Cinder", b"\r")]}
+    how = {"yes": "1"} if keep else {"keys": [("Cinder downloaded Discord's new app (", b"\r")]}
     code, said = sh(tmp_path, "dry_run=\ndraw_plan() { :; }\ndo_uninstall", action="uninstall", **how)
     assert code == 0 and "Nothing to do" not in said and own.exists() == keep and not data.exists(), said
     assert ("The Discord that Cinder downloaded is still in ~/.local/opt/cinder-phoenix." in said) == keep, said

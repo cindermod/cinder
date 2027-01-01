@@ -86,6 +86,7 @@ extern char** environ;
 #include "core/notify.h"
 #include "core/picked_file.h"
 #include "core/platform.h"
+#include "core/unsaved.h"
 #include "core/file_writer.h"
 #include "core/json_get.h"
 #include "core/js.h"
@@ -2137,15 +2138,16 @@ std::string field_text(const StringField& f) {
 
 #ifdef _WIN32
 // Leyline's TextArea, the box of several lines: TextInput draws one line and doesn't take Enter, whatever its
-// FieldState allows. All four or none. The finders refuse a TextArea of another size, or one that keeps the entity,
-// the placeholder or the rows elsewhere (the patcher, _win_text_area).
+// FieldState allows. All four or none. The finders refuse a TextArea whose size and places they don't know (the patcher, _win_text_area).
 struct TextArea {
-    static constexpr size_t kSize = 0x1b0, kMinRows = 0x198, kMaxRows = 0x19a;   // rows: Option<u8>, set or not and the number
+    static constexpr size_t kSize = 0x1c0;   // the largest: 0x1b0 until 2.0.102170
+    // two Option<u8>, the least and the most: set or not, and the number. A map without the field is of an older build.
+    size_t rows = (size_t)cinder_field_opt("ui_text_area_rows", 0x198);
     FieldNew state = (FieldNew)cinder_symbol_opt("ui_field_state_new_multi");
     InputNew make = (InputNew)cinder_symbol_opt("ui_text_area_new");
     InputStr placeholder = (InputStr)cinder_symbol_opt("ui_text_area_placeholder");
     DivChild child = (DivChild)cinder_symbol_opt("ui_child_text_area");
-    explicit operator bool() const { return state && make && placeholder && child; }
+    explicit operator bool() const { return state && make && placeholder && child && rows >= 0x100 && rows + 4 <= kSize; }
 };
 static_assert(sizeof(InputBuf) >= TextArea::kSize, "InputBuf holds a TextArea too");
 const TextArea& text_area() {
@@ -2157,8 +2159,7 @@ void add_text_area(DivBuf& out, DivBuf& box, InputBuf& a, InputBuf& b, const voi
     text_area().make(a.b, entity);
     text_area().placeholder(b.b, a.b, &ph);
     const uint8_t rows[] = {1, min_rows, 1, 15};
-    static_assert(TextArea::kMaxRows == TextArea::kMinRows + 2);
-    memcpy(b.b + TextArea::kMinRows, rows, sizeof rows);
+    memcpy(b.b + text_area().rows, rows, sizeof rows);
     text_area().child(out.b, box.b, b.b);
 }
 #endif
@@ -2771,15 +2772,43 @@ void safe_mode_card(DivBuf& root) {
     space(root, 8);
 }
 
+// What isn't kept at the moment, on the pages where people change something. The notices of core/settings.cpp say it
+// themselves when saving is paused; all: also the one about a damaged file, which is no hurry (the Cinder page).
+void saving_cards(DivBuf& root, const std::string& warning, bool all) {
+    const unsaved::Cards settings = unsaved::settings_cards(!warning.empty(), cinder_settings_paused(), all);
+    const bool data = unsaved::failing(unsaved::kData) || unsaved::data_refused();
+    if (!settings.notice && !settings.failing && !data) return;
+#ifdef __APPLE__
+    const std::filesystem::path dir = plat::data_dir();
+#else
+    const std::filesystem::path dir = wpath(native_page_cinder_dir());
+#endif
+    const char* folder = pooled(path_text(dir));
+    const char* check = pooled(std::string("Check that your disk isn't full and that you may write in ") + folder + ". Cinder tries again by itself.");
+    if (settings.notice) {
+        info_card(root, "Settings recovery", {pooled(warning)}, true);
+        space(root, 20);
+    }
+    if (settings.failing) {
+        info_card(root, "Your changes aren't saved", {"Cinder can't write settings.json. What you change works, but it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+    if (unsaved::data_refused()) {
+        info_card(root, "Plugin data isn't saved", {"Cinder couldn't read datastore.json, where plugins keep their data, and couldn't set it aside either. So it leaves the file as it is: plugins have none of their data this time, and what they keep now is gone when Discord closes.",
+                                                    pooled(std::string("Check that you may read and write the file in ") + folder + ", then restart Discord.")}, true);
+        space(root, 20);
+    } else if (data) {
+        info_card(root, "Plugin data isn't saved", {"Cinder can't write datastore.json, where plugins keep their data. What is new in it is gone when Discord closes.", check}, true);
+        space(root, 20);
+    }
+}
+
 // The Cinder tab, laid out like Vencord's "Vencord" tab (src/components/settings/tabs/vencord):
 // a Cinder banner, Quick Actions, Settings, Notifications, then what Vencord has on tabs of its
 // own (Themes when there is no Themes page, Backup & Restore). Phoenix draws the page title above it.
 void build_cinder(DivBuf& root) {
     const std::string warning = cinder_settings_warning();
-    if (!warning.empty()) {
-        info_card(root, "Settings recovery", {pooled(warning)}, true);
-        space(root, 20);
-    }
+    saving_cards(root, warning, true);
     safe_mode_card(root);
     cinder_banner(root);
     space(root, 20);
@@ -3154,6 +3183,7 @@ void build_plugins(DivBuf& root) {
         dev_pending = (size_t)-1;
     }
     user_questions(root);
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Plugin Management", {icons ? "Press the cog wheel or info icon to get more info on a plugin." : "Press Settings or Info to get more info on a plugin.",
                                           icons ? "Plugins with a cog wheel have settings you can modify!" : "Plugins with a Settings button have settings you can modify!"});
@@ -3202,6 +3232,7 @@ void build_themes(DivBuf& root) {
         add_label(root, "Themes are not available on this Discord build.", 14, 0, g_look.muted);
         return;
     }
+    saving_cards(root, cinder_settings_warning(), false);
     safe_mode_card(root);
     info_card(root, "Find Themes", {"Put Phoenix theme files (.json) or Vencord-style themes (.css) into your themes folder, then press Reload Themes.",
                                     "From .css themes only the colour variables are used: Phoenix has no CSS, so layout rules do nothing."});
