@@ -1948,9 +1948,11 @@ watchGatewayDispatch("send:2", () => { leaveLogin(null); identifying = true; });
 watchGatewayDispatch("send:6", d => leaveLogin({ id: sessionUsers.get(d?.session_id) }));
 addHttpInterceptor("request", "POST /auth/logout", () => { leaveLogin(null); });
 
-addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
+const seePage = (body, { status }) => {
     if (status === 200 && Array.isArray(body)) putPage(body);
-});
+};
+seePage.cinderReads = true;   // what it does to its copy isn't for Discord (js/cinder.js commit)
+addHttpInterceptor("response", "GET /channels/:id/messages", seePage);
 // Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
 // GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
 // communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one

@@ -871,6 +871,9 @@ authors: [{ name: "Alice", id: 100000000000000001n }],
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+  All handlers of one body together have 0.15 seconds. On Windows and Linux, a page of messages
+  (`GET /channels/:id/messages`) that takes longer goes on with what the finished handlers made of it; the
+  others get their turn a moment later, with 0.15 seconds each, and Cinder then changes the messages on screen.
 - `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
   (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
   protect. Return `false` and the request isn't held back for it when its handler fails, runs out
