@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 #include "core/menu_items.h"
-#include "core/utf8_text.h"
 
 struct JsMenuPlugin {
     std::string plugin;
@@ -36,10 +35,7 @@ inline std::vector<JsMenuPlugin> js_menu_plugins(const std::string& text) {
     }
     // Two entries of one plugin or of two can have the same id. Phoenix gets a different one for each, the same every time.
     std::set<std::string> taken;
-    for (JsMenuPlugin& p : out) for (MenuJsonItem& item : p.add) {
-        const std::string own = item.shown;
-        for (int n = 2; !taken.insert(item.shown).second; n++) item.shown = utf8_cut("~" + std::to_string(n) + own, 23);
-    }
+    for (JsMenuPlugin& p : out) for (MenuJsonItem& item : p.add) menu_own_shown(item, taken);
     return out;
 }
 

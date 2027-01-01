@@ -140,7 +140,7 @@ thread_local Ctx t_ctx;
 // phoenix: a "phoenixAction" (JSON) run natively in the click, instead of the plugin's JS action.
 // disabled: greyed out with Phoenix's own flag where it is known; never runs either way.
 struct Item { std::string plugin, id, label, icon; bool danger = false; std::function<void()> native; std::string phoenix;
-              bool disabled = false; };
+              bool disabled = false; std::string shown; };   // shown: the id Phoenix gets, where id can be a new one each time
 
 std::mutex g_native_mu;
 std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins' patches
@@ -160,6 +160,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         Item item;
         item.plugin = std::move(m.plugin);
         item.id = std::move(m.id);
+        item.shown = std::move(m.shown);
         item.label = std::move(m.label);
         item.icon = std::move(m.icon);
         item.danger = m.danger;
@@ -184,6 +185,7 @@ const std::vector<Item>& items_for(const Ctx& c) {
         for (MenuItem& m : add) {
             Item item{plugin, m.id, m.label, m.icon, m.danger, nullptr};
             item.disabled = m.disabled;
+            item.shown = m.id;
             auto action = m.action;
             item.native = [action] { if (action) action(0); };
             t_cache.items.push_back(std::move(item));
@@ -356,7 +358,7 @@ void append_a(void* vec, const Ctx& c) {
         memset(buf, 0, sizeof buf);
         if (!new_item_a(buf, intern(it.label), c.a, "user/channel menus")) return;
         MenuItem m;
-        m.id = utf8_cut(it.id, 23);
+        m.id = utf8_cut(it.shown, 23);   // the same each time the menu is built, or Phoenix places the open menu again
         m.label = it.label;
         m.icon = it.icon;
         m.danger = it.danger;
