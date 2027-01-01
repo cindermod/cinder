@@ -579,7 +579,9 @@ A `setTimeout` or `setInterval` made by a plugin's code belongs to that plugin. 
 turned off, Cinder runs its `stop()` and then clears every timer the plugin had running before
 `stop()` was called. An interval that `stop()` forgets therefore stops too. A timer that `stop()`
 itself sets, such as a last save or a delayed cleanup, is kept and runs. A `start()` that throws is
-handled the same way: its `stop()` runs, then the timers `start()` left are cleared. `cindercore.log`
+handled the same way: its `stop()` runs, then the timers `start()` left are cleared. So is a `start()`
+or `stop()` that takes longer than 3 seconds: Cinder ends the call (no `finally` runs), takes away what
+the plugin registered, and the plugin's page says so. `cindercore.log`
 names a plugin that left timers running: `plugin X stopped; it left 2 timer(s) running, cleared`.
 Clearing your own timers in `stop()` is still the right thing to do, as in Vencord. The clearing is
 a safety net.
