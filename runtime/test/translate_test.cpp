@@ -68,13 +68,13 @@ static char* normalize(JSContext* ctx, const char* base, const char* name, void*
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
             const std::string f = userplugins::resolve(p, [](const std::string& x) { return user_files.count(x) > 0; });
-            out = modules.name(f.empty() ? p : f);
+            out = f.empty() && userplugins::style_sheet(n) ? "js/cinder/styleSheet.js" : modules.name(f.empty() ? p : f);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else out = n;
     if (std::string text; b.rfind("user:", 0) == 0 && out == n) {
         const std::string own = modules.own_folder(b.substr(5)), f = userplugins::library(own, n, [](const std::string& x) { return user_files.count(x) > 0; });
-        if (f.empty()) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
-        out = modules.name(f);
+        if (f.empty() && !userplugins::style_sheet(n)) { JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str()); return nullptr; }
+        out = f.empty() ? "js/cinder/styleSheet.js" : modules.name(f);
     }
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
@@ -104,7 +104,7 @@ struct Engine {
         std::string core;
         read_file(root + "js/cinder.js", core);
         check("cinder.js runs", eval(core).rfind("!", 0) != 0);
-        check("the boot modules run", module("js/boot.js", "import 'cinder/collate'; import 'cinder/url'; import 'cinder/stores'; import 'cinder/ui'; import '@api/MessageEvents'; import '@api/MessageAccessories'; import '@api/ChatButtons';").empty());
+        check("the boot modules run", module("js/boot.js", "import 'cinder/collate'; import 'cinder/url'; import 'cinder/stores'; import 'cinder/ui'; import '@api/MessageEvents'; import '@api/MessageAccessories'; import '@api/ChatButtons'; import 'cinder/userplugins';").empty());
         // What a plugin gave definePlugin, as text. Functions only as "fn": the build turns async ones into others.
         eval(R"JS((() => {
             const shape = (v, d) => typeof v === "function" ? "fn" : typeof v === "bigint" ? v + "n" : v === null || typeof v !== "object" ? String(v) + ":" + typeof v :
@@ -362,6 +362,24 @@ int main(int argc, char** argv) {
         user_files.erase(dir + "/petpet/gifenc.js");
         const std::string err = e.module(modules.name(petpet), user_files[petpet]);
         check("a library that isn't there: its name, and where it belongs", err.find("the library \"gifenc\"") != std::string::npos && err.find("into the plugin's folder as gifenc.js") != std::string::npos, err);
+    }
+    {
+        // A plugin with style sheets, written for Vencord: each import gives a name and nothing else, and code called like one stays code.
+        Engine e;
+        const std::string main = dir + "/petpet/look/index.ts";
+        user_files[dir + "/petpet/look/colours.css.ts"] = "export default 'code';";
+        user_files[main] = "import './styles.css'; import '../look/a/b.css'; import c, * as all from './x.css?managed'; import d from 'theme.css'; import f from './colours.css';\n"
+                           "globalThis.__look = JSON.stringify([c, c === d, Object.keys(all), f]);";
+        const std::string err = e.module(modules.name(main), user_files[main]);
+        check("a plugin with style sheets loads", err.empty(), err);
+        const std::string look = e.eval("__look");
+        check("a style sheet is a name, and code called like one is code", look == "[\"style sheet\",true,[\"default\"],\"code\"]", look);
+        // The constants that Vencord's build writes into a plugin
+        user_files[main] = "globalThis.__c = JSON.stringify([IS_WEB, IS_EXTENSION, IS_USERSCRIPT, IS_DISCORD_DESKTOP, IS_VESKTOP, IS_EQUIBOP, IS_DEV, IS_REPORTER, IS_ANTI_CRASH_TEST, IS_STANDALONE, IS_UPDATER_DISABLED, VERSION]);";
+        const std::string other = e.module(modules.name(main) + "?2", user_files[main]);
+        check("... and one that asks for the constants of Vencord's build", other.empty(), other);
+        const std::string c = e.eval("__c");
+        check("their values", c == "[false,false,false,false,false,false,false,false,false,true,true,\"0.0.0\"]", c);
     }
     check("compared every plugin", size_t(same) == names.size());
     for (const auto& [v, n] : verdicts) printf("report %s:%s\n", v.c_str(), v == "clear" ? (" " + std::to_string(std::count(n.begin(), n.end(), ' '))).c_str() : n.c_str());

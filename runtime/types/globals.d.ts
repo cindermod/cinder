@@ -225,6 +225,22 @@ declare const VencordNative: {
     readonly pluginHelpers: { readonly [plugin: string]: { readonly [name: string]: (...args: any[]) => any } };
 };
 
+// ---- the constants of Vencord's build ---------------------------------------------------------------
+// Only in the user's own plugins. They say what is true in Cinder.
+
+/** `false`: a plugin runs inside the desktop app, not in a browser. */
+declare const IS_WEB: boolean, IS_EXTENSION: boolean, IS_USERSCRIPT: boolean;
+/** `false`: this means Discord's older desktop app, the one that has a `DiscordNative`. */
+declare const IS_DISCORD_DESKTOP: boolean;
+/** `false`: the desktop apps that Vencord and Equicord have. */
+declare const IS_VESKTOP: boolean, IS_EQUIBOP: boolean;
+/** `false`: for people who work on Vencord itself. */
+declare const IS_DEV: boolean, IS_REPORTER: boolean, IS_ANTI_CRASH_TEST: boolean;
+/** `true`: Cinder doesn't run from a folder with its source, and Vencord's updater isn't there. */
+declare const IS_STANDALONE: boolean, IS_UPDATER_DISABLED: boolean;
+/** Cinder's version, for example `"1.1.0"`. */
+declare const VERSION: string;
+
 // ---- modules without types of their own -------------------------------------------------------------
 
 /** Writes GIF files. Only for the plugins that come with Cinder. */

@@ -1,6 +1,7 @@
 // A busy computer doesn't cut off the plugins' work on Discord's requests and gateway frames (core/js_budget.h, core/js.cpp
 // JsWork::task), through the real runtime with a plugin of the test's own. Its handlers ask for the time, and gettimeofday()
 // below then lets this thread sleep: as if other programs had the processor, the call is slow without computing.
+// Two more of its plugins import style sheets: the runtime finds their files as it does for everybody.
 // Run: sh test/js_busy_test.sh (Linux, after the runtime build)
 #include <atomic>
 #include <chrono>
@@ -118,14 +119,37 @@ export default definePlugin({ name: "PageC", description: "d", authors: [], enab
     gateway: { MESSAGE_DELETE: d => { seen.push("deleted " + d.id); } },
     httpRequest: { "PUT /busy/seen": d => ({ ...d, seen }) } });
 )";
-    std::ofstream(dir / "settings.json") << R"({"plugins": {"PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true}}})";
+    // Style sheets, one plugin for each way to name one: beside the plugin's code, and in a library. None of the files is
+    // there, except own.css.js, which is code.
+    for (const char* name : {"styled", "library"}) std::filesystem::create_directory(dir / "userplugins" / name);
+    std::ofstream(dir / "userplugins" / "styled" / "own.css.js") << "export default \"own code\";\n";
+    std::ofstream(dir / "userplugins" / "styled" / "index.js") << R"(import "./styles.css";
+import managed from "./styles.css?managed";
+import own from "./own.css";
+import definePlugin from "@utils/types";
+export default definePlugin({ name: "Styled", description: "d", authors: [], enabledByDefault: true,
+    httpRequest: { "PUT /css/beside": d => ({ ...d, sheets: [managed, own] }) } });
+)";
+    std::ofstream(dir / "userplugins" / "library" / "index.js") << R"(import "some-library/dist/styles.css";
+import managed from "@some/library/styles.css?managed";
+import definePlugin from "@utils/types";
+export default definePlugin({ name: "Library", description: "d", authors: [], enabledByDefault: true,
+    httpRequest: { "PUT /css/library": d => ({ ...d, sheets: [managed] }) } });
+)";
+    std::ofstream(dir / "settings.json") << R"({"plugins": {"PageA": {"enabled": true}, "PageB": {"enabled": true}, "PageC": {"enabled": true}, "Busy": {"enabled": true}, "Stuck": {"enabled": true}, "Guard": {"enabled": true}, "Tail": {"enabled": true},
+        "Styled": {"enabled": true}, "Library": {"enabled": true}}})";
     cinder_settings_init(dir / "settings.json");
     if (!cinder_js_init(dir / "userplugins")) { std::printf("FAIL  JavaScript didn't start\n"); return 1; }
     for (const char* f : {"http.request", "http.response", "gateway.rewrite", "gateway.send"}) cinder_feature_try(f, [] { return true; });
     cinder_js_start();
 
+    Went w = request("/css/beside", 0);
+    check(w.text.find(R"("sheets":["style sheet","own code"])") != std::string::npos, "a plugin runs that imports style sheets, and code with such a name is its code");
+    w = request("/css/library", 0);
+    check(w.text.find(R"("sheets":["style sheet"])") != std::string::npos, "... also those of a library");
+
     // Each limit is passed by half.
-    Went w = request("/busy/work", 0);
+    w = request("/busy/work", 0);
     check(changed(w), "a plugin changes a request");
     w = in_time(150, [] { return request("/busy/work", 225); });
     check(w.away && changed(w), "also when the thread didn't get to run for longer than the call may take");

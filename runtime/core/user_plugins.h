@@ -166,6 +166,12 @@ inline std::string library(const std::string& own, const std::string& name, cons
     const std::string path = collapse(own + "/" + name);
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
 }
+// "./styles.css", "./styles.css?managed": a style sheet. Discord has no web page here that could use one, so the import
+// gives js/cinder/styleSheet.js instead, unless the plugin has code of that name (styles.css.ts).
+inline bool style_sheet(const std::string& name) {
+    const std::string file = name.substr(0, name.find('?'));
+    return file.size() > 4 && file.compare(file.size() - 4, 4, ".css") == 0;
+}
 // What the names of Node's and Electron's modules let a program do, for a plugin's native.ts: Cinder has none of them, except
 // a small "electron" (js/cinder/electron.js). "" for any other name.
 inline std::string node_module(std::string name) {

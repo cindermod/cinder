@@ -118,7 +118,7 @@ control-critical-primary-text-default control-critical-secondary-background-defa
 control-critical-secondary-text-default control-overlay-primary-background-default control-overlay-primary-background-hover
 control-overlay-primary-text-default control-primary-background-default control-primary-background-hover control-primary-text-default
 control-secondary-background-default control-secondary-background-hover control-secondary-text-default icon-muted input-placeholder-text-default
-interactive-background-selected interactive-text-active message-highlight-background-default modal-background modal-footer-background slider-track-background status-danger
+interactive-background-selected interactive-text-active message-highlight-background-default modal-background modal-footer-background slider-track-background status-danger status-warning
 switch-background-selected-default switch-thumb-background-default text-default text-feedback-critical text-link text-muted`.split(/\s+/);
 const files = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.name === "test" || e.name === "node_modules" ? [] : e.isDirectory() ? files(path.join(d, e.name)) : /\.(js|tsx?)$/.test(e.name) ? [path.join(d, e.name)] : []);
 const used = new Set(named);   // (Button makes its names)

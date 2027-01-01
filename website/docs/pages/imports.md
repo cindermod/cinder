@@ -19,6 +19,10 @@ These are always there: `console`, `fetch`, `Headers`, `Response`, `URL`, `URLSe
 
 There is no `document`, no `localStorage` and no `navigator`. The only part of `Intl` is `Intl.Collator`, so format dates and numbers yourself.
 
+In one of your own plugins, the constants of Vencord's build are there too {since: 1.3.0}. `IS_STANDALONE` and `IS_UPDATER_DISABLED` are `true`, and `VERSION` is Cinder's version.
+
+`IS_WEB`, `IS_DISCORD_DESKTOP`, `IS_VESKTOP`, `IS_EQUIBOP`, `IS_EXTENSION`, `IS_USERSCRIPT`, `IS_DEV`, `IS_REPORTER` and `IS_ANTI_CRASH_TEST` are `false`. `IS_DISCORD_DESKTOP` means the older desktop app with its `DiscordNative`, which isn't there.
+
 ## `@utils/types`
 
 - `default`: `definePlugin`, usually written as `import definePlugin from "@utils/types"`.
@@ -91,6 +95,14 @@ Asks for the names in the channel list again. Call it when your [channelListName
 - `classes`: puts class names together. Cinder has no CSS classes, so you rarely need it.
 - `isObject`: tells you whether a value is an object and not a list.
 - `isNonNullish`: tells you whether a value is neither `null` nor `undefined`.
+
+## `@utils/css` {since: 1.3.0}
+
+Cinder has no CSS classes, so these only matter if your plugin also runs on Vencord.
+
+- `classNameFactory(prefix)`: makes a function that puts class names together with the same start.
+- `classNameToSelector(name, prefix)`: `"a b"` becomes `".a.b"`.
+- `createAndAppendStyle(id)` {stub}: gives an object that you can write a style sheet into.
 
 ## `@utils/clipboard`
 
@@ -464,6 +476,8 @@ These modules can be imported as well, but they are Cinder's own. They can chang
 - `cinder/graphemes` {since: 1.1.0}: groups text so that reversing it keeps common emoji and accents together.
 - `cinder/offNotice`: the text shown when a plugin had to be turned off.
 - `cinder/safeMode` {since: 1.0.1}: the text for safe mode.
+- `cinder/styleSheet` {since: 1.3.0}: what an import of a `.css` file gives.
 - `cinder/userplugins`: what the page of one of the user's own plugins does.
+- `cinder/vencordGlobals` {since: 1.3.0}: the constants of Vencord's build.
 - `cinder/vencordImport` {since: 1.0.1}: brings settings over from Vencord.
 - `cinder/welcome`: the first start.

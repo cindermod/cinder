@@ -1462,6 +1462,7 @@ std::map<std::string, std::string> g_user_files;
 // path of its own ("<folder>/<plugin><this>"), so the engine doesn't learn the plugin's name. For Cinder's own: "<this><plugin>".
 constexpr const char* kNativeOf = "\x02native";
 constexpr const char* kOurNativeOf = "js/cinder/native of ";
+constexpr const char* kStyleSheet = "js/cinder/styleSheet.js";   // instead of a plugin's .css file
 // The name of the plugin's file or folder: "<root>/pet/ui/a.ts" and "<root>\x01" "3/pet/index.ts" are pet's.
 size_t end_of_item(const std::string& path) {
     const size_t at = path.find('/', g_user_modules.root().size());
@@ -1486,7 +1487,7 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
         if (p.rfind("user:", 0) == 0) {
             p = userplugins::neighbour(b.substr(5, b.find_last_of('/') - 4), n);
             const std::string file = userplugins::resolve(p, [](const std::string& f) { return g_user_files.count(f) > 0; });
-            out = "user:" + (file.empty() ? p : file);
+            out = file.empty() && userplugins::style_sheet(n) ? kStyleSheet : "user:" + (file.empty() ? p : file);
         } else out = userplugins::collapse(userplugins::ending_of(p) == ".js" ? p : p + ".js");
     } else {
         out = n;
@@ -1496,6 +1497,7 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
         const std::string own = g_user_modules.own_folder(b.substr(5));
         const std::string file = userplugins::library(own, n, [](const std::string& f) { return g_user_files.count(f) > 0; });
         if (file.empty() && n == "electron") out = "js/cinder/electron.js";
+        else if (file.empty() && userplugins::style_sheet(n)) out = kStyleSheet;
         else if (file.empty()) {
             if (out != n) JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
             else JS_ThrowReferenceError(ctx, "%s", userplugins::library_missing(own, n).c_str());

@@ -177,8 +177,8 @@ const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]o
     check("... after loading it is data", text(error(SyntaxError, "unexpected token 'alice'")), "SyntaxError, invalid JSON");
     check("an import that is a path", text(error(ReferenceError, "Cinder has no module 'C:/Users/you/alice.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
     check("... or looks like one of Cinder's", text(error(ReferenceError, "Cinder has no module 'js/@alice/x.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
-    check("one of Cinder's that isn't there", text(error(ReferenceError, "Cinder has no module 'js/@api/Styles.js'"), true), "ReferenceError, Cinder has no module @api/Styles");
-    check("... by a name nobody knows", ["js/@utils/alice.js", "js/@api/Styles/alice.js", "js/cinder/alice.js", "@webpack/common/alice"].map(m => text(error(ReferenceError, `Cinder has no module '${m}'`), true)).filter(t => t !== "ReferenceError, it imports a module that Cinder doesn't have"), []);
+    check("one of Cinder's that isn't there", text(error(ReferenceError, "Cinder has no module 'js/@api/Themes.js'"), true), "ReferenceError, Cinder has no module @api/Themes");
+    check("... by a name nobody knows", ["js/@utils/alice.js", "js/@api/Themes/alice.js", "js/cinder/alice.js", "@webpack/common/alice"].map(m => text(error(ReferenceError, `Cinder has no module '${m}'`), true)).filter(t => t !== "ReferenceError, it imports a module that Cinder doesn't have"), []);
     let own; try { C.definePlugin({}); } catch (e) { own = e; }
     check("Cinder's own words to an author", text(own).split("\n")[0], "Error, definePlugin: name required");
     own.message = "alice wrote this";

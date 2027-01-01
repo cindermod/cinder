@@ -5,6 +5,7 @@ import { CodeBlock } from "@components/CodeBlock";
 import { Button } from "@components/Button";
 import { ModalRoot, ModalHeader, ModalContent, ModalFooter, openModalWhenReady } from "@utils/modal";
 import { renderAll } from "cinder/ui";
+import "cinder/vencordGlobals";
 
 const C = globalThis.__cinder;
 const { h } = C;

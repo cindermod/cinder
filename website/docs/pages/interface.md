@@ -509,6 +509,24 @@ const box = (
 
 - `Heading`: a title. `tag` goes from `h1` to `h6`.
 
+## `@components/Icons` {since: 1.3.0}
+
+Vencord's icons, as in `<CopyIcon width={16} height={16} color="var(--text-muted)" />`. They are 24 pixels wide and take the colour of the text around them. In a menu, you see the icon of Discord's own that comes closest.
+
+- `BackupRestoreIcon`, `ClockIcon`, `CloudDownloadIcon`, `CloudIcon`, `CloudUploadIcon`, `CogWheel`, `CopyIcon`, `CopyIdIcon`, `DeleteIcon`, `DownArrow`, `EyeIcon`, `FolderIcon`, `GithubIcon`, `HistoryIcon`, `ImageIcon`, `ImageInvisible`, `ImageVisible`, `InfoIcon`, `LinkIcon`, `LogIcon`, `MainSettingsIcon`, `Microphone`, `NoEntrySignIcon`, `NotesIcon`, `OpenExternalIcon`, `OwnerCrownIcon`, `PaintbrushIcon`, `PatchHelperIcon`, `PencilIcon`, `PlaceholderIcon`, `PluginsIcon`, `PlusIcon`, `ReplyIcon`, `RestartIcon`, `RightArrow`, `SafetyIcon`, `ScreenshareIcon`, `SearchIcon`, `StarFilled`, `StarOutlined`, `TopRightArrow`, `UpArrowIcon`, `UpdaterIcon`, `UploadIcon`, `VesktopSettingsIcon`, `WebsiteIcon`: Vencord's.
+- `AtIcon`, `AttachmentIcon`, `BookCheckIcon`, `BookmarkIcon`, `CheckmarkLargeBoldIcon`, `ChevronSmallDownIcon`, `ChevronSmallLeftIcon`, `ChevronSmallRightIcon`, `ChevronSmallUpIcon`, `ColorPaletteIcon`, `DoubleCheckmarkIcon`, `EyeSlashIcon`, `FireIcon`, `GifIcon`, `HeadphonesIcon`, `LogsIcon`, `MagnifyingGlassIcon`, `PinIcon`, `QrCodeIcon`, `RemixIcon`, `ResetIcon`, `RobotIcon`, `ShieldIcon`, `StickerIcon`, `TextIcon`, `TrashIcon`, `UserIcon`, `VideoIcon`, `WarningIcon`, `WindowTopOutlineIcon`, `XLargeBoldIcon`, `XSmallIcon`: from Equicord, a fork of Vencord.
+- `DiscordIconSizes`: how many pixels each size has.
+
+## `@api/Styles` {since: 1.3.0}
+
+Vencord turns a plugin's style sheets on and off with this. Cinder can't use them, because there is no web page, so nothing here changes anything. Use the `style` of an [element](#which-styles-work).
+
+- `enableStyle(name)`, `disableStyle(name)`, `toggleStyle(name)` {stub}: always `false`.
+- `isStyleEnabled(name)` {stub}: always `false`.
+- `setStyleClassNames(name, classNames)` {stub}: for class names in a style sheet.
+- `managedStyleRootNode` {stub}: where Vencord puts them.
+- `classNameFactory(prefix)`: the same as in [@utils/css](/docs-imports#utils-css).
+
 ## `@components/Link`
 
 - `Link`: a link that opens in the browser, or in Discord if it leads there.
