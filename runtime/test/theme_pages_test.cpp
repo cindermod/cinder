@@ -129,6 +129,9 @@ static unsigned long long __fastcall own_quad(void* window, uint8_t* quad, unsig
 bool inline_images_here() { return true; }
 namespace plat {
 bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string& rgba) {
+    static std::atomic<int> at_once{0};
+    struct One { One() { CHECK(!at_once++); } ~One() { at_once--; } } one;
+    Sleep(2);
     std::lock_guard<std::mutex> lk(g_done_mu);
     g_read++;
     w = 200, h = 100;
@@ -557,13 +560,21 @@ int main(int argc, char** argv) {
     q[DIRECT].picture = picture("more19", 0.5);
     g_tell(q);
     CHECK(server_open(false) == false && server_open(true) == false);
-    // Where the graphics memory can't be given back, there is an end to them.
+    // Where the graphics memory can't be given back, there is an end to them. Broken ones don't count.
     g_shift = -1;
+    for (int i = 0; i < 13; i++) {
+        std::mutex m;
+        std::condition_variable said;
+        std::string why;
+        auto s = page_source_still(std::make_shared<const std::string>("broken " + std::to_string(i)), 200, 100, [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
+        std::unique_lock<std::mutex> lk(m);
+        CHECK(said.wait_for(lk, std::chrono::seconds(5), [&] { return !why.empty(); }) && why == "a broken picture");
+    }
     for (int i = 0; i < 13; i++) {
         std::string why = "nothing yet";
         std::mutex m;
         std::condition_variable said;
-        auto s = page_source_still(std::make_shared<const std::string>("old map " + std::to_string(i)), [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
+        auto s = page_source_still(std::make_shared<const std::string>("old map " + std::to_string(i)), 200, 100, [&](const std::string& w) { std::lock_guard<std::mutex> lk(m); why = w; said.notify_all(); });
         std::unique_lock<std::mutex> lk(m);
         CHECK(said.wait_for(lk, std::chrono::seconds(5), [&] { return why != "nothing yet"; }) && why.empty() == (i < 12));
     }
@@ -591,6 +602,29 @@ int main(int argc, char** argv) {
             return asset(kLoginPicture) == login_picture(l[LOGIN], page);
         };
         CHECK(is({}));
+        // A login picture that isn't whole never gets to Discord: its page keeps the colour, and the card says why.
+        {
+            Pages b = l;
+            b[LOGIN].picture = picture("broken login", 0);
+            const int done = g_done, read = g_read;
+            g_tell(b);
+            CHECK(asset(kLoginPicture) == login_picture(l[LOGIN]) && g_done == done + 1 && g_said == "a broken picture" && g_read == read + 1);
+            b[LOGIN].picture = picture("whole login", 0);
+            g_tell(b);
+            CHECK(asset(kLoginPicture) == login_picture(b[LOGIN]) && g_done == done + 1 && g_read == read + 2);
+            b[LOGIN].from = 0x102030ff;
+            g_tell(b);
+            CHECK(asset(kLoginPicture) == login_picture(b[LOGIN]) && g_read == read + 2);      // the same one isn't unpacked again
+            g_tell(l);
+        }
+        {
+            LargeWindow w;
+            const int a = 0, b = 0;
+            CHECK(w.is(&a, 1000, 10000) && !w.is(&b, 1000, 11000) && !w.is(&b, 900, 14999) && w.is(&a, 800, 15000));
+            CHECK(w.is(&b, 801, 15001) && !w.is(&a, 800, 15002));
+            w.paints(&b, 19000), w.paints(&a, 23000);
+            CHECK(!w.is(&a, 800, 23999) && w.is(&a, 800, 24000) && !w.is(&b, 800, 24001));      // it was closed: the smaller one counts
+        }
         int before_look = g_kept_for_next;
         look(1280, 800), look(1280, 800), look(1290, 800), look(1290, 800);
         look(1920, 1040);                         // somebody drags its edge

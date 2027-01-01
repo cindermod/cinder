@@ -38,6 +38,24 @@ std::atomic<bool> g_login_shown{false};   // a theme has a background for it
 int g_login_top = -1;                     // where Discord painted its login picture last; -1: not since it started (UI thread)
 std::mutex g_login_mu;                    // one picture is made at a time; taken before g_mu and the themes' own
 
+// The login page's picture goes to Discord as the file it is, and into the next start. So it is unpacked once here: one that isn't
+// whole is left out, its page keeps the colour, and the theme's card says why (g_login_mu).
+void only_whole(Paint& paint) {
+    static std::shared_ptr<const std::string> looked;
+    static std::string why;
+    if (!paint.picture) return;
+    const Picture& p = *paint.picture;
+    if (!looked || (looked != p.file && *looked != *p.file)) {
+        looked = nullptr;
+        why = "no memory for it";
+        cinder_no_throw("themes: the login page's picture", [&] { why = page_picture_whole(*p.file, p.w, p.h); });
+        looked = p.file;
+    }
+    if (why.empty()) return;
+    themes_page_picture(p.file, why);
+    paint.picture = nullptr;
+}
+
 // again: for a page of another size, with the same themes.
 void make_login(bool again) {
     std::lock_guard<std::mutex> one(g_login_mu);
@@ -54,6 +72,7 @@ void make_login(bool again) {
         g_login_page_seen = true;
         paint = g_now[LOGIN], size = g_login_page;
     }
+    only_whole(paint);
     const std::string svg = paint.any() ? login_picture(paint, size) : "";
     if (login_first_save(from, svg) || again) asset_overrides_theme(kLoginPicture, svg);
     g_login_shown = paint.any();
@@ -65,10 +84,11 @@ void look_at_window(void* window) {
     static uint64_t next = 0;
     static PageSize last{0, 0, 0};
     if (!g_login_shown.load(std::memory_order_relaxed)) return;
+    static LargeWindow large;
     const uint64_t now = plat::now_ms();
+    large.paints(window, now);
     if (now < next) return;
     next = now + 1000;
-    static void* large = nullptr;      // Discord's large window: another one counts only if it is larger (a call's, moved out)
     float w = 0, h = 0;
     PageSize is;
     if (!native_page_window_size(window, w, h)) return;
@@ -78,8 +98,7 @@ void look_at_window(void* window) {
         top = g_login_page.top;
     }
     if (!login_size(w, h, top, is)) return;
-    if (large != window && (long long)is.w * is.h <= (long long)last.w * last.h) return;
-    large = window;
+    if (!large.is(window, (long long)is.w * is.h, now)) return;
     const bool rests = is.w == last.w && is.h == last.h && is.top == last.top;
     last = is;
     {
@@ -109,7 +128,7 @@ void changed(const Pages& now) {
     std::array<std::shared_ptr<PageSource>, PAGES> sources{};
     for (int i = 0; i < PAGES; i++)
         if (now[i].picture && i != LOGIN)
-            sources[i] = page_source_still(now[i].picture->file, [file = now[i].picture->file](const std::string& why) { themes_page_picture(file, why); });
+            sources[i] = page_source_still(now[i].picture->file, now[i].picture->w, now[i].picture->h, [file = now[i].picture->file](const std::string& why) { themes_page_picture(file, why); });
     bool login;
     {
         std::lock_guard<std::mutex> lk(g_mu);
