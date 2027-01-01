@@ -57,13 +57,15 @@ function profileOf(id, body, fetchStartedAt) {
 }
 
 // Vencord's fetchUserProfile(id, options), but undefined where Vencord's throws: no profile is nothing unusual.
-export async function fetchUserProfile(id, options) {
+// clicked: a person asked for this one just now, not Cinder or a plugin by itself (cinder/lookups.js).
+export async function fetchUserProfile(id, options, { clicked = false } = {}) {
     const gen = C.accountGeneration(), key = String(id), started = Date.now();
     let body;
     try {
         ({ body } = await RestAPI.get({
             url: `/users/${id}/profile`,
             query: { with_mutual_guilds: false, with_mutual_friends_count: false, ...options },
+            clicked,
         }));
     } catch { return undefined; }
     if (!current(gen)) return undefined;

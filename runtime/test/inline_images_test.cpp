@@ -173,6 +173,17 @@ static void name_icons() {
     // Without a tooltip the marker stays centred in the original slot.
     boxes.clear();
     labels.clear();
+    // The line is as high as 1.25 of the text here. A device icon beside a message's time (12 px) asks for 20 px: with an
+    // EN SPACE after the marker it is one marker, not one and a space.
+    const std::string spaced = screen + "\xE2\x80\x82";
+    boxes.clear();
+    labels.clear();
+    InlineGlyph apart[] = {{0, 10, 30, 24.4f}, {spaced.size() - 3, 24.4f, 30, 30.4f}, {spaced.size(), 30.4f, 30, 44.8f}, {spaced.size() * 2 - 3, 44.8f, 30, 50.8f}};
+    const std::string both = spaced + spaced;
+    CHECK(inline_icons_paint_glyphs((const uint8_t*)both.data(), both.size(), apart, 4, 15, g_exe, g_exe, nullptr) == 2);
+    CHECK(boxes.size() == 2 && boxes[0][2] == 17 && boxes[1][0] - boxes[0][0] > 20.3f && labels.size() == 2);
+    boxes.clear();
+    labels.clear();
     const std::string plain = inline_icon_marker("icons/Phone.svg", "", 0, 14);
     InlineGlyph one{0, 10, 30, 40};
     CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &one, 1, 15, g_exe, g_exe, nullptr) == 1);
@@ -183,8 +194,8 @@ static void name_icons() {
         now = zoom;
         g_ui_spacing = [](uint8_t token) { return token * now; };
         boxes.clear();
-        InlineGlyph zoomed{0, 10, 30, 100};
-        CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &zoomed, 1, 40, g_exe, g_exe, nullptr) == 1);
+        InlineGlyph wide{0, 10, 30, 100};
+        CHECK(inline_icons_paint_glyphs((const uint8_t*)plain.data(), plain.size(), &wide, 1, 40, g_exe, g_exe, nullptr) == 1);
         CHECK(boxes.size() == 1 && boxes[0][2] == 14 * zoom && boxes[0][3] == 14 * zoom);
     }
     g_ui_spacing = nullptr;

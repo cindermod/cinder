@@ -256,7 +256,8 @@ settings.json first, and compare with it after each step.
 2. "Cancel": the list is gone, settings.json is still the same.
 3. Again, "Import these settings": the page names the copy (`cinder-settings-before-import-*.json` in
    Cinder's folder). What was listed is set, nothing else. After a restart the plugins are on.
-4. Import Settings with that copy: settings.json is as it was before.
+4. Import Settings with that copy: the page shows which plugins go on and off, and settings.json is still the same. After "Import
+   these settings" it is as it was before, and there is one more copy.
 5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
    nothing is changed, and the file is now `import-vencord.read.json`.
 6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
