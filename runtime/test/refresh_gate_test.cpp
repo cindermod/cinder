@@ -119,5 +119,31 @@ int main() {
         wheel.note(1000 + RefreshGate::kGapMs);
         assert(wheel.take());   // another window
     }
+    {   // the member list's key: another one for each change at first, then every 3 s, and the last change is never lost
+        RowsKey rows;
+        uint64_t wait = 1;
+        assert(rows.take(5, wait) == 0 && !wait);   // nothing changed: Phoenix's own
+        rows.changed(); rows.changed();
+        assert(rows.take(10, wait) == 1 && !wait);
+        assert(rows.take(20, wait) == 1 && !wait);   // drawn again for something else: the rows stay
+        for (uint32_t i = 2; i <= RowsKey::kBurst; i++) { rows.changed(); assert(rows.take(20 + i, wait) == i && !wait); }
+        rows.changed();
+        assert(rows.take(100, wait) == RowsKey::kBurst && wait && wait <= RowsKey::kEveryMs);
+        assert(rows.take(100 + wait, wait) == RowsKey::kBurst + 1 && !wait);
+    }
+    {   // calls change twice a second for a minute
+        RowsKey rows;
+        uint64_t wait = 0;
+        uint32_t key = 0;
+        for (uint64_t t = 1000; t < 61000; t += 500) { rows.changed(); key = rows.take(t, wait); }
+        printf("120 changes in a minute: the rows are built %u times\n", key);
+        assert(key >= 20 && key <= 26);
+        if (wait) assert(rows.take(60500 + wait, wait) == key + 1 && !wait);
+        rows.changed();
+        assert(rows.take(200000, wait) && !wait);   // a quiet while later: at once again
+        for (int i = 1; i < RowsKey::kBurst; i++) { rows.changed(); rows.take(200000, wait); assert(!wait); }
+        rows.changed(); rows.take(200000, wait);
+        assert(wait == RowsKey::kEveryMs);
+    }
     puts("refresh gate ok");
 }

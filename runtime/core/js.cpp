@@ -130,6 +130,7 @@ void role_colors_guild_open();       // ui/role_colors.cpp
 void modal_redraw_later();           // ui/modal.cpp
 #elif defined(_WIN32)
 bool modal_refresh_views();          // ui/modal.cpp
+void member_rows_changed();          // ui/member_row.cpp
 bool channel_list_changed();         // ui/channel_list.cpp
 void message_popover_want(bool on);  // ui/message_popover.cpp
 bool message_popover_on();
@@ -3166,7 +3167,10 @@ void cinder_refresh_decorations(bool can_wait) {
     if (can_wait) { modal_redraw_later(); return; }
 #elif defined(_WIN32)
     // Phoenix draws a row again itself for what can wait (a presence). For the rest its cached lists have to be built again.
-    if (!can_wait && modal_refresh_views()) return;
+    if (!can_wait) {
+        member_rows_changed();
+        if (modal_refresh_views()) return;
+    }
 #else
     (void)can_wait;
 #endif
@@ -3178,6 +3182,7 @@ void cinder_deco_missed(uint32_t had) {
     if (!g_deco_retry.missed(had)) return;
     vp_log("rows: plugins were busy when a row asked what to show, drawing again");
 #ifdef _WIN32
+    member_rows_changed();
     if (modal_refresh_views()) return;
 #endif
     native_page_request_redraw();

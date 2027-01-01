@@ -43,6 +43,34 @@ private:
     std::atomic<int> tries{0};
 };
 
+// Phoenix keeps the rows of the server's member list for as long as the list has the same key (ui/member_row.cpp). Another
+// one has every row on the screen ask plugins again: at once for the first kBurst changes (a plugin is switched, rows that
+// found JS busy), then once every kEveryMs, as somebody in a big server always joins or leaves a call. The last one counts.
+struct RowsKey {
+    static constexpr int kBurst = 6;
+    static constexpr uint64_t kEveryMs = 3000;
+    // Any thread: what plugins show in rows changed.
+    void changed() { wanted.fetch_add(1); }
+    // UI thread, while the list is made: its key. wait: how long until it has to be made again for a change that is held back, 0: not.
+    uint32_t take(uint64_t now, uint64_t& wait) {
+        const uint32_t want = wanted.load();
+        wait = 0;
+        if (want == taken) return key;
+        if (const uint64_t more = (now - since) / kEveryMs; left + more >= (uint64_t)kBurst) { left = kBurst; since = now; }
+        else { left += (int)more; since += more * kEveryMs; }
+        if (!left) { wait = kEveryMs - (now - since); return key; }
+        left--;
+        taken = want;
+        return ++key;
+    }
+
+private:
+    std::atomic<uint32_t> wanted{0};
+    uint32_t taken = 0, key = 0;   // UI thread, as the rest
+    int left = kBurst;
+    uint64_t since = 0;
+};
+
 // UI thread only. A key and the first wheel turn can share a posted message.
 // Refresh the cached view once per burst, keeping the lighter frames in between.
 struct WheelRefresh {

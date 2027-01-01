@@ -229,6 +229,7 @@ GROUPS = [
         ("header_time_build_21", "w", ""),             # 2.0.102307: in its place, with one more argument
         ("header_author_name", "wm", ""),
         ("member_list_view", "w", ""),                 # which view shows the member list, to draw it anew
+        ("member_list_rows", "w", ""),                 # ... and its rows, which it keeps
         ("channel_list_row", "w", ""),                 # which view shows the channel list, to draw it anew
         ("member_row_a", "wm", ""),
         ("member_row_b", "wm", ""),
