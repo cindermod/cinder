@@ -9,7 +9,7 @@
 #include <vector>
 
 struct Ui {
-    RefreshGate gate;
+    RefreshGate gate{RefreshGate::kGapMs};
     bool open = true;
     bool posted = false;
     uint64_t timer = 0;   // when it fires, 0: none
@@ -41,6 +41,22 @@ int main() {
         assert(!r.missed(6));
         r.changed(8);                     // the next change starts over
         assert(r.missed(7));
+    }
+    {   // the bar over a message, when each of its frames asks for the next one: five a second, never more
+        RefreshGate gate{200};
+        int frames = 0;
+        uint64_t timer = 0;
+        gate.ask(true);
+        for (uint64_t t = 1; t <= 10000; t++) {
+            if (t != 1 && t != timer) continue;
+            if (const uint64_t wait = gate.wait(t)) { timer = t + wait; continue; }
+            gate.begin(t);
+            frames++;
+            assert(gate.ask(true) && !gate.ask(true));
+            timer = t + 1;
+        }
+        printf("a bar that always asks again: %d frames in 10 s\n", frames);
+        assert(frames == 50);
     }
     {   // one picture: at once
         Ui ui;

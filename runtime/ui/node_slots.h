@@ -13,6 +13,7 @@ struct NodeSlot {
     const char* what;                   // for the log: "message top", ...
     void (*drawn)(uint64_t id);         // a tree of this slot was built (each time); may be nullptr
     void (*failed)();                   // this place was turned off, once; may be nullptr
+    const char* instead = nullptr;      // the slot drawn for a message whose own is empty; may be nullptr
     std::atomic<bool> off{false};
 };
 

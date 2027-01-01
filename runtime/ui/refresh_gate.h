@@ -3,22 +3,26 @@
 // rendered again), see ui/modal.cpp: at once for the first, then at most every kGapMs however many
 // come, and once more after the last. Nothing while no modal is open. No Win32 here, so a test can
 // run it (test/refresh_gate_test.cpp).
+// The bar over a message has one too (modal_refresh_bar): its frames must never follow from one another without a pause.
 #include <atomic>
 #include <cstdint>
 
 struct RefreshGate {
     static constexpr uint64_t kGapMs = 500;   // a full redraw can take tens of ms on the UI thread
 
+    explicit RefreshGate(uint64_t ms = kGapMs) : gap(ms) {}
+
     // Any thread: true when the caller has to wake the UI thread (none is on its way there yet).
     bool ask(bool open) { return open && !pending.exchange(true); }
     // UI thread, woken: how long to wait before the redraw, 0: now.
-    uint64_t wait(uint64_t now) const { return drawn && now - last < kGapMs ? kGapMs - (now - last) : 0; }
+    uint64_t wait(uint64_t now) const { return drawn && now - last < gap ? gap - (now - last) : 0; }
     // UI thread, right before the redraw: what changes from here on asks again.
     void begin(uint64_t now) { last = now; drawn = true; pending = false; }
     // The modal closed, or the UI thread could not be woken.
     void drop() { pending = false; }
 
 private:
+    const uint64_t gap;
     std::atomic<bool> pending{false};
     uint64_t last = 0;    // UI thread
     bool drawn = false;   // UI thread

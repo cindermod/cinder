@@ -417,6 +417,7 @@ void read_draft(void* pane, uint64_t cx) {
 void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef _WIN32
 bool modal_refresh_views();                     // ui/modal.cpp
+void modal_refresh_bar();                       // ui/modal.cpp
 #endif
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
@@ -930,6 +931,7 @@ static void redraw_slot(const std::string& name, bool from_event) {
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
     if (name == "serverlist-above" && modal_redraw_rail()) return;
 #elif defined(_WIN32)
+    if (name.starts_with("message-popover")) { modal_refresh_bar(); return; }
     // The server list has to render to make room for it (ui/rail_heights.cpp); a forced frame draws it as it was.
     // The member list's view keeps what it built until it is told.
     if ((name == "serverlist-above" || name == "memberlist-above") && modal_refresh_views()) return;

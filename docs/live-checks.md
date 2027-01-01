@@ -313,6 +313,16 @@ say so instead.
 6. Logs: "experiments: 2026-11-media-picture-in-picture answered 1 (was 0; logged once)". Nothing
    else about experiments changes (other features look as before).
 
+## The bar over a message (plugins' buttons)
+
+Windows, a build with the fix for the several bars of a frame, View Raw, Quick Mention, Translate and Hide Media on.
+- Move the mouse from one message to another ten times and look at the bar for three seconds each, without a click: the
+  quick reactions stay where they are from the first moment on, and the plugins' buttons never go away.
+- The same on a message with a GIF, and while messages arrive.
+- Move over eight messages, then leave the mouse on the last one for ten minutes, and beside the chat for ten more:
+  Discord needs as little of the processor as before. The same after scrolling, in another channel, and with another
+  window in front.
+
 ## OverrideForumDefaults
 
 Windows, 2.0.101989, 2.0.102170, 2.0.102335 or 2.0.102344 (the builds the getters were compared on). Needs a server with a forum

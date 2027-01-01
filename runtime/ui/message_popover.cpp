@@ -6,8 +6,12 @@
 // 2.0.102170), run for every bar, also when it adds nothing. The detour adds one child after it (ui/node_slots.h), which
 // is where Vencord has its buttons. env points to the message's id (fields.py hover_bar_quick_id).
 //
-// The bar is built for one message at a time, each time its row is drawn. Only that message's buttons are asked for, so
-// plugins don't look at every message of the channel; they come a moment after the bar, on its left.
+// Phoenix builds the bar in every frame, for every message the mouse has been on since its row came on screen: after moving
+// over seven messages that is seven bars a frame. Only those messages' buttons are asked for, so plugins don't look at
+// every message of the channel, and each once for as long as its bar is built (Bars). JS answers with a slot, which asks
+// for a frame. If that frame asked again, the next would follow from it, and so on: it took Phoenix's whole UI thread.
+// The buttons come a moment after the bar. What Discord has on the left of them would then move under the mouse, so the
+// slot "message-popover-place" keeps their place, which is equally wide for every message.
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -18,7 +22,8 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/node_slots.h"
-void cinder_message_popover_shown(uint64_t id);   // core/js.cpp
+void cinder_message_popover_shown(uint64_t id, bool shown);   // core/js.cpp
+void modal_refresh_bar();                                     // ui/modal.cpp
 
 namespace {
 
@@ -27,10 +32,44 @@ using StepFn = u64(__fastcall*)(u64 bar, u64 env, u64 a3, u64 a4);
 StepFn g_orig = nullptr;
 int64_t g_env_id = -1;
 std::atomic<bool> g_wanted{false};   // a plugin has a button for the bar
-std::atomic<u64> g_asked{0};         // the message JS was last told about
+std::atomic<bool> g_ask_again{false};
 int g_misses = 0;                    // UI thread
 
-NodeSlot g_slot{"message-popover:", "message popover", nullptr, nullptr};
+NodeSlot g_slot{"message-popover:", "message popover", nullptr, nullptr, "message-popover-place"};
+
+// The messages whose bar Phoenix builds, as JS was told. UI thread only.
+class Bars {
+public:
+    static constexpr int kMax = 128;     // more than are on screen
+    static constexpr u64 kStale = 8;     // a bar not built for so many rounds is gone
+
+    // This message's bar is built: JS is told of a new one. When all kMax are still built, a further one has no buttons: to
+    // drop one for it would ask for that one again in the same frame.
+    void built(u64 id) {
+        for (int i = 0; i < count_; i++) {
+            if (bars_[i].id != id) continue;
+            if (bars_[i].round == round_) round_++;   // the second time in this round: the next one
+            bars_[i].round = round_;
+            return;
+        }
+        for (int i = count_; i-- > 0;) {
+            if (round_ - bars_[i].round <= kStale) continue;
+            cinder_message_popover_shown(bars_[i].id, false);
+            bars_[i] = bars_[--count_];
+        }
+        if (count_ == kMax) return;
+        bars_[count_++] = {id, round_};
+        cinder_message_popover_shown(id, true);
+    }
+    void clear() { count_ = 0; }
+
+private:
+    struct Bar { u64 id, round; };
+    Bar bars_[kMax] = {};
+    int count_ = 0;
+    u64 round_ = 1;   // about one a frame: in each, every bar is built
+};
+Bars g_bars;
 
 bool read_id(u64 env, u64* id) {
     SEH_TRY {
@@ -53,7 +92,8 @@ u64 __fastcall quick_hook(u64 bar, u64 env, u64 a3, u64 a4) {
     bar = g_orig(bar, env, a3, a4);
     if (!id || !bar || !native_page_ready()) return bar;
     g_misses = 0;
-    if (g_asked.exchange(id) != id) cinder_message_popover_shown(id);
+    if (g_ask_again.exchange(false)) g_bars.clear();
+    g_bars.built(id);
     auto node = node_slot_for(g_slot, id);
     if (!node || !node->is_object()) return bar;
     const u64 with = node_slot_add(bar, g_slot, id, node_slot_version(node));
@@ -66,11 +106,11 @@ u64 __fastcall quick_hook(u64 bar, u64 env, u64 a3, u64 a4) {
 
 bool message_popover_on() { return g_orig && !g_slot.off.load(std::memory_order_relaxed); }
 
-// From JS: whether any plugin has a button. The next bar asks again, also for the same message.
+// From JS, which knows no messages then: whether any plugin has a button.
 void message_popover_want(bool on) {
-    g_asked = 0;
+    g_ask_again = true;
     g_wanted = on;
-    native_page_request_redraw();
+    modal_refresh_bar();
 }
 
 bool message_popover_install() {

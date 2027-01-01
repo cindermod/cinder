@@ -58,8 +58,8 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4, kViewsTimer = 5, kChannelsTimer = 6, kBarTimer = 7;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80, kMsgViews = WM_APP + 81, kMsgChannels = WM_APP + 82, kMsgBar = WM_APP + 83;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -499,10 +499,11 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
 }
 
-RefreshGate g_refresh_gate, g_views_gate, g_channels_gate;
+RefreshGate g_refresh_gate, g_views_gate, g_channels_gate, g_bar_gate{200};
 void refresh_open_modal(HWND hwnd);   // below
 void refresh_views(HWND hwnd);
 void refresh_channels(HWND hwnd);
+void refresh_bar(HWND hwnd);
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
     if (m == kMsgRefresh) {
@@ -516,6 +517,8 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_TIMER && wp == kViewsTimer) { KillTimer(hwnd, kViewsTimer); refresh_views(hwnd); return 0; }
     if (m == kMsgChannels) { refresh_channels(hwnd); return 0; }
     if (m == WM_TIMER && wp == kChannelsTimer) { KillTimer(hwnd, kChannelsTimer); refresh_channels(hwnd); return 0; }
+    if (m == kMsgBar) { refresh_bar(hwnd); return 0; }
+    if (m == WM_TIMER && wp == kBarTimer) { KillTimer(hwnd, kBarTimer); refresh_bar(hwnd); return 0; }
     if (m == kMsgWheel) {
         g_wheel_pending = false;
         if (!g_modal_open.load(std::memory_order_relaxed)) return 0;
@@ -619,6 +622,13 @@ void refresh_channels(HWND hwnd) {
     if (const uint64_t wait = g_channels_gate.wait(now)) { SetTimer(hwnd, kChannelsTimer, (UINT)wait, nullptr); return; }
     g_channels_gate.begin(now);
     if (void* app = g_app.load()) notify_view(app, g_channels);
+    native_page_request_redraw();
+}
+// The bar over a message (modal_refresh_bar). A frame is enough: Phoenix builds the bars in each.
+void refresh_bar(HWND hwnd) {
+    const ULONGLONG now = GetTickCount64();
+    if (const uint64_t wait = g_bar_gate.wait(now)) { SetTimer(hwnd, kBarTimer, (UINT)wait, nullptr); return; }
+    g_bar_gate.begin(now);
     native_page_request_redraw();
 }
 // Phoenix's own views too, with or without a modal (modal_refresh_views).
@@ -1031,11 +1041,18 @@ bool modal_refresh_views() {
     }
     return true;
 }
+// From any thread: plugins' buttons in the bar over a message changed (ui/message_popover.cpp). At most five frames a second,
+// whatever asks for them: a frame that leads to the next one must not keep Phoenix's UI thread busy. Without the message
+// window there is none: the mouse's next move draws the bar.
+void modal_refresh_bar() {
+    if (g_msg_hwnd && g_bar_gate.ask(true) && !PostMessageW(g_msg_hwnd, kMsgBar, 0, 0)) g_bar_gate.drop();
+}
 #endif
 
 #ifndef _WIN32
 // The lists' own views are only told on Windows so far; the caller asks for a frame instead.
 void modal_note_member_list(uint64_t) {}
+void modal_refresh_bar() {}   // no such bar there yet
 void modal_note_channel_list(uint64_t) {}
 bool modal_redraw_channels() { return false; }
 // native_page_request_redraw on Linux, the whole window: from any thread, as the four below.
