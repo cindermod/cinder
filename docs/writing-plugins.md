@@ -245,10 +245,14 @@ On Windows, open **Cinder** and find **Quick Actions**. Only install plugins fro
 - **Add Plugin** copies a local `.tsx`, `.ts`, `.jsx`, `.js` or `.zip` file up to 64 MiB. Use lowercase source extensions.
   For a folder with an `index.tsx`, zip the whole folder first or copy the folder into `userplugins` yourself.
   Keep a plugin with C++ in its own folder.
-- **Add from a Link** accepts a direct HTTPS link to a file up to 5 MiB. The server sees your IP address.
-  If this action is missing, use **Add Plugin** with a local copy.
-  Choose **Download**, then **Show** to read the recognized code files. Other ZIP contents may be absent from this preview.
+- **Add from a Link** accepts the address of a repository on GitHub, or of a folder or file in it, and a direct HTTPS link to a
+  file up to 5 MiB. The server sees your IP address. If this action is missing, use **Add Plugin** with a local copy.
+  Choose **Download**, then **Show** to read the code. Of a repository Cinder saves the files that the plugin's index file
+  imports, and `native.ts`, all from the plugin's own folder. They become one ZIP with the plugin's name. A ZIP from a direct link
+  gets that name too, but is saved as it is, so it can have contents that this preview leaves out. For a plugin from a repository, the preview, the question
+  and the plugin's page name the commit that its files are from.
   Select **Review in Plugins**, check the source and choose **Save File** or **Cancel**.
+- If there are several plugins in the repository or in a ZIP, both actions show a list to pick one from.
 - Under **Plugins**, review the code before choosing **Allow**. This can turn on a new plugin and run it immediately.
   Saving an update with changed code can stop the old version even if you decline the new code.
   You can find the previous file in `userplugins-removed`.

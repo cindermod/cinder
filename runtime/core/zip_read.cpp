@@ -51,6 +51,16 @@ bool good_path(std::string_view n) {
     }
     return true;
 }
+// A name that means a place outside of the zip. (The other bad ones only can't be a file's on every system.)
+bool climbs(std::string_view n) {
+    if (n.empty() || n.front() == '/' || n.front() == '\\') return true;
+    for (size_t i = 0; i <= n.size();) {
+        const size_t e = std::min(n.find_first_of("/\\", i), n.size());
+        if (n.substr(i, e - i) == "..") return true;
+        i = e + 1;
+    }
+    return false;
+}
 // What macOS puts beside the files.
 bool of_macos(const std::string& n) {
     const std::string file = n.substr(n.rfind('/') + 1);
@@ -117,13 +127,24 @@ std::string Zip::open(Kind kind) {
         const Entry e{le(z, at + 16, 4), le(z, at + 20, 4), le(z, at + 24, 4), le(z, at + 42, 4), (uint16_t)le(z, at + 10, 2), (uint16_t)le(z, at + 8, 2)};
         const uint32_t mode = le(z, at + 38, 4) >> 16;
         at += 46 + n + more;
-        if (!good_path(name)) return "it has a file in it whose name isn't allowed there.";
-        if ((mode & 0170000) == 0120000) return "it has a link in it. Put the file itself into the zip.";
+        const bool several = kind == Kind::Several;
+        if (!good_path(name)) {
+            if (several && !climbs(name)) continue;
+            return "it has a file in it whose name isn't allowed there.";
+        }
+        if ((mode & 0170000) == 0120000) {
+            if (several) continue;
+            return "it has a link in it. Put the file itself into the zip.";
+        }
         if (e.flags & 0x2041) return "it has a password. Pack it without one.";
         if (e.packed == 0xffffffff || e.size == 0xffffffff || e.at == 0xffffffff) return kTooBig;
         if (name.back() == '/') continue;
         const std::string path = lower(std::string(name));
-        if (!seen.insert(path).second) return "it has two files with the same name in it.";
+        if (!seen.insert(path).second) {
+            if (!several) return "it has two files with the same name in it.";
+            twice_.insert(path);
+            continue;
+        }
         if (kind == Kind::Theme) {
             if (e.size > remaining) return kTooBig;
             remaining -= e.size;
@@ -137,7 +158,10 @@ std::string Zip::open(Kind kind) {
             const size_t limit = path == "theme.json" ? 256 * 1024 : 2 * 1024 * 1024;
             if (e.size > limit) return kTooBig;
             files_.emplace(path, e);
-        } else if (is_code(path) && !of_macos(path)) files_.emplace(path, e);
+        } else if (is_code(path) && !of_macos(path)) {
+            files_.emplace(path, e);
+            if (several) written_.emplace(path, name);
+        }
     }
     if (at != stop) return kDamaged;
 
@@ -146,6 +170,7 @@ std::string Zip::open(Kind kind) {
         index_ = "theme.json";
         return "";
     }
+    if (kind == Kind::Several) { comment_ = bytes_.substr(end + 22); return ""; }
 
     // The plugin is at the top, or in the one folder around everything (or in one more: a download that was packed again).
     for (int deep = 0; deep < 4; deep++) {
@@ -172,6 +197,14 @@ std::vector<std::string> Zip::names() const {
     for (const auto& [path, e] : files_) if (path.compare(0, root_.size(), root_) == 0) out.push_back(path.substr(root_.size()));
     return out;
 }
+
+std::vector<std::string> Zip::written() const {
+    std::vector<std::string> out;
+    for (const auto& [path, name] : written_) out.push_back(name);
+    return out;
+}
+bool Zip::has(const std::string& path) const { return files_.count(root_ + lower(path)) > 0; }
+bool Zip::twice(const std::string& path) const { return twice_.count(lower(path)) > 0; }
 
 bool Zip::read(const std::string& path, std::string& out) {
     if (!problem_.empty()) return false;
@@ -215,6 +248,28 @@ std::string Zip::unpack(const std::string& name, const Entry& e, std::string& ou
     if (crc32(out) != e.crc) return kDamaged;
     left_ -= out.size();
     return "";
+}
+
+std::string stored_zip(const std::map<std::string, std::string>& files) {
+    std::string out, list;
+    auto put = [](std::string& s, uint32_t v, int n) { for (int i = 0; i < n; i++) s += (char)(v >> (8 * i)); };
+    for (const auto& [name, data] : files) {
+        const uint32_t at = (uint32_t)out.size(), size = (uint32_t)data.size();
+        std::string both;   // what stands before the data and in the list
+        put(both, 20, 2); put(both, 0x800, 2); put(both, 0, 2); put(both, 0, 2); put(both, 0x21, 2);   // UTF-8 names, not packed, 1 January 1980
+        put(both, crc32(data), 4); put(both, size, 4); put(both, size, 4); put(both, (uint32_t)name.size(), 2); put(both, 0, 2);
+        out += std::string("PK\3\4", 4) + both + name + data;
+        list += std::string("PK\1\2", 4);
+        put(list, 20, 2);
+        list += both;
+        put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0, 4); put(list, at, 4);
+        list += name;
+    }
+    const uint32_t start = (uint32_t)out.size();
+    out += list + std::string("PK\5\6", 4);
+    put(out, 0, 4); put(out, (uint32_t)files.size(), 2); put(out, (uint32_t)files.size(), 2);
+    put(out, (uint32_t)list.size(), 4); put(out, start, 4); put(out, 0, 2);
+    return out;
 }
 
 }  // namespace userplugins

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 // JS plugin runtime (core/js.cpp). Plugins are Vencord-style ES modules; see js/cinder.js.
 
 // Creates the runtime, evaluates the embedded API and every plugin (built-in + user_dir), and adds
@@ -43,7 +44,8 @@ void cinder_add_plugin();
 // A download stays in memory until a click on the native Plugins page.
 struct PluginDownload {
     uint32_t id = 0;
-    std::string file, host;
+    std::string title;                // core/user_link.h question()
+    std::vector<std::string> lines;
     bool update = false;
 };
 PluginDownload cinder_download_review();

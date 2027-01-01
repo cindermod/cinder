@@ -1408,6 +1408,7 @@ JSValue n_user_plugin_questions(JSContext*, JSValueConst, int, JSValueConst*);  
 JSValue n_user_plugin_answer(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_cut(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_fetch(JSContext*, JSValueConst, int, JSValueConst*);
+JSValue n_user_plugin_pick(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_text(JSContext*, JSValueConst, int, JSValueConst*);
 JSValue n_user_plugin_review(JSContext*, JSValueConst, int, JSValueConst*);
 void install_native() {
@@ -1438,7 +1439,7 @@ void install_native() {
         {"settingsFlush", n_settings_flush, 1},
         {"settingsImport", n_settings_import, 2},
         {"settingsGen", n_settings_gen, 0},
-        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
+        {"userPluginCut", n_user_plugin_cut, 2}, {"userPluginFetch", n_user_plugin_fetch, 2}, {"userPluginPick", n_user_plugin_pick, 1}, {"userPluginText", n_user_plugin_text, 2}, {"userPluginReview", n_user_plugin_review, 0},
         {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
         {"discordRequest", cinder_n_discord_request, 1}, {"discordQuit", cinder_n_discord_quit, 0},
@@ -2172,15 +2173,20 @@ void list_plugins(bool start) {
         const userplugins::Loader::Swap swap = g_user_plugins.swap_of(name);   // (also Cinder's own, while it is used and the user's is there)
         const std::string file = p.value("user", true) || !swap.says.empty() ? g_user_plugins.item_of(name) : "";
         const std::string link = file.empty() ? "" : g_user_plugins.link_of(name);
+        std::string from = link.empty() ? "" : plugin_notes::short_text(user_address::from(link), 200, 0);
+        if (user_address::on_github(link)) {
+            const std::string commit = user_address::commit(g_user_plugins.commit_of(name));
+            from += commit.empty() ? ", commit not known" : ", commit " + commit;
+        }
         const native_plugins::View cpp = file.empty() || !p.value("user", true) ? native_plugins::View{} : native_plugins::view(file);
-        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + link + "\n" + cpp.text + "\n" + cpp.button;
+        std::string all = p.dump(-1, ' ', false, json::error_handler_t::replace) + std::to_string(live) + file + "\n" + from + "\n" + cpp.text + "\n" + cpp.button;
         const std::string removal = file.empty() ? "" : g_user_plugins.removal_key(name);
         all += char(10) + removal + "\n" + swap.says + "\n" + swap.button + "\n" + swap.details;
         if (auto it = g_listed.find(name); it != g_listed.end() && it->second == all) continue;
         g_listed[name] = std::move(all);
         d.name = keep(name);
         d.live = live;
-        if (!link.empty()) d.link = keep(plugin_notes::short_name(user_link::host_of(link)));
+        if (!from.empty()) d.link = keep(from);
         if (!removal.empty()) {
             d.file = keep(plugin_notes::short_name(file));
             d.removal = std::make_shared<const std::string>(removal);
@@ -2745,11 +2751,13 @@ static void tell_added(const user_add::Added& a, const std::string& name) {
     if (text.empty()) return;   // (the question comes by itself)
     tell_user(text, a.ok ? 1 : 2);
 }
+static void show_picked(user_link::Several found);
 void cinder_add_plugin() {
     if (g_user_dir.empty()) return;
     plat::pick_file("Choose a plugin (.tsx, .ts, .jsx, .js or .zip)", [](std::string name, std::string error, std::string bytes) {
         if (name.empty() && error.empty()) return;
         cinder_no_throw("js: a plugin to add", [&] {
+            if (user_link::Several found = user_link::picked(name, bytes); !found.all.empty()) return show_picked(std::move(found));
             const auto added = !error.empty() ? user_add::not_opened(name, error) : user_add::add(g_user_dir.parent_path(), name, bytes, write_dev_file);
             post([added, name] {
                 if (added.ok && !added.key.empty()) g_user_plugins.clear_link(added.key);
@@ -2759,43 +2767,94 @@ void cinder_add_plugin() {
     });
 }
 
-// ... from a link. Under the JS lock: what was downloaded last and is on the screen now.
+// ... from a link, or out of a zip with several. Under the JS lock: what was downloaded last and is on the screen now.
 static user_link::Got g_link;
-static uint64_t g_link_turn = 0;   // (an answer that comes after the window was closed or asked again is dropped)
+static user_link::Several g_several;   // ... and the list it was picked from
+static uint64_t g_link_turn = 0;       // (an answer that comes after the window was closed or asked again is dropped)
 namespace {
 JSValue new_str(JSContext* ctx, const std::string& s) { return JS_NewStringLen(ctx, s.data(), s.size()); }
+// What __cinder.linkDone gets: why not, the files that would be saved, or the list to pick from. On a thread of its own.
+json link_said(user_link::Got& got, bool update) {
+    const std::string& name = got.name;
+    if (got.problem.empty() && update) {
+        if (!user_add::read_current(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), user_link::kMost, got.previous) || got.previous.empty())
+            got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
+    } else if (got.problem.empty()) got.problem = user_add::taken(g_user_dir, name);
+    user_link::tie(got);
+    json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", update && got.problem.empty() && got.previous == got.bytes}, {"files", json::array()},
+                 {"from", plugin_notes::short_text(got.from, 200, 0)}, {"made", got.made}, {"outside", json::array()}, {"missing", json::array()}};
+    for (const auto& [path, source] : got.files)
+        said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
+    for (const auto& [key, paths] : {std::pair{"outside", &got.outside}, std::pair{"missing", &got.missing}})
+        for (const auto& path : *paths) if (said[key].size() < 5) said[key].push_back(plugin_notes::short_text(path, 200, 0));
+    return said;
+}
+json list_said(const user_link::Several& found) {   // (on the JS thread: it knows Cinder's own plugins)
+    json list = json::array();
+    for (const auto& one : found.all)
+        list.push_back({{"name", plugin_notes::short_name(one.name)}, {"at", one.again ? plugin_notes::short_text(one.at(), 200, 0) : ""}, {"ours", g_user_plugins.own.count(one.name) > 0}});
+    return {{"problem", ""}, {"list", std::move(list)}, {"from", plugin_notes::short_text(found.from, 200, 0)}};
+}
+std::string for_js(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
+void link_done(uint64_t turn, user_link::Got got, json said) {
+    const bool usable = got.problem.empty();
+    vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");   // (never what is wrong: it can have the address in it)
+    post([got = std::move(got), turn, said = std::move(said)] {
+        if (turn != g_link_turn) return;
+        g_link = got;
+        g_link.was = user_address::commit(g_user_plugins.commit_at(got.was_key, got.was_hash));
+        json with = said;
+        with["commit"] = user_link::commits(g_link);
+        call_cinder("linkDone", {for_js(with)});
+    });
+}
+void link_fetch(user_address::Address a, size_t tried, uint64_t turn, std::string installed) {
+    const std::string url = a.github() ? a.zip(tried) : a.url;
+    cinder_fetch_limited(url, user_link::most(a.github()), [=](FetchResult r) {
+        cinder_no_throw("js: a plugin from a link", [&] {
+            user_link::Answer said = user_link::answer(a, tried, r, installed);
+            if (said.next) return link_fetch(said.address, said.tried, turn, installed);
+            if (said.several.all.size() < 2) {
+                json files = link_said(said.got, !installed.empty());
+                return link_done(turn, std::move(said.got), std::move(files));
+            }
+            vp_log("js: plugins behind a link: %d", (int)said.several.all.size());
+            post([found = std::move(said.several), turn] {
+                if (turn != g_link_turn) return;
+                g_several = found;
+                call_cinder("linkDone", {for_js(list_said(found))});
+            });
+        });
+    });
+}
 // userPluginFetch(url, name): downloads it, and then __cinder.linkDone(json). name: the plugin whose update it is, or "".
 // Why not, or "". url "" forgets what was downloaded.
 JSValue n_user_plugin_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     const std::string plugin = argc > 1 ? arg_str(ctx, argv[1]) : "";
-    std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
+    const std::string url = plugin.empty() ? (argc ? arg_str(ctx, argv[0]) : "") : g_user_plugins.link_of(plugin);
     const uint64_t turn = ++g_link_turn;
     g_link = {};
+    g_several = {};
     if (url.empty()) return new_str(ctx, plugin.empty() ? "" : "Cinder doesn't know where this plugin came from.");
-    if (const std::string why = user_link::bad_address(url); !why.empty()) return new_str(ctx, why);
-    const std::string name = plugin.empty() ? user_link::file_name(url) : g_user_plugins.item_of(plugin);
-    if (name.empty()) return new_str(ctx, "The address has to end with the file's name: .tsx, .ts, .jsx, .js or .zip.");
-    cinder_fetch_limited(url, user_link::kMost, [url, name, turn, update = !plugin.empty()](FetchResult r) {
-        cinder_no_throw("js: a plugin from a link", [&] {
-            user_link::Got got = user_link::take(url, name, r);
-            json said = {{"problem", got.problem}, {"name", plugin_notes::short_name(name)}, {"same", false}, {"files", json::array()}};
-            for (const auto& [path, source] : got.files)
-                said["files"].push_back({{"path", path}, {"shown", plugin_notes::short_text(path, 200, 0)}, {"lines", user_link::part(source, (size_t)-1 / 2).lines}});
-            if (update && got.problem.empty()) {
-                if (!user_add::read_current(g_user_dir / std::filesystem::path(std::u8string(name.begin(), name.end())), user_link::kMost, got.previous) || got.previous.empty())
-                    said["problem"] = got.problem = "The installed plugin could not be read in full or exceeds the 5 MB link limit.";
-                else said["same"] = got.previous == got.bytes;
-            }
-            const bool usable = got.problem.empty();   // (never what is wrong: it can have the address in it)
-            vp_log("js: a plugin from a link: %s", usable ? "downloaded" : "can't be used");
-            post([got = std::move(got), turn, said = said.dump(-1, ' ', false, json::error_handler_t::replace)] {
-                if (turn != g_link_turn) return;
-                g_link = got;
-                call_cinder("linkDone", {said});
-            });
+    const user_address::Address a = user_address::read(url, !plugin.empty());
+    if (a.problem.empty()) link_fetch(a, 0, turn, plugin.empty() ? "" : g_user_plugins.item_of(plugin));
+    return new_str(ctx, a.problem);
+}
+// userPluginPick(n): makes the file of the n-th in the list, and then __cinder.linkDone(json). False: there is no list any more.
+JSValue n_user_plugin_pick(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    int32_t n = -1;
+    if (argc) JS_ToInt32(ctx, &n, argv[0]);
+    if (n < 0 || (size_t)n >= g_several.all.size()) return JS_FALSE;
+    const uint64_t turn = ++g_link_turn;
+    g_link = {};
+    plat::start_thread(1 << 20, [found = g_several, n, turn] {
+        cinder_no_throw("js: a plugin from a list", [&] {
+            user_link::Got got = found.make((size_t)n);
+            json said = link_said(got, false);
+            link_done(turn, std::move(got), std::move(said));
         });
     });
-    return new_str(ctx, "");
+    return JS_TRUE;
 }
 // userPluginText(path, from): 200 lines of a downloaded file, {text, more}.
 JSValue n_user_plugin_text(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -2817,8 +2876,8 @@ JSValue n_user_plugin_review(JSContext* ctx, JSValueConst, int, JSValueConst*) {
         std::lock_guard<std::mutex> lk(g_download_mu);
         if (g_download.id) return JS_FALSE;
         if (++g_review_id == 0) ++g_review_id;
-        PluginDownload notice{g_review_id, plugin_notes::short_name(g_link.name),
-                      plugin_notes::short_name(user_link::host_of(g_link.url)), !g_link.previous.empty()};
+        user_link::Question asked = user_link::question(g_link);
+        PluginDownload notice{g_review_id, std::move(asked.title), std::move(asked.lines), !g_link.previous.empty()};
         if (!g_review_bytes.begin(g_review_id, g_link)) return JS_FALSE;
         g_download = std::move(notice);
     }
@@ -2842,9 +2901,23 @@ void cinder_download_answer(uint32_t id, bool save) {
         if (!save || got.bytes.empty() || !got.problem.empty()) return;
         const auto added = user_add::add(g_user_dir.parent_path(), got.name, got.bytes, write_dev_file,
                                           got.previous.empty() ? nullptr : &got.previous);
-        if (added.ok && !added.key.empty()) g_user_plugins.set_link(got.key(), got.url);
+        if (added.ok && !added.key.empty()) got.url.empty() ? g_user_plugins.clear_link(added.key) : g_user_plugins.set_link(got.key(), got.url, got.hash, got.commit);
         g_user_plugins.refreshed = true;
         tell_added(added, got.name);
+    });
+}
+// A zip from this computer that has a plugin somewhere in it, or several.
+static void show_picked(user_link::Several found) {
+    user_link::Got got;
+    json said;
+    if (found.all.size() == 1) got = found.make(0), said = link_said(got, false);
+    vp_log("js: plugins in a zip: %d", (int)found.all.size());
+    post([found = std::move(found), got = std::move(got), said = std::move(said)] {
+        if (cinder_download_review().id) return tell_user("Review or cancel the pending download at the top of Plugins first.");
+        if (call_cinder("askZip", {for_js(said.is_null() ? list_said(found) : said)}) != "true") return tell_user("Close the window about another plugin first, then use Add Plugin again.");
+        ++g_link_turn;
+        g_link = got;
+        g_several = found;
     });
 }
 void cinder_add_plugin_link(const std::string& name) {

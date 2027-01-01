@@ -54,6 +54,19 @@ inline Added not_opened(const std::string& name, const std::string& error) {
     return {false, false, "The file couldn't be opened."};
 }
 
+// A new file `name`, before anybody is asked about it: which one is in its place already, for the user, or "". The same plugin
+// can be there as a folder, a zip or a file, and in other letters.
+inline std::string taken(const fs::path& plugins, const std::string& name) {
+    auto stem = [](const std::string& s) { return userplugins::lower_name(s.substr(0, s.size() - ending(s).size())); };
+    std::error_code ec;
+    for (fs::directory_iterator it(plugins, ec), end; !ec && it != end; it.increment(ec)) {
+        std::string there;
+        try { const auto u = it->path().filename().u8string(); there.assign(u.begin(), u.end()); } catch (const std::exception&) { continue; }
+        if (stem(there) == stem(name)) return "You already have " + plugin_notes::short_name(there) + " in your plugins folder. If it came from a link, look for an update on its page under Plugins. Else remove it there first.";
+    }
+    return "";
+}
+
 // name: the file's own, in UTF-8. Only an explicit update may replace a file, and only the version the user reviewed.
 inline Added add(const fs::path& cinder, const std::string& name, const std::string& bytes, const Write& write, const std::string* previous = nullptr) {
     auto no = [](std::string why) { return Added{false, false, std::move(why)}; };

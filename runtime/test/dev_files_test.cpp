@@ -488,6 +488,15 @@ int main() {
         check("a redirect that wasn't followed", why(302, "").find("https") != std::string::npos);
         check("more than 5 MB", why(0, "", "response too large").find("5 MB") != std::string::npos && why(200, std::string(kMost + 1, 'a')).find("5 MB") != std::string::npos);
         check("a web page instead of the file", why(200, "\xef\xbb\xbf\n<!DOCTYPE HTML><html>").find("Raw") != std::string::npos && why(200, "<HTML>").find("web page") != std::string::npos);
+        {
+            const fs::path there = dir / "Taken";
+            fs::create_directories(there / "Cat");
+            for (const char* name : {"Dog.zip", "fox.tsx", "notes.txt"}) std::ofstream(there / name) << "x";
+            auto has = [&](const char* name) { const std::string s = user_add::taken(there, name); return s.empty() ? "" : s.substr(0, s.find(" in your plugins folder")); };
+            check("a plugin that is there already, as a folder, a zip or a file, and in other letters", has("Cat.zip") == "You already have Cat" && has("cat.tsx") == "You already have Cat" && has("DOG.zip") == "You already have Dog.zip" &&
+                  has("dog.js") == "You already have Dog.zip" && has("Fox.zip") == "You already have fox.tsx");
+            check("... and one that isn't", has("Ca.zip").empty() && has("Cats.zip").empty() && has("notes.zip").empty() && user_add::taken(there / "none", "Cat.zip").empty());
+        }
         check("a zip that is none", why(200, "PK", "", "a.zip").find("can't use this zip") != std::string::npos);
         std::string many;
         for (int i = 0; i < 450; i++) many += "line " + std::to_string(i) + "\n";

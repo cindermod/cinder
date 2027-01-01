@@ -1153,6 +1153,28 @@ int main() {
     check("... its page says so", m.l.page_note("A").find("have changed since you allowed them") != std::string::npos);
     m.l.set_link("a.js", "https://example.com/a.js");
     check("... where it came from, which stays when it is allowed", m.l.link_of("A") == "https://example.com/a.js" && m.l.live("A") == false && parse(dump(m.l.record)).plugins["a.js"]["link"] == "https://example.com/a.js");
+    {
+        const std::string now = m.l.items[m.l.by_name.at("A")].files.hash, was = text_of(entry_of(m.l.record, "a.js"), "sha256");
+        check("no commit is known for it", m.l.commit_of("A").empty() && !now.empty() && !was.empty() && now != was);
+        m.l.set_link("a.js", "https://github.com/alice/a", was, "c1");
+        check("a commit of other files isn't this one's", m.l.commit_of("A").empty() && m.l.commit_at("a.js", was) == "c1");
+        m.l.set_link("a.js", "https://github.com/alice/a", now, "c2");
+        check("... of these it is, beside the one of the files that were allowed", m.l.commit_of("A") == "c2" && m.l.commit_at("a.js", was) == "c1");
+        m.l.set_link("a.js", "https://github.com/alice/a", "other", "c3");
+        check("... and no others are kept", m.l.commit_at("a.js", now).empty() && parse(dump(m.l.record)).plugins["a.js"]["commits"] == json({{"other", "c3"}, {was, "c1"}}));
+        m.l.set_link("a.js", "https://example.com/a.js", was);
+        check("... nor one for files whose commit isn't known", !m.l.record.plugins["a.js"].contains("commits"));
+        m.l.set_link("a.js", "https://github.com/alice/a", now, "c2");
+        Plugin p{"a.js", "/u/a.js", {}, now};
+        Record r = m.l.record;
+        ran(r, p, json::array());
+        check("... it stays when it ran", r.plugins["a.js"]["commits"][now] == "c2");
+        for (const char* odd : {"[]", "{\"x\":1}", "\"x\""})
+            check((std::string("a commit that Cinder didn't write: ") + odd).c_str(), !parse("{\"plugins\":{\"a.js\":{\"commits\":" + std::string(odd) + "}}}").plugins.contains("a.js"));
+        m.l.clear_link("a.js");
+        check("... and goes with the address", !m.l.record.plugins["a.js"].contains("commits") && m.l.link_of("A").empty());
+        m.l.set_link("a.js", "https://example.com/a.js");
+    }
     check("... and which file it is", m.l.item_of("A") == "a.js" && m.l.beside("A").empty() && m.l.item_of("Nobody").empty());
     {
         const std::string shown = m.l.removal_key("A");

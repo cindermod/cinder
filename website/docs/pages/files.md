@@ -35,17 +35,37 @@ export default definePlugin({
 
 Restart Discord again for your decision to take effect. You can then turn on the plugin.
 
-**Windows 1.1.0**. **Add Plugin** in Cinder's settings also puts a file or zip there, and **Add from a Link** downloads one.
+**Windows 1.1.0**. **Add Plugin** in Cinder's settings also puts a file or zip there, and **Add from a Link** [downloads one](#add-a-plugin-from-a-link).
 
-The link has to start with `https://` and end with the file's name, and the file can have up to 5 MB. The preview lists recognized code files in the plugin. A ZIP can contain other files too.
-
-Choose **Review in Plugins**, then check the file and server at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
+Choose **Review in Plugins**, then check the files and where they come from at the top of **Plugins**. Choose **Save File** to put it in your plugins folder or **Cancel** to discard it. It looks for an update only when you click **Check for an Update** on the plugin's page.
 
 Adding a different file under an existing name requires you to move the old one first. For an update from a link, **Save File** moves the previous copy to `userplugins-removed`.
 
 Declining changed code can leave the plugin off. To restore the old file, follow [Remove a plugin](#remove-a-plugin).
 
 Under Cinder Settings, Plugins, Cinder asks if you want to allow the file. On Windows 1.1.0 you can do this without restarting Discord. Then turn on the plugin there.
+
+### Add a plugin from a link {since: 1.3.0}
+
+**Add from a Link** takes any of these. You can leave out `https://`.
+
+- A repository on GitHub: `github.com/alice/pets`
+- A folder or a file in it: `github.com/alice/pets/tree/main/cat`
+- A direct link to a `.tsx`, `.ts`, `.jsx`, `.js` or `.zip` file of up to 5 MB on any server
+
+If there are several plugins, you pick one from a list. **Add Plugin** shows the same list for a zip. Use that for a zip from GitLab or another site.
+
+Cinder looks for files that call `definePlugin`. From a repository it saves only the files that the plugin's index file imports, and `native.ts`, as one zip with the plugin's name. The window lists all of them, and so does the question in **Plugins**, up to 40.
+
+- A file outside the plugin's own folder isn't added. The window tells you if the plugin asks for one, or imports one that isn't there.
+- The window and the question name the branch, tag or commit that is in the address. If a branch and a tag have the same name, Cinder takes the branch.
+- GitHub shows commits of other people's copies under a repository's own address too. If the address has a commit in it, the window and the question say so. Cinder doesn't take the address of a pull request. Use the repository of its author.
+- The window, the question and the plugin's page show the commit that the files are from. If GitHub doesn't say which one it is, they say so.
+- **Check for an Update** looks in the same folder of the same repository, and shows the installed and the new commit. An address with a tag or a commit in it stays at that version.
+- It can't get anything from a private repository. Download the plugin yourself, then use **Add Plugin**.
+- If you move the plugin to another folder of your repository, the people who have it need to add it again.
+
+The preview of a zip from a direct link lists its code files. That zip gets the plugin's name, but is saved as it is, so it can contain other files too.
 
 ### What a user plugin can't do
 
