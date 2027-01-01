@@ -1,8 +1,8 @@
 // How a person looks to everybody, by id: names, avatar, decoration, name style, nameplate, server tag, banner and,
 // if Discord gives it, their profile.
 //
-// The basis is GET /users/:id, which needs neither a friend nor a shared server. GET /users/:id/profile is an
-// extra: Discord may refuse it for strangers, and nothing here depends on it.
+// The basis is GET /users/:id, which Discord can refuse to Phoenix (403, code 40001) for somebody this account shares
+// nothing with. GET /users/:id/profile is an extra: Discord may refuse it for strangers, and nothing here depends on it.
 // Both go through Phoenix's own client (cinder/rest) and only when somebody asks. cinder/lookups.js says how often and how fast:
 // one after the other, each remembered for 10 minutes in memory, and nobody for a while after a refusal.
 import { RestAPI } from "cinder/rest";

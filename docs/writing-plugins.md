@@ -543,6 +543,7 @@ Looking somebody up by id (`UserUtils.getUser`, `GET /users/:id`, `GET /users/:i
 one request at a time, an answer is remembered for 10 minutes, and after a refusal nobody is looked up for a minute or longer. During
 that time it rejects at once with `paused: true`. So an answer can come from memory and be up to 10 minutes old; the object is yours
 to change. Don't try again by yourself, show what you have.
+In the native Discord, a look-up can be refused (`status: 403`) for people you share nothing with, `UserUtils.getUser` included: catch that.
 
 While Cinder isn't sure which account a change would be for, only `GET` is sent. That is so while two
 accounts are connected, after one of them left until Discord's next own request (which is very likely for the
@@ -721,8 +722,8 @@ if (look) console.log(look.displayName, look.avatarURL, look.displayNameStyles?.
 - **What is in it:** `username`, `globalName`, `displayName`, `avatarURL`, `animatedAvatarURL`, `avatarDecorationData`, `avatarDecorationURL`,
   `displayNameStyles` (`colors`: one to many numbers, `font_id`, `effect_id`), `nameplate`, `nameplateURL`, `primaryGuild` (the server tag),
   `primaryGuildBadgeURL`, `bannerURL`, `accentColor` and `user`, a `User` as in Vencord. What somebody doesn't have is `null`.
-- **Whom it works for:** it asks for `/users/:id`, which has no rule about friends or shared servers. `undefined`: Discord doesn't
-  know the id, or can't be asked now. It never throws.
+- **Whom it works for:** it asks for `/users/:id`, which the native Discord can be refused for people you share nothing with. `undefined`:
+  Discord doesn't know the id, refused it, or can't be asked now. It never throws.
 - **The profile** (`pronouns`, `bio`, `themeColors`, `profileEffect`, `badges`) is an extra: `fetchUserLook(id, { profile: true })` puts it in
   `look.profile`, and Vencord's `fetchUserProfile(id)` from `@utils/discord` gives it alone. Discord refuses it for many people you
   share nothing with; it is `undefined` then, so your plugin has to work without it.
