@@ -54,7 +54,7 @@ These are the steps behind those commands and how to try the result in Discord.
    text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
 To use your own plugin without building Cinder, put a JavaScript file in the user plugins folder.
-See [user plugins in 1.1.0](#user-plugins-in-110) for TypeScript, JSX, ZIP files and platform support.
+See [user plugins in 1.2.0](#user-plugins-in-120) for TypeScript, JSX, ZIP files and platform support.
 
 ## Add a message menu action
 
@@ -226,7 +226,7 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 
 On Linux, the default folder is `~/.local/share/cinder/userplugins`. On either system, use **Open Plugins Folder** to find the active folder.
 
-### User plugins in 1.1.0
+### User plugins in 1.2.0
 
 | Feature | Windows | First Linux release |
 |---|---|---|
