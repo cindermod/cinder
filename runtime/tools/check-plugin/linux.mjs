@@ -66,7 +66,7 @@ export const LINUX_ANSWERS = {
 
 // Functions that a plugin's native.cpp uses in place of others on another system, or beside them in another version of Discord:
 // it does without them.
-const INSTEAD = ["emoji_search_scoped"];
+const INSTEAD = ["emoji_search_scoped", "reply_quote_b"];
 
 // name -> the platforms whose patcher finds it, as patcher/cinder_symbols.py declares them.
 export function symbolPlatforms() {

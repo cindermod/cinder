@@ -21,7 +21,7 @@ static u64 build(u64* out) {
     u64* arc = (u64*)native_alloc(8, 24);
     arc[0] = arc[1] = 1;
     memcpy(arc + 2, "Wumpus", 6);
-    out[0] = 1, out[1] = kAuthor, out[0x18 / 8] = kReplied, out[0x110 / 8] = (u64)arc, out[0x118 / 8] = 6;
+    out[0] = 1, out[1] = kAuthor, out[0x10 / 8] = 1, out[0x18 / 8] = kReplied, out[0x110 / 8] = (u64)arc, out[0x118 / 8] = 6;
     return 5;
 }
 static u64 first(ARGS12) { g_first++; check("the first gets all its arguments", a3 == 3 && a11 == 11 && a12 == 12); return build((u64*)a1); }

@@ -350,7 +350,7 @@ GROUPS = [
         ("emoji_search", "wl", ""),                    # noServerEmojis
         ("emoji_search_scoped", "w", ""),              # 2.0.102335: in its place, for a channel or a server
         ("emoji_rows_drop", "wl", ""),
-        ("reply_quote", "wm", ""),                     # replyTimestamp
+        ("reply_quote", "wlm", ""),                    # replyTimestamp
         ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
@@ -492,10 +492,12 @@ LINUX_RUST_ONLY = (
     "emoji_query",
     "emoji_search",
     "emoji_rows_drop",
+    "reply_quote",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
-LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack")
+LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack", "reply_ref_id",
+                      "reply_author_name_len")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
@@ -516,6 +518,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "ws_message_tag",
     "voice_sound_bytes",
     "window_view_stack",
+    "reply_ref_id",
+    "reply_author_name_len",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

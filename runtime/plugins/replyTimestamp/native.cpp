@@ -20,6 +20,10 @@
 // The time comes from the replied-to message id (a snowflake holds its creation time): "6:39 PM" when
 // it is from the same day as the reply, otherwise moment's calendar format ("Yesterday at 6:39 PM",
 // "Last Monday at 6:39 PM", "12/01/2026"), in Phoenix's 12/24 hour clock.
+//
+// Linux (2.0.101989 to 2.0.102204; scanner/src/finders/reply.rs) writes the same block. Its reference is
+// an Option whose first word, right before the message id, is 1 when there is one; for none the id's
+// place holds whatever was there before, so that word is asked too.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -61,6 +65,9 @@ struct Name { u64 arc, len; };
 bool read_ids(u64 out, u64 props, u64* ref, u64* base, u64* author, Name* name) {
     SEH_TRY {
         if (*(const u64*)out != 1) return false;   // author None: deleted / not loaded (checked live)
+#ifdef __linux__
+        if (*(const u64*)(out + g_ref_id - 8) != 1) return false;   // no reference
+#endif
         *author = *(const u64*)(out + kAuthorId);
         *ref = *(const u64*)(out + g_ref_id);
         *base = props ? *(const u64*)(props + kBaseId) : 0;

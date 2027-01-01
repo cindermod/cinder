@@ -177,6 +177,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("emoji_query", 15, false),
     ("emoji_search", 15, false),
     ("emoji_rows_drop", 15, false),
+    ("reply_quote", 15, false),
     ("msg_image_link_hide", 15, false),
     ("msg_image_link_reply", 15, false),
     ("voice_sound_play", 15, false),

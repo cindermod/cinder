@@ -294,6 +294,14 @@ back with the copy, `import-vencord.json` found at the start, and one that is to
 1. An export that turns plugins on: after "Import these settings" and a restart they are on.
 2. A long list wraps, and the page scrolls to the buttons at the end.
 
+## ReplyTimestamp on Linux
+
+Needs a channel with replies.
+1. Plugin on: a reply's preview shows the name and the time of the message it answers, `Name [6:39 PM]`, or a date when that
+   was another day. Compare one with the time next to the message itself.
+2. A reply to a deleted message shows no time.
+3. Scroll through a long channel with many replies: nothing flickers or crashes.
+
 ## Translate
 The translation under a message with Dismiss, the modal and the notice of Auto Translate passed on Windows (2.0.102170). Left:
 1. Kagi Translate, with a Kagi session: the message menu's "Translate" shows its translation.

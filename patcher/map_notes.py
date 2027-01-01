@@ -208,7 +208,9 @@ FEWER = "this build has fewer of these places, and Cinder uses every one it has"
 EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so hover effects from plugins and keybind commands are off",
           "render_image_shift": "this Discord keeps pictures in a way Cinder does not know yet, so pictures from plugins stay blank",
           "voice_sound_bytes": "this Discord hands its sounds over in a way Cinder does not know yet, so a theme's own sounds stay off",
-          "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still"}
+          "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still",
+          "reply_ref_id": "Cinder can not tell which message a reply answers, so times and other names in the line above a reply stay off",
+          "reply_author_name_len": "Cinder can not read the name in the line above a reply, so times and other names there stay off"}
 MAX_REASON = 200
 
 

@@ -652,6 +652,10 @@
     "emoji_rows_drop": {
       "rva": 405369653,
       "head": "41574156534885f674244889fb41bf01"
+    },
+    "reply_quote": {
+      "rva": 309601669,
+      "head": "554157415641554154534881ec480800"
     }
   },
   "fields": {
@@ -709,6 +713,8 @@
     "app_pending_updates": 1512,
     "ws_message_tag": 27,
     "voice_sound_bytes": 1,
-    "window_view_stack": 11832
+    "window_view_stack": 11832,
+    "reply_ref_id": 24,
+    "reply_author_name_len": 280
   }
 }
