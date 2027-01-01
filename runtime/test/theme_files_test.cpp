@@ -237,6 +237,22 @@ int main() {
         themes_set_enabled("loud.ctheme", false);
         themes_set_enabled("second.ctheme", false);
         CHECK(now.sound_count() == 0);
+
+        // and a boost character: a link isn't followed, Discord gets one that was written anew
+        {
+            const std::string art = R"({"fr":30,"ip":0,"op":60,"w":100,"h":100,"nm":"not for Discord","layers":[{"ty":4,"ip":0,"op":60,"ks":{},"shapes":[{"ty":"el","s":{"a":0,"k":[9,9]}},{"ty":"fl","c":{"a":0,"k":[1,0,0]}}]}]})";
+            put("peek.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Peek","boost":{"character":"art/a.json","row":"art/b.json"}})"}, {"art/a.json", art}, {"art/b.json", "{}"}}));
+            fs::create_directories(dir / "Linked/art");
+            put("Linked/theme.json", R"({"name":"Linked","boost":"art/a.json"})");
+            put("Linked/art/real.json", art);
+            fs::create_symlink("real.json", dir / "Linked/art/a.json");
+            load_all();
+            CHECK(theme("peek.ctheme").peek && !theme("peek.ctheme").boost_row && !theme("Linked/theme.json").peek && !theme("loud.ctheme").peek);
+            themes_set_enabled("peek.ctheme", true);
+            CHECK(now.boost.peeks() && !now.boost.row && now.boost.corner[0]->find("not for Discord") == std::string::npos);
+            themes_set_enabled("peek.ctheme", false);
+            CHECK(!now.boost.any());
+        }
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.

@@ -28,6 +28,7 @@
 #include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include "ui/theme_assets.h"
+#include "ui/theme_lottie.h"
 #include "ui/theme_pages.h"
 #include "ui/theme_table.h"
 #include "ui/themes.h"
@@ -394,6 +395,9 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c, bool packa
             info.home = media->icons[theme_assets::HOME] != nullptr;
             info.tray = std::any_of(media->icons.begin() + theme_assets::TRAY, media->icons.end(), [](const auto& p) { return p != nullptr; });
             info.sounds = media->sound_count();
+            media->boost = theme_lottie::load(j, read, info.notes);
+            info.peek = media->boost.peeks();
+            info.boost_row = media->boost.row != nullptr;
         }
     }
     if (j.contains("pages")) info.colours += theme_pages::load(j["pages"], c.pages, info.notes);

@@ -33,9 +33,18 @@ struct Audio {
     std::string data;             // a WAV written anew: a header of 44 bytes and 16 bit samples
     double seconds = 0;
 };
+// The boost animations of a theme, written for Discord's player (ui/theme_lottie.h). Null: Discord's own.
+enum Corner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, CORNERS };
+struct Boost {
+    std::array<std::shared_ptr<const std::string>, CORNERS> corner{};
+    std::shared_ptr<const std::string> row;
+    bool peeks() const { for (const auto& c : corner) if (c) return true; return false; }
+    bool any() const { return row || peeks(); }
+};
 struct Media {
     std::array<std::shared_ptr<const Picture>, ICONS> icons{};
     std::array<std::shared_ptr<const Audio>, SOUNDS> sounds{};
+    Boost boost;
     void add(const Media& over);  // what `over` has goes before what is here
     int icon_count() const;
     int sound_count() const;
@@ -62,6 +71,7 @@ void at_least(std::string& wav, double seconds);       // with silence behind it
 
 // Whether a path is a plain one below "icons/" or "sounds/", with an ending that is allowed there.
 bool good_path(const std::string& path, bool icon);
+bool good_path_in(const std::string& path, const std::string& folder, const std::string& ending);     // (both in small letters)
 // The picture at another size, its shape kept, in the middle of w x h: RGBA, or BGRA as an HICON has it. Straight alpha.
 std::vector<uint8_t> fitted(const Picture& p, int w, int h, bool bgra);
 

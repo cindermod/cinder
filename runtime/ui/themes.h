@@ -18,6 +18,8 @@ struct ThemeInfo {
     bool tray = false;         // one of them is for the tray
     bool home = false;         // one of them is for the Home button
     int sounds = 0;            // sounds in it that can be used
+    bool peek = false;         // it has a character that looks out of a boost message (ui/theme_lottie.h)
+    bool boost_row = false;    // it has an animation for the boost row
     bool sounds_on = true;     // "Use this theme's sounds" on its card
     std::vector<std::string> notes;   // what could not be used (unknown variables, rules, ...)
     uint64_t revision = 0;    // shared by a folder load, unchanged when a switch is clicked

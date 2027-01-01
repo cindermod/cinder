@@ -11,6 +11,7 @@
 #include "core/no_throw.h"
 #include "core/wpath.h"
 #include "core/asset_overrides.h"
+#include "ui/theme_boost.h"
 #include "ui/theme_home.h"
 #include "ui/theme_icons.h"
 #include "ui/theme_sounds.h"
@@ -884,6 +885,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     { extern bool themes_init(uint8_t*); cinder_feature_try("theme", [&] { return themes_init(exe); }); }
     theme_icons_install();   // a theme's taskbar, badge and tray icons
     theme_sounds_install();  // and its sounds
+    theme_boost_install();   // and its boost character and boost row
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
     // 2.0.101321 and 2.0.101652; SmolStr::new is the patcher's dominant-copy pick.
