@@ -111,6 +111,8 @@ bool decode_image(const std::string& file, uint32_t& w, uint32_t& h, std::string
     return file.find("broken") == std::string::npos;
 }
 }
+static std::atomic<int> g_freed{0};
+void inline_image_free(void* image) { CHECK(image == (void*)0x1234); g_freed++; }
 void* inline_image_make(const uint8_t*, int w, int h) { CHECK(w == 200 && h == 100); return (void*)0x1234; }
 bool inline_image_paint_in(void* window, const float* area, const float* b, const float* radii, void* image, uint32_t frame) {
     CHECK(window == (void*)9 && image == (void*)0x1234 && !frame);
@@ -454,17 +456,33 @@ int main(int argc, char** argv) {
     CHECK(wait_done(2) && g_said == "a broken picture");
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");
-    int done = 2;
-    for (int i = 0; i < 11; i++) {
+    // One that no theme needs any more is given back, one that is still needed isn't.
+    CHECK(g_freed == 1);                    // ("one", when the theme went off)
+    for (int i = 0; i < 20; i++) {
         q[CHANNEL].picture = picture("more" + std::to_string(i), 0);
         g_tell(q);
-        CHECK(wait_done(++done) && g_said.empty());
+        CHECK(wait_done(3 + i) && g_said.empty());
     }
-    q[CHANNEL].picture = picture("one too many", 0);
+    for (int i = 0; i < 400 && g_freed < 20; i++) Sleep(5);      // (the thread that unpacked the last one may still have it)
+    CHECK(g_freed == 20);
+    const int unpacked = g_read;
+    q[CHANNEL].picture = picture("more19", 0.5), q[FRIENDS].picture = picture("more19", 0);
     g_tell(q);
-    CHECK(wait_done(++done) && g_said.starts_with("too many pictures"));
+    CHECK(g_read == unpacked && g_freed == 20);
+    // The same theme read again: its login picture isn't made anew, and the chat isn't drawn again.
+    CHECK(Paint{}.picture == nullptr && q[CHANNEL] == q[CHANNEL] && !(q[CHANNEL] == q[FRIENDS]) && !(q[CHANNEL] == Paint{}));
+    Paint again = q[CHANNEL];
+    again.picture = picture("more19", 0.5);
+    CHECK(again == q[CHANNEL] && again.picture != q[CHANNEL].picture);
+    again.picture = picture("more18", 0.5);
+    CHECK(!(again == q[CHANNEL]));
+    q[DIRECT].picture = picture("more19", 0.5);
+    g_tell(q);
+    CHECK(server_open(false) == false && server_open(true) == false);
+    q = {};
     q[CHANNEL].picture = picture("one", 0);
     g_tell(q);
+    CHECK(wait_done(23));
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
 

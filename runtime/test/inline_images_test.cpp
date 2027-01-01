@@ -34,6 +34,7 @@
 #include "core/inline_icons.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#include "ui/page_picture.h"
 #include "ui/tooltip.h"
 #include "ui/ui_scale.h"
 
@@ -111,6 +112,7 @@ static bool end_one(End end, size_t which = 0) {
 
 // ---- the rest of the runtime
 void vp_log(const char*, ...) {}
+void cinder_exception_stopped(const void*) noexcept {}
 static uint8_t g_exe[64];
 static std::vector<std::array<float, 4>> boxes;
 static void* paint_svg(void*, const float* b, void*, const uint8_t*, size_t, const float*, const float*, void*) {
@@ -207,6 +209,28 @@ static void own_pictures() {
     CHECK(window_looks() == 0 && g_atlas.size() == before);
     inline_image_free(nullptr);
     g_layout_ok = layout;
+}
+
+// The pictures behind pages (ui/page_picture.cpp), with the real making: one as large as a screen really gets ready.
+static uint32_t g_file_w = 0, g_file_h = 0;
+namespace plat {
+bool decode_image(const std::string&, uint32_t& w, uint32_t& h, std::string& rgba) {
+    w = g_file_w, h = g_file_h;
+    rgba.assign((size_t)w * h * 4, '\x40');
+    return true;
+}
+void start_thread(size_t, std::function<void()> fn) { std::thread(std::move(fn)).join(); }
+}
+static void page_pictures() {
+    for (auto [w, h, want_w, want_h] : {std::array{1920, 1080, 1920, 1080}, {1620, 1080, 1620, 1080}, {3840, 2160, 1920, 1080}, {1080, 1920, 608, 1080}, {4096, 1, 1920, 1}, {1, 1, 1, 1}}) {
+        g_file_w = (uint32_t)w, g_file_h = (uint32_t)h;
+        std::string why = "not asked";
+        auto source = page_source_still(std::make_shared<const std::string>(std::to_string(w) + "x" + std::to_string(h)), [&](const std::string& s) { why = s; });
+        PageFrame now;
+        CHECK(why.empty() && source->now(g_exe, now) && now.image && now.w == want_w && now.h == want_h);
+        if (!now.image) continue;
+        CHECK(at<uint32_t>(now.image, 0x130) == (uint32_t)want_w && at<uint32_t>(now.image, 0x134) == (uint32_t)want_h);
+    }
 }
 
 static void name_icons() {
@@ -627,6 +651,7 @@ int main() {
 
     CHECK(g_layout_ok && g_painting_seen && !inline_image_painting());
     own_pictures();
+    page_pictures();
 #ifdef __linux__
     memory();
 #endif

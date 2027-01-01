@@ -25,5 +25,5 @@ std::vector<uint8_t> page_picture_fitted(const std::string& rgba, int w, int h, 
 
 // A still picture from a PNG or JPEG file (of a GIF the first frame), unpacked on a thread of its own and made smaller if it is
 // larger than the screens that most have. done: from that thread, "" or why it can't be used. One that was unpacked before is there
-// at once, without a call of done. Any thread.
+// at once, without a call of done. Its memory goes back when the last PageSource of it does. Any thread.
 std::shared_ptr<PageSource> page_source_still(const std::shared_ptr<const std::string>& file, std::function<void(const std::string& why)> done);

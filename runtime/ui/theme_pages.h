@@ -33,6 +33,10 @@ struct Picture {
     bool contain = false;                // all of it, and the page's colour beside it; else it covers the page
     double x = 0.5, y = 0.5;             // the point that stays where it is when the picture is cut, 0 to 1
     double dim = 0;                      // how much of the page's colour lies over the picture, 0 to 1
+    bool operator==(const Picture& o) const {
+        return kind == o.kind && w == o.w && h == o.h && contain == o.contain && x == o.x && y == o.y && dim == o.dim &&
+               (file == o.file || (file && o.file && *file == *o.file));
+    }
 };
 inline constexpr size_t kMaxPicture = 2u << 20, kMaxPictures = 4u << 20;     // bytes of one file, and of all of a theme's
 inline constexpr int kMaxSide = 4096, kMaxPixels = 3840 * 2160;
@@ -45,7 +49,9 @@ struct Paint {
     bool set() const { return from != 0; }
     bool any() const { return set() || picture; }
     bool gradient() const { return angle >= 0; }
-    bool operator==(const Paint&) const = default;
+    bool operator==(const Paint& o) const {     // by what it shows: a theme that was read again is the same
+        return from == o.from && to == o.to && angle == o.angle && (picture == o.picture || (picture && o.picture && *picture == *o.picture));
+    }
 };
 using Pages = std::array<Paint, PAGES>;
 

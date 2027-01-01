@@ -14,12 +14,9 @@
 namespace {
 
 constexpr int kMaxW = 1920, kMaxH = 1080;
-// Discord may keep pointers to a picture it has drawn, so one is never freed. So that switching themes doesn't fill the memory
-// (8 MB for the largest): the same file is unpacked once, and there is an end to how many there can be until Discord starts again.
-constexpr size_t kMaxKept = 12;
-
 struct Still : PageSource {
     explicit Still(const std::shared_ptr<const std::string>& f) : file(f) {}
+    ~Still() override { if (void* made = image.load()) inline_image_free(made); }      // (who paints it holds the PageSource)
     const std::shared_ptr<const std::string> file;
     int w = 0, h = 0;                      // written before image
     std::atomic<void*> image{nullptr};
@@ -46,7 +43,7 @@ struct Still : PageSource {
     }
 };
 std::mutex g_mu;
-std::vector<std::shared_ptr<Still>> g_kept;   // g_mu
+std::vector<std::weak_ptr<Still>> g_there;   // g_mu: so that pages with the same file share one picture
 
 }  // namespace
 
@@ -75,20 +72,18 @@ std::vector<uint8_t> page_picture_fitted(const std::string& rgba, int w, int h, 
 
 std::shared_ptr<PageSource> page_source_still(const std::shared_ptr<const std::string>& file, std::function<void(const std::string&)> done) {
     std::shared_ptr<Still> s;
-    bool full = false;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        for (const auto& k : g_kept) if (k->file == file || *k->file == *file) return k;
-        full = g_kept.size() >= kMaxKept;
-        s = std::make_shared<Still>(file);
-        if (!full) g_kept.push_back(s);
+        std::erase_if(g_there, [](const auto& w) { return w.expired(); });
+        for (const auto& w : g_there) if (auto there = w.lock(); there && (there->file == file || *there->file == *file)) return there;
+        g_there.push_back(s = std::make_shared<Still>(file));
     }
-    plat::start_thread(1 << 20, [s, full, done = std::move(done)] {
-        std::string why = "too many pictures since Discord started, restart it to see this one";
-        if (!full && !cinder_no_throw("themes: a page's picture", [&] { why = s->unpack(); })) why = "no memory for it";
+    plat::start_thread(1 << 20, [s, done = std::move(done)] {
+        std::string why;
+        if (!cinder_no_throw("themes: a page's picture", [&] { why = s->unpack(); })) why = "no memory for it";
         if (!why.empty()) {   // (the next time it is tried again)
             std::lock_guard<std::mutex> lk(g_mu);
-            std::erase(g_kept, s);
+            std::erase_if(g_there, [&](const auto& w) { return w.lock() == s; });
         }
         done(why);
     });

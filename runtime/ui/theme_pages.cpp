@@ -26,7 +26,8 @@ namespace {
 using u64 = unsigned long long;
 std::mutex g_mu;
 Pages g_now{};                       // of the themes that are on (g_mu)
-std::array<std::shared_ptr<PageSource>, PAGES> g_sources{};   // their pictures, but not the login page's (g_mu)
+// their pictures, but not the login page's (g_mu). Never destroyed: nothing is given back while Discord ends
+auto& g_sources = *new std::array<std::shared_ptr<PageSource>, PAGES>{};
 
 // Any thread, one call at a time (themes_on_pages).
 void changed(const Pages& now) {
