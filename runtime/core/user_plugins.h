@@ -60,18 +60,22 @@ inline std::string sha256(const std::string& data) {
     return out;
 }
 
-// "a/b/../c.js" -> "a/c.js", for the names QuickJS asks for ("<folder of the importer>/" + "./x").
-// A leading "/" stays.
+// "a/b/../c.js" -> "a/c.js", for the names QuickJS asks for ("<folder of the importer>/" + "./x"). What a path starts with stays:
+// "/", "C:" or the "//computer/folder" of a network drive. "" for a path whose ".." go further than that.
 inline std::string collapse(const std::string& p) {
+    const bool network = p.compare(0, 2, "//") == 0;
     std::vector<std::string> parts;
-    for (size_t i = 0; i <= p.size();) {
+    for (size_t i = network ? 2 : 0; i <= p.size();) {
         size_t j = std::min(p.find('/', i), p.size());
         std::string seg = p.substr(i, j - i);
-        if (seg == "..") { if (!parts.empty()) parts.pop_back(); }
-        else if (seg != "." && !(seg.empty() && !parts.empty())) parts.push_back(seg);
+        if (seg == "..") {
+            const size_t start = network ? 2 : !parts.empty() && (parts[0].empty() || parts[0].back() == ':') ? 1 : 0;
+            if (parts.size() <= start) return "";
+            parts.pop_back();
+        } else if (seg != "." && !(seg.empty() && (network || !parts.empty()))) parts.push_back(seg);
         i = j + 1;
     }
-    std::string out;
+    std::string out = network ? "//" : "";
     for (size_t k = 0; k < parts.size(); k++) out += (k ? "/" : "") + parts[k];
     return out;
 }
@@ -90,8 +94,9 @@ inline bool plugin_file(const std::string& name) {
 }
 
 // The file that an import of `path` ("<folder>/x", collapsed) means, or "": the file itself, its TypeScript when it says
-// ".js", the name with an ending, or the index file of the folder.
+// ".js", the name with an ending, or the index file of the folder. path "": an import that means none, and is_file isn't asked.
 inline std::string resolve(const std::string& path, const std::function<bool(const std::string&)>& is_file) {
+    if (path.empty()) return "";
     const std::string e = ending_of(path);
     if (!e.empty() && is_file(path)) return path;
     if (e == ".js" || e == ".jsx")
@@ -107,8 +112,12 @@ inline std::string resolve(const std::string& path, const std::function<bool(con
 inline bool relative(const std::string& name) {
     return name == "." || name == ".." || name.compare(0, 2, "./") == 0 || name.compare(0, 3, "../") == 0;
 }
+// An import is written with "/" on every system. With a "\\" or a ":" it is no path next to the plugin.
+inline bool plain_import(const std::string& name) { return name.find_first_of("\\:") == std::string::npos; }
 // The path of such a name in a file of `dir` (with its slash), for resolve(). One that ends in a folder means its index file.
+// "" for one that is left out: it is no path next to the plugin.
 inline std::string neighbour(const std::string& dir, const std::string& name) {
+    if (!plain_import(name)) return "";
     const std::string last = name.substr(name.rfind('/') + 1);
     return collapse(dir + name + (last.empty() || last == "." || last == ".." ? "/index" : ""));
 }
@@ -162,7 +171,7 @@ inline std::string own_folder(const std::string& folder, const std::string& entr
 // The file of a library that a plugin imports by its name, or "": it lies beside the plugin's index file, as gifenc.js or
 // gifenc/index.js. Cinder has none of its own for people's plugins. (tools/plugin_syntax.mjs does the same for the build)
 inline std::string library(const std::string& own, const std::string& name, const std::function<bool(const std::string&)>& is_file) {
-    if (own.empty() || name.empty()) return "";
+    if (own.empty() || name.empty() || !plain_import(name)) return "";
     const std::string path = collapse(own + "/" + name);
     return path.rfind(own + "/", 0) == 0 ? resolve(path, is_file) : "";
 }
@@ -180,8 +189,13 @@ inline std::string node_module(std::string name) {
         if (first == n) return "This plugin uses Node's \"" + name + "\", which Cinder doesn't have.";
     return "";
 }
+// For the plugin's page, when neighbour() leaves an import out.
+inline std::string left_out(const std::string& name) {
+    return plugin_notes::short_name(name.substr(name.find_last_of("/\\") + 1)) + " can't be imported like this. Use a path next to the plugin, as \"./x\".";
+}
 inline std::string library_missing(const std::string& own, const std::string& name) {
     if (std::string why = node_module(name); !why.empty()) return why;
+    if (!plain_import(name)) return left_out(name);
     return "it needs the library \"" + name + "\", which isn't there. " +
         (own.empty() ? "Make a folder for the plugin with its file as index.tsx, and put the library's file beside it as "
                      : "Put the library's file into the plugin's folder as ") + name + ".js";

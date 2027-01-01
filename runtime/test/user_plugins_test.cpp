@@ -91,6 +91,57 @@ int main() {
         check("an unused native folder stays out of the plugin", collect("/p", "other/index.ts", files).files.size() == 1);
         check("what Node could do: said", library_missing("/p/pet", "child_process") == "This plugin wants to start programs. Cinder doesn't allow that." && library_missing("", "node:fs/promises").find("any file") != std::string::npos && library_missing("/p/pet", "gifenc").find("gifenc.js") != std::string::npos);
     }
+    {   // What is asked for on the disk: only paths next to the plugin, however an import is written.
+        struct { const char *folder, *up; } const places[] = {
+            {"C:/places/one/Cinder/userplugins", "../../../../../"}, {"/places/one/cinder/userplugins", "../../../../../"}, {"//files/share/Cinder/userplugins", "../../../"},
+        };
+        for (const auto& at : places) {
+            const std::string folder = at.folder, up = at.up, file = folder + "/pet/index.tsx";
+            std::vector<std::string> asked;
+            std::string code;
+            std::map<std::string, std::string> there;
+            const auto files = [&](const std::string& imports) {
+                asked.clear();
+                code = imports;
+                return collect(folder, "pet/index.tsx", [&](const std::string& p, std::string& out) {
+                    asked.push_back(p);
+                    if (p == file) { out = code; return true; }
+                    const auto it = there.find(p);
+                    if (it == there.end()) return false;
+                    out = it->second;
+                    return true;
+                }).files;
+            };
+            files("");
+            const std::vector<std::string> alone = asked;   // the plugin's own file, and its native.ts
+            const auto left = [&](const std::string& name) {
+                for (const char* q : {"'", "\"", "`"}) for (const char* how : {"import ", "import x from ", "import("}) {
+                    files(how + (q + name) + q);
+                    if (asked != alone) { printf("     %s in %s: asked for %s\n", name.c_str(), at.folder, asked.back().c_str()); return false; }
+                }
+                return true;
+            };
+            const std::string deep = up + "../", deeper = deep + "../../../../../../../../../";
+            for (const std::string name : {"..\\..\\", "..\\..\\x", "..\\..\\..\\..\\..\\..\\x.js", ".\\x", "\\\\files\\other\\x.js", "\\x.js", "D:/x", "D:x.js", "D:\\x.js", "C:/places/x.js",
+                                           "./D:/x", "./x:y", "./a\\b", "../a\\..\\b.js", "./../..\\x/../y.js", "//files/other/x.js", "file:///C:/x.js", "pet/..\\..\\..\\x", "a\\..\\..\\..\\x.js"})
+                check("an import that is no path next to the plugin: nothing is asked for", left(name));
+            for (const std::string& many : {deep, deeper})
+                for (const char* rest : {"", "x", "x.js", "D:/x.js", "\\\\files\\other\\x.js", "/files/other/x.js", "//files/other/x.js", "//./files/other/x.js", "places/one/x.js", "../x.js"})
+                    check("... nor with more '..' than there are folders", left(many + rest) && left("./" + many + rest) && left("./a/.././" + many + rest));
+            check("... nor when it comes back", left(deep + folder.substr(folder.find_last_of('/', folder.size() - 13) + 1) + "/x.js"));
+            // All that is asked for starts like the folder does.
+            files("import '" + up + "x.js'; import '" + up + "/files/other/y.js'; import '" + up + "//files/other/y.js'");
+            const std::string start = folder.substr(0, folder.find('/', folder[0] == '/' && folder[1] == '/' ? 8 : 0) + 1);
+            check("as far up as it goes", asked.size() > alone.size() && std::all_of(asked.begin(), asked.end(), [&](const std::string& p) {
+                return p.compare(0, start.size(), start) == 0 && p.find("//", 1) == std::string::npos && p.find("..") == std::string::npos; }));
+            there = {{folder + "/pet/ui/Row.tsx", "import '../../lib/list'"}, {folder + "/lib/list.ts", "import './more'"}, {folder + "/lib/more.ts", ""}, {folder + "/pet/gif.js", ""},
+                     {folder.substr(0, folder.rfind('/')) + "/code/a.ts", ""}};
+            check("plain names work wherever the folder is", files("import './ui/Row'; import 'gif'; import '../../code/a'").size() == 6);
+        }
+        check("collapse: what a path starts with stays", collapse("C:/../x").empty() && collapse("C:/a/../x") == "C:/x" && collapse("/../x").empty() && collapse("/a/../x") == "/x" && collapse("../x").empty() &&
+              collapse("//files/share/../x").empty() && collapse("//files/share/a/../x.js") == "//files/share/x.js" && collapse("/a//b/") == "/a/b");
+        check("... and the page says it", left_out("..\\..\\x.js") == "x.js can't be imported like this. Use a path next to the plugin, as \"./x\"." && library_missing("/u/w", "..\\x.js") == left_out("x.js"));
+    }
     disk["/p/lib/unused.js"] = "changed";
     check("a file it doesn't import doesn't matter", collect("/p", "one.js", read).hash == one.hash);
     disk["/p/lib/b.js"] = "b2";
