@@ -318,6 +318,12 @@ int main() {
     }
     g_plugin_over["a"][0] = {{1, B}};
     CHECK((shown(0, {A, 0, C, D, E, T}) == Row{A, B, C, D, E, T}));           // a plugin's colour goes before a filled one
+    // ClientTheme with a theme file, in darker: the file's colours, then the plugin's own ones for darker, then what was filled in.
+    g_plugin_over["a"][0] = {{1, B}, {3, B}, {5, B}};
+    g_plugin_over["a"][2] = {{1, E}, {3, E}};
+    CHECK((shown(3, {A, 0, C, D, 0, 0}) == Row{A, E, C, D, C, 1}));           // (none of its dark ones, as the text's)
+    CHECK((shown(2, {A, 0, C, D, 0, 0}) == Row{A, B, C, D, C, B}));           // midnight: its dark ones
+    CHECK((shown(3, {0, 0, 0, 0, 0, T}) == Row{1, E, 1, E, 1, T}));           // what a plugin leaves out isn't filled in
     g_plugin_over["a"][0] = {{2, B}};
     CHECK((shown(0, {0, 0, 0, 0, E, T}) == Row{1, 1, B, 1, E, T}));
     g_plugin_over.clear();

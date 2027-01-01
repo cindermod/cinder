@@ -31,12 +31,9 @@ Phoenix's command picker does not list these: type them in full and send.
    says "You have no active friend invites!", and the link from step 1 no longer works.
 
 ## NoProfileThemes
-1. Find a Nitro user with a profile theme (colours behind the profile) and open their profile with
-   the plugin off: the theme shows.
-2. Turn the plugin on. A profile Discord has cached may still show the old colours. Once Discord
-   fetches the profile again, check that neither the theme nor colours from the avatar appear.
-   Repeat with a freshly loaded server profile where the person has set a server theme.
-3. Your own profile, if you have a theme: unchanged.
+Passed on Windows (2.0.102170): a themed profile opened from the member list, with the plugin off and on. Left:
+1. A person who has set another theme for a server: open their profile there, freshly loaded. Neither theme shows.
+2. Your own profile, if you have a theme: unchanged.
 
 ## NewGuildSettings (show all channels)
 
@@ -228,40 +225,30 @@ write down what each one did.
    Each header should keep the pronouns for its own conversation.
 
 ## ViewIcons
-Clicking avatars and banners is not ported; these are menu items.
+Clicking avatars and banners is not ported; these are menu items. "View Avatar" with the default settings and the server menu's
+items passed on Windows (2.0.102170).
 1. User menu: "View Avatar" opens the avatar at the size in settings (default 1024), in the format
    in settings (default webp). "Open in Browser" opens the 4096 one. An animated avatar opens as
    animated WebP whatever the format setting.
 2. In a server where the user has a server avatar: "View Server Avatar" too.
 3. A user with an avatar decoration: "View Avatar Decoration".
-4. Server menu: "View Icon", and "View Banner" for a server with a banner.
-5. Group DM menu: "View Icon" for a group with an icon.
-6. A user with the default avatar: "View Avatar" opens the PNG from `embed/avatars`.
-7. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
+4. Group DM menu: "View Icon" for a group with an icon.
+5. A user with the default avatar: "View Avatar" opens the PNG from `embed/avatars`.
+6. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
    where they have a server banner: "View Server Banner" too. No banner looks stretched.
 
 ## Vencord settings import
 
-Any platform with Cinder's page, with a test profile (a Cinder folder made for this check), not your own:
-step 5 renames `import-vencord.json` and replaces an `import-vencord.read.json` from before. Take a copy of
-settings.json first, and compare with it after each step.
-1. Import Settings with a Vencord export that changes at least one setting: under the buttons is what it would change. settings.json is
-   still the same. Long lists wrap and the page scrolls to the buttons at the end.
-2. "Cancel": the list is gone, settings.json is still the same.
-3. Again, "Import these settings": the page names the copy (`cinder-settings-before-import-*.json` in
-   Cinder's folder). What was listed is set, nothing else. After a restart the plugins are on.
-4. Import Settings with that copy: the page shows which plugins go on and off, and settings.json is still the same. After "Import
-   these settings" it is as it was before, and there is one more copy.
-5. An export as `import-vencord.json` in Cinder's folder, then start Discord: a notice points to the page,
-   nothing is changed, and the file is now `import-vencord.read.json`.
-6. A file of more than 4 MB as `import-vencord.json`: a notice says it is too large, and the file keeps its name.
+Passed on Windows (2.0.102170, f099db8d2) with an export that changes two options: the list of changes, Cancel, the import, the way
+back with the copy, `import-vencord.json` found at the start, and one that is too large. Left, with a test profile, not your own:
+1. An export that turns plugins on: after "Import these settings" and a restart they are on.
+2. A long list wraps, and the page scrolls to the buttons at the end.
 
 ## Translate
-1. Message menu > "Translate" on a message in another language: the translation shows under the
-   message with "Dismiss". Dismiss hides it.
-2. The chat bar button opens the Translate modal with the four languages and Auto Translate.
-3. Right-click the chat bar button: Auto Translate toggles. The first time, Vencord's notice
-   explains it. With it on, a message you send goes out translated.
+The translation under a message with Dismiss, the modal and the notice of Auto Translate passed on Windows (2.0.102170). Left:
+1. Kagi Translate, with a Kagi session: the message menu's "Translate" shows its translation.
+2. Shift-click the chat bar button: Auto Translate toggles. With it on, a message you send goes out translated, and "Auto
+   Translate Enabled" shows above the button for two seconds.
 
 ## ExpressionManager (stickers)
 Cloning and deleting a static emoji were checked live; the sticker parts were not.

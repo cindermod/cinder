@@ -125,6 +125,7 @@ using json = nlohmann::json;
 
 void native_page_request_redraw();   // ui/native_page.cpp
 void native_page_request_page_redraw();   // ui/native_page.cpp
+void role_colors_guild_open();       // ui/role_colors.cpp
 #ifdef __linux__
 void modal_redraw_later();           // ui/modal.cpp
 #elif defined(_WIN32)
@@ -635,10 +636,10 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 // toast(text, kind): Phoenix's own toast (0 message, 1 success, 2 failure); false if unavailable.
 // themeTokens(): Phoenix's theme token names and default colours, JSON {names, dark, light?,
-// current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
+// darker?, current?} (0xRRGGBBAA numbers; current: "dark" | "light" | "midnight" | "darker"), "" before themes
 // are ready.
-// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...}}
-// (dark for dark, midnight and darker), "{}" to clear; returns how many tokens were known, -1 when
+// themePluginColors(plugin, json): the plugin's colours, {dark: {token: 0xRRGGBBAA}, light: {...},
+// darker?: {...}} (dark for dark, midnight and, without its own, darker), "{}" to clear; returns how many tokens were known, -1 when
 // themes are off (ui/themes.cpp).
 JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     std::string s = themes_defaults_json();
@@ -658,15 +659,15 @@ JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueCon
     std::string plugin = arg_str(ctx, argv[0]);
     json j = arg_json(ctx, argv[1]);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
-    std::vector<std::pair<std::string, uint32_t>> colours[2];
-    const char* keys[2] = {"dark", "light"};
-    for (int k = 0; k < 2; k++) {
+    std::vector<std::pair<std::string, uint32_t>> colours[3];
+    const char* keys[3] = {"dark", "light", "darker"};
+    for (int k = 0; k < 3; k++) {
         auto it = j.find(keys[k]);
         if (it == j.end() || !it->is_object()) continue;
         for (auto& [name, v] : it->items())
             if (v.is_number_unsigned() || v.is_number_integer()) colours[k].emplace_back(name, (uint32_t)v.get<int64_t>());
     }
-    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1]));
+    return JS_NewInt32(ctx, themes_set_plugin_colors(plugin, colours[0], colours[1], colours[2]));
 }
 JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !toast_available()) return JS_FALSE;
@@ -1168,7 +1169,8 @@ JSValue n_decode_image(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
 // paints while the JS runtime is busy (ui/name_colors.h).
 std::atomic<uint64_t> g_open_guild{0};
 JSValue n_guild_open(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    g_open_guild = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    const uint64_t id = strtoull(argc > 0 ? arg_str(ctx, argv[0]).c_str() : "", nullptr, 10);
+    if (g_open_guild.exchange(id) != id) role_colors_guild_open();
     return JS_UNDEFINED;
 }
 
