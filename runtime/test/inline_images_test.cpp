@@ -7,6 +7,9 @@
 #ifdef _WIN32
 #include <process.h>
 #else
+#include <cerrno>
+#include <dlfcn.h>
+#include <pthread.h>
 #include <unistd.h>
 #include "MinHook.h"
 #include "core/hook_batch.h"
@@ -65,6 +68,14 @@ void cinder_fetch_no_redirect(std::string, std::string url, std::vector<std::pai
     g_started++;
     g_most = (std::max)(g_most, g_loads.size());
 }
+#ifdef __linux__
+// The system has no thread left: std::thread throws.
+static std::atomic<bool> g_refuse{false};
+extern "C" int pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void*), void* p) noexcept {
+    static const auto real = (int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*))dlsym(RTLD_NEXT, "pthread_create");
+    return g_refuse ? EAGAIN : real(t, a, f, p);
+}
+#endif
 static size_t running() { std::lock_guard<std::mutex> l(g_net_mu); return g_loads.size(); }
 
 // A 3 x 2 PNG: half-transparent red, the second pixel blue.
@@ -543,6 +554,24 @@ int main() {
     g_no_thread = false;
     CHECK(running() == 0);
     all_free("no thread");
+
+#ifdef __linux__
+    // The minute is full, and there is no thread to wait for the next one. This can be Phoenix's UI thread: nothing is thrown.
+    pass(6min);
+    render("full", 240);
+    while (end_one(Good)) {}
+    pass(5s);
+    bool thrown = false;
+    g_refuse = true;
+    try { render("late", 1); } catch (...) { thrown = true; }
+    g_refuse = false;
+    CHECK(!thrown && running() == 0);
+    pass(2min);
+    render("next", 1);   // goes on with it
+    while (end_one(Good)) {}
+    CHECK(render("late", 1).loaded == 1);
+    all_free("no thread to wait");
+#endif
 
     // Painted, inside a line of text: the reference Phoenix got is given back, so the place is too.
     pass(6min);
