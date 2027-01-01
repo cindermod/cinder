@@ -1,6 +1,7 @@
 // ui/themes.cpp reading the themes folder, without Phoenix: whatever is in a file there, the others are listed and used,
 // and nothing throws. Built and run by test/theme_files_test.sh.
 #include "ui/themes.cpp"
+#include "png_fixture.h"
 #include "zip_fixture.h"
 #include <cstdarg>
 #include <cstdio>
@@ -64,7 +65,7 @@ int main() {
         CHECK(future.colours == 0 && !future.notes.empty());
         load_json(R"({"colors":{"text-default":"#ffa040"}})", no_name, compiled, true);
         CHECK(no_name.colours == 0 && !no_name.notes.empty());
-        load_json(R"({"name":"Dawn","icons":{"home":"icons/home.png"}})", extra, compiled, true);
+        load_json(R"({"name":"Dawn","pages":{"home":{}}})", extra, compiled, true);
         CHECK(extra.name == "Dawn" && !extra.notes.empty());
     }
     auto put = [&](const std::string& name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
@@ -163,7 +164,7 @@ int main() {
     CHECK(!g_file_over[2].empty() && g_file_over[2].back().second == 0xffaa77ff);
     CHECK(by.at("dawn.ctheme").name == "Day" && by.at("dawn.ctheme").enabled);
     CHECK(by.at("dawn.ctheme").colours == 1);
-    CHECK(note("dawn.ctheme", "icons and sounds are not supported yet"));
+    CHECK(note("dawn.ctheme", "icon \"home\" left out: not a PNG picture") && by.at("dawn.ctheme").icons == 0);
     CHECK(!g_file_over[0].empty() && g_file_over[0].back().second == 0xee8844ff);
 
     // Moving both themes out restores the earlier dark theme, including on midnight.
@@ -178,6 +179,40 @@ int main() {
     CHECK(by.size() == 19 && !by.count("Dusk/theme.json") && !by.count("dawn.ctheme") && g_applied == 2);
     for (int base : {0, 2, 3}) CHECK(g_file_over[base].size() == 1 && g_file_over[base][0].second == 0xffffffffu);
     CHECK(g_file_over[1].empty());
+
+    // Pictures of a theme, from a folder and from a zip: the theme that was turned on last wins for each of them, a broken
+    // or hostile one leaves the others, and with every theme off there is none.
+    {
+        static theme_assets::Media now;
+        static int told = 0;
+        themes_on_media([](const theme_assets::Media& m) { now = m; told++; CHECK(g_mu.try_lock()); g_mu.unlock(); });
+        CHECK(told == 1 && now.icon_count() == 0);
+        const std::string red = png_fixture::png(32, 32, "\xff\x01\x01\xff"), blue = png_fixture::png(32, 32, "\x01\x01\xff\xff");
+        const std::string text = R"({"name":"Icons","icons":{"home":"icons/a.png","taskbar":"icons/a.png","tray":"icons/b.png","badge":"icons/gone.png"}})";
+        std::vector<zip_fixture::File> files{{"theme.json", text}, {"icons/a.png", blue}, {"icons/b.png", blue}};
+        files[2].crc = 1, files[2].own_crc = true;       // damaged, and read before a.png or after it
+        put("zip.ctheme", zip_fixture::zip(files));
+        fs::create_directories(dir / "Folder" / "icons");
+        put("Folder/theme.json", text);
+        put("Folder/icons/a.png", red);
+        put("Folder/icons/b.png", red);
+        fs::create_symlink("b.png", dir / "Folder/icons/gone.png");
+        load_all();
+        by.clear();
+        for (const auto& t : themes_list()) by[t.file] = t;
+        CHECK(by["Folder/theme.json"].icons == 2 && note("Folder/theme.json", "icon \"badge\" left out: a link, not a file"));
+        CHECK(by["zip.ctheme"].icons == 1 && note("zip.ctheme", "icon \"tray\" left out: damaged in the zip") && note("zip.ctheme", "icon \"badge\" left out: the file isn't there"));
+        CHECK(note("zip.ctheme", "the home icon is not supported yet") && !by["zip.ctheme"].tray && by["Folder/theme.json"].tray);
+        CHECK(now.icon_count() == 0);                    // neither is on
+        themes_set_enabled("Folder/theme.json", true);
+        CHECK(now.icon_count() == 2 && now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
+        themes_set_enabled("zip.ctheme", true);
+        CHECK(now.icon_count() == 2 && now.icons[theme_assets::TASKBAR]->rgba[0] == 1 && now.icons[theme_assets::TRAY]->rgba[0] == 0xff);
+        themes_set_enabled("zip.ctheme", false);
+        CHECK(now.icons[theme_assets::TASKBAR]->rgba[0] == 0xff);
+        themes_set_enabled("Folder/theme.json", false);
+        CHECK(now.icon_count() == 0 && told == 6);
+    }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
     for (auto [selector, bases] : std::vector<std::pair<std::string, std::string>>{
