@@ -2,6 +2,8 @@
 // What is in the user plugins folder: the main files of the plugins, and the zips. core/user_plugins.h takes it from there.
 // No Phoenix and no JS in here: test/dev_files_test.cpp runs it.
 #include <filesystem>
+#include <functional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -17,6 +19,7 @@ struct Folder {
     std::vector<Broken> away, shut;    // ... for their cards: links to what isn't there; to themselves, and what nobody may look into
     int left_out = 0;                  // plugins with a name that can't be used
     std::vector<std::string> files;    // "<folder>/name.tsx", "<folder>/name/index.tsx"
+    std::set<std::string> parts;       // "name/index.tsx" of those folders that have only other files of a plugin of Cinder's
     std::vector<std::string> zips;     // "name.zip"
 };
 
@@ -28,8 +31,24 @@ inline bool leads_to_itself(const std::error_code& ec) {
     return ec == std::errc::too_many_symbolic_link_levels;
 }
 
-// name: dir in UTF-8, for the paths in files.
-inline Folder look_into(const std::filesystem::path& dir, const std::string& name_of_dir) {
+// Whether there is code of the user's in this folder or in one of its own, not too deep and not in what npm puts there.
+inline bool has_code(const std::filesystem::path& dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    int left = 2000;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end && left-- > 0; it.increment(ec)) {
+        std::error_code ec2;
+        const auto u = it->path().filename().u8string();
+        const std::string name(u.begin(), u.end());
+        if (it->is_directory(ec2)) {
+            if (name == "node_modules" || name[0] == '.' || it.depth() > 4) it.disable_recursion_pending();
+        } else if (plugin_file(name) && it->is_regular_file(ec2)) return true;
+    }
+    return false;
+}
+
+// name: dir in UTF-8, for the paths in files. ours: Cinder's plugin whose folder has this name, or null (core/plugin_sources.h).
+inline Folder look_into(const std::filesystem::path& dir, const std::string& name_of_dir, const std::function<const Ours*(const std::string&)>& ours = nullptr) {
     namespace fs = std::filesystem;
     Folder out;
     std::error_code ec;
@@ -70,7 +89,14 @@ inline Folder look_into(const std::filesystem::path& dir, const std::string& nam
                 if (ec2) { unseen(&out.shut, "Cinder can't look into this folder. Check its permissions."); break; }
                 if (found) { index = std::string("/index") + e; break; }
             }
-            if (index.empty()) continue;
+            if (index.empty()) {   // single files for one of Cinder's: its index file is Cinder's
+                if (!good_name(name) || name[0] == '.' || (!out.unseen.empty() && out.unseen.back() == name) || !ours) continue;
+                const Ours* theirs = ours(name);
+                if (!theirs || !has_code(p)) continue;
+                for (const char* e : kEndings) if (index.empty() && theirs->files.count(std::string("index") + e)) index = std::string("/index") + e;
+                if (index.empty()) continue;
+                out.parts.insert(name + index);
+            }
         } else if (!plugin_file(name) && !zip_file(name)) continue;
         if (!good_name(name)) {
             out.left_out++;

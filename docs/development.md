@@ -209,7 +209,7 @@ cleaned up: a lock it took stays taken, except the JavaScript one, which is give
 until the next start. So keep the block small and take no lock in it.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests, toasts, hover tips,
-clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
+pictures in plugins' windows, cards and pages, clicks on messages, plugin items in right-click menus, and incoming and outgoing event rewrites. Text
 takes plugin colours: deleted messages in red, role colours on mentions, role headers and typing names,
 code themes. Instant delivery, message decorations, slash commands, keyboard shortcuts for plugins and most
 plugins' own native changes are still missing. A plugin that can do nothing without them has no switch, and its

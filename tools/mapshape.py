@@ -158,7 +158,7 @@ def check(name, m, statuses=("verified-static",), ai=False):
         need(type(v) is int and abs(v) < 1 << 40, f"the field {field} has a strange value")
     need(not map_notes.odd(m), map_notes.odd(m))
     for sym, why in m.get("not_in_this_build", {}).items():
-        need(known(sym), f"this Cinder doesn't know the symbol {sym}")
+        need(known(sym) or d["platform"] == "linux" and sym in map_notes.EXTRAS, f"this Cinder doesn't know the symbol {sym}")
         need(why == map_notes.reason(sym, m), f"what it says about {sym} isn't what this Cinder does")
     if "removed" in m:                                 # wrong in an older map: builds that have it may lose it
         gone, must = m["removed"], cinder_symbols.required(mapapply.FINDERS[d["platform"]])

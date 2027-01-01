@@ -36,11 +36,26 @@ bool themes_ready();
 // The pages' own backgrounds of the themes that are on, for each page the one turned on last. fn is called with them now and after
 // every change, on any thread and with no lock of this file held. One listener.
 void themes_on_pages(void (*fn)(const theme_pages::Pages&));
+// The picture behind a page is there: everything is drawn again. Or why it can't be used (not ""), for the cards of the themes
+// that have it. Any thread.
+void themes_page_picture(const std::shared_ptr<const std::string>& file, const std::string& why);
 // The active theme's colour for a token ("text-muted", ...) as 0xRRGGBBAA, or fallback. UI thread,
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
 // One of Nitro's colour themes is on: Discord paints its gradient in place of the large backgrounds. UI thread, as above.
 bool themes_under_gradient(void* app);
+// What a token has now in the theme on the screen (0xRRGGBBAA), 0 when that isn't known. UI thread.
+uint32_t themes_on_screen(const char* token);
+// While it lives, Discord draws with `rgba` where it takes the colour `token` from the theme on the screen. UI thread, for the
+// length of one call into Phoenix. One at a time: inside another one it does nothing.
+class ThemesDrawWith {
+public:
+    ThemesDrawWith(const char* token, uint32_t rgba);
+    ~ThemesDrawWith();
+    ThemesDrawWith(const ThemesDrawWith&) = delete;
+private:
+    bool on_ = false;
+};
 
 // The colours of the theme on screen for plugins: `var(--text-muted)` in an element's style, an icon's color.
 // themes_look: UI thread, before a frame or in one. Reads the theme's colours when Discord made a theme or Cinder wrote to

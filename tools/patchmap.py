@@ -174,6 +174,8 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
     missing = sorted(({w["patch"].split(":", 1)[1] for w in info.get("warnings", []) if w.get("patch", "").startswith("symbol:")}
                       | {w["id"] for w in (info.get("scan") or {}).get("missing", [])}) - set(symbols))
     fields = dict(vp.get("fields", {}))
+    # A field Cinder can do without that was looked for: explain() gives it its reason, in not_in_this_build.
+    missing = sorted({*missing, *(n for w in info.get("warnings", []) if (n := w.get("patch", "").removeprefix("field:")) in map_notes.EXTRAS and n not in fields)})
     for name in removed:
         if symbols.pop(name, None):
             missing = sorted({*missing, name})

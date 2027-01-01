@@ -1,26 +1,244 @@
 // A page's own background (ui/theme_pages.h) in Discord.
+#include <windows.h>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <new>
+#include <string>
+#include "MinHook.h"
 #include "ui/theme_pages.h"
+#include "ui/page_picture.h"
+#include "core/inline_icons.h"
 #include "core/asset_overrides.h"
+#include "core/hook_batch.h"
 #include "core/log.h"
+#include "core/no_throw.h"
+#include "core/seh.h"
+#include "core/settings_entry.h"
+#include "core/symbols.h"
+#include "ui/native_page.h"
 #include "ui/themes.h"
+#include <chrono>
 
 namespace theme_pages {
 namespace {
 
+using u64 = unsigned long long;
+std::mutex g_mu;
+Pages g_now{};                       // of the themes that are on (g_mu)
+// their pictures, but not the login page's (g_mu). Never destroyed: nothing is given back while Discord ends
+auto& g_sources = *new std::array<std::shared_ptr<PageSource>, PAGES>{};
+
 // Any thread, one call at a time (themes_on_pages).
 void changed(const Pages& now) {
-    static Pages was{};
-    if (!(now[LOGIN] == was[LOGIN])) asset_overrides_theme(kLoginPicture, login_picture(now[LOGIN]));
-    was = now;
+    std::array<std::shared_ptr<PageSource>, PAGES> sources{};
+    for (int i = 0; i < PAGES; i++)
+        if (now[i].picture && i != LOGIN)
+            sources[i] = page_source_still(now[i].picture->file, [file = now[i].picture->file](const std::string& why) { themes_page_picture(file, why); });
+    bool login;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        login = !(now[LOGIN] == g_now[LOGIN]);
+        g_now = now;
+        g_sources.swap(sources);
+    }
+    if (login) asset_overrides_theme(kLoginPicture, login_picture(now[LOGIN]));
 }
 
+// The functions that draw the large area of a page. Each takes one colour of the theme for it and has a setter put that on an
+// element (docs/themes-research.md, 7). So while one runs, that colour is the page's; and for a gradient the setter's
+// background is written over.
+//   settings_body(views, cx) -> node                         a node is an Arc with the style behind another Arc, both the one
+//   settings_body_background(node, rgba) -> node             holder's while Discord builds them
+//   chat_column(out, self, &props, &mut cx) -> out           channels and direct messages
+//   friends_page(out, ..) -> out
+//   chat_column_background(out, div, rgba) -> out            moves the div to out
+using Draw = u64(__fastcall*)(u64, u64, u64, u64, u64, u64);
+using NodeBackground = uint8_t*(__fastcall*)(uint8_t*, u64);
+using DivBackground = uint8_t*(__fastcall*)(uint8_t*, uint8_t*, u64);
+Draw g_settings = nullptr, g_chat = nullptr, g_friends = nullptr;
+NodeBackground g_node_background = nullptr;
+DivBackground g_div_background = nullptr;
+// The page that is drawn now, for the setters (UI thread).
+struct Drawn {
+    bool on = false;
+    Page page = SETTINGS;
+    Paint paint;
+    uint32_t rgba = 0;               // what the page's element is given: the theme's colour, or for a picture alone Discord's own
+} g_node, g_div;
+std::atomic<bool> g_server{false};   // a server is open, so the chat is a channel's
+
+bool near_to(const uint8_t* at, uint32_t rgba) {
+    float is[4], want[4];
+    memcpy(is, at, 16);
+    native_hsla((uint8_t*)want, rgba);
+    for (int i = 0; i < 4; i++) if (!(std::abs(is[i] - want[i]) < 0.002f)) return false;
+    return true;
+}
+// A gradient goes where the solid colour is that the element was given just now, and nowhere else. For a picture the element is
+// marked: the last four bytes of a Background are never read and go with it into the rectangle that is painted for it.
+constexpr uint32_t kMark = 0xc1de4a00;
+bool dress(uint8_t* background, const Drawn& d) {
+    if (!background || *(uint64_t*)background || !near_to(background + 8, d.rgba)) return false;
+    if (d.paint.gradient()) write_gradient(background, d.paint, &native_hsla);
+    if (d.paint.picture) *(uint32_t*)(background + 0x44) = kMark | (uint32_t)d.page;
+    return true;
+}
+bool dress_node(uint8_t* node, const Drawn& d) {
+    SEH_TRY {
+        uint8_t* style = *(uint8_t**)(node + 0x10 + 0x68);
+        return dress(style ? style + 0x10 + 0x150 : nullptr, d);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool dress_div(uint8_t* div, const Drawn& d) {
+    SEH_TRY { return dress(native_div_background_at(div), d); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void say_once(bool put) {
+    static bool said = false;
+    if (put || said) return;
+    said = true;
+    vp_log("themes: own backgrounds: an element's background isn't where it is expected, one colour in place of the gradient or picture");
+}
+uint8_t* __fastcall node_background_hook(uint8_t* node, u64 rgba) {
+    uint8_t* r = g_node_background(node, rgba);
+    if (g_node.on && (uint32_t)rgba == g_node.rgba) say_once(dress_node(r, g_node));
+    return r;
+}
+uint8_t* __fastcall div_background_hook(uint8_t* out, uint8_t* div, u64 rgba) {
+    uint8_t* r = g_div_background(out, div, rgba);
+    if (g_div.on && (uint32_t)rgba == g_div.rgba) say_once(dress_div(r, g_div));
+    return r;
+}
+
+// The rectangle that gpui paints for a marked background, and over it the page's picture: everything else of the page is painted
+// later. paint_quad(window, &quad); the quad has its Background at +4, the bounds at +0x4c, the corners at +0x5c and the borders'
+// widths at +0x6c, 0x8c bytes in all (from gpui::quad, 0xb869150 on Windows 2.0.102170 and 0x165462d0 on Linux 2.0.102204). It is
+// called for every rectangle on the screen, so one without a mark goes on at once.
+constexpr size_t kInQuad = 4;
+using PaintQuad = u64(__fastcall*)(void*, uint8_t*, u64, u64);
+PaintQuad g_paint_quad = nullptr;
+void paint_page_picture(void* window, uint8_t* quad, int page, u64 c, u64 d) {
+    std::shared_ptr<const Picture> picture;
+    std::shared_ptr<PageSource> source;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        picture = g_now[page].picture, source = g_sources[page];
+    }
+    PageFrame now;
+    if (!picture || !source || !source->now(window, now) || now.w < 1 || now.h < 1) return;
+    float area[4], corners[4];
+    memcpy(area, quad + 0x4c, 16);
+    memcpy(corners, quad + 0x5c, 16);
+    if (!(area[2] > 0 && area[3] > 0)) return;
+    const Box b = place({area[0], area[1], area[2], area[3]}, now.w, now.h, picture->contain, picture->x, picture->y);
+    const float at[4] = {(float)b.x, (float)b.y, (float)b.w, (float)b.h}, square[4] = {};
+    if (!inline_image_paint_in(window, area, at, picture->contain ? square : corners, now.image, now.frame) || picture->dim <= 0) return;
+    // Over it once more the page's own background, as strong as the theme says.
+    const float dim = (float)picture->dim;
+    auto fade = [&](size_t alpha) { float a; memcpy(&a, quad + kInQuad + alpha, 4); a *= dim; memcpy(quad + kInQuad + alpha, &a, 4); };
+    if (*(uint32_t*)(quad + kInQuad)) fade(0x1c + 12), fade(0x30 + 12);
+    else fade(8 + 12);
+    memset(quad + 0x6c, 0, 16);
+    g_paint_quad(window, quad, c, d);
+}
+// What the pictures cost where Discord paints, in the log after the first 300 paints (UI thread).
+struct Cost {
+    const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+    ~Cost() {
+        using namespace std::chrono;
+        static long long sum = 0, most = 0;
+        static int count = 0;
+        if (count >= 300) return;
+        const long long took = duration_cast<microseconds>(steady_clock::now() - began).count();
+        sum += took, most = (std::max)(most, took);
+        if (++count == 300) vp_log("themes: a page's picture painted 300 times: %lld us each, %lld us at most", sum / 300, most);
+    }
+};
+u64 __fastcall paint_quad_hook(void* window, uint8_t* quad, u64 c, u64 d) {
+    uint32_t mark;
+    memcpy(&mark, quad + kInQuad + 0x44, 4);
+    if ((mark & ~0xffu) != kMark || (mark & 0xff) >= PAGES) return g_paint_quad(window, quad, c, d);
+    memset(quad + kInQuad + 0x44, 0, 4);
+    alignas(8) uint8_t again[0x8c];          // (the quad is Discord's to change once it is painted)
+    memcpy(again, quad, sizeof again);
+    const u64 r = g_paint_quad(window, quad, c, d);
+    cinder_no_throw("themes: a page's picture", [&] { Cost cost; paint_page_picture(window, again, (int)(mark & 0xff), c, d); });
+    return r;
+}
+
+// Discord's drawing of a page, with the theme's background for it. `token`: the colour that Discord takes for the page.
+u64 draw(Draw original, Drawn& at, const char* token, Page page, u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) {
+    Drawn now{true, page, {}, 0};
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        now.paint = g_now[page];
+    }
+    now.rgba = now.paint.set() ? flat(now.paint) : now.paint.picture ? themes_on_screen(token) : 0;
+    if (!now.rgba) return original(a, b, c, d, e, f);
+    ThemesDrawWith colour(token, now.paint.set() ? now.rgba : 0);
+    now.on = now.paint.gradient() || now.paint.picture;
+    struct Back { Drawn& at; Drawn was; ~Back() { at = was; } } back{at, at};
+    at = now;
+    return original(a, b, c, d, e, f);
+}
+u64 __fastcall settings_hook(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) {
+    Page page;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        page = settings_page(g_now, settings_entry_shown());
+    }
+    return draw(g_settings, g_node, "background-base-low", page, a, b, c, d, e, f);
+}
+u64 chat_draw(Draw original, Page page, u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) { return draw(original, g_div, "background-base-lower", page, a, b, c, d, e, f); }
+u64 __fastcall chat_hook(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) {
+    return chat_draw(g_chat, g_server.load(std::memory_order_relaxed) ? CHANNEL : DIRECT, a, b, c, d, e, f);
+}
+u64 __fastcall friends_hook(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f) { return chat_draw(g_friends, FRIENDS, a, b, c, d, e, f); }
+
 }  // namespace
+
+SettingsColour::SettingsColour(int cinder) {
+    static_assert(sizeof(ThemesDrawWith) <= sizeof draw_);
+    Paint p;
+    if (g_settings) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        p = settings_paint(g_now, cinder);
+    }
+    new (draw_) ThemesDrawWith("background-base-low", p.set() ? flat(p) : 0);
+}
+SettingsColour::~SettingsColour() { ((ThemesDrawWith*)draw_)->~ThemesDrawWith(); }
+
+bool server_open(bool open) {
+    if (g_server.exchange(open) == open || !g_chat) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    return !(g_now[CHANNEL] == g_now[DIRECT]);
+}
 
 void install() {
     // Discord keeps a picture it has drawn: a login page that was already on the screen changes after the next start.
     if (asset_overrides_active()) g_can |= 1 << LOGIN;
+    // Without the setter a gradient would be one colour, so then these pages have no background of their own at all.
+    auto have = [](const char* name) { return cinder_symbol_opt(name) != nullptr; };
+    if (have("settings_body") && have("settings_body_background")) {
+        HookUnit unit;
+        if (cinder_hook("settings_body_background", (void*)&node_background_hook, (void**)&g_node_background) &&
+            cinder_hook("settings_body", (void*)&settings_hook, (void**)&g_settings))
+            g_can |= 1 << SETTINGS | 1 << PLUGINS | 1 << THEMES;
+    }
+    if (have("chat_column_background") && (have("chat_column") || have("friends_page"))) {
+        HookUnit unit;
+        if (cinder_hook("chat_column_background", (void*)&div_background_hook, (void**)&g_div_background)) {
+            if (have("chat_column") && cinder_hook("chat_column", (void*)&chat_hook, (void**)&g_chat)) g_can |= 1 << CHANNEL | 1 << DIRECT;
+            if (have("friends_page") && cinder_hook("friends_page", (void*)&friends_hook, (void**)&g_friends)) g_can |= 1 << FRIENDS;
+        }
+    }
+    // (paint_image: what inline_image_paint_in draws with. Its place is taken later, when Cinder's other parts start.)
+    if (have("paint_quad") && have("paint_image") && inline_images_here() && cinder_hook("paint_quad", (void*)&paint_quad_hook, (void**)&g_paint_quad))
+        g_can_pictures = true;
     themes_on_pages(&changed);
-    vp_log("themes: own backgrounds: login %s", g_can >> LOGIN & 1 ? "on" : "off, asset_embedded_get not in this build's map");
+    std::string on;
+    for (int p = 0; p < PAGES; p++) on += std::string(p ? ", " : "") + kNames[p] + (g_can >> p & 1 ? " on" : " off");
+    vp_log("themes: own backgrounds: %s, pictures %s", on.c_str(), g_can_pictures ? "on" : "off");
 }
 
 }  // namespace theme_pages

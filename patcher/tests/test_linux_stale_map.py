@@ -106,6 +106,22 @@ def test_a_scan_takes_the_place_of_a_stale_map(folder):
     assert d.start() == SCAN and runs(folder) == 1 and source(d.root) == f"{SCAN_SOURCE} ({OLDER}; saved earlier)"
 
 
+def test_a_map_from_before_pictures_gives_way_to_a_scan(folder):
+    def old(phoenix, **fields):
+        return linux_map(phoenix, symbols={"paint_image": {"rva": "0x2000", "head": "55"}}, fields=fields,
+                         missing=[n for n in LOOKED_FOR if n != "paint_image"])
+    d = Discord(folder, old)
+    assert d.start() == SCAN and runs(folder) == 1 and source(d.root) == f"{SCAN_SOURCE} ({OLDER})"
+
+
+def test_a_map_from_before_pictures_is_used_without_a_scanner(folder):
+    d = Discord(folder, lambda phoenix: linux_map(phoenix, symbols={"paint_image": {"rva": "0x2000", "head": "55"}},
+                                                  missing=[n for n in LOOKED_FOR if n != "paint_image"]))
+    os.chmod(os.environ["CINDER_SCAN"], 0o644)
+    assert d.start() == {"paint_image"} and runs(folder) == 0 and "lacks 1 functions" in source(d.root)
+    assert f"[render_image_shift] not found, feature off: {mapapply.NOT_LOOKED_FOR}" in d.err
+
+
 def test_a_map_that_lacks_nothing_saves_the_scan(folder):
     d = Discord(folder, linux_map)
     assert d.start() == MAP and runs(folder) == 0 and source(d.root) == MAP_SOURCE + " (supported)"

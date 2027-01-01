@@ -253,6 +253,35 @@ int main() {
             themes_set_enabled("peek.ctheme", false);
             CHECK(!now.boost.any());
         }
+
+        // and pictures behind pages: a page may have one and no colour, and what is found out later about it goes on the card
+        {
+            static theme_pages::Pages pages{};
+            const int could = theme_pages::g_can;
+            theme_pages::g_can = theme_pages::kDone, theme_pages::g_can_pictures = true;
+            themes_on_pages([](const theme_pages::Pages& p) { pages = p; });
+            put("behind.ctheme", zip_fixture::zip({{"theme.json", R"({"name":"Behind","pages":{"settings":{"image":"assets/a.png"},"friends":{"background":"#102030","image":"assets/gone.png"}}})"}, {"assets/a.png", blue}}));
+            put("plain.json", R"({"name":"Plain","pages":{"settings":{"image":"assets/a.png"}}})");
+            load_all();
+            by.clear();
+            for (const auto& t : themes_list()) by[t.file] = t;
+            CHECK(theme("behind.ctheme").colours == 2 && note("behind.ctheme", "the picture of friends can't be used: the file isn't there"));
+            CHECK(theme("plain.json").colours == 0 && theme("plain.json").notes.size() == 1);
+            themes_set_enabled("behind.ctheme", true);
+            CHECK(pages[theme_pages::SETTINGS].picture && !pages[theme_pages::SETTINGS].set() && pages[theme_pages::SETTINGS].picture->w == 32);
+            CHECK(pages[theme_pages::FRIENDS].from == 0x102030ff && !pages[theme_pages::FRIENDS].picture);
+            const auto file = pages[theme_pages::SETTINGS].picture->file;
+            const int applied = g_applied;
+            themes_page_picture(file, "");
+            CHECK(g_applied == applied + 1);
+            for (int i = 0; i < 2; i++) themes_page_picture(file, "a broken picture");
+            CHECK(theme("behind.ctheme").notes.size() == 2 && theme("behind.ctheme").notes[1] == "the picture of settings can't be used: a broken picture");
+            themes_set_enabled("behind.ctheme", false);
+            CHECK(theme("behind.ctheme").notes.size() == 2 && pages == theme_pages::Pages{});
+            theme_pages::g_can = could, theme_pages::g_can_pictures = false;
+            fs::remove(dir / "behind.ctheme"), fs::remove(dir / "plain.json");
+            load_all();
+        }
     }
 
     // Which of the four base themes (dark, light, midnight, darker) a rule of a .css file colours, by its selectors.
@@ -271,6 +300,28 @@ int main() {
         for (const auto& over : c.over) got += over.empty() ? '0' : '1';
         if (got != bases) printf("\"%s\" colours %s, not %s\n", selector.c_str(), got.c_str(), bases.c_str());
         CHECK(got == bases);
+    }
+
+    // A colour that Discord draws with for the length of one call: a theme that changes meanwhile finds the table as it was.
+    {
+        uint32_t table[2] = {0x101010ff, 0x202020ff};
+        g_ready = true, g_sure = 1;
+        g_screen = table;
+        g_over[0] = {{0, 0xaa0000ff}};
+        CHECK(patch_table(table, 0) && table[0] == 0xaa0000ff);
+        {
+            ThemesDrawWith page("chat-background", 0x123456ff), again("text-default", 0x123456ff), none("no-such-colour", 0x123456ff);
+            CHECK(table[0] == 0x123456ff && table[1] == 0x202020ff);
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_over[0] = {{0, 0x00bb00ff}};
+            CHECK(patch_table(table, 0) && table[0] == 0x123456ff);
+        }
+        CHECK(table[0] == 0x00bb00ff);
+        g_over[0].clear();
+        CHECK(patch_table(table, 0) && table[0] == 0x101010ff && table[1] == 0x202020ff);
+        { ThemesDrawWith nothing("chat-background", 0); CHECK(table[0] == 0x101010ff); }
+        g_tables.clear();
+        g_screen = nullptr, g_sure = 0, g_ready = false;
     }
 
     // Pages with a background of their own: for each page the theme that was turned on last, and nothing in safe mode or when off.

@@ -275,17 +275,46 @@ about every file again.
 
 **`await` at the top of a file.** A plugin file is a module. You can use `await` before `definePlugin` when the result is available immediately, for example `await DataStore.get("key")`. If the file is still waiting for a timer or request and has defined no plugins when loading ends, Cinder explains why the load failed. A failed reload keeps the previous version. Define the plugin first and do longer work in `start()`. Cinder keeps plugins defined before a pending `await`.
 
+### Change a built-in plugin
+
+**If you said yes to your file, yours is used. Everything else is Cinder's.**
+
+For example, to change how the preview of ShikiCodeblocks looks:
+
+1. Make the folder `shikiCodeblocks` in `userplugins`. It has the name of the plugin's folder in
+   [`runtime/plugins`](../runtime/plugins).
+2. Copy only `preview.tsx` from there into it, and change it.
+3. Cinder asks: "This replaces a plugin that comes with Cinder. Use yours?" Choose **Use Mine**.
+
+The plugin now runs with your `preview.tsx` and Cinder's other files. After an update of Cinder it still does, with the new
+version of the other files. If the update changed `preview.tsx` too, Cinder tells you once and keeps using yours.
+
+The plugin's page says which one is used and has a button for the other one: **Use Cinder's** or **Use Mine**. Your files stay
+where they are. The two share the plugin's settings and its switch.
+
+Details:
+
+- The same goes for `index.tsx` and every other TypeScript file, for several of them, and for a copy of the whole folder. A file
+  belongs to the one of Cinder's with the same name and place, also with another ending (`data.js` for `data.ts`).
+- A folder with another name, a single file (`<name>.tsx`) or a ZIP has to be a whole plugin. It replaces the built-in plugin
+  whose name stands in its `definePlugin({ name: "..." })` as plain text.
+- Versions decide nothing. The page shows them.
+- Your answer is for exactly your files. A changed file is asked about again, and until then the plugin runs as before. A file
+  that is the same as Cinder's is no change, and taking one away needs no answer.
+- If yours can't be used, the whole plugin is Cinder's, never a mix: when a file imports something that isn't there any more,
+  calls a function that the plugin's C++ doesn't have, or stops with an error while it loads. The page says why, and Cinder tries
+  again at the next start.
+- The plugin's C++ stays Cinder's, unless your folder is a whole plugin with C++ of its own. A folder with nothing but
+  `native.cpp` does nothing.
+- Settings, Updater, NoTrack and required plugins can't be replaced.
+
 ### How Cinder handles user plugins
 
 - A user plugin needs your approval to run. It cannot turn itself on with `enabledByDefault`, `required` or `hidden`.
 - Cinder skips disabled plugins. Enabling a plugin loads it. Disabling it stops the plugin. Restart Discord to unload the code.
 - A plugin can import files that it names in quotes (`"./helper"`). A path put together while it runs
   (`import("./" + name)`) is refused because the new file was never approved.
-- A user plugin can replace a built-in plugin only when its version is higher. Cinder compares numbers in order and treats a
-  built-in plugin without a version as `1.0.0`. Use a literal name and version like `version: "1.2.0"` in `definePlugin({ ... })`.
-  The approval question names the plugin it replaces. Settings, Updater, NoTrack and required plugins cannot be replaced.
-  The two versions share settings. The Plugins page shows which one runs. The built-in plugin returns when its version
-  catches up or passes yours. Its C++ stays active unless your plugin supplies its own.
+- A user plugin can replace a built-in plugin, in whole or in part: [Change a built-in plugin](#change-a-built-in-plugin).
 - User plugins can use C++ on Windows x64. Keep `native.cpp` in the plugin folder. Cinder asks before building on your computer and
   requires both "Development mode" and "Native code (C++)". It loads approved code on the next start (`core/user_native.h`).
   The table in `runtime/native/api.h` describes the Cinder API. It provides no sandbox. C++ runs with your desktop account's

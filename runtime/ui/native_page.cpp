@@ -284,7 +284,7 @@ struct Capture {
     uint64_t action, revision;
     constexpr Capture(uint64_t a, uint64_t r = 0) : action(a), revision(r) {}
 };
-enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_ADD, K_SOURCE,
+enum Kind : uint64_t { K_TEST, K_ENABLE, K_BOOL, K_EXPAND, K_DEC, K_INC, K_SELECT, K_FILTER, K_OPEN, K_THEME, K_THEME_RELOAD, K_NOTIF_STYLE, K_BACKUP, K_KEEP_STAFF, K_PRIVACY_NOTES, K_DEV_MODE, K_NEW_PLUGIN, K_LIVE, K_REMOVE, K_NATIVE_CODE, K_CPP, K_SWAP, K_ADD, K_SOURCE,
                        K_RELAUNCH, K_MODAL, K_MODAL_CLOSE, K_NOTIF_DEL, K_NOTIF_CLEAR, K_LOG_REFRESH, K_LOG_COPY, K_PROFILE, K_LINK, K_AUTHOR, K_ANSWER, K_DOWNLOAD, K_TAB };
 uint64_t action(Kind k, size_t plugin = 0, size_t opt = 0) { return (uint64_t)k << 48 | (uint64_t)plugin << 16 | opt; }
 Kind kind_of(uint64_t a) { return (Kind)(a >> 48); }
@@ -1140,6 +1140,11 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
         if (opt_of(a) == 1) { if (!cinder_dev_mode()) return; native_plugins::check_again(); redraw_after_change(app); }
         else if (p && p->file && opt_of(a) == 3 && plat::now_ms() - g_cpp_ask < (uint64_t)userplugins::kReadMs) tell_user("That was quick. Read it first, then click again.");
         else if (p && p->file) g_cpp_ask = opt_of(a) == 0 ? plat::now_ms() : g_cpp_ask, cinder_user_plugin_native(p->name, opt_of(a) == 3 ? NativeClick::yes : opt_of(a) == 2 ? NativeClick::no : NativeClick::build);
+        return;
+    }
+    if (kind_of(a) == K_SWAP) {   // opt 1: the user's. Only what the button said when it was drawn
+        if (!p || p->gone || !p->swap_button || self->revision != p->revision || p->swap_mine == (opt_of(a) == 1)) return;
+        cinder_user_plugin_swap(p->name, opt_of(a) == 1);
         return;
     }
     if (kind_of(a) == K_REMOVE) {
@@ -2905,6 +2910,7 @@ void plugin_card(DivBuf& r, const PluginDef& p, size_t i, bool enabled) {
     if (p.unchecked) add_label(c, p.unchecked, 12, 0, g_look.warn_text);
     if (p.description && *p.description) add_label(c, p.description, 13, 0, g_look.muted);
     if (!p.off && p.part) add_label(c, p.part, 13, 600, g_look.muted);
+    if (p.swap) add_label(c, p.swap, 13, 600, g_look.muted);
     add_plugin_notes(c, p, 12);
     add_div(r, c);
 }
@@ -2968,6 +2974,20 @@ void plugin_body(DivBuf& c, const PluginDef& p, size_t i, uint8_t* scroll = null
     if (p.note) {
         std::istringstream lines(p.note);
         for (std::string line; std::getline(lines, line);) add_label(c, pooled(line), 14, 0, g_look.muted);
+    }
+    if (p.swap) {
+        DivBuf box;
+        stack(box, 8);
+        add_label(box, p.swap, 14, 600, g_look.text);
+        if (p.swap_button) {
+            DivBuf row;
+            hrow(row, 8);
+            add_button(row, pooled(std::string("cinder-swap-") + p.name), p.swap_button, {action(K_SWAP, i, p.swap_mine ? 0 : 1), p.revision}, {BV_SECONDARY, BS_SMALL});
+            add_div(box, row);
+        }
+        std::istringstream lines(p.swap_details ? p.swap_details : "");
+        for (std::string line; std::getline(lines, line);) add_label(box, pooled(line), 13, 0, g_look.muted);
+        add_div(c, box);
     }
     if (p.live >= 0)
         add_switch(c, pooled(std::string("cinder-live-") + p.name), p.live > 0, "I'm working on this plugin",
@@ -3155,8 +3175,8 @@ void user_questions(DivBuf& root) {
         add_label(c, pooled(q.trust), 14, 0, g_look.text);
         DivBuf row;
         hrow(row, 8);
-        add_button(row, pooled("cinder-ask-no-" + id), "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
-        add_button(row, pooled("cinder-ask-yes-" + id), "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
+        add_button(row, pooled("cinder-ask-no-" + id), q.replaces ? "Use Cinder's" : "Keep It Off", action(K_ANSWER, (size_t)q.id, 0), {});
+        add_button(row, pooled("cinder-ask-yes-" + id), q.replaces ? "Use Mine" : "Allow", action(K_ANSWER, (size_t)q.id, 1), {BV_SECONDARY});
         add_div(c, row);
         add_div(root, c);
         space(root, 12);
@@ -3898,6 +3918,12 @@ bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void
     return true;
 }
 
+void native_hsla(uint8_t* p, uint32_t rgba) { put_hsla(p, rgba); }
+uint8_t* native_div_background_at(uint8_t* div) {
+    uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
+    uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;
+    return S ? S + kBackground : nullptr;
+}
 bool native_div_background(uint8_t* div, uint32_t rgba) {
     uint8_t* inter = g_ready && div ? *(uint8_t**)(div + 8) : nullptr;
     uint8_t* S = inter ? *(uint8_t**)(inter + kStyleBox) : nullptr;

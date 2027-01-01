@@ -162,6 +162,11 @@ AHEAD = {("osx", "arm64"): f"#ui_style_box {SIZES} #text_run_size #rest_opts_siz
 
 # What the same source files ask for and can do without: names -> what is lost
 NICE = {
+    "settings_body settings_body_background": "a theme's own background for the settings",
+    "chat_column": "a theme's own background for channels and direct messages",
+    "friends_page": "a theme's own background for the Friends page",
+    "chat_column_background": "a theme's own background for channels, direct messages and the Friends page",
+    "paint_quad": "a theme's pictures behind pages",
     "ui_flex ui_flex_col": "nothing on Windows: the runtime has stand-ins",
     "ui_spacing": "spacing in steps of 4 pixels",
     "ui_deferred_into_any": "zIndex",
@@ -190,7 +195,7 @@ NICE = {
     "#footer_text_bytes #footer_text_colour #footer_text_colour_off #footer_text_loc #footer_text_variant #footer_text_size":
         "the version line stands lower or has another colour",
     "text_align_x": "icons in text that isn't left-aligned",
-    "paint_image #render_image_shift": "pictures in text",
+    "paint_image #render_image_shift": "pictures in plugins' windows, cards and pages, and in text",
     "#text_paint_app": "nothing: the runtime has another way",
     "message_notice_new": "the notice bar's colour and button, on the Mac",
     "app_refresh_windows": "a setting changed in a window shows late",

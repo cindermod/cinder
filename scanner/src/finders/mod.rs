@@ -223,12 +223,14 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (clicks::window_fields, Some("menus")),   // window_modifiers
     (rest::tokio_context, Some("net")),       // tokio_context
     (rest::opts_size, Some("net")),           // rest_opts_size
+    (pictures::fields, Some("native")),       // render_image_shift
     (access::fields, Some("access")),         // a11y_label, a11y_role, a11y_node_role
     (rail::fields, Some("rail")),             // rail_list
     (tasks::fields, Some("tasks")),           // ui_task_run, ui_task_location, ui_task_time
     (tasks::update_fields, Some("tasks")),    // app_pending_updates
     (gateway::fields, Some("gateway")),       // ws_message_tag
     (theme_media::fields, Some("theme_media")),   // voice_sound_bytes
+    (misc::view_stack, None),                 // window_view_stack
 ];
 
 pub struct Found {
@@ -250,6 +252,15 @@ pub enum Progress<'a> {
     Look(usize, usize, &'a str),
     /// Found a symbol (when its finder ends, so not in Look's order).
     Hit(&'a str, u64),
+}
+
+/// A field that Cinder can do without (cinder_symbols.LINUX_EXTRA_FIELDS): when its finder fails, the scan says so under
+/// the field's own name and goes on, and the map is made without it. Any other field finder that fails stops the map.
+pub fn extra(s: &Scan, field: &str, f: impl FnOnce(&Scan) -> R<i64>) -> R<Fields> {
+    Ok(match guarded(field, || f(s)) {
+        Ok(v) => vec![(field.into(), v)],
+        Err(Miss::Absent(m) | Miss::Error(m)) => { s.note(field, &m); vec![] }
+    })
 }
 
 /// Runs one finder. A panic (a bug in a finder, or a build shaped in a way it never expected)
@@ -506,6 +517,22 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_field_cinder_can_do_without_fails_alone() {
+        let img = crate::image::Elf::open(std::env::current_exe().unwrap().to_str().unwrap(), 1).unwrap();   // (any program does)
+        let s = Scan::new(&img);
+        assert_eq!(extra(&s, "a", |_| Ok(0)).ok().unwrap(), vec![("a".to_string(), 0)]);
+        std::panic::set_hook(Box::new(|_| {}));
+        for f in [(|_| Err(Miss::Error("two places".into()))) as fn(&Scan) -> R<i64>, |_| Err(Miss::Absent("gone".into())), |_| panic!("bug")] {
+            assert!(extra(&s, "b", f).ok().unwrap().is_empty());
+        }
+        let _ = std::panic::take_hook();
+        let notes = s.notes();
+        assert!(notes.len() == 3 && notes.iter().all(|(n, _)| n == "b"), "{notes:?}");
+        assert!(["two places", "gone", "internal error in cinder-scan: bug"].iter().all(|w| notes.iter().any(|(_, m)| m.contains(w))), "{notes:?}");
+    }
 
     #[test]
     fn a_panicking_finder_becomes_its_error() {

@@ -1150,7 +1150,7 @@ def symbol_map(phoenix, cache_path, rescan=False, maps=True, quiet=False):
     why_scan = "its signed patch map is not used any more" if not maps else \
         "its signed patch map is older than this Cinder" if entry else NO_MAP
     PATCH_SOURCE[:] = [f"{FROM_SCAN} ({why_scan})"]
-    optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
+    optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")} | set(cinder_symbols.LINUX_EXTRA_FIELDS)
     syms = m["symbols"]
     for name in names:   # each found one has had its hit line; this only guards the list's totals
         if name in syms:
