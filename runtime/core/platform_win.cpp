@@ -131,6 +131,11 @@ bool app_focused() {
     return pid == GetCurrentProcessId();
 }
 
+bool reduced_motion() {
+    BOOL moves = TRUE;   // "Animation effects" in Windows' settings
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &moves, 0) && !moves;
+}
+
 int pointer_inside() {
     POINT p;
     if (!GetCursorPos(&p)) return -1;

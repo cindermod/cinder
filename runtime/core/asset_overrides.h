@@ -33,3 +33,8 @@ bool asset_overridden(const char* path, size_t len);
 bool asset_login_asked();
 // Whether the hook is on.
 bool asset_overrides_active();
+// Discord draws the Home button's icon from the file's bytes, without its name. So the hook keeps a copy of what Discord was given
+// for icons/Clyde.svg: whether these bytes are that file, and how large it is (0: no such file yet; more than one when a plugin
+// replaced it meanwhile). Any thread, takes no lock.
+bool asset_is_home_icon(const void* data, size_t len);
+size_t asset_home_icon_size(size_t k = 0);

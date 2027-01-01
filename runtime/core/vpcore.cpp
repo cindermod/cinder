@@ -694,6 +694,7 @@ static void app_access_open(const std::filesystem::path& dir) {
 static bool g_start_late = false;
 static void session_hooks(const std::filesystem::path& dir) {
     if (dir.empty()) return;
+    g_dir = cinder_wide(dir.native());   // (the login picture of the last start is in it, and the first frame needs that)
     const uint64_t t0 = plat::now_ms();
     // One that fails (no thread to be had for the settings' backup) doesn't keep the others from being done: vp_main doesn't
     // do them again, and hooks mustn't go in without the list of those that are off.
@@ -821,7 +822,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = cinder_wide(linux_data_dir().native());
+    if (g_dir.empty()) g_dir = cinder_wide(linux_data_dir().native());   // (session_hooks has it already)
     uint8_t* exe = cinder_exe_lo();
 #endif
     // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
