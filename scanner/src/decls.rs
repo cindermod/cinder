@@ -186,6 +186,7 @@ pub const LINUX: &[(&str, usize, bool)] = &[
     ("masked_link_download_ret", 15, false),
     ("masked_link_download_attachment_ret", 15, false),
     ("tray_icon_load", 15, false),
+    ("jump_rejection_for_message", 15, false),
     ("clipboard_write", 16, false),
     ("clipboard_item_new", 16, false),
     ("open_url", 17, false),

@@ -81,6 +81,7 @@ ELSEWHERE = {T + n for n in """
     js_message_menu_test
     linux_start_test
     linux_links_test
+    nounblocktojump_native_test
     update_mode_test update_quit_test
     message_popover_native_test nopendingcount_native_test notice_id_test notice_native_test notificationvolume_native_test
     overrideforumdefaults_native_test painting_view_test chat_panes_test pane_list_test redraw_plan_test refresh_gate_test relaunch_test render_lines_test

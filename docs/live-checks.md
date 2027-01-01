@@ -322,7 +322,7 @@ Needs an account that talks to people it isn't friends with (a new one likely ha
 be switched on and off. Nobody has jumped to a message of a blocked or ignored author yet, or looked
 whether that author is still blocked or ignored afterwards. That is what the steps below are for.
 
-Windows. Needs another account you can block and ignore, with a message from it in a channel you
+Windows and Linux. Needs another account you can block and ignore, with a message from it in a channel you
 can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
 the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
 only says the hook runs.

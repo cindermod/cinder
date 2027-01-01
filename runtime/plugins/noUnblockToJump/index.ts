@@ -25,7 +25,7 @@
  * `isBlockedForMessage` test. The test is native code in Phoenix (the jump rejection check every
  * jump asks: pins, search results, the inbox, the official messages page and a reply or message link
  * in chat), so the work is in this plugin's native.cpp: while the plugin is on, the check answers
- * "allowed". Nothing is unblocked or unignored. Windows only for now.
+ * "allowed". Nothing is unblocked or unignored.
  */
 
 import { Devs } from "@utils/constants";

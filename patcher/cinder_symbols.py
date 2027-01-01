@@ -385,7 +385,7 @@ GROUPS = [
         ("message_requests_count", "w", ""),
         ("message_requests_badge_ret", "w", ""),       # a return address, not a function
         ("tray_icon_load", "wl", ""),                  # noSystemBadge
-        ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
+        ("jump_rejection_for_message", "wl", ""),      # noUnblockToJump
         ("message_deleted_remove", "w", ""),           # messageLogger: your own deleted messages stay in their place
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
         ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
@@ -488,6 +488,7 @@ LINUX_RUST_ONLY = (
     "masked_link_download_attachment_ret",
     "msg_image_link_hide",
     "msg_image_link_reply",
+    "jump_rejection_for_message",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).

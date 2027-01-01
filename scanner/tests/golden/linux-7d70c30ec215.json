@@ -636,6 +636,10 @@
     "msg_image_link_reply": {
       "rva": 425966464,
       "head": "415741564154534881ecc80000004989"
+    },
+    "jump_rejection_for_message": {
+      "rva": 437106384,
+      "head": "554157415641554154534883ec484989"
     }
   },
   "fields": {
