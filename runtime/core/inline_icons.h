@@ -29,6 +29,9 @@ bool inline_image_solid(const std::string& url, float w, float h, float radius);
 bool inline_images_available();
 bool inline_images_here();      // the same for this system, known before inline_icons_init
 void* inline_image_make(const uint8_t* bgra, int w, int h);
+// For a thread that makes one while Discord starts, as the themes' do: returns once inline_icons_init has found out whether pictures can
+// be drawn. Before that inline_image_make makes none. Never longer than 30 s. Not for the thread that starts Cinder, nor with a lock held.
+void inline_images_wait();
 // The picture at `bounds` (x, y, width, height), only as far as it is inside `area`, whose corners are `radii`.
 bool inline_image_paint_in(void* window, const float* area, const float* bounds, const float* radii, void* image, uint32_t frame);
 // Any thread, once, when nobody is going to paint it any more: whoever still gives it to paints keeps it until they are over.

@@ -1,0 +1,32 @@
+Themes can now change much more, and making your own plugins is easier. If you have Cinder already, it updates by itself. To get it at once, open the Updater. Cinder is now also there for Linux, in a first version.
+
+# Themes
+- Backgrounds for pages: a theme can give the settings, channels, direct messages, Friends and the login page a color, a gradient or a picture.
+- Icons: a theme can change the Home button, the tray icon and the icon in the taskbar.
+- Sounds: a theme can bring its own sounds for messages and voice channels.
+- Boost animations: a theme can change the little character that sometimes appears at the boost button.
+- GIFs stand still at first. "Play GIFs in themes" in Cinder's settings makes them move. That uses noticeably more of your processor.
+- No more black areas: if a theme has no color for a large part of the window, Cinder uses a similar one from the theme.
+
+# Plugins
+- Write plugins like Vencord's: put a .tsx file into Cinder's plugin folder. Nothing to build first.
+- See your changes at once: Cinder can load your plugin again while Discord runs.
+- Change a plugin that comes with Cinder: put your version into your plugin folder. Cinder asks before it uses it.
+- Buttons over a message: Quick Mention, Translate, View Raw, Hide Media and others are now there, as in Vencord.
+- Two chats side by side: plugins' buttons and replies act in the chat you use.
+- Before you import a backup, Cinder shows what would change.
+
+# Fixed
+- Now and then Discord closed by itself while it was starting. Cinder now opens it again by itself.
+- The member list shows at once what a plugin changes.
+- Plugins' buttons over a message no longer jump or keep the processor busy.
+- ServerListIndicators: the number of servers or online friends at the top of the server list stays on one line.
+- Security fixes.
+
+# Good to know
+- Discord Canary: channels and Friends keep Discord's own background for now.
+- After you change a theme, some channel names keep the old color until you point at them or open them.
+- With a Nitro color theme on, Discord's gradient covers part of a Cinder theme.
+
+How to make a theme: https://cinder.inimi.dev/docs-themes
+Help and the plugin list: https://github.com/cindermod/cinder

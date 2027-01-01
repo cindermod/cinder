@@ -88,6 +88,10 @@ FIELDS = {
     "settings_jump_width": "settings body dispatcher: bytes per jump-table entry, 1 or 2 (a size, not an offset)",
     "menu_user_by_kind": "user menu: 1 if it is built kind by kind, 0 if one function with its own "
                          "collector builds it (a flag)",
+    "menu_chain_item": "emoji menu: size of an item; menu_chain_* are only there for a layout the runtime doesn't know",
+    "menu_chain_slot": "emoji menu item: offset of its element",
+    "menu_chain_menu": "emoji menu: size of the menu value",
+    "menu_chain_icon_2": "emoji menu item: offset of the second icon, {icon, none, 0}",
     "ui_switch_size": "Switch widget: size of a Switch",
     "ui_switch_inner": "Switch widget (Switch::new's out): offset of the inner part it moves in",
     "ui_switch_slot": "Switch widget: offset of the on_change Rc slot",
@@ -165,6 +169,8 @@ INSTEAD = {("win", "x64"): {
     "header_time_build_21": [("header_time_build",)],
     "dm_row_render": [("dm_row_render_view",)],                                         # dm_row.cpp
     "dm_row_render_view": [("dm_row_render",)],
+    "tile_paint": [("tile_paint_5",)],                                                  # theme_home.cpp
+    "tile_paint_5": [("tile_paint",)],
     "voice_name_leaf": [("voice_name_leaf_in_place",)],                                 # role_colors.cpp
     "voice_name_leaf_in_place": [("voice_name_leaf",)],
     "role_text_color": [("role_text_color_in_place",)],
@@ -200,6 +206,13 @@ INSTEAD = {("win", "x64"): {
     "display_name_paint": [("display_name_paint_40",)],                                 # display_name.cpp
     "settings_set_page": [("#settings_page_off", "#settings_prev_off")],                # settings_entry.cpp, decode_offsets
     "click_msg_command_mods": [("#window_modifiers",)],                                 # click_actions.cpp, g_shift_off
+}, ("linux", "x64"): {
+    "message_menu_collect": [("message_menu_entry_item", "message_menu_collect_direct")],
+    "message_menu_collect_direct": [("message_menu_collect",)],
+    "ui_switch_row": [("ui_child_switch",)],
+    "ui_child_switch": [("ui_switch_row",)],
+    "rail_render": [("rail_render_direct",)],                                           # rail_heights.cpp
+    "rail_render_direct": [("rail_render",)],
 }}
 HELPER = "only helps the scanner check other functions, Cinder itself never uses it"
 GATE = "crash_reports_gate_branch_"                  # _2 and up: a build has as many as it has

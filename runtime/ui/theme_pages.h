@@ -223,7 +223,10 @@ inline std::string load_picture(const nlohmann::json& page, const Read& read, Fi
     return "";
 }
 
-inline std::string picture_note(int page, const std::string& why) { return "the picture of " + std::string(kNames[page]) + " can't be used: " + why; }
+// still: a GIF that is shown, but not moving.
+inline std::string picture_note(int page, const std::string& why, bool still = false) {
+    return "the picture of " + std::string(kNames[page]) + (still ? " stands still: " : " can't be used: ") + why;
+}
 
 // "pages" of a theme.json into `out`. Returns how many of them show; why others don't goes into the notes. A page whose picture
 // can't be used keeps its colour.
@@ -291,6 +294,20 @@ inline bool login_size(const std::string& svg, PageSize& out) {
     if (at == std::string::npos || at > 64 || sscanf(svg.c_str() + at, " width=\"%5d\" height=\"%5d\" data-top=\"%3d\"", &was.w, &was.h, &was.top) < 2) return false;
     return login_size((float)was.w, (float)(was.h + was.top), was.top, out);
 }
+// Which of Discord's windows is the large one that has the login page: another one (a call's, moved out) counts only if it is larger, or
+// when the large one wasn't painted for some seconds. So one that was closed to the tray and is made anew counts again. UI thread.
+struct LargeWindow {
+    static constexpr uint64_t kGone = 5000;      // ms
+    const void* window = nullptr;
+    long long area = 0;
+    uint64_t painted = 0;
+    void paints(const void* w, uint64_t now) { if (w == window) painted = now; }
+    bool is(const void* w, long long its_area, uint64_t now) {
+        if (w != window && its_area <= area && now - painted < kGone) return false;
+        window = w, area = its_area, painted = now;
+        return true;
+    }
+};
 // A circle that is off by less is still one to the eye.
 inline bool same_shape(const PageSize& a, const PageSize& b) { return std::abs((double)a.w * b.h / ((double)a.h * b.w) - 1) < 0.02; }
 inline std::string base64(const std::string& s) {
