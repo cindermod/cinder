@@ -186,6 +186,14 @@ check("writing it into the log", why(() => { new Logger("Asker").info("have", pa
     check("a start that needs more of it", [C.plugins.find(p => p.name === "Web").started, asked.at(-1)], [false, ["Web", "document.querySelector", true]]);
     check("what doesn't throw", [page.documentHas.filter(k => why(() => document[k])[0] !== "no error"), page.windowHas], [[], ["addEventListener", "removeEventListener"]]);
 }
+// ---- isPluginEnabled(OtherPlugin.name), which many write in a setting's hidden()
+{
+    const from = missingPart(MAIN, "@plugins/asker");
+    check("the name of another plugin", [missingPart(MAIN, "@equicordplugins/otherOne.web")("default").name, from("default").name], ["otherOne", "Asker"]);
+    check("... and nothing else of it", [why(() => from("default").settings), why(() => from("settings").name), why(() => missingPart(MAIN, "@plugins/asker/ui")("default").name)],
+        [lacks("code of another plugin (asker: asker)"), lacks("code of another plugin (asker: settings)"), lacks("code of another plugin (asker: ui)")]);
+}
+
 // ---- what the finders of "@webpack" give, and a getter at the top of a file
 {
     const at = {};
