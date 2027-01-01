@@ -68,7 +68,7 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **SendTimestamps** lets you pick a time once. Each reader sees it in their own time zone.
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
-On Linux, PinDMs doesn’t work yet, and SilentTyping and SendTimestamps work in part.
+On Linux, SilentTyping and SendTimestamps work in part.
 [What each plugin can do on Linux](docs/linux-plugins.md).
 
 On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose

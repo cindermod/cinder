@@ -69,6 +69,9 @@ FIELDS = {
     "dm_key_flag": "DM sort key: offset of its flag byte",
     "dm_key_channel": "DM sort key: offset of the channel id",
     "dm_update_changed": "DM order update: offset of its 'changed' byte",
+    "dm_order_at": "state-core state on Linux: offset of the DM order",
+    "dm_order_seen": "DM order: offset of the state version it was made for (a byte that says there is one follows)",
+    "dm_state_version": "state-core state on Linux: offset of its version",
     "composer_plus_bounds": "chat pane view: offset of the Rc cell with the '+' button's bounds",
     "ws_message_tag": "gateway stream: the Ready(Message) enum tag the runtime writes when it injects "
                       "a message (a value, not an offset)",
@@ -210,7 +213,12 @@ EXTRAS = {"listeners_mouse_move": "Cinder can not see what the mouse is over, so
           "voice_sound_bytes": "this Discord hands its sounds over in a way Cinder does not know yet, so a theme's own sounds stay off",
           "window_view_stack": "Cinder can not tell which part of a window is being drawn, so moving pictures in themes stand still",
           "reply_ref_id": "Cinder can not tell which message a reply answers, so times and other names in the line above a reply stay off",
-          "reply_author_name_len": "Cinder can not read the name in the line above a reply, so times and other names there stay off"}
+          "reply_author_name_len": "Cinder can not read the name in the line above a reply, so times and other names there stay off",
+          "dm_key_flag": "Cinder can not tell how Discord puts the list of private chats in order, so PinDMs stays off",
+          "dm_key_channel": "Cinder can not tell how Discord puts the list of private chats in order, so PinDMs stays off",
+          "dm_order_at": "Cinder can not tell how Discord puts the list of private chats in order, so PinDMs stays off",
+          "dm_order_seen": "Cinder can not tell how Discord puts the list of private chats in order, so PinDMs stays off",
+          "dm_state_version": "Cinder can not tell how Discord puts the list of private chats in order, so PinDMs stays off"}
 MAX_REASON = 200
 
 

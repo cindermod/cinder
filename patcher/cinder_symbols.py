@@ -354,9 +354,10 @@ GROUPS = [
         ("reply_quote_b", "w", ""),                    # 2.0.102307: a second copy of it
         ("composer_plus_clicked", "w", ""),            # betterUploadButton
         ("composer_render", "wm", ""),
-        ("dm_sort_key", "w", ""),                      # pinDms
+        ("dm_sort_key", "wl", ""),                     # pinDms
         ("dm_order_update", "w", ""),
         ("dm_order_rebuild", "w", ""),
+        ("dm_event_handler", "l", ""),                 # Linux: where the DM list's order is brought up to date
         ("spotify_auto_pause_poll", "wm", ""),         # spotifyCrack
         ("forum_default_layout", "w", ""),             # overrideForumDefaults
         ("forum_default_sort", "w", ""),
@@ -493,11 +494,14 @@ LINUX_RUST_ONLY = (
     "emoji_search",
     "emoji_rows_drop",
     "reply_quote",
+    "dm_sort_key",
+    "dm_event_handler",
 )
 # Fields that a Linux map may lack: their finder failing turns off what map_notes.EXTRAS says, and nothing else. A failing
 # finder of any other field stops the map (tools/mapplatforms.py).
 LINUX_EXTRA_FIELDS = ("listeners_mouse_move", "render_image_shift", "voice_sound_bytes", "window_view_stack", "reply_ref_id",
-                      "reply_author_name_len")
+                      "reply_author_name_len", "dm_key_flag", "dm_key_channel", "dm_order_at", "dm_order_seen",
+                      "dm_state_version")
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
@@ -520,6 +524,11 @@ LINUX_RUST_ONLY_FIELDS = (
     "window_view_stack",
     "reply_ref_id",
     "reply_author_name_len",
+    "dm_key_flag",
+    "dm_key_channel",
+    "dm_order_at",
+    "dm_order_seen",
+    "dm_state_version",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

@@ -656,6 +656,14 @@
     "reply_quote": {
       "rva": 309627909,
       "head": "554157415641554154534881ec480800"
+    },
+    "dm_sort_key": {
+      "rva": 436627120,
+      "head": "554157415641554154534883ec784989"
+    },
+    "dm_event_handler": {
+      "rva": 436754144,
+      "head": "554157415641554154534881ec380800"
     }
   },
   "fields": {
@@ -715,6 +723,11 @@
     "voice_sound_bytes": 1,
     "window_view_stack": 11832,
     "reply_ref_id": 24,
-    "reply_author_name_len": 280
+    "reply_author_name_len": 280,
+    "dm_key_flag": 16,
+    "dm_key_channel": 24,
+    "dm_order_at": 224,
+    "dm_order_seen": 144,
+    "dm_state_version": 21536
   }
 }
