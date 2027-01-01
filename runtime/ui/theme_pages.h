@@ -77,6 +77,10 @@ inline uint32_t flat(const Paint& p) {
     return out;
 }
 
+// User Settings draws two areas in the page's colour: the page and the bar over it with the page's title, which is 49 high. With
+// Discord's zoom at 200 % the bar is about 100, and the page in the smallest window still over 200.
+inline bool title_bar(Page page, float h) { return (page == SETTINGS || page == PLUGINS || page == THEMES) && h < 160; }
+
 // "#1d1426" or "linear-gradient(135deg, #ff7a3d, #5a2a7a)", and no other form.
 inline bool parse(const std::string& s, Paint& out) {
     auto colour = [&](size_t at, uint32_t& rgba) {
@@ -263,7 +267,26 @@ inline int load(const nlohmann::json& pages, Pages& out, std::vector<std::string
 
 // The picture that Discord has behind the login page and the ones around it. It covers the window, so the colour goes in its
 // place, in a picture of the same size. The line of a gradient is as long as in CSS: its ends are the corners' colours.
+// Discord stretches it over the page without keeping its shape, so the one it is made in has to be the page's: the window without
+// Discord's title bar. Until a window was seen, that is the one that Discord opens with.
 inline constexpr const char* kLoginPicture = "auth/welcome-background.svg";
+struct PageSize { int w = 1280, h = 768; };
+inline constexpr int kTitleBar = 32;
+// The login page in a window of this size; false: none of Discord's large windows, which are at least 940 x 500.
+inline bool login_size(float w, float h, PageSize& out) {
+    if (!(w >= 900 && w <= 16384 && h >= 450 && h <= 16384)) return false;
+    out = {(int)std::lround(w), (int)std::lround(h) - kTitleBar};
+    return true;
+}
+// Which page a login picture was made for.
+inline bool login_size(const std::string& svg, PageSize& out) {
+    PageSize was{0, 0};
+    const size_t at = svg.find(" width=\"");
+    if (at == std::string::npos || at > 64 || sscanf(svg.c_str() + at, " width=\"%5d\" height=\"%5d\"", &was.w, &was.h) != 2) return false;
+    return login_size((float)was.w, (float)(was.h + kTitleBar), out);
+}
+// A circle that is off by less is still one to the eye.
+inline bool same_shape(const PageSize& a, const PageSize& b) { return std::abs((double)a.w * b.h / ((double)a.h * b.w) - 1) < 0.02; }
 inline std::string base64(const std::string& s) {
     static const char* const kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string out;
@@ -275,17 +298,17 @@ inline std::string base64(const std::string& s) {
     }
     return out;
 }
-inline std::string login_picture(const Paint& p);
+inline std::string login_picture(const Paint& p, PageSize size = {});
 // With a theme's picture on it: Discord's SVG renderer reads PNG, JPEG and GIF (the first frame) inside one. Without a colour
 // of the theme, black is beside it and over it.
-inline std::string login_photo(const Paint& p) {
+inline std::string login_photo(const Paint& p, PageSize size) {
     const Picture& pic = *p.picture;
     Paint under = p;
     under.picture = nullptr;
     if (!under.set()) under.from = 0xff;
-    std::string svg = login_picture(under);
+    std::string svg = login_picture(under, size);
     const int k = under.gradient() ? 10 : 1;             // (the units of login_picture's two forms)
-    const Box b = place({0, 0, 1440, 900}, pic.w, pic.h, pic.contain, pic.x, pic.y);
+    const Box b = place({0, 0, (double)size.w, (double)size.h}, pic.w, pic.h, pic.contain, pic.x, pic.y);
     auto n = [&](double v) { return std::to_string(std::lround(v * k)); };
     const std::string rect = svg.substr(svg.rfind("<rect"), svg.rfind("</svg>") - svg.rfind("<rect"));
     std::string over;
@@ -299,25 +322,26 @@ inline std::string login_photo(const Paint& p) {
     return svg + "<image x=\"" + n(b.x) + "\" y=\"" + n(b.y) + "\" width=\"" + n(b.w) + "\" height=\"" + n(b.h) + "\" preserveAspectRatio=\"none\" href=\"data:image/" +
            (pic.kind == Picture::PNG ? "png" : pic.kind == Picture::JPEG ? "jpeg" : "gif") + ";base64," + base64(*pic.file) + "\"/>" + over + "</svg>";
 }
-inline std::string login_picture(const Paint& p) {
-    if (p.picture) return login_photo(p);
+inline std::string login_picture(const Paint& p, PageSize size) {
+    if (p.picture) return login_photo(p, size);
     if (!p.set()) return "";
-    constexpr double w = 1440, h = 900;
+    const double w = size.w, h = size.h;
     char buf[640];
     if (!p.gradient()) {
-        snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1440\" height=\"900\" viewBox=\"0 0 1440 900\" "
-                 "preserveAspectRatio=\"xMinYMin slice\"><rect width=\"1440\" height=\"900\" fill=\"#%06x\"/></svg>", p.from >> 8);
+        snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\" "
+                 "preserveAspectRatio=\"xMinYMin slice\"><rect width=\"%d\" height=\"%d\" fill=\"#%06x\"/></svg>", size.w, size.h, size.w, size.h, size.w, size.h, p.from >> 8);
         return buf;
     }
     const double a = p.angle * 3.14159265358979323846 / 180, x = std::sin(a), y = -std::cos(a);
     const double half = (std::abs(w * x) + std::abs(h * y)) / 2;
     // (whole numbers in a tenth of the size: with some languages snprintf writes a comma into others)
     auto at = [&](double middle, double dir) { return (long)std::lround((middle + dir * half) * 10); };
-    snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1440\" height=\"900\" viewBox=\"0 0 14400 9000\" "
+    snprintf(buf, sizeof buf, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d0 %d0\" "
              "preserveAspectRatio=\"xMinYMin slice\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" "
              "x1=\"%ld\" y1=\"%ld\" x2=\"%ld\" y2=\"%ld\"><stop offset=\"0\" stop-color=\"#%06x\"/><stop offset=\"1\" stop-color=\"#%06x\"/>"
-             "</linearGradient></defs><rect width=\"14400\" height=\"9000\" fill=\"url(#g)\"/></svg>",
-             at(w / 2, -x), at(h / 2, -y), at(w / 2, x), at(h / 2, y), p.from >> 8, p.to >> 8);
+             "</linearGradient></defs><rect width=\"%d0\" height=\"%d0\" fill=\"url(#g)\"/></svg>",
+             size.w, size.h, size.w, size.h,
+             at(w / 2, -x), at(h / 2, -y), at(w / 2, x), at(h / 2, y), p.from >> 8, p.to >> 8, size.w, size.h);
     return buf;
 }
 

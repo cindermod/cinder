@@ -7,7 +7,14 @@
 // The picture for the next start has a test of its own (test/login_first_test.cpp).
 static bool g_themes_read = true, g_login_kept = false;
 LoginFrom themes_login_from() { return {{}, "", "", g_themes_read}; }
-bool login_first_save(const LoginFrom&, const std::string&) { return std::exchange(g_login_kept, false); }
+static theme_pages::PageSize g_kept_size{0, 0};
+static std::atomic<int> g_kept_for_next{0};
+void login_first_size(int& w, int& h) { w = g_kept_size.w, h = g_kept_size.h; }
+bool login_first_save(const LoginFrom&, const std::string&) { g_kept_for_next++; return std::exchange(g_login_kept, false); }
+static float g_window[2] = {0, 0};
+static uint64_t g_clock = 1000;
+namespace plat { uint64_t now_ms() { return g_clock; } }
+bool native_page_window_size(const void*, float& w, float& h) { w = g_window[0], h = g_window[1]; return w > 0; }
 #include <condition_variable>
 
 #include <cstdarg>
@@ -289,7 +296,7 @@ int main(int argc, char** argv) {
     CHECK(out[LOGIN].picture && !out[SETTINGS].picture);
     CHECK(login_picture(out[LOGIN]).find("fill=\"#000000\"") != std::string::npos);
     CHECK(pictures(R"x({"login":{"background":"linear-gradient(90deg, #ff7a3d, #5a2a7a)","image":"assets/b.gif","fit":"contain","focus":"0% 0%","dim":0.25}})x", 1).empty());
-    const std::string photo = login_picture(out[LOGIN]);
+    const std::string photo = login_picture(out[LOGIN], {1440, 900});
     const std::string embedded = "<image x=\"0\" y=\"0\" width=\"14400\" height=\"8100\" preserveAspectRatio=\"none\" href=\"data:image/gif;base64,R0lGODlhgAJoAQ==\"/>"
                                  "<rect width=\"14400\" height=\"9000\" fill=\"url(#g)\" opacity=\"0.25\"/></svg>";
     CHECK(photo.ends_with(embedded));
@@ -308,7 +315,7 @@ int main(int argc, char** argv) {
     CHECK(login_picture({}).empty());
     CHECK(parse("#1d1426", p) && login_picture(p).find("fill=\"#1d1426\"") != std::string::npos);
     auto line = [&](int angle) {
-        const std::string s = login_picture({0xff7a3dff, 0x5a2a7aff, angle});
+        const std::string s = login_picture({0xff7a3dff, 0x5a2a7aff, angle}, {1440, 900});
         CHECK(s.find("stop-color=\"#ff7a3d\"") < s.find("stop-color=\"#5a2a7a\"") && s.ends_with("</svg>"));
         return s.substr(s.find("x1="), s.find("><stop") - s.find("x1="));
     };
@@ -316,6 +323,25 @@ int main(int argc, char** argv) {
     CHECK(line(90) == "x1=\"0\" y1=\"4500\" x2=\"14400\" y2=\"4500\"");
     CHECK(line(180) == "x1=\"7200\" y1=\"0\" x2=\"7200\" y2=\"9000\"");
     CHECK(line(135) == "x1=\"1350\" y1=\"-1350\" x2=\"13050\" y2=\"10350\"");
+
+    // It has the shape of the page that it is stretched over, and what is round in a picture stays so.
+    PageSize size;
+    CHECK(login_size(1280, 800, size) && size.w == 1280 && size.h == 768 && !login_size(899, 800, size) && !login_size(1280, 449, size) && !login_size(NAN, 800, size) && size.w == 1280);
+    {
+        Paint with{0x102030ff};
+        Picture square;
+        square.file = std::make_shared<const std::string>("x"), square.w = square.h = 500, square.kind = Picture::PNG;
+        with.picture = std::make_shared<const Picture>(square);
+        for (const PageSize page : {PageSize{1280, 768}, PageSize{1920, 1008}, PageSize{940, 468}, PageSize{900, 1400}})
+            for (const Paint& one : {Paint{0x102030ff}, Paint{0xff7a3dff, 0x5a2a7aff, 135}, with}) {
+                const std::string s = login_picture(one, page), wide = std::to_string(page.w), high = std::to_string(page.h);
+                CHECK(s.find(" width=\"" + wide + "\" height=\"" + high + "\" viewBox=\"0 0 " + wide) != std::string::npos);
+                PageSize was;
+                CHECK(login_size(s, was) && was.w == page.w && was.h == page.h);
+            }
+        CHECK(login_picture(with, {1920, 1008}).find("<image x=\"0\" y=\"-456\" width=\"1920\" height=\"1920\"") != std::string::npos);
+        for (const char* odd : {"", "<svg>", "<svg width=\"1280\">", "<svg width=\"1\" height=\"1\">", "<svg width=\"-1280\" height=\"768\">", "<svg width=\"99999999\" height=\"768\">"}) CHECK(!login_size(odd, size));
+    }
 
     // In Discord: nothing changes until a theme says so, and its own picture is back when the theme is off.
     g_can = 0, g_can_pictures = false;
@@ -469,7 +495,20 @@ int main(int argc, char** argv) {
     CHECK(paint(g_area[0] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // not behind the other area
     CHECK(paint(g_area[1] + 0x150, 0, 100) == "colour 10,20 0x100 a1.00 b1; ");
     CHECK(area(3) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture 10,45 100x50 in 100x100 r0; ");    // Discord's own colour
-    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 200, 100) == "gradient 10,20 200x100 a1.00 b1; picture 10,20 200x100 in 200x100 r8; gradient 10,20 200x100 a0.50 b0; ");
+    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 600, 300) == "gradient 10,20 600x300 a1.00 b1; picture 10,20 600x300 in 600x300 r8; gradient 10,20 600x300 a0.50 b0; ");
+    // The bar over the page has one plain colour: no second picture, and no gradient that starts anew.
+    CHECK(draw(q, -1) == 0xd6664cff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; " && paint(background, 340, 98) == "colour 10,20 340x98 a1.00 b1; ");
+    {
+        const Pages kept = q;
+        q[SETTINGS].picture = nullptr;
+        g_tell(q);
+        CHECK(draw(q, -1) == 0xd6664cff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; " && paint(background, 945, 669) == "gradient 10,20 945x669 a1.00 b1; ");
+        q = kept;
+        q[SETTINGS] = {}, q[SETTINGS].picture = kept[SETTINGS].picture;
+        CHECK(draw(q, -1) == 0x202024ff && paint(background, 945, 49) == "colour 10,20 945x49 a1.00 b1; ");
+        q = kept;
+        g_tell(q);
+    }
     server_open(false);
     CHECK(area(2) == 0x1a1a1eff && paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; ");          // direct messages have none
     server_open(true);
@@ -524,6 +563,42 @@ int main(int argc, char** argv) {
     CHECK(wait_done(23));
     area(2);
     CHECK(paint(g_area[1] + 0x150, 100, 100) == "colour 10,20 100x100 a1.00 b1; picture -40,20 200x100 in 100x100 r8; ");
+
+    // The login picture follows the window: after it rested for two looks, once.
+    {
+        Pages l{};
+        l[LOGIN] = {0xff7a3dff, 0x5a2a7aff, 135};
+        g_tell(l);
+        auto look = [&](float w, float h) {
+            alignas(8) uint8_t quad[0x8c] = {};
+            g_window[0] = w, g_window[1] = h, g_clock += 1001;
+            *(uint32_t*)quad = 7;
+            ((unsigned long long (__fastcall*)(void*, uint8_t*, unsigned long long, unsigned long long))g_hooked[5])((void*)9, quad, 5, 6);
+        };
+        auto is = [&](PageSize page) {
+            for (int i = 0; i < 400 && asset(kLoginPicture) != login_picture(l[LOGIN], page); i++) Sleep(5);
+            return asset(kLoginPicture) == login_picture(l[LOGIN], page);
+        };
+        CHECK(is({}));
+        int before_look = g_kept_for_next;
+        look(1280, 800), look(1280, 800), look(1290, 800), look(1290, 800);
+        look(1920, 1040);                         // somebody drags its edge
+        look(1900, 1030), look(300, 200), look(0, 0);
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look && is({}));
+        look(1920, 1040), look(1920, 1040);
+        CHECK(is({1920, 1008}) && g_kept_for_next == before_look + 1);
+        look(1920, 1040), look(1920, 1040);
+        Sleep(50);
+        CHECK(g_kept_for_next == before_look + 1);
+        g_tell({});
+        CHECK(asset(kLoginPicture) == "Discord's");
+        look(1280, 800), look(1280, 800);      // without a login picture nobody looks
+        Sleep(50);
+        g_tell(l);
+        CHECK(is({1920, 1008}));
+        g_tell({});
+    }
 
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
