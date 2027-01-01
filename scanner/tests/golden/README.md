@@ -33,6 +33,10 @@ linux-3eca16cabb13.json, where the right one was picked).
 
 `theme_def_id` (0xc24) was added by hand to the first two, when the finder came. The scan gives it on both builds.
 
+The six places of themes' page backgrounds and pictures (`settings_body` to `asset_embedded_get`) are only in the map of 2.0.102204:
+the other programs weren't at hand when their finders came. `cinder-scan` may find them there too, so those maps need them
+before the next check.
+
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
 counts): the map has to equal the reference at each, and the errors (`--errors`) have to be the same
